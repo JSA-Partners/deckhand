@@ -92,6 +92,19 @@ def test_sandbox_write_must_be_strings(tmp_path):
         LocalConfig.load(path)
 
 
+@pytest.mark.parametrize("entry", ["~nobody/x", "~nosuchuserzz/x", "~nobody/../../.zshrc", "~\n", "x/~/y", "cache"])
+@pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
+def test_an_entry_not_under_slash_or_tilde_slash_refuses(key, entry):
+    with pytest.raises(Refusal) as refused:
+        config.check_entries(LocalConfig(**{key: [entry]}))
+    assert refused.value.rule == f"{key} entry {entry} is not an absolute path"
+
+
+@pytest.mark.parametrize("entry", ["/opt/cache", "~", "~/", "~/.cache/uv"])
+def test_an_entry_under_slash_or_tilde_slash_passes(entry):
+    config.check_entries(LocalConfig(sandbox_read=[entry], sandbox_write=[entry]))
+
+
 def test_sandbox_read_stays_as_written(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", "/home/acme")
     path = write_config(tmp_path, 'sandbox_read = ["~/.cargo", "/opt/sdk"]\n')

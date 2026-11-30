@@ -612,6 +612,15 @@ def test_a_relative_sandbox_read_entry_refuses(tmp_path: Path, home: Path, reach
     assert refused.value.rule == "sandbox_read entry cache is not an absolute path"
 
 
+@pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
+def test_an_entry_under_another_users_home_refuses(tmp_path: Path, home: Path, reach: dict, key: str) -> None:
+    local = LocalConfig(**{key: ["~nosuchuserzz/x"]})
+    with pytest.raises(Refusal, match="is not an absolute path$"):
+        launch.check_sandbox_read(local, reach["protected"])
+    with pytest.raises(Refusal, match="is not an absolute path$"):
+        launch.suggested_reads({"PATH": str(reach["tools"])}, local, reach["protected"])
+
+
 @pytest.mark.parametrize(
     ("entry", "held"), [("{tmp}/clone", "{tmp}/clone"), ("{tmp}/clone/.worktrees", "{tmp}/clone/.worktrees/acme-7")]
 )

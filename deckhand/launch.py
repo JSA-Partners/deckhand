@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from deckhand import git, process
-from deckhand.config import LocalConfig
+from deckhand.config import LocalConfig, check_entries
 from deckhand.policy import Policy
 from deckhand.step import Refusal
 
@@ -187,8 +187,6 @@ def _check_sandbox_write(local: LocalConfig, protected: Protected) -> None:
     never = (Path.home() / name for name in NEVER_WRITE)
     opened = _never_read(protected, *protected.state, _plugin(), *never)
     for entry in local.sandbox_write:
-        if not Path(entry).expanduser().is_absolute():
-            raise Refusal(f"sandbox_write entry {entry} is not an absolute path")
         if (path := next(filter(None, map(opened, _forms(_write_base(entry)))), None)) is not None:
             raise Refusal(f"sandbox_write entry {entry} would open {path}, which a hand must never write")
 
@@ -198,12 +196,11 @@ def _writable(local: LocalConfig, worktrees: Iterable[Path]) -> list[Path]:
 
 
 def check_sandbox_read(local: LocalConfig, protected: Protected, worktrees: Iterable[Path] = ()) -> None:
+    check_entries(local)
     _check_sandbox_write(local, protected)
     opened = _never_read(protected)
     writable = _writable(local, worktrees)
     for entry in local.sandbox_read:
-        if not Path(entry).expanduser().is_absolute():
-            raise Refusal(f"sandbox_read entry {entry} is not an absolute path")
         forms = _forms(Path(entry))
         if (secret := next(filter(None, map(opened, forms)), None)) is not None:
             raise Refusal(f"sandbox_read entry {entry} would open {secret}, which a hand must never read")
@@ -239,6 +236,7 @@ def _linked_out(folder: Path) -> Iterable[Path]:
 
 # A toolchain's PATH program often links into a versions folder elsewhere in home, which a hand cannot read.
 def suggested_reads(env: Mapping[str, str], local: LocalConfig, protected: Protected) -> list[Path]:
+    check_entries(local)
     home, reach, opened = _forms(Path.home()), _reach(local, env, protected, ()), _never_read(protected)
     found = {path for folder in _path_in_home(env) for path in _linked_out(folder)}
     kept = [path for path in found if any(_holds(root, path) for root in home)]

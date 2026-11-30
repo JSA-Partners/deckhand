@@ -14,6 +14,14 @@ def config_dir() -> Path:
     return Path(os.environ.get("DECKHAND_CONFIG_DIR") or Path.home() / ".config" / "deckhand")
 
 
+# Claude Code expands only a leading ~/, and Python would also expand ~user.
+def check_entries(local: LocalConfig) -> None:
+    for key, entries in (("sandbox_write", local.sandbox_write), ("sandbox_read", local.sandbox_read)):
+        for entry in entries:
+            if not (entry == "~" or entry.startswith(("/", "~/"))):
+                raise Refusal(f"{key} entry {entry} is not an absolute path")
+
+
 def local() -> LocalConfig:
     return LocalConfig.load(config_dir() / FILE)
 

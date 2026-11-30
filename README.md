@@ -138,11 +138,11 @@ branch and never from a checkout. The keys:
 - `sandbox.domains`: the hosts the tests reach, open to a hand's sandbox
 
 Two keys in `~/.config/deckhand/config.toml` are yours alone. `sandbox_read` lists absolute paths a
-hand may also read, and `sandbox_write` lists absolute paths it may also write. Deckhand refuses a
-`sandbox_read` entry that opens home itself or a credential folder, or that would make a clone, a
-worktree or a `sandbox_write` path unwritable. It refuses a `sandbox_write` entry that is home
-itself, that holds or sits inside a credential folder, deckhand's config, state or plugin,
-`~/.gitconfig`, `~/.config/git`, a shell startup file, `~/.config/fish` or
+hand may also read, and `sandbox_write` lists absolute paths it may also write. Each entry starts
+with `/` or `~/`. Deckhand refuses a `sandbox_read` entry that opens home itself or a credential
+folder, or that would make a clone, a worktree or a `sandbox_write` path unwritable. It refuses a
+`sandbox_write` entry that is home itself, that holds or sits inside a credential folder, deckhand's
+config, state or plugin, `~/.gitconfig`, `~/.config/git`, a shell startup file, `~/.config/fish` or
 `~/Library/LaunchAgents`, or that holds a directory on a hand's PATH.
 
 A PATH program that is a link into another folder under home, such as a toolchain manager's
