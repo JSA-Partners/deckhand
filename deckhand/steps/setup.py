@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from deckhand import answers, config, gh, git, inputs, launch, policy, policyfile, statusline, upgrade
+from deckhand import answers, config, gh, git, inputs, launch, policy, policyfile, sandbox, statusline, upgrade
 from deckhand.credentials import Credentials
 from deckhand.linear.connect import connect
 from deckhand.linear.workspace import AUTOMATION, STATES, Workspace
@@ -185,7 +185,7 @@ def _suggestions(parsed: dict[str, Any]) -> list[str]:
         local = replace(current, clones={**current.clones, **parsed["clones"]})
         env = {"PATH": git.trusted_path(list(local.clones.values()))}
         protected = launch.protected(config.config_dir(), answers.state_dir())
-        return [str(path) for path in launch.suggested_reads(env, local, protected)]
+        return [str(path) for path in sandbox.suggested_reads(env, local, protected)]
     except (Refusal, OSError):
         return []
 
@@ -333,7 +333,7 @@ class Setup:
         key = parsed["team_key"]
         current = config.local()
         reach = replace(current, clones={**current.clones, **parsed["clones"]})
-        launch.check_sandbox_read(reach, launch.protected(config.config_dir(), answers.state_dir()))
+        sandbox.check_sandbox_read(reach, launch.protected(config.config_dir(), answers.state_dir()))
         workspace = self._workspace_for_run()
         team = workspace.team(key)
         if team is None:

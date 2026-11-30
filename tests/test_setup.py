@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, launch, policyfile, process
+from deckhand import answers, launch, policyfile, process, sandbox
 from deckhand.cli import main
 from deckhand.config import LocalConfig
 from deckhand.linear import client
@@ -440,7 +440,7 @@ def test_apply_refuses_json():
 
 
 def test_a_setup_rerun_keeps_sandbox_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(launch, "TEMP", ())
+    monkeypatch.setattr(sandbox, "TEMP", ())
     (Path.home() / "cache").mkdir(parents=True)
     config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
     config_dir.mkdir(parents=True)
@@ -491,7 +491,7 @@ def local_files(config_dir: Path) -> dict[str, tuple[int, str]]:
 
 
 def test_setup_writes_config_once(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(launch, "TEMP", ())
+    monkeypatch.setattr(sandbox, "TEMP", ())
     (Path.home() / ".cache" / "uv").mkdir(parents=True)
     config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
     config_dir.mkdir(parents=True)

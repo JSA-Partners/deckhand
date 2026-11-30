@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
-import sys
 import tempfile
 from pathlib import Path
 
@@ -27,19 +25,6 @@ CLAUDE_CONFIG = (
     ".claude/scheduled_tasks.json",
     ".mcp.json",
 )
-
-
-SYSTEM_TEMP = launch.TEMP
-
-
-@pytest.fixture
-def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = (tmp_path / "home").resolve()
-    path.mkdir()
-    monkeypatch.setenv("HOME", str(path))
-    # The test folder sits under the system temp folders, where a sandbox_write entry may never be.
-    monkeypatch.setattr(launch, "TEMP", ())
-    return path
 
 
 def linked(tmp_path: Path, name: str) -> tuple[Path, Path]:
@@ -452,35 +437,6 @@ def test_the_captain_cannot_read_a_key_or_cat_netrc(tmp_path: Path, home: Path) 
     assert any(covers(pattern, str(home / ".netrc")) for pattern in captain["sandbox"]["filesystem"]["denyRead"])
 
 
-@pytest.mark.parametrize("entry", ["tools", "tools/bin"])
-def test_sandbox_write_holding_a_path_dir_refuses(
-    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch, entry: str
-) -> None:
-    bin_dir = tmp_path / "tools" / "bin"
-    bin_dir.mkdir(parents=True)
-    elsewhere = tmp_path / "elsewhere-temp"
-    elsewhere.mkdir()
-    # The test folder may sit under /tmp, which deckhand never trusts on PATH.
-    monkeypatch.setattr(process, "_untrusted_roots", lambda extra=(): [elsewhere.resolve()])
-    monkeypatch.setenv("PATH", f"/usr/bin{os.pathsep}{bin_dir}")
-    protected = launch.protected(tmp_path / "config", tmp_path / "state")
-    policy = Policy(repository_label="widgets")
-    local = LocalConfig(sandbox_write=[str(tmp_path / entry)])
-    with pytest.raises(Refusal, match="PATH"):
-        launch.hand_settings("ACME-7", tmp_path / "clone", tmp_path / "clone", policy, local, protected)
-    (tmp_path / "cache").mkdir()
-    local = LocalConfig(sandbox_write=[str(tmp_path / "cache")])
-    launch.hand_settings("ACME-7", tmp_path / "clone", tmp_path / "clone", policy, local, protected)
-
-
-def test_a_path_dir_named_in_another_case_refuses_on_macos(
-    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
-    with pytest.raises(Refusal, match="a PATH directory a hand could plant a command in$"):
-        reach_settings(tmp_path, reach, [], ("~/.LOCAL/BIN",))
-
-
 def test_the_captain_opens_in_focus_view_and_a_hand_does_not(layout: dict) -> None:
     assert layout["captain"]["viewMode"] == "focus"
     assert "viewMode" not in layout["settings"]
@@ -550,20 +506,6 @@ def test_an_installed_hands_path_names_the_plugin_it_runs_from(
     assert env["PATH"] == f"{installed / 'bin'}:/usr/bin"
 
 
-@pytest.fixture
-def reach(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
-    tools, plugin = home / ".local" / "bin", home / "plugin"
-    tools.mkdir(parents=True)
-    (home / ".cache" / "uv").mkdir(parents=True)
-    plugin.mkdir()
-    # The test folder sits under the temporary directory, which deckhand never trusts on PATH.
-    monkeypatch.setattr(process, "_untrusted_roots", lambda extra=(): [])
-    monkeypatch.setenv("PATH", os.pathsep.join([str(tools), str(home / ".config" / "deckhand"), "/usr/bin"]))
-    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(plugin))
-    protected = launch.protected(tmp_path / "config", tmp_path / "state")
-    return {"tools": tools, "plugin": plugin, "protected": protected}
-
-
 def reach_settings(tmp_path: Path, reach: dict, sandbox_read: list[str], sandbox_write: tuple[str, ...] = ()) -> dict:
     local = LocalConfig(
         clones={"widgets": tmp_path / "clone"}, sandbox_read=sandbox_read, sandbox_write=list(sandbox_write)
@@ -598,83 +540,6 @@ def test_every_reopened_read_stays_unwritable(tmp_path: Path, home: Path, reach:
         assert path in hand["sandbox"]["filesystem"]["denyWrite"]
 
 
-SECRET_ENTRIES = ["~", "~/.config", "~/.ssh/id", "~/.config/gh", "~/.config/deckhand", "~/.npmrc", "~/.docker"]
-SECRET_ENTRIES += ["~/.kube", "~/.config/doctl", "~/Library/Application Support/doctl", "~/.claude.json", "~/.claude"]
-
-
-@pytest.mark.parametrize("entry", SECRET_ENTRIES)
-def test_a_sandbox_read_entry_that_opens_a_secret_refuses(tmp_path: Path, home: Path, reach: dict, entry: str) -> None:
-    with pytest.raises(Refusal, match=f"^sandbox_read entry {re.escape(entry)} would open .*, which a hand must never"):
-        reach_settings(tmp_path, reach, [entry])
-
-
-def test_a_secret_named_in_another_case_refuses_on_macos(
-    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
-    with pytest.raises(Refusal, match="would open"):
-        reach_settings(tmp_path, reach, ["~/.SSH"])
-
-
-def test_a_relative_sandbox_read_entry_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
-    with pytest.raises(Refusal) as refused:
-        reach_settings(tmp_path, reach, ["cache"])
-    assert refused.value.rule == "sandbox_read entry cache is not an absolute path"
-
-
-@pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
-def test_an_entry_with_a_nul_byte_refuses(tmp_path: Path, home: Path, reach: dict, key: str) -> None:
-    local = LocalConfig(**{key: ["/tmp/x\x00y"]})
-    with pytest.raises(Refusal, match="holds a control character$"):
-        launch.check_sandbox_read(local, reach["protected"])
-    with pytest.raises(Refusal, match="holds a control character$"):
-        launch.suggested_reads({"PATH": str(reach["tools"])}, local, reach["protected"])
-
-
-@pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
-def test_an_entry_through_tmp_and_back_into_home_refuses(tmp_path: Path, home: Path, reach: dict, key: str) -> None:
-    entry = f"/tmp/..{home}/.ssh"
-    with pytest.raises(Refusal) as refused:
-        launch.check_sandbox_read(LocalConfig(**{key: [entry]}), reach["protected"])
-    assert refused.value.rule == f"{key} entry {entry} has a .. segment"
-
-
-@pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
-def test_an_entry_under_another_users_home_refuses(tmp_path: Path, home: Path, reach: dict, key: str) -> None:
-    local = LocalConfig(**{key: ["~nosuchuserzz/x"]})
-    with pytest.raises(Refusal, match="is not an absolute path$"):
-        launch.check_sandbox_read(local, reach["protected"])
-    with pytest.raises(Refusal, match="is not an absolute path$"):
-        launch.suggested_reads({"PATH": str(reach["tools"])}, local, reach["protected"])
-
-
-@pytest.mark.parametrize(
-    ("entry", "held"), [("{tmp}/clone", "{tmp}/clone"), ("{tmp}/clone/.worktrees", "{tmp}/clone/.worktrees/acme-7")]
-)
-def test_a_sandbox_read_entry_holding_a_clone_or_worktree_refuses(
-    tmp_path: Path, home: Path, reach: dict, entry: str, held: str
-) -> None:
-    entry, held = entry.format(tmp=tmp_path), held.format(tmp=tmp_path)
-    with pytest.raises(Refusal) as refused:
-        reach_settings(tmp_path, reach, [entry])
-    assert refused.value.rule == f"sandbox_read entry {entry} would make {held} unwritable to a hand"
-
-
-def test_a_sandbox_read_entry_holding_a_sandbox_write_entry_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
-    with pytest.raises(Refusal) as refused:
-        reach_settings(tmp_path, reach, ["~/.cache"], ("~/.cache/uv/*",))
-    assert refused.value.rule == f"sandbox_read entry ~/.cache would make {home / '.cache' / 'uv'} unwritable to a hand"
-
-
-def test_a_plugin_dir_holding_a_clone_refuses(
-    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(tmp_path))
-    with pytest.raises(Refusal) as refused:
-        reach_settings(tmp_path, reach, [])
-    assert refused.value.rule == f"the plugin dir {tmp_path} holds clone widgets; run deckhand from a separate checkout"
-
-
 def test_a_sandbox_write_entry_in_home_is_readable_and_stays_writable(tmp_path: Path, home: Path, reach: dict) -> None:
     hand = reach_settings(tmp_path, reach, [], ("~/.cache/uv",))
     cache = str(home / ".cache" / "uv")
@@ -692,11 +557,6 @@ def test_a_path_entry_linked_into_a_secret_is_dropped_whole(
     monkeypatch.setenv("PATH", os.pathsep.join([str(home / "aws-tools"), "/usr/bin"]))
     allow_read = reach_settings(tmp_path, reach, [])["sandbox"]["filesystem"]["allowRead"]
     assert str(home / "aws-tools") not in allow_read and str(home / ".aws" / "bin") not in allow_read
-
-
-def test_a_sandbox_read_entry_opening_the_config_dir_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
-    with pytest.raises(Refusal, match=f"would open {tmp_path / 'config'}, which"):
-        reach_settings(tmp_path, reach, [str(tmp_path)])
 
 
 @pytest.mark.parametrize("output", ["2.1.257 (Claude Code)", "2.1.332 (Claude Code)\n", "3.0.0"])
@@ -717,89 +577,6 @@ def test_an_old_or_unreadable_claude_refuses(output: str, shown: str) -> None:
     )
 
 
-WRITE_SECRETS = [("~", ""), ("~/*", ""), ("~/.ssh", ".ssh"), ("~/.ssh/keys", ".ssh"), ("~/.gitconfig", ".gitconfig")]
-WRITE_SECRETS += [
-    ("~/.config/git", ".config/git/credentials"),
-    ("~/.config/git/hooks/*", ".config/git"),
-    ("~/.aws/*", ".aws"),
-]
-STARTUP = [".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".config/zsh", ".bashrc", ".bash_profile"]
-STARTUP += [".bash_login", ".profile", ".config/fish", ".local/share/fish/vendor_conf.d"]
-WRITE_SECRETS += [(f"~/{name}", name) for name in [*STARTUP, "Library/LaunchAgents"]]
-WRITE_SECRETS += [("~/.config/fish/conf.d", ".config/fish"), ("~/Library/LaunchAgents/*", "Library/LaunchAgents")]
-
-
-@pytest.mark.parametrize(("entry", "opened"), WRITE_SECRETS)
-def test_a_sandbox_write_entry_that_opens_a_secret_refuses(
-    tmp_path: Path, home: Path, reach: dict, entry: str, opened: str
-) -> None:
-    with pytest.raises(Refusal) as refused:
-        reach_settings(tmp_path, reach, [], (entry,))
-    path = home / opened if opened else home
-    assert refused.value.rule == f"sandbox_write entry {entry} would open {path}, which a hand must never write"
-
-
-@pytest.mark.parametrize("entry", ["cache", ".ssh", "../home/.ssh"])
-def test_a_relative_sandbox_write_entry_refuses(tmp_path: Path, home: Path, reach: dict, entry: str) -> None:
-    with pytest.raises(Refusal) as refused:
-        reach_settings(tmp_path, reach, [], (entry,))
-    assert refused.value.rule == f"sandbox_write entry {entry} is not an absolute path"
-
-
-@pytest.mark.parametrize("entry", ["~/.ZLOGOUT", "~/.Config/ZSH/x", "~/.local/share/FISH"])
-def test_a_never_write_path_named_in_another_case_refuses_on_macos(
-    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch, entry: str
-) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
-    with pytest.raises(Refusal, match="which a hand must never write$"):
-        reach_settings(tmp_path, reach, [], (entry,))
-
-
-@pytest.mark.parametrize("entry", ["~/.config", "{tmp}/state", "{tmp}"])
-def test_a_sandbox_write_entry_holding_a_protected_path_refuses(
-    tmp_path: Path, home: Path, reach: dict, entry: str
-) -> None:
-    with pytest.raises(Refusal, match="^sandbox_write entry .* which a hand must never write$"):
-        reach_settings(tmp_path, reach, [], (entry.format(tmp=tmp_path),))
-
-
-def test_a_sandbox_write_entry_that_does_not_exist_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
-    with pytest.raises(Refusal) as refused:
-        reach_settings(tmp_path, reach, [], ("~/cache/*",))
-    assert refused.value.rule == "sandbox_write entry ~/cache/* does not exist, so a hand could plant a link there"
-
-
-@pytest.mark.parametrize(("entries", "outer"), [(("~/a", "~/a/b"), "a"), (("~/a/b/*", "~/a/*"), "a")])
-def test_a_sandbox_write_entry_inside_another_refuses(
-    tmp_path: Path, home: Path, reach: dict, entries: tuple[str, str], outer: str
-) -> None:
-    (home / "a" / "b").mkdir(parents=True)
-    with pytest.raises(Refusal) as refused:
-        reach_settings(tmp_path, reach, [], entries)
-    inner = next(entry for entry in entries if "/b" in entry)
-    rule = f"sandbox_write entry {inner} sits inside {home / outer}, where a hand could plant a link"
-    assert refused.value.rule == rule
-
-
-def test_a_sandbox_write_entry_inside_the_worktree_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
-    worktree = tmp_path / "clone" / ".worktrees" / "acme-7"
-    (worktree / "cache").mkdir(parents=True)
-    with pytest.raises(Refusal) as refused:
-        reach_settings(tmp_path, reach, [], (str(worktree / "cache"),))
-    assert refused.value.rule.endswith(f"sits inside {worktree}, where a hand could plant a link")
-
-
-@pytest.mark.parametrize("entry", ["/tmp", "/tmp/*", "{tmp}/cache"])
-def test_a_sandbox_write_entry_in_a_system_temp_folder_refuses(
-    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch, entry: str
-) -> None:
-    (tmp_path / "cache").mkdir()
-    monkeypatch.setattr(launch, "TEMP", SYSTEM_TEMP)
-    local = LocalConfig(sandbox_write=[entry.format(tmp=tmp_path)])
-    with pytest.raises(Refusal, match="^sandbox_write entry .* sits inside .*, where a hand could plant a link$"):
-        launch.check_sandbox_read(local, reach["protected"])
-
-
 def test_a_path_directory_holding_a_sandbox_write_entry_is_not_reopened(
     tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -810,26 +587,6 @@ def test_a_path_directory_holding_a_sandbox_write_entry_is_not_reopened(
     filesystem = hand["sandbox"]["filesystem"]
     assert str(home / "tools") not in filesystem["allowRead"] and str(reach["tools"]) in filesystem["allowRead"]
     assert not [path for path in filesystem["denyWrite"] if covers(path, str(home / "tools" / "cache"))]
-
-
-@pytest.mark.parametrize("entry", ["~/plugin/deckhand", "~/plugin"])
-def test_a_sandbox_write_entry_in_or_over_the_plugin_dir_refuses(
-    tmp_path: Path, home: Path, reach: dict, entry: str
-) -> None:
-    with pytest.raises(Refusal) as refused:
-        reach_settings(tmp_path, reach, [], (entry,))
-    assert (
-        refused.value.rule == f"sandbox_write entry {entry} would open {reach['plugin']}, which a hand must never write"
-    )
-
-
-def test_a_sandbox_write_entry_over_the_installed_plugin_refuses(
-    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("DECKHAND_PLUGIN_DIR")
-    installed = Path(launch.__file__).resolve().parent.parent
-    with pytest.raises(Refusal, match=f"would open {re.escape(str(installed))}, which a hand must never write"):
-        launch.check_sandbox_read(LocalConfig(sandbox_write=[str(installed / "deckhand")]), reach["protected"])
 
 
 def test_a_path_directory_holding_a_clone_is_not_reopened(
@@ -843,42 +600,3 @@ def test_a_path_directory_holding_a_clone_is_not_reopened(
     hand = launch.hand_settings("ACME-7", clone, clone / ".worktrees" / "acme-7", policy, local, reach["protected"])
     assert str(work) not in hand["sandbox"]["filesystem"]["allowRead"]
     assert str(work) not in hand["sandbox"]["filesystem"]["denyWrite"]
-
-
-def test_a_plugin_dir_holding_the_worktree_names_the_worktree(
-    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    worktree = tmp_path / "clone" / ".worktrees" / "acme-7"
-    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(worktree))
-    with pytest.raises(Refusal) as refused:
-        reach_settings(tmp_path, reach, [])
-    assert refused.value.rule == (
-        f"the plugin dir {worktree} holds the worktree {worktree}; run deckhand from a separate checkout"
-    )
-
-
-def program(path: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("#!/bin/sh\n")
-    path.chmod(0o755)
-    return path
-
-
-def test_setup_suggests_the_folder_a_path_program_links_into(tmp_path: Path, home: Path, reach: dict) -> None:
-    tools = reach["tools"]
-    (tools / "tool").symlink_to(program(home / ".local" / "share" / "tool" / "1.0" / "bin" / "tool"))
-    (tools / "here").symlink_to(program(tools / "real"))
-    (tools / "system").symlink_to("/bin/sh")
-    (tools / "secret").symlink_to(program(home / ".aws" / "bin" / "aws"))
-    (tools / "read").symlink_to(program(home / ".cargo" / "bin" / "cargo"))
-    (tools / "broken").symlink_to(home / "gone")
-    (tools / "cached").symlink_to(program(home / ".cache" / "uv" / "bin" / "uvx"))
-    (tools / "cloned").symlink_to(program(home / "work" / "widgets" / "bin" / "w"))
-    local = LocalConfig(sandbox_read=["~/.cargo"], sandbox_write=["~/.cache/uv"], clones={"widgets": home / "work"})
-    found = launch.suggested_reads({"PATH": f"{tools}{os.pathsep}/usr/bin"}, local, reach["protected"])
-    assert found == [home / ".local" / "share" / "tool" / "1.0" / "bin"]
-
-
-def test_setup_suggests_nothing_without_a_linked_path_program(tmp_path: Path, home: Path, reach: dict) -> None:
-    program(reach["tools"] / "tool")
-    assert launch.suggested_reads({"PATH": str(reach["tools"])}, LocalConfig(), reach["protected"]) == []

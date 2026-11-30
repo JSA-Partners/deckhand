@@ -61,9 +61,10 @@
   and `gh.py` every `gh` call, each behind an injected runner; `policy.py` a repository's
   `.claude/deckhand.toml` and `policyfile.py` the file setup renders and proposes in a pull request;
   `config.py` and `credentials.py` what stays on one person's machine; `launch.py` the sandboxed
-  settings a hand or the captain runs under; `upgrade.py` the 5.x work a clone still holds, the
-  first run of this machine and the newer version an engine is told of; `skills/next/SKILL.md` is
-  the one 5.x people still type, and it only explains
+  settings a hand or the captain runs under, and `sandbox.py` the paths in them a hand may read or
+  write; `upgrade.py` the 5.x work a clone still holds, the first run of this machine and the newer
+  version an engine is told of; `skills/next/SKILL.md` is the one 5.x people still type, and it only
+  explains
 - Skills: `skills/<name>/SKILL.md` with YAML frontmatter: a hand's (story, spike, draft) and the
   person's (setup, captain, feature, signoff, commit, document); review lenses in
   `skills/story/lenses/`, a project's own in its `.claude/deckhand/lenses/`; agents
