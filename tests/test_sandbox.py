@@ -231,6 +231,16 @@ def test_a_sandbox_write_entry_over_or_in_a_clone_refuses(tmp_path: Path, home: 
     assert refused.value.rule == f"sandbox_write entry {entry} would open {clone}, which a hand must never write"
 
 
+def test_a_sandbox_write_entry_in_a_linked_clones_real_folder_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
+    real = home / "real-widgets"
+    (real / ".git").mkdir(parents=True)
+    (home / "c").symlink_to(real)
+    local = LocalConfig(clones={"widgets": home / "c"}, sandbox_write=[str(real / ".git")])
+    with pytest.raises(Refusal) as refused:
+        sandbox.check_sandbox_read(local, reach["protected"])
+    assert refused.value.rule == f"sandbox_write entry {real / '.git'} would open {real}, which a hand must never write"
+
+
 @pytest.mark.parametrize("entry", ["/tmp", "/tmp/*", "{tmp}/cache"])
 def test_a_sandbox_write_entry_in_a_system_temp_folder_refuses(
     tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch, entry: str
