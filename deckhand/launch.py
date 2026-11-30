@@ -4,7 +4,7 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -124,6 +124,49 @@ def _sandbox(exempt: list[str], filesystem: dict, credentials: dict, auto_allow:
     }
 
 
+CLAUDE_FLOOR = (2, 1, 257)
+VERSION = re.compile(r"\s*(\d+)\.(\d+)\.(\d+)")
+
+
+def require_claude(version_output: str) -> None:
+    found = VERSION.match(version_output)
+    version = tuple(int(part) for part in found.groups()) if found else None
+    if version is None or version < CLAUDE_FLOOR:
+        shown = ".".join(map(str, version)) if version else next(iter(version_output.strip().splitlines()), "unknown")
+        floor = ".".join(map(str, CLAUDE_FLOOR))
+        raise Refusal(
+            f"Claude Code {shown} is older than {floor}, which a hand needs to keep your home unreadable; "
+            "update Claude Code"
+        )
+
+
+def _never_read(protected: Protected) -> Callable[[Path], Path | None]:
+    home = _forms(Path.home())
+    secrets = [*protected.secrets, *_forms(*(Path.home() / name for name in CREDENTIALS))]
+
+    def opened(path: Path) -> Path | None:
+        if path in home:
+            return path
+        return next((secret for secret in secrets if secret.is_relative_to(path) or path.is_relative_to(secret)), None)
+
+    return opened
+
+
+# Reads in home are blocked, so the state, the plugin and the hand's own PATH directories there are reopened.
+def readable(local: LocalConfig, env: dict[str, str], protected: Protected) -> list[Path]:
+    opened = _never_read(protected)
+    for entry in local.sandbox_read:
+        for form in _forms(Path(entry)):
+            if (secret := opened(form)) is not None:
+                raise Refusal(f"sandbox_read entry {entry} would open {secret}, which a hand must never read")
+    home = _forms(Path.home())
+    plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
+    on_path = [Path(entry) for entry in env.get("PATH", "").split(os.pathsep) if entry]
+    in_home = [path for path in on_path if any(path.resolve().is_relative_to(root) for root in home)]
+    reach = _forms(*protected.state, *([Path(plugin)] if plugin else []), *in_home, *map(Path, local.sandbox_read))
+    return [path for path in reach if opened(path) is None]
+
+
 # The claude process needs its model credential; a hand's Bash never does.
 def denied_env(environ: Mapping[str, str]) -> list[str]:
     return sorted({*SECRET_ENV, *(name for name in environ if process.passed(name) and process.secret(name))})
@@ -177,11 +220,15 @@ def hand_settings(
     deny += [_rule("Edit", path / ".git") for path in worktrees]
     deny += [_rule("Edit", path / name) for path in worktrees for name in CLAUDE_CONFIG]
     inputs = captain_inputs()
-    deny += [_rule("Edit", path, "/**") for path in inputs]
-    unwritable = [str(path / ".git") for path in clones + worktrees] + [str(path) for path in inputs]
+    reopened = readable(local, env, protected)
+    # additionalDirectories opens the file tools for writes too, so each reopened path is denied them.
+    fresh = [path for path in reopened if path not in protected.state]
+    deny += [_rule("Edit", path, "/**") for path in [*inputs, *fresh]]
+    unwritable = [str(path / ".git") for path in clones + worktrees] + [str(path) for path in [*inputs, *fresh]]
     denied = denied_env(os.environ if environ is None else environ)
     guarded = _guarded(protected, deny, unwritable, denied)
-    filesystem = {"allowWrite": list(local.sandbox_write), **guarded["filesystem"]}
+    filesystem = {"allowWrite": list(local.sandbox_write), "allowRead": [str(path) for path in reopened]}
+    filesystem.update(guarded["filesystem"])
     sandbox = _sandbox(HAND_EXEMPT, filesystem, guarded["credentials"])
     sandbox["network"] = {"allowedDomains": list(policy.sandbox_domains), "allowAllUnixSockets": False}
     return {
@@ -190,7 +237,8 @@ def hand_settings(
             "allow": ["Bash(deckhand *)", *(f"WebFetch(domain:{domain})" for domain in policy.sandbox_domains)],
             "deny": guarded["deny"],
             "blockWritesOutsideWorkingDirectories": True,
-            "additionalDirectories": [str(path) for path in input_roots()],
+            "blockReadsOutsideWorkingDirectories": True,
+            "additionalDirectories": [str(path) for path in [*input_roots(), *reopened]],
         },
         "crossSessionInbound": "refuse",
         "disableClaudeAiConnectors": True,
@@ -233,8 +281,8 @@ def hand_argv(name: str, settings: dict[str, Any], prompt: str, plugin_dir: Path
     return [*argv, prompt]
 
 
-def resume_argv(session: str, prompt: str) -> list[str]:
-    return ["claude", "--bg", "--resume", session, prompt]
+def resume_argv(session: str, prompt: str, settings: dict[str, Any]) -> list[str]:
+    return ["claude", "--bg", "--resume", session, "--settings", json.dumps(settings), prompt]
 
 
 def backgrounded(output: str) -> tuple[str | None, str | None]:

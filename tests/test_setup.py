@@ -438,6 +438,17 @@ def test_apply_refuses_json():
     assert linear.writes == []
 
 
+def test_a_setup_rerun_keeps_sandbox_read(tmp_path: Path):
+    config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
+    config_dir.mkdir(parents=True)
+    (config_dir / "config.toml").write_text('sandbox_read = ["/opt/sdk"]\nsandbox_write = ["/opt/cache"]\n')
+    clone = tmp_path / "widgets"
+    clone.mkdir()
+    make(FakeLinear("ACME")).apply([*ARGS, "--clone", f"widgets={clone}"])
+    written = LocalConfig.load(config_dir / "config.toml")
+    assert (written.sandbox_read, written.sandbox_write) == (["/opt/sdk"], ["/opt/cache"])
+
+
 def local_files(config_dir: Path) -> dict[str, tuple[int, str]]:
     return {
         name: ((config_dir / name).stat().st_mtime_ns, (config_dir / name).read_text())

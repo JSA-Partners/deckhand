@@ -100,11 +100,18 @@ def _table(name: str, rows: dict[str, str]) -> list[str]:
 
 
 def _config_text(
-    team_key: str, slot_cap: int, sandbox_write: list[str], clones: dict[str, Path], teams: dict[str, str]
+    team_key: str,
+    slot_cap: int,
+    sandbox_write: list[str],
+    sandbox_read: list[str],
+    clones: dict[str, Path],
+    teams: dict[str, str],
 ) -> str:
     lines = [f"team_key = {json.dumps(team_key)}", f"slot_cap = {slot_cap}"]
     if sandbox_write:
         lines.append(f"sandbox_write = {json.dumps(sandbox_write)}")
+    if sandbox_read:
+        lines.append(f"sandbox_read = {json.dumps(sandbox_read)}")
     if clones:
         lines += _table("clones", {label: str(path) for label, path in clones.items()})
     return "\n".join([*lines, *_table("teams", teams)]) + "\n"
@@ -116,7 +123,7 @@ def _local_files(parsed: dict[str, Any], team_id: str) -> dict[Path, str]:
     clones = {**current.clones, **parsed["clones"]}
     teams = {**current.teams, parsed["team_key"]: team_id}
     slot_cap = parsed["slot_cap"] or current.slot_cap
-    text = _config_text(parsed["team_key"], slot_cap, current.sandbox_write, clones, teams)
+    text = _config_text(parsed["team_key"], slot_cap, current.sandbox_write, current.sandbox_read, clones, teams)
     captain = launch.captain_settings(launch.protected(directory, answers.state_dir()), clones=clones.values())
     return {directory / config.FILE: text, directory / launch.CAPTAIN_SETTINGS: json.dumps(captain, indent=2) + "\n"}
 

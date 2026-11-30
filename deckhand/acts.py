@@ -22,13 +22,25 @@ def unheard(state: LocalState) -> frozenset[int]:
     return frozenset(body["seqs"]) if body is not None else frozenset()
 
 
-def argv(name: str, ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> list[str]:
+def settings(ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> dict:
     protected = launch.protected(config.config_dir(), answers.state_dir())
     policy = Policy.load(clone, runner)
-    settings = launch.hand_settings(ref, clone, worktree, policy, config.local(), protected, kind=kind)
+    return launch.hand_settings(ref, clone, worktree, policy, config.local(), protected, kind=kind)
+
+
+def argv(name: str, ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> list[str]:
     plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
     prompt = launch.PROMPTS[kind].format(ref)
-    return launch.hand_argv(name, settings, prompt, Path(plugin) if plugin else None)
+    hand = settings(ref, clone, worktree, kind, runner)
+    return launch.hand_argv(name, hand, prompt, Path(plugin) if plugin else None)
+
+
+def _clone_of(worktree: Path) -> Path:
+    clones = config.local().clones.values()
+    found = next((clone for clone in clones if worktree.is_relative_to(git.worktree_path(clone, ""))), None)
+    if found is None:
+        raise Refusal(f"{worktree} is in no clone of {config.config_dir() / config.FILE}; it cannot resume")
+    return found
 
 
 def _one_line(text: str) -> str:
@@ -54,6 +66,7 @@ class Acts:
         self._person = person
         self._runner = runner
         self._app = app or person
+        self._claude_checked = False
 
     def run(self, action: Action) -> str | None:
         try:
@@ -97,6 +110,11 @@ class Acts:
             self._app().put_document(action.id, action.parent, action.title, action.body)
             self._state.put(action.key, {"digest": action.digest})
 
+    def _require_claude(self) -> None:
+        if not self._claude_checked:
+            launch.require_claude(git.call(["claude", "--version"], None, self._runner))
+            self._claude_checked = True
+
     def _claude(self, verb: str, short: str) -> str:
         return git.call(["claude", verb, short], None, self._runner)
 
@@ -116,6 +134,7 @@ class Acts:
 
     # A first hand-start lands before the claim, so a failed claim never reads as held elsewhere.
     def _launch(self, action: Launch) -> None:
+        self._require_claude()
         story = action.story
         records = self._records.records(story["id"]) if story is not None else []
         branch = action.name if story is None else worktree_branch(story, records)
@@ -147,11 +166,18 @@ class Acts:
         if short is not None:
             self._state.launched(action.name, short)
 
+    # A resumed session keeps none of its launch settings, so they are rebuilt from the hand row.
     def _resume(self, action: Resume) -> None:
+        self._require_claude()
         if self._alive(action.name) is not None:
             return
+        row = self._state.hands().get(action.name)
+        if row is None or not row.cwd:
+            raise Refusal(f"{action.name} has no hand row, so its settings cannot be rebuilt for a resume")
+        worktree = Path(row.cwd)
+        hand = settings(row.ref, _clone_of(worktree), worktree, row.kind, self._runner)
         cwd = Path(action.cwd) if action.cwd else None
-        output = git.call(launch.resume_argv(action.session, action.text), cwd, self._runner)
+        output = git.call(launch.resume_argv(action.session, action.text, hand), cwd, self._runner)
         copy = launch.backgrounded(output)[1]
         if copy is not None:
             self._claude("stop", copy)

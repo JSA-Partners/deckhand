@@ -397,7 +397,8 @@ def test_file_tools_write_only_in_working_directories(
     assert permissions["blockWritesOutsideWorkingDirectories"] is True
     uid = os.getuid()
     sandbox_tmp = [f"/tmp/claude-{uid}", str(Path(f"/tmp/claude-{uid}").resolve())]
-    assert permissions["additionalDirectories"] == [str(temp), str(temp_real), *dict.fromkeys(sandbox_tmp)]
+    inputs = [str(temp), str(temp_real), *dict.fromkeys(sandbox_tmp)]
+    assert permissions["additionalDirectories"][: len(inputs)] == inputs
     assert "blockWritesOutsideWorkingDirectories" not in layout["captain"]["permissions"]
 
 
@@ -480,8 +481,10 @@ def test_backgrounded_reads_the_short_id_and_a_copy() -> None:
     assert launch.backgrounded("") == (None, None)
 
 
-def test_a_resume_names_the_session_and_the_text_alone() -> None:
-    assert launch.resume_argv("sid-1", "Mail.") == ["claude", "--bg", "--resume", "sid-1", "Mail."]
+def test_a_resume_names_the_session_its_settings_and_the_text() -> None:
+    settings = {"env": {"DECKHAND_ROLE": "hand"}}
+    argv = launch.resume_argv("sid-1", "Mail.", settings)
+    assert argv == ["claude", "--bg", "--resume", "sid-1", "--settings", json.dumps(settings), "Mail."]
 
 
 def test_the_input_folder_is_made_private_under_the_temporary_directory(
@@ -492,3 +495,78 @@ def test_the_input_folder_is_made_private_under_the_temporary_directory(
     assert folder == tmp_path / launch.INPUT
     assert folder.is_dir() and (folder.stat().st_mode & 0o777) == 0o700
     assert launch.input_folder() == folder
+
+
+@pytest.fixture
+def reach(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    tools, plugin = home / ".local" / "bin", home / "plugin"
+    tools.mkdir(parents=True)
+    plugin.mkdir()
+    # The test folder sits under the temporary directory, which deckhand never trusts on PATH.
+    monkeypatch.setattr(process, "_untrusted_roots", lambda extra=(): [])
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tools), str(home / ".config" / "deckhand"), "/usr/bin"]))
+    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(plugin))
+    protected = launch.protected(tmp_path / "config", tmp_path / "state")
+    return {"tools": tools, "plugin": plugin, "protected": protected}
+
+
+def reach_settings(tmp_path: Path, reach: dict, sandbox_read: list[str]) -> dict:
+    policy, local = Policy(repository_label="widgets"), LocalConfig(sandbox_read=sandbox_read)
+    clone, worktree = tmp_path / "clone", tmp_path / "worktree"
+    return launch.hand_settings("ACME-7", clone, worktree, policy, local, reach["protected"], environ={})
+
+
+def test_a_hand_reads_only_what_it_needs_in_home(tmp_path: Path, home: Path, reach: dict) -> None:
+    hand = reach_settings(tmp_path, reach, [str(home / ".cargo")])
+    plugin = reach["plugin"]
+    expected = [*reach["protected"].state, plugin, plugin / "bin", reach["tools"], home / ".cargo"]
+    assert hand["permissions"]["blockReadsOutsideWorkingDirectories"] is True
+    assert hand["sandbox"]["filesystem"]["allowRead"] == [str(path) for path in expected]
+    inputs = [str(path) for path in launch.input_roots()]
+    assert hand["permissions"]["additionalDirectories"] == [*inputs, *(str(path) for path in expected)]
+
+
+def test_a_path_directory_under_home_stays_readable(tmp_path: Path, home: Path, reach: dict) -> None:
+    allow_read = reach_settings(tmp_path, reach, [])["sandbox"]["filesystem"]["allowRead"]
+    assert str(reach["tools"]) in allow_read
+    assert "/usr/bin" not in allow_read
+    assert str(home / ".config" / "deckhand") not in allow_read
+
+
+def test_every_reopened_read_stays_unwritable(tmp_path: Path, home: Path, reach: dict) -> None:
+    hand = reach_settings(tmp_path, reach, [str(home / ".cargo")])
+    reopened = hand["sandbox"]["filesystem"]["allowRead"]
+    assert reopened
+    for path in reopened:
+        assert rule("Edit", Path(path), "/**") in hand["permissions"]["deny"]
+        assert path in hand["sandbox"]["filesystem"]["denyWrite"]
+
+
+@pytest.mark.parametrize("entry", ["~", "~/.config", "~/.ssh/id", "~/.config/gh", "~/.config/deckhand"])
+def test_a_sandbox_read_entry_that_opens_a_secret_refuses(tmp_path: Path, home: Path, reach: dict, entry: str) -> None:
+    expanded = str(Path(entry).expanduser())
+    with pytest.raises(Refusal, match=f"^sandbox_read entry {expanded} would open .*, which a hand must never read$"):
+        reach_settings(tmp_path, reach, [expanded])
+
+
+def test_a_sandbox_read_entry_opening_the_config_dir_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
+    with pytest.raises(Refusal, match=f"would open {tmp_path / 'config'}, which"):
+        reach_settings(tmp_path, reach, [str(tmp_path)])
+
+
+@pytest.mark.parametrize("output", ["2.1.257 (Claude Code)", "2.1.332 (Claude Code)\n", "3.0.0"])
+def test_a_recent_claude_passes(output: str) -> None:
+    launch.require_claude(output)
+
+
+@pytest.mark.parametrize(
+    ("output", "shown"),
+    [("2.1.200 (Claude Code)", "2.1.200"), ("1.9.999", "1.9.999"), ("", "unknown"), ("oops", "oops")],
+)
+def test_an_old_or_unreadable_claude_refuses(output: str, shown: str) -> None:
+    with pytest.raises(Refusal) as refused:
+        launch.require_claude(output)
+    assert refused.value.rule == (
+        f"Claude Code {shown} is older than 2.1.257, which a hand needs to keep your home unreadable; "
+        "update Claude Code"
+    )

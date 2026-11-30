@@ -7,6 +7,7 @@ from pathlib import Path
 from tests import origin
 
 DOT = "\u00b7"
+CLAUDE = "2.1.332 (Claude Code)\n"
 LAUNCHED = (
     "Starting background service\u2026\nbackgrounded {dot} {short} {dot} {name}\n  claude agents    list sessions\n"
 )
@@ -29,8 +30,10 @@ class Shell:
         short: str = "1444880d",
         copy: str | None = None,
         fail: tuple[tuple[str, ...], ...] = (),
+        version: str = CLAUDE,
     ) -> None:
         self.rows = list(rows)
+        self.version = version
         self.fleet_fails = fleet_fails
         self.short = short
         self.copy = copy
@@ -45,6 +48,8 @@ class Shell:
         out, err, code = "", "", 0
         if any(tuple(argv[: len(prefix)]) == prefix for prefix in self.fail):
             err, code = "fatal: unable to access origin\n", 1
+        elif argv[:2] == ["claude", "--version"]:
+            out = self.version
         elif argv[:2] == ["claude", "agents"]:
             out, code = json.dumps(self.rows), 1 if self.fleet_fails else 0
         elif argv[:2] == ["claude", "--bg"]:
@@ -82,7 +87,9 @@ class World:
         if any(tuple(argv[: len(prefix)]) == prefix for prefix in self.fail):
             return subprocess.CompletedProcess(argv, 1, "", "error: one\nfatal: two\n")
         out, code = "", 0
-        if argv[:2] == ["claude", "agents"]:
+        if argv[:2] == ["claude", "--version"]:
+            out = CLAUDE
+        elif argv[:2] == ["claude", "agents"]:
             reads, limit = sum(call[:2] == ["claude", "agents"] for call in self.calls), self.reads_before_failing
             out, code = json.dumps(self.rows), int(limit is not None and reads > limit)
         elif argv[:2] == ["claude", "--bg"]:
