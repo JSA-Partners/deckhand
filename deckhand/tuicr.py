@@ -12,6 +12,7 @@ from deckhand.step import Refusal
 from deckhand.summary import ChangeSummary, location
 
 REF_PREFIX = "refs/deckhand/review/"
+READ_TIMEOUT = 10.0
 _RANGE = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -192,16 +193,22 @@ def command(base: str, sha: str) -> list[str]:
     return ["tuicr", "-r", f"{base}..{sha}"]
 
 
-def session_for(repo: Path, sha: str, runner: Runner = run) -> dict | None:
-    for session in _listed(call(["tuicr", "review", "list", "--repo", str(repo)], None, runner)):
+def _within(runner: Runner, timeout: float) -> Runner:
+    return lambda argv, cwd, stdin: runner(argv, cwd, stdin, timeout=timeout)
+
+
+def session_for(repo: Path, sha: str, runner: Runner = run, timeout: float = READ_TIMEOUT) -> dict | None:
+    argv = ["tuicr", "review", "list", "--repo", str(repo)]
+    for session in _listed(call(argv, None, _within(runner, timeout))):
         last = str(session.get("slug", "")).rpartition("/commits/")[2].partition("..")[2]
         if last and sha.startswith(last):
             return session
     return None
 
 
-def comments(repo: Path, session: str, runner: Runner = run) -> list[dict]:
-    return _listed(call(["tuicr", "review", "comments", "--session", session, "--repo", str(repo)], None, runner))
+def comments(repo: Path, session: str, runner: Runner = run, timeout: float = READ_TIMEOUT) -> list[dict]:
+    argv = ["tuicr", "review", "comments", "--session", session, "--repo", str(repo)]
+    return _listed(call(argv, None, _within(runner, timeout)))
 
 
 def _listed(out: str) -> list[dict]:

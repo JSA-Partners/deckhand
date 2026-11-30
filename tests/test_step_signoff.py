@@ -446,7 +446,7 @@ class Diffing(Shell):
         self.sessions, self.comments, self.diff = sessions or [], comments or [], diff
         self.broken = ""
 
-    def __call__(self, argv, cwd=None, stdin=None):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
         if argv[:2] == ["git", "diff"]:
             self.argvs.append(argv)
             return subprocess.CompletedProcess(argv, 0, self.diff, "")

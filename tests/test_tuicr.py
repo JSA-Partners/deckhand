@@ -37,9 +37,11 @@ class Tuicr(Fake):
         super().__init__()
         self.sessions = sessions if sessions is not None else [{"slug": SLUG, "comment_count": 0}]
         self.comments = comments or []
+        self.timeouts: list[float | None] = []
 
-    def __call__(self, argv, cwd=None, stdin=None):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
         self.calls.append((argv, cwd, stdin))
+        self.timeouts.append(timeout)
         out = {
             "list": self.sessions,
             "add": {"id": f"c{len(self.calls)}", "content": argv[-1]},
@@ -228,6 +230,13 @@ def test_comments_reads_the_session_comments() -> None:
     fake = Tuicr(comments=[said])
     assert tuicr.comments(Path("/work"), SLUG, fake) == [said]
     assert fake.calls[0][0] == ["tuicr", "review", "comments", "--session", SLUG, "--repo", "/work"]
+
+
+def test_a_hung_tuicr_does_not_hold_signoff_context() -> None:
+    fake = Tuicr()
+    tuicr.session_for(Path("/work"), "e024343" + "1" * 33, fake)
+    tuicr.comments(Path("/work"), SLUG, fake)
+    assert fake.timeouts == [10, 10]
 
 
 def test_a_slug_without_a_commit_range_matches_no_review_commit() -> None:
