@@ -562,5 +562,23 @@ def test_out_of_date_captain_settings_say_to_run_setup(
     assert "/deckhand:setup" in captain.OUTDATED
 
 
+def test_an_unreadable_install_file_still_prints_the_captain_context(
+    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from deckhand import cli
+
+    installed(written())
+
+    def unreadable(*args: object) -> bool:
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(launch, "captain_current", unreadable)
+    capsys.readouterr()
+    assert cli.main(["captain", "context"]) == 0
+    out = capsys.readouterr().out
+    assert out == "engine: not running\n"
+    assert "could not be read" not in out
+
+
 def test_no_installed_captain_settings_add_no_line(state: Path, capsys: pytest.CaptureFixture[str]):
     assert output([], capsys) == "engine: not running\n"

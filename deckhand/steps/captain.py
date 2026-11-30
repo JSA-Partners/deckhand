@@ -126,7 +126,7 @@ def _outdated() -> str | None:
     try:
         protected = launch.protected(config.config_dir(), answers.state_dir())
         return None if launch.captain_current(installed, protected, config.local().clones.values()) else OUTDATED
-    except Refusal:
+    except (Refusal, OSError, ValueError):
         return None
 
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -97,8 +97,12 @@ class LocalState:
             rows = self._read(f"{_MESSAGE} WHERE acked IS NULL AND hand = ? ORDER BY seq", (hand,))
         return [Message(*row) for row in rows]
 
-    def posted(self) -> frozenset[str]:
-        return frozenset(row[0] for row in self._read("SELECT key FROM messages"))
+    def posted(self, hands: Iterable[str]) -> frozenset[str]:
+        named = list(hands)
+        marks = ", ".join("?" * len(named))
+        return frozenset(
+            row[0] for row in self._read(f"SELECT key FROM messages WHERE hand IN ({marks})", tuple(named))
+        )
 
     def delivered(self, seqs: Sequence[int]) -> None:
         if not seqs:

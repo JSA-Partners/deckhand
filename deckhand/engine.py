@@ -241,7 +241,7 @@ class Engine:
             configured=good is not None and good.configured,
             idle=self._idle,
             readable=self._newest is not None and not self._newest.error and not self._budget.limited(now),
-            posted=self._state.posted(),
+            posted=self._state.posted(hands),
             mirrored=self._mirrored(),
             asked=_asked(self._reading),
         )
