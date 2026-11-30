@@ -85,8 +85,10 @@ def _check_sandbox_write(local: LocalConfig, protected: Protected, worktrees: li
         # A hand could make a missing entry, or one in a place it writes, a link to a protected path.
         if not base.exists():
             raise Refusal(f"sandbox_write entry {entry} does not exist, so a hand could plant a link there")
-        places = forms(*bases[:index], *bases[index + 1 :], *worktrees, *TEMP)
-        if (outer := next((o for o in places if any(_holds(o, form) for form in forms(base))), None)) is not None:
+        own, others = forms(base), forms(*bases[:index], *bases[index + 1 :])
+        inside = [o for o in others if any(_holds(o, form) and _key(o) != _key(form) for form in own)]
+        inside += [o for o in forms(*worktrees, *TEMP) if any(_holds(o, form) for form in own)]
+        if (outer := next(iter(inside), None)) is not None:
             raise Refusal(f"sandbox_write entry {entry} sits inside {outer}, where a hand could plant a link")
 
 

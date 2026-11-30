@@ -187,6 +187,14 @@ def test_a_sandbox_write_entry_inside_another_refuses(
     assert refused.value.rule == rule
 
 
+@pytest.mark.parametrize("entries", [("~/a/*.x", "~/a/*.y"), ("~/a", "~/a/*"), ("~/a", "~/a")])
+def test_sandbox_write_entries_with_the_same_base_pass(
+    tmp_path: Path, home: Path, reach: dict, entries: tuple[str, str]
+) -> None:
+    (home / "a").mkdir()
+    check(tmp_path, reach, [], entries)
+
+
 def test_a_sandbox_write_entry_inside_the_worktree_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
     worktree = tmp_path / "clone" / ".worktrees" / "acme-7"
     (worktree / "cache").mkdir(parents=True)
