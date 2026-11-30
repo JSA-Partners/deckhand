@@ -75,20 +75,24 @@ def settings(layout: dict, environ: dict[str, str]) -> dict:
     return launch.hand_settings("ACME-7", clone, worktree, policy, LocalConfig(), layout["protected"], environ=environ)
 
 
-@given(st.dictionaries(st.from_regex(r"[A-Za-z_][A-Za-z0-9_]{0,30}", fullmatch=True), st.just("v")))
-def test_every_passed_secret_is_denied_to_a_hands_bash(environ: dict[str, str]) -> None:
-    denied = set(launch.denied_env(environ))
-    assert {n for n in environ if process.passed(n) and process.secret(n)} <= denied
-    assert set(launch.SECRET_ENV) <= denied
+NAMES = st.from_regex(r"[A-Za-z_][A-Za-z0-9_]{0,30}", fullmatch=True)
+ENDINGS = st.sampled_from(["", *process.SECRET_SUFFIXES])
+VARIABLES = st.one_of(NAMES, st.builds("{}{}".format, NAMES, ENDINGS), st.builds("ANTHROPIC_{}".format, NAMES))
+
+
+@given(st.dictionaries(VARIABLES, st.just("v")))
+def test_every_secret_named_variable_is_denied_to_a_hands_bash(environ: dict[str, str]) -> None:
+    denied = launch.denied_env(environ)
+    assert denied == sorted({*launch.SECRET_ENV, *filter(process.secret, environ)})
 
 
 def test_the_model_credentials_are_denied_to_a_hands_bash(layout: dict) -> None:
     model = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
     model += ["CLAUDE_CODE_CLIENT_KEY_PASSPHRASE"]
-    env = {name: "a" for name in model} | {"MY_KEY_ID": "d"}
+    env = {name: "a" for name in model} | {"MY_KEY_ID": "d", "NPM_TOKEN": "n"}
     envs = settings(layout, environ=env)["sandbox"]["credentials"]["envVars"]
     names = {entry["name"] for entry in envs}
-    assert {*model, "GH_TOKEN"} <= names
+    assert {*model, "GH_TOKEN", "NPM_TOKEN"} <= names
     assert "MY_KEY_ID" not in names
     assert {entry["mode"] for entry in envs} == {"deny"}
     assert [entry["name"] for entry in envs] == sorted(names)

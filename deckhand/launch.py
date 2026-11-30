@@ -227,7 +227,7 @@ def _refuse_plugin_in_reach(clone: Path, worktree: Path, local: LocalConfig) -> 
 
 # The claude process needs its model credential; a hand's Bash never does.
 def denied_env(environ: Mapping[str, str]) -> list[str]:
-    return sorted({*SECRET_ENV, *(name for name in environ if process.passed(name) and process.secret(name))})
+    return sorted({*SECRET_ENV, *filter(process.secret, environ)})
 
 
 def _hand_env(ref: str, roots: list[Path], kind: str, web: list[str]) -> dict[str, str]:
