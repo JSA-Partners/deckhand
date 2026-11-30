@@ -170,13 +170,20 @@ def test_a_resume_runs_by_full_id_in_the_saved_folder_and_marks_delivered(rows: 
     assert rows.hands()[NAME].short == "1444880d"
 
 
-def test_a_resume_keeps_the_hands_settings(clone: Path, rows: LocalState, db: Path, held: Path):
+def test_a_resume_keeps_the_hands_settings_mode_and_plugin(
+    tmp_path: Path, clone: Path, rows: LocalState, db: Path, held: Path, monkeypatch: pytest.MonkeyPatch
+):
+    plugin = tmp_path / "plugin"
+    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(plugin))
     wanted(rows, held)
     shell = Shell(row("ACME-1", "stopped"))
     assert acts(rows, db, shell).run(a_resume(held)) is None
     [(argv, _)] = shell.launches()
     rebuilt = acts_module.settings("ACME-1", clone, held, queue.STORY_HAND, Shell())
-    assert argv == launch.resume_argv("sid-ACME-1", "Mail for you.", rebuilt)
+    assert argv == [
+        "claude", "--bg", "--resume", "sid-ACME-1", "--permission-mode", "auto",
+        "--settings", json.dumps(rebuilt), "--plugin-dir", str(plugin), "Mail for you.",
+    ]  # fmt: skip
     assert (rebuilt["env"]["DECKHAND_ROLE"], rebuilt["env"]["DECKHAND_STORY"]) == ("hand", "ACME-1")
     assert rebuilt["permissions"]["blockReadsOutsideWorkingDirectories"] is True
 

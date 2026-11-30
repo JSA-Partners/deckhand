@@ -177,7 +177,9 @@ class Acts:
         worktree = Path(row.cwd)
         hand = settings(row.ref, _clone_of(worktree), worktree, row.kind, self._runner)
         cwd = Path(action.cwd) if action.cwd else None
-        output = git.call(launch.resume_argv(action.session, action.text, hand), cwd, self._runner)
+        plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
+        argv = launch.resume_argv(action.session, action.text, hand, Path(plugin) if plugin else None)
+        output = git.call(argv, cwd, self._runner)
         copy = launch.backgrounded(output)[1]
         if copy is not None:
             self._claude("stop", copy)

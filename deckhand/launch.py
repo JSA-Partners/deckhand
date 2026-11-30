@@ -332,15 +332,17 @@ def captain_current(installed: object, protected: Protected, clones: Iterable[Pa
     return any(installed == captain_settings(protected, temp, clones) for temp in temps)
 
 
+def _hand_run(settings: dict[str, Any], prompt: str, plugin_dir: Path | None) -> list[str]:
+    plugin = ["--plugin-dir", str(plugin_dir)] if plugin_dir is not None else []
+    return ["--permission-mode", "auto", "--settings", json.dumps(settings), *plugin, prompt]
+
+
 def hand_argv(name: str, settings: dict[str, Any], prompt: str, plugin_dir: Path | None) -> list[str]:
-    argv = ["claude", "--bg", "--name", name, "--permission-mode", "auto", "--settings", json.dumps(settings)]
-    if plugin_dir is not None:
-        argv += ["--plugin-dir", str(plugin_dir)]
-    return [*argv, prompt]
+    return ["claude", "--bg", "--name", name, *_hand_run(settings, prompt, plugin_dir)]
 
 
-def resume_argv(session: str, prompt: str, settings: dict[str, Any]) -> list[str]:
-    return ["claude", "--bg", "--resume", session, "--settings", json.dumps(settings), prompt]
+def resume_argv(session: str, prompt: str, settings: dict[str, Any], plugin_dir: Path | None) -> list[str]:
+    return ["claude", "--bg", "--resume", session, *_hand_run(settings, prompt, plugin_dir)]
 
 
 def backgrounded(output: str) -> tuple[str | None, str | None]:
