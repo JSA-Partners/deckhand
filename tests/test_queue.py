@@ -206,19 +206,47 @@ def test_second_signoff_shown_only_to_others(
     assert kinds(waiting(store, me=OTHER)) == []
 
 
-def test_void_is_not_a_signoff_item_until_new_summary():
+def signed_at_c2(store: FakeStore, nonce: str = "n1") -> Record:
+    version = signoff.version("c2", SUMMARY)
+    data = {"answer": "Sign off", "nonce": nonce, "by": ME}
+    held = Record(signoff.KIND, "s1", version, review.PERSON + "s", data)
+    store.put_record("s1", held)
+    return held
+
+
+def checks_voided(store: FakeStore) -> None:
+    summarized(store, "s1", "c2")
+    held = signed_at_c2(store)
+    store.put_record("s1", signoff.void_record("s1", held, "checks failed: ci", signoff.CHECKS_FAILED))
+
+
+def test_a_checks_void_at_the_summarized_head_is_a_sign_off_item_again():
+    store = alpha()
+    checks_voided(store)
+    [item] = waiting(store)
+    line = "the sign-off at c2 is void: checks failed: ci; sign again once they pass, or send it back"
+    assert (item.kind, item.lines[1], item.next) == ("sign-off", line, ["/deckhand:signoff ACME-1"])
+
+
+def test_a_moved_head_void_offers_no_sign_off_at_the_old_head():
     store = alpha()
     summarized(store, "s1", "c2")
     [item] = waiting(store)
     assert (item.kind, item.next) == ("sign-off", ["/deckhand:signoff ACME-1"])
-    version = signoff.version("c2", SUMMARY)
-    held = Record(signoff.KIND, "s1", version, review.PERSON + "s", {"answer": "Sign off", "nonce": "n1", "by": ME})
-    store.put_record("s1", held)
+    held = signed_at_c2(store)
     assert waiting(store) == []
-    store.put_record("s1", signoff.void_record("s1", held, "the head moved"))
+    store.put_record("s1", signoff.void_record("s1", held, "head moved: the worktree is at c3", signoff.HEAD_MOVED))
     assert waiting(store) == []
     summarized(store, "s1", "c3")
     assert [(i.kind, i.lines[1]) for i in waiting(store)] == [("sign-off", "ready to sign off at c3")]
+
+
+def test_a_new_sign_off_after_a_checks_void_clears_the_item():
+    store = alpha()
+    checks_voided(store)
+    assert [i.kind for i in waiting(store)] == ["sign-off"]
+    signed_at_c2(store, nonce="n2")
+    assert waiting(store) == []
 
 
 def test_a_sandbox_request_on_a_hand_is_an_item_with_the_attach_command():

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import features, planning, signoff
+from deckhand.gh import GhError
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.decide import Decide
@@ -22,6 +23,7 @@ from tests.test_step_signoff import (
     gap_text,
     overview,
     ready,
+    reviewing,
     save_summary,
     second,
     sign,
@@ -78,7 +80,7 @@ def test_merge_refuses_when_head_moved(tmp_path: Path, repo: Path, state: Path, 
     ]
     [void] = voids(store)
     nonce = signoff.signed(store.records("s1"), "s1").data["nonce"]
-    assert (void.subject, void.data["head"]) == (f"s1:{nonce}", "c2")
+    assert (void.subject, void.data["head"], void.data["cause"]) == (f"s1:{nonce}", "c2", "head-moved")
     assert overview(store, repo, capsys)["missing"] == ["the sign-off at c2 is void: " + void.data["reason"]]
     with pytest.raises(Refusal, match="no current sign-off"):
         merge(store, repo, Gh())
@@ -121,7 +123,7 @@ def test_checks_failing_after_pending_void_the_sign_off(
     with pytest.raises(Refusal, match="checks failed: check 0"):
         merge(store, repo, gh, clock)
     assert clock.slept == [15] and gh.ran("gh", "pr", "merge") == []
-    assert [v.data["reason"] for v in voids(store)] == ["checks failed: check 0"]
+    assert [(v.data["reason"], v.data["cause"]) for v in voids(store)] == [("checks failed: check 0", "checks-failed")]
 
 
 def test_merge_refuses_when_github_finds_the_head_moved(
@@ -131,7 +133,7 @@ def test_merge_refuses_when_github_finds_the_head_moved(
     sign(store, repo, state, capsys)
     with pytest.raises(Refusal, match="void, head moved"):
         merge(store, repo, Gh(moved=True))
-    assert [v.data["head"] for v in voids(store)] == ["c2"]
+    assert [(v.data["head"], v.data["cause"]) for v in voids(store)] == [("c2", "head-moved")]
 
 
 def test_merge_refuses_on_failed_checks(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
@@ -273,7 +275,7 @@ def test_a_local_head_move_is_voided_when_github_cannot_be_reached(
     unreachable.head = "c3"
     with pytest.raises(Refusal, match="void, head moved: the worktree is at c3.*may still be ready"):
         Merge(store, unreachable, repo, clock.sleep, clock).apply(["s1", *TEAM])
-    assert [v.data["head"] for v in voids(store)] == ["c2"]
+    assert [(v.data["head"], v.data["cause"]) for v in voids(store)] == [("c2", "head-moved")]
 
 
 def test_merge_waits_for_second_signoff(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
@@ -333,3 +335,92 @@ def test_merge_context_lists_unfixed_findings_once_signed_for_a_hand(
     as_hand(tmp_path, repo, monkeypatch)
     Merge(store, Shell(), repo).context(["s1", *TEAM])
     assert capsys.readouterr().out.splitlines()[1:] == [UNFIXED]
+
+
+def test_a_sign_off_recorded_before_done_in_tuicr_does_not_merge(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, _ = reviewing(tmp_path, repo, state, capsys)
+    held = signoff.version_at(store.records("s1"), "s1", "c2")
+    data = {"answer": signoff.SIGN, "nonce": "n1", "by": "viewer-1"}
+    store.put_record("s1", Record(signoff.KIND, "s1", held, "person:pat", data))
+    before = list(store.writes)
+    gh = Gh()
+    with pytest.raises(Refusal, match="no current sign-off: the person has not said Done in tuicr"):
+        merge(store, repo, gh)
+    assert store.writes == before and gh.ran("gh", "pr", "merge") == [] and gh.ran("gh", "pr", "ready") == []
+
+
+NOT_MERGEABLE = "X Pull request acme/widgets#7 is not mergeable: the merge commit cannot be cleanly created."
+BLOCKED = "X Pull request acme/widgets#7 is not mergeable: the base branch policy prohibits the merge."
+CONFLICT_REFUSAL = "the sign-off at c2 is void, merge conflict with the default branch; ACME-1 needs a new sign-off"
+
+
+def test_a_conflicting_pull_request_voids_the_sign_off(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh = Gh(mergeable=["CONFLICTING"])
+    with pytest.raises(Refusal) as refused:
+        merge(store, repo, gh)
+    assert refused.value.rule == CONFLICT_REFUSAL
+    assert [v.data["cause"] for v in voids(store)] == ["conflict"]
+    assert gh.ran("gh", "pr", "ready") == [["gh", "pr", "ready", "7", "--repo", "acme/widgets", "--undo"]]
+    assert gh.ran("gh", "pr", "checks") == [] and gh.ran("gh", "pr", "merge") == []
+
+
+def test_an_unknown_mergeable_state_waits_with_the_checks(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    before = list(store.writes)
+    gh, clock = Gh(mergeable=["UNKNOWN"]), Clock()
+    capsys.readouterr()
+    merge(store, repo, gh, clock)
+    assert "mergeability pending, run merge apply ACME-1 again" in capsys.readouterr().out
+    assert clock.now == 100 and gh.ran("gh", "pr", "merge") == [] and store.writes == before
+    assert all("mergeable" in a[a.index("--json") + 1].split(",") for a in gh.ran("gh", "pr", "list"))
+    gh = Gh(mergeable=["UNKNOWN", "UNKNOWN", "MERGEABLE"])
+    merge(store, repo, gh)
+    assert len(gh.ran("gh", "pr", "merge")) == 1 and voids(store) == []
+
+
+def test_a_conflict_github_finds_at_merge_time_voids(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh = Gh(mergeable=["MERGEABLE", "CONFLICTING"], refused=NOT_MERGEABLE)
+    with pytest.raises(Refusal) as refused:
+        merge(store, repo, gh)
+    assert refused.value.rule == CONFLICT_REFUSAL
+    assert [v.data["cause"] for v in voids(store)] == ["conflict"]
+    assert len(gh.ran("gh", "pr", "list")) == 2
+
+
+@pytest.mark.parametrize("mergeable", ["MERGEABLE", "UNKNOWN"])
+def test_a_not_mergeable_refusal_without_a_conflict_does_not_void(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], mergeable: str
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    before = list(store.writes)
+    gh = Gh(mergeable=["MERGEABLE", mergeable], refused=BLOCKED)
+    with pytest.raises(GhError, match="base branch policy prohibits the merge"):
+        merge(store, repo, gh)
+    assert voids(store) == [] and store.writes == before
+    assert gh.ran("gh", "pr", "ready") == [["gh", "pr", "ready", "7", "--repo", "acme/widgets"]]
+
+
+def test_a_conflict_found_while_checks_are_pending_voids(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh = Gh(mergeable=["MERGEABLE", "CONFLICTING"], buckets=[["pending"]])
+    with pytest.raises(Refusal) as refused:
+        merge(store, repo, gh)
+    assert refused.value.rule == CONFLICT_REFUSAL
+    assert [v.data["cause"] for v in voids(store)] == ["conflict"] and gh.ran("gh", "pr", "merge") == []

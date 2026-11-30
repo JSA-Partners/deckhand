@@ -34,7 +34,7 @@ def test_pr_for_returns_first_or_none() -> None:
     assert gh.pr_for("b", REPO, fake) is None
     assert fake.argvs[0] == [
         "gh", "pr", "list", "--repo", REPO, "--head", "b", "--state", "open",
-        "--json", "number,url,isDraft,headRefOid", "--limit", "1",
+        "--json", "number,url,isDraft,headRefOid,mergeable", "--limit", "1",
     ]  # fmt: skip
 
 
@@ -76,7 +76,7 @@ def rows(*pairs: tuple[str, str]) -> tuple[int, str, str]:
         (rows(("a", "pass"), ("b", "pending")), "pending", []),
         (rows(("a", "fail"), ("b", "pending"), ("c", "cancel")), "fail", ["a", "c"]),
         ((8, json.dumps([{"name": "a", "bucket": "pending"}]), ""), "pending", []),
-        ((1, "", "no required checks reported on the 'b' branch"), "pass", []),
+        (rows(("a", "neutral"), ("b", "skipping")), "pass", []),
         ((1, "", "no checks reported on the 'b' branch"), "pass", []),
         ((0, "[]", ""), "pass", []),
     ],
@@ -85,7 +85,13 @@ def test_checks_states(reply, state, failing) -> None:
     fake = Fake(reply)
     result = gh.checks(7, REPO, fake)
     assert (result.state, result.failing) == (state, failing)
-    assert fake.argvs == [["gh", "pr", "checks", "7", "--repo", REPO, "--required", "--json", "name,bucket"]]
+    assert fake.argvs == [["gh", "pr", "checks", "7", "--repo", REPO, "--json", "name,bucket"]]
+
+
+def test_checks_reads_every_check_not_only_required() -> None:
+    fake = Fake(rows(("required", "pass"), ("optional", "fail")))
+    assert gh.checks(7, REPO, fake) == gh.Checks("fail", ["optional"])
+    assert "--required" not in fake.argvs[0]
 
 
 def test_checks_other_failure_raises() -> None:
@@ -105,10 +111,15 @@ def test_merge_pinned_maps_head_moved() -> None:
         gh.merge_pinned(7, REPO, "abc", fake)
 
 
+def test_merge_pinned_maps_not_mergeable_to_a_conflict() -> None:
+    with pytest.raises(gh.Conflict):
+        gh.merge_pinned(7, REPO, "abc", Fake((1, "", "X Pull request is not mergeable")))
+
+
 def test_merge_pinned_other_failure_is_gh_error() -> None:
     with pytest.raises(gh.GhError) as caught:
-        gh.merge_pinned(7, REPO, "abc", Fake((1, "", "boom")))
-    assert not isinstance(caught.value, gh.HeadMoved)
+        gh.merge_pinned(7, REPO, "abc", Fake((1, "", "HTTP 502: Bad Gateway")))
+    assert not isinstance(caught.value, (gh.HeadMoved, gh.Conflict))
 
 
 def test_repo_name_reads_name_with_owner() -> None:

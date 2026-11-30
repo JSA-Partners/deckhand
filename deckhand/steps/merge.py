@@ -14,6 +14,8 @@ USAGE = "merge takes REF and [--team-key KEY] on both verbs"
 WAIT = 100
 INTERVAL = 15
 STILL_READY = "; the pull request may still be ready, run merge apply again to return it to draft"
+CONFLICTING, UNKNOWN = "CONFLICTING", "UNKNOWN"
+CONFLICT = "merge conflict with the default branch"
 
 
 def _parse(args: list[str]) -> dict:
@@ -83,40 +85,58 @@ class Merge(StoryStep):
                 raise
             repo, pr = "", None
         if moved:
-            self._void(at.story, held, f"head moved: the worktree is at {at.head}", pr, repo)
+            self._void(at.story, held, f"head moved: the worktree is at {at.head}", signoff.HEAD_MOVED, pr, repo)
         if pr is None:
             raise Refusal(f"{ref} has no open pull request")
         if pr["headRefOid"] != head:
             if git.is_ancestor(at.clone, pr["headRefOid"], head, self._runner):
                 raise Refusal(f"the pull request is at {pr['headRefOid']}, behind {head}; push the signed head first")
-            self._void(at.story, held, f"head moved: the pull request is at {pr['headRefOid']}", pr, repo)
+            moved_to = f"head moved: the pull request is at {pr['headRefOid']}"
+            self._void(at.story, held, moved_to, signoff.HEAD_MOVED, pr, repo)
+        mergeable = pr["mergeable"]
+        if mergeable == CONFLICTING:
+            self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
         if pr["isDraft"]:
             gh.mark_ready(pr["number"], repo, self._runner)
         start = self._clock()
         while True:
             found = gh.checks(pr["number"], repo, self._runner)
             if found.state == "fail":
-                self._void(at.story, held, "checks failed: " + ", ".join(found.failing), pr, repo)
-            if found.state == "pass":
+                failed = "checks failed: " + ", ".join(found.failing)
+                self._void(at.story, held, failed, signoff.CHECKS_FAILED, pr, repo)
+            if found.state == "pass" and mergeable != UNKNOWN:
                 break
             waited = self._clock() - start
             if waited >= WAIT:
-                print(f"checks pending, run merge apply {ref} again")
+                pending = "checks" if found.state == "pending" else "mergeability"
+                print(f"{pending} pending, run merge apply {ref} again")
                 return
             self._sleep(min(INTERVAL, WAIT - waited))
+            mergeable = self._mergeable(branch, repo)
+            if mergeable == CONFLICTING:
+                self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
         try:
             gh.merge_pinned(pr["number"], repo, head, self._runner)
         except gh.HeadMoved:
-            self._void(at.story, held, "head moved: GitHub refused the merge pinned to the signed head", pr, repo)
+            refused = "head moved: GitHub refused the merge pinned to the signed head"
+            self._void(at.story, held, refused, signoff.HEAD_MOVED, pr, repo)
+        except gh.Conflict:
+            if self._mergeable(branch, repo) == CONFLICTING:
+                self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
+            raise
         print(f"done: merged {ref} at {head}")
 
-    def _void(self, story: dict, sign: Record, reason: str, pr: dict | None, repo: str) -> None:
-        ops.ensure_record(self._store_for_run(), story["id"], signoff.void_record(story["id"], sign, reason))
+    def _void(self, story: dict, sign: Record, reason: str, cause: str, pr: dict | None, repo: str) -> None:
+        ops.ensure_record(self._store_for_run(), story["id"], signoff.void_record(story["id"], sign, reason, cause))
         head = signoff.signed_head(sign)
         note = "" if pr is not None or repo else STILL_READY
         if pr is not None:
             note = self._draft(pr["number"], repo)
         raise Refusal(f"the sign-off at {head} is void, {reason}; {story['identifier']} needs a new sign-off{note}")
+
+    def _mergeable(self, branch: str | None, repo: str) -> str:
+        pr = gh.pr_for(branch, repo, self._runner) if branch else None
+        return pr["mergeable"] if pr is not None else UNKNOWN
 
     def _draft(self, number: int, repo: str) -> str:
         try:

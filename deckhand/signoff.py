@@ -17,6 +17,7 @@ VOID = "sign-off-void"
 TUICR = "tuicr-review"
 IN_TUICR = "tuicr"
 SECOND = "second-sign-off"
+CHECKS_FAILED, HEAD_MOVED, CONFLICT = "checks-failed", "head-moved", "conflict"
 
 
 def summary_record(story: str, head: str, summary: ChangeSummary) -> Record:
@@ -80,6 +81,10 @@ def _tuicr_gap(records: list[Record], story: str, head: str) -> list[Gap]:
     if held is None or held.data.get("head") != head or stale:
         text = f"no tuicr review is built at {head}"
         return [Gap("tuicr", f"{text}; it waits for the person's tuicr review", text)]
+    sha = held.data.get("sha")
+    if sha and not done_in_tuicr(records, story, sha):
+        text = f"the person has not said Done in tuicr on review commit {sha[:12]}"
+        return [Gap("tuicr", f"{text}; it waits for the person", text)]
     return []
 
 
@@ -119,15 +124,23 @@ def signed_head(record: Record) -> str:
     return record.version.split(":", 1)[0]
 
 
-def void_record(story: str, sign: Record, reason: str, author: str = "agent:merge") -> Record:
+def void_record(story: str, sign: Record, reason: str, cause: str, author: str = "agent:merge") -> Record:
     nonce, head = sign.data.get("nonce", ""), signed_head(sign)
     shown = {key: sign.data[key] for key in ("name", "repo") if key in sign.data}
-    data = {"head": head, "nonce": nonce, "reason": reason, "signed_at": sign.at} | shown
+    data = {"head": head, "nonce": nonce, "reason": reason, "cause": cause, "signed_at": sign.at} | shown
     return Record(VOID, f"{story}:{nonce}", head, author, data)
 
 
 def voided(records: list[Record], story: str, sign: Record) -> Record | None:
     return versions.held(records, VOID, f"{story}:{sign.data.get('nonce', '')}")
+
+
+def resign_due(records: list[Record], story: str, head: str) -> Record | None:
+    held = signed(records, story)
+    void = voided(records, story, held) if held is not None else None
+    if void is None or void.data.get("cause") != CHECKS_FAILED or void.data.get("head") != head:
+        return None
+    return void
 
 
 def _first(records: list[Record], story: str, head: str) -> bool:
@@ -180,7 +193,7 @@ def standing(records: list[Record], story: str, head: str, second: bool = False)
         return f"the sign-off at {at} is void: {void.data.get('reason')}"
     if at != head:
         return f"the head moved to {head}"
-    unreviewed = _plan_gap(records, story) + _branch_gap(records, story, head)
+    unreviewed = _plan_gap(records, story) + _branch_gap(records, story, head) + _tuicr_gap(records, story, head)
     if unreviewed and held.version == version_at(records, story, head):
         return unreviewed[0].hand if hand_role() else unreviewed[0].person
     return "the sign-off no longer matches the change summary"

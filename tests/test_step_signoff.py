@@ -46,10 +46,14 @@ class Gh(Shell):
         moved: bool = False,
         behind: bool = False,
         draft: bool = True,
+        mergeable: list[str] | None = None,
+        refused: str = "",
     ) -> None:
         super().__init__()
         self.pr_head, self.moved, self.behind, self.draft = pr_head, moved, behind, draft
         self.buckets = buckets if buckets is not None else [["pass"]]
+        self.mergeable = mergeable if mergeable is not None else ["MERGEABLE"]
+        self.refused = refused
 
     def __call__(self, argv, cwd=None, stdin=None):
         if argv[:3] == ["git", "merge-base", "--is-ancestor"]:
@@ -57,10 +61,9 @@ class Gh(Shell):
             return subprocess.CompletedProcess(argv, 0 if self.behind else 1, "", "")
         if argv[:3] == ["gh", "pr", "list"]:
             self.argvs.append(argv)
-            found = [
-                {"number": 7, "url": "https://example.test/pull/7", "isDraft": self.draft, "headRefOid": self.pr_head}
-            ]
-            return subprocess.CompletedProcess(argv, 0, json.dumps(found), "")
+            state = self.mergeable.pop(0) if len(self.mergeable) > 1 else self.mergeable[0]
+            pr = {"number": 7, "url": "https://example.test/pull/7", "isDraft": self.draft, "headRefOid": self.pr_head}
+            return subprocess.CompletedProcess(argv, 0, json.dumps([pr | {"mergeable": state}]), "")
         if argv[:3] == ["gh", "pr", "checks"]:
             self.argvs.append(argv)
             now = self.buckets.pop(0) if len(self.buckets) > 1 else self.buckets[0]
@@ -69,6 +72,9 @@ class Gh(Shell):
         if argv[:3] == ["gh", "pr", "merge"] and self.moved:
             self.argvs.append(argv)
             return subprocess.CompletedProcess(argv, 1, "", "Head branch was modified. Review and try the merge again.")
+        if argv[:3] == ["gh", "pr", "merge"] and self.refused:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 1, "", self.refused)
         return super().__call__(argv, cwd, stdin)
 
 
@@ -503,7 +509,9 @@ def test_sign_off_needs_the_review_commit_at_the_head(
 ):
     store = ready(tmp_path, repo, state, capsys, tuicr=False)
     assert "no tuicr review is built at c2" in gaps_at_head(store, repo)
-    Signoff(store, Diffing(), repo).apply(["s1", "review", *TEAM])
+    shell = Diffing()
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+    in_tuicr(store, shell, repo, state, capsys, "Done")
     sign(store, repo, state, capsys)
     assert signoff.current(store.records("s1"), "s1", "c2")
 
@@ -1115,3 +1123,24 @@ def test_a_revised_summary_at_the_same_head_waits_for_done_again(
     shown = screen_five(store, shell, repo, capsys)
     assert shown["comments"] == [] and shown["lines"][-1] == WAITING
     assert shell.ran("tuicr", "review", "comments") == []
+
+
+def test_sign_off_offers_only_not_yet_and_back_until_done_in_tuicr(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    sha = tuicr_held(store).data["sha"]
+    assert not_ready_options(store, repo, capsys) == [signoff.NOT_YET, signoff.BACK]
+    [gap] = [g for g in signoff.gaps(store.records("s1"), "s1", "c2", "ACME-1") if g.id == "tuicr"]
+    assert gap.person == f"the person has not said Done in tuicr on review commit {sha[:12]}"
+    assert gap.hand == f"{gap.person}; it waits for the person"
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert not_ready_options(store, repo, capsys) == [signoff.SIGN, signoff.NOT_YET]
+
+
+def test_no_selected_hunk_needs_no_done_in_tuicr(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    assert tuicr_held(store).data["sha"] is None
+    assert [g for g in signoff.gaps(store.records("s1"), "s1", "c2", "ACME-1") if g.id == "tuicr"] == []
