@@ -80,6 +80,10 @@ def _tuicr_gap(records: list[Record], story: str, head: str) -> list[Gap]:
     if held is None or held.data.get("head") != head or stale:
         text = f"no tuicr review is built at {head}"
         return [Gap("tuicr", f"{text}; it waits for the person's tuicr review", text)]
+    sha = held.data.get("sha")
+    if sha and not done_in_tuicr(records, story, sha):
+        text = f"the person has not said Done in tuicr on review commit {sha[:12]}"
+        return [Gap("tuicr", f"{text}; it waits for the person", text)]
     return []
 
 
@@ -180,7 +184,7 @@ def standing(records: list[Record], story: str, head: str, second: bool = False)
         return f"the sign-off at {at} is void: {void.data.get('reason')}"
     if at != head:
         return f"the head moved to {head}"
-    unreviewed = _plan_gap(records, story) + _branch_gap(records, story, head)
+    unreviewed = _plan_gap(records, story) + _branch_gap(records, story, head) + _tuicr_gap(records, story, head)
     if unreviewed and held.version == version_at(records, story, head):
         return unreviewed[0].hand if hand_role() else unreviewed[0].person
     return "the sign-off no longer matches the change summary"

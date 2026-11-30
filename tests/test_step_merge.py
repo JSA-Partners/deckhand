@@ -22,6 +22,7 @@ from tests.test_step_signoff import (
     gap_text,
     overview,
     ready,
+    reviewing,
     save_summary,
     second,
     sign,
@@ -333,3 +334,17 @@ def test_merge_context_lists_unfixed_findings_once_signed_for_a_hand(
     as_hand(tmp_path, repo, monkeypatch)
     Merge(store, Shell(), repo).context(["s1", *TEAM])
     assert capsys.readouterr().out.splitlines()[1:] == [UNFIXED]
+
+
+def test_a_sign_off_recorded_before_done_in_tuicr_does_not_merge(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, _ = reviewing(tmp_path, repo, state, capsys)
+    held = signoff.version_at(store.records("s1"), "s1", "c2")
+    data = {"answer": signoff.SIGN, "nonce": "n1", "by": "viewer-1"}
+    store.put_record("s1", Record(signoff.KIND, "s1", held, "person:pat", data))
+    before = list(store.writes)
+    gh = Gh()
+    with pytest.raises(Refusal, match="no current sign-off: the person has not said Done in tuicr"):
+        merge(store, repo, gh)
+    assert store.writes == before and gh.ran("gh", "pr", "merge") == [] and gh.ran("gh", "pr", "ready") == []

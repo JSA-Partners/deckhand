@@ -95,6 +95,7 @@ class Hand:
     def sign_off(self) -> None:
         Signoff(self.store, self.world, self.repo).apply(["s1", "review", *TEAM])
         assert len(self.world.ran("git", "commit")) == 1
+        answer(self.state, self.decide(), self.capsys, ["tuicr", "ACME-1"], "Done")
         question = answer(self.state, self.decide(), self.capsys, ["sign-off", "ACME-1"], "Sign off")
         assert [o["label"] for o in question["options"]] == ["Sign off", "Not yet"]
         assert signoff.current(self.store.records("s1"), "s1", self.world.head)
