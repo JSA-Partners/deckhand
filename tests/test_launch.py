@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import sys
 import tempfile
 from pathlib import Path
 
@@ -510,14 +512,16 @@ def reach(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     return {"tools": tools, "plugin": plugin, "protected": protected}
 
 
-def reach_settings(tmp_path: Path, reach: dict, sandbox_read: list[str]) -> dict:
-    policy, local = Policy(repository_label="widgets"), LocalConfig(sandbox_read=sandbox_read)
-    clone, worktree = tmp_path / "clone", tmp_path / "worktree"
-    return launch.hand_settings("ACME-7", clone, worktree, policy, local, reach["protected"], environ={})
+def reach_settings(tmp_path: Path, reach: dict, sandbox_read: list[str], sandbox_write: tuple[str, ...] = ()) -> dict:
+    local = LocalConfig(
+        clones={"widgets": tmp_path / "clone"}, sandbox_read=sandbox_read, sandbox_write=list(sandbox_write)
+    )
+    policy, worktree = Policy(repository_label="widgets"), tmp_path / "clone" / ".worktrees" / "acme-7"
+    return launch.hand_settings("ACME-7", tmp_path / "clone", worktree, policy, local, reach["protected"], environ={})
 
 
 def test_a_hand_reads_only_what_it_needs_in_home(tmp_path: Path, home: Path, reach: dict) -> None:
-    hand = reach_settings(tmp_path, reach, [str(home / ".cargo")])
+    hand = reach_settings(tmp_path, reach, ["~/.cargo"])
     plugin = reach["plugin"]
     expected = [*reach["protected"].state, plugin, plugin / "bin", reach["tools"], home / ".cargo"]
     assert hand["permissions"]["blockReadsOutsideWorkingDirectories"] is True
@@ -542,11 +546,74 @@ def test_every_reopened_read_stays_unwritable(tmp_path: Path, home: Path, reach:
         assert path in hand["sandbox"]["filesystem"]["denyWrite"]
 
 
-@pytest.mark.parametrize("entry", ["~", "~/.config", "~/.ssh/id", "~/.config/gh", "~/.config/deckhand"])
+SECRET_ENTRIES = ["~", "~/.config", "~/.ssh/id", "~/.config/gh", "~/.config/deckhand", "~/.npmrc", "~/.docker"]
+SECRET_ENTRIES += ["~/.kube", "~/.config/doctl", "~/Library/Application Support/doctl", "~/.claude.json", "~/.claude"]
+
+
+@pytest.mark.parametrize("entry", SECRET_ENTRIES)
 def test_a_sandbox_read_entry_that_opens_a_secret_refuses(tmp_path: Path, home: Path, reach: dict, entry: str) -> None:
-    expanded = str(Path(entry).expanduser())
-    with pytest.raises(Refusal, match=f"^sandbox_read entry {expanded} would open .*, which a hand must never read$"):
-        reach_settings(tmp_path, reach, [expanded])
+    with pytest.raises(Refusal, match=f"^sandbox_read entry {re.escape(entry)} would open .*, which a hand must never"):
+        reach_settings(tmp_path, reach, [entry])
+
+
+def test_a_secret_named_in_another_case_refuses_on_macos(
+    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with pytest.raises(Refusal, match="would open"):
+        reach_settings(tmp_path, reach, ["~/.SSH"])
+
+
+def test_a_relative_sandbox_read_entry_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, ["cache"])
+    assert refused.value.rule == "sandbox_read entry cache is not an absolute path"
+
+
+@pytest.mark.parametrize(
+    ("entry", "held"), [("{tmp}/clone", "{tmp}/clone"), ("{tmp}/clone/.worktrees", "{tmp}/clone/.worktrees/acme-7")]
+)
+def test_a_sandbox_read_entry_holding_a_clone_or_worktree_refuses(
+    tmp_path: Path, home: Path, reach: dict, entry: str, held: str
+) -> None:
+    entry, held = entry.format(tmp=tmp_path), held.format(tmp=tmp_path)
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [entry])
+    assert refused.value.rule == f"sandbox_read entry {entry} would make {held} unwritable to a hand"
+
+
+def test_a_sandbox_read_entry_holding_a_sandbox_write_entry_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, ["~/.cache"], ("~/.cache/uv/*",))
+    assert refused.value.rule == f"sandbox_read entry ~/.cache would make {home / '.cache' / 'uv'} unwritable to a hand"
+
+
+def test_a_plugin_dir_holding_a_clone_refuses(
+    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(tmp_path))
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [])
+    assert refused.value.rule == f"the plugin dir {tmp_path} holds clone widgets; run deckhand from a separate checkout"
+
+
+def test_a_sandbox_write_entry_in_home_is_readable_and_stays_writable(tmp_path: Path, home: Path, reach: dict) -> None:
+    hand = reach_settings(tmp_path, reach, [], ("~/.cache/uv",))
+    cache = str(home / ".cache" / "uv")
+    assert cache in hand["sandbox"]["filesystem"]["allowRead"]
+    assert cache in hand["permissions"]["additionalDirectories"]
+    assert cache not in hand["sandbox"]["filesystem"]["denyWrite"]
+    assert rule("Edit", Path(cache), "/**") not in hand["permissions"]["deny"]
+
+
+def test_a_path_entry_linked_into_a_secret_is_dropped_whole(
+    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (home / ".aws" / "bin").mkdir(parents=True)
+    (home / "aws-tools").symlink_to(home / ".aws" / "bin")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(home / "aws-tools"), "/usr/bin"]))
+    allow_read = reach_settings(tmp_path, reach, [])["sandbox"]["filesystem"]["allowRead"]
+    assert str(home / "aws-tools") not in allow_read and str(home / ".aws" / "bin") not in allow_read
 
 
 def test_a_sandbox_read_entry_opening_the_config_dir_refuses(tmp_path: Path, home: Path, reach: dict) -> None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -23,6 +24,8 @@ CAPTAIN_DENY = ["SendMessage", "PushNotification", "NotebookEdit", "mcp__*"]
 INPUT = "deckhand-input"
 CAPTAIN_SETTINGS = "captain-settings.json"
 CREDENTIALS = (".ssh", ".git-credentials", ".netrc", ".config/git/credentials", ".gnupg", ".aws", ".config/gcloud")
+NEVER_READ = (*CREDENTIALS, ".npmrc", ".docker", ".kube", ".config/doctl", "Library/Application Support/doctl")
+NEVER_READ += (".claude.json", ".claude")
 CLAUDE_CONFIG = (
     ".claude/settings.json",
     ".claude/settings.local.json",
@@ -140,31 +143,76 @@ def require_claude(version_output: str) -> None:
         )
 
 
+# The macOS file system ignores case, so a path compares by its folded text there.
+def _key(path: Path) -> Path:
+    return Path(str(path).casefold()) if sys.platform == "darwin" else path
+
+
+def _holds(outer: Path, inner: Path) -> bool:
+    return _key(inner).is_relative_to(_key(outer))
+
+
+def _write_base(entry: str) -> Path:
+    cut = min((entry.index(c) for c in WILDCARDS if c in entry), default=len(entry))
+    return Path(
+        entry[:cut] if cut == len(entry) or entry[cut - 1] == "/" else os.path.dirname(entry[:cut])
+    ).expanduser()
+
+
 def _never_read(protected: Protected) -> Callable[[Path], Path | None]:
     home = _forms(Path.home())
-    secrets = [*protected.secrets, *_forms(*(Path.home() / name for name in CREDENTIALS))]
+    secrets = [*protected.secrets, *_forms(*(Path.home() / name for name in NEVER_READ))]
 
     def opened(path: Path) -> Path | None:
-        if path in home:
+        if any(_key(path) == _key(root) for root in home):
             return path
-        return next((secret for secret in secrets if secret.is_relative_to(path) or path.is_relative_to(secret)), None)
+        return next((secret for secret in secrets if _holds(path, secret) or _holds(secret, path)), None)
 
     return opened
 
 
-# Reads in home are blocked, so the state, the plugin and the hand's own PATH directories there are reopened.
-def readable(local: LocalConfig, env: dict[str, str], protected: Protected) -> list[Path]:
+def _clean(paths: Iterable[Path], opened: Callable[[Path], Path | None]) -> list[Path]:
+    return _forms(*(path for path in paths if not any(opened(form) for form in _forms(path))))
+
+
+def check_sandbox_read(local: LocalConfig, protected: Protected, worktrees: Iterable[Path] = ()) -> None:
     opened = _never_read(protected)
+    writable = _forms(*local.clones.values(), *worktrees, *map(_write_base, local.sandbox_write))
     for entry in local.sandbox_read:
-        for form in _forms(Path(entry)):
-            if (secret := opened(form)) is not None:
-                raise Refusal(f"sandbox_read entry {entry} would open {secret}, which a hand must never read")
+        if not Path(entry).expanduser().is_absolute():
+            raise Refusal(f"sandbox_read entry {entry} is not an absolute path")
+        forms = _forms(Path(entry))
+        if (secret := next(filter(None, map(opened, forms)), None)) is not None:
+            raise Refusal(f"sandbox_read entry {entry} would open {secret}, which a hand must never read")
+        if (held := next((path for path in writable if any(_holds(form, path) for form in forms)), None)) is not None:
+            raise Refusal(f"sandbox_read entry {entry} would make {held} unwritable to a hand")
+
+
+# Reads in home are blocked, so the state, the plugin and the hand's own PATH directories there are reopened.
+def readable(
+    local: LocalConfig, env: dict[str, str], protected: Protected, worktrees: Iterable[Path] = ()
+) -> list[Path]:
+    check_sandbox_read(local, protected, worktrees)
     home = _forms(Path.home())
     plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
     on_path = [Path(entry) for entry in env.get("PATH", "").split(os.pathsep) if entry]
-    in_home = [path for path in on_path if any(path.resolve().is_relative_to(root) for root in home)]
-    reach = _forms(*protected.state, *([Path(plugin)] if plugin else []), *in_home, *map(Path, local.sandbox_read))
-    return [path for path in reach if opened(path) is None]
+    in_home = [path for path in on_path if any(_holds(root, path.resolve()) for root in home)]
+    reach = [*protected.state, *([Path(plugin)] if plugin else []), *in_home, *map(Path, local.sandbox_read)]
+    return _clean(reach, _never_read(protected))
+
+
+def _writable_in_home(local: LocalConfig, protected: Protected) -> list[Path]:
+    home = _forms(Path.home())
+    bases = [base for base in map(_write_base, local.sandbox_write) if any(_holds(root, base) for root in home)]
+    return _clean(bases, _never_read(protected))
+
+
+# The plugin's code runs outside the sandbox through the exempt deckhand command, so a hand must never write it.
+def _refuse_plugin_in_reach(clone: Path, worktree: Path, local: LocalConfig) -> None:
+    plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
+    for label, path in [*local.clones.items(), (str(clone), clone), (str(worktree), worktree)] if plugin else []:
+        if any(_holds(outer, inner) for outer in _forms(Path(plugin)) for inner in _forms(path)):
+            raise Refusal(f"the plugin dir {plugin} holds clone {label}; run deckhand from a separate checkout")
 
 
 # The claude process needs its model credential; a hand's Bash never does.
@@ -191,9 +239,7 @@ def _hand_env(ref: str, roots: list[Path], kind: str, web: list[str]) -> dict[st
 def _refuse_path_writes(sandbox_write: list[str], search_path: str) -> None:
     dirs = [Path(entry).resolve() for entry in search_path.split(os.pathsep) if entry]
     for entry in sandbox_write:
-        cut = min((entry.index(c) for c in WILDCARDS if c in entry), default=len(entry))
-        base = Path(entry[:cut] if cut == len(entry) or entry[cut - 1] == "/" else os.path.dirname(entry[:cut]))
-        root = base.expanduser().resolve()
+        root = _write_base(entry).resolve()
         for found in dirs:
             if found.is_relative_to(root):
                 raise Refusal(
@@ -220,14 +266,16 @@ def hand_settings(
     deny += [_rule("Edit", path / ".git") for path in worktrees]
     deny += [_rule("Edit", path / name) for path in worktrees for name in CLAUDE_CONFIG]
     inputs = captain_inputs()
-    reopened = readable(local, env, protected)
+    _refuse_plugin_in_reach(clone, worktree, local)
+    reopened = readable(local, env, protected, [worktree])
+    writable = [path for path in _writable_in_home(local, protected) if path not in reopened]
     # additionalDirectories opens the file tools for writes too, so each reopened path is denied them.
     fresh = [path for path in reopened if path not in protected.state]
     deny += [_rule("Edit", path, "/**") for path in [*inputs, *fresh]]
     unwritable = [str(path / ".git") for path in clones + worktrees] + [str(path) for path in [*inputs, *fresh]]
     denied = denied_env(os.environ if environ is None else environ)
     guarded = _guarded(protected, deny, unwritable, denied)
-    filesystem = {"allowWrite": list(local.sandbox_write), "allowRead": [str(path) for path in reopened]}
+    filesystem = {"allowWrite": list(local.sandbox_write), "allowRead": [str(path) for path in [*reopened, *writable]]}
     filesystem.update(guarded["filesystem"])
     sandbox = _sandbox(HAND_EXEMPT, filesystem, guarded["credentials"])
     sandbox["network"] = {"allowedDomains": list(policy.sandbox_domains), "allowAllUnixSockets": False}
@@ -238,7 +286,7 @@ def hand_settings(
             "deny": guarded["deny"],
             "blockWritesOutsideWorkingDirectories": True,
             "blockReadsOutsideWorkingDirectories": True,
-            "additionalDirectories": [str(path) for path in [*input_roots(), *reopened]],
+            "additionalDirectories": [str(path) for path in [*input_roots(), *reopened, *writable]],
         },
         "crossSessionInbound": "refuse",
         "disableClaudeAiConnectors": True,

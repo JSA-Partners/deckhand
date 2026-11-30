@@ -64,6 +64,6 @@ class LocalConfig:
             slot_cap=slot_cap,
             team_key=team_key,
             sandbox_write=sandbox_write,
-            sandbox_read=[str(Path(entry).expanduser()) for entry in sandbox_read],
+            sandbox_read=sandbox_read,
             teams=teams,
         )

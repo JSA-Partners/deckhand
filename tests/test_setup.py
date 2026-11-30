@@ -449,6 +449,21 @@ def test_a_setup_rerun_keeps_sandbox_read(tmp_path: Path):
     assert (written.sandbox_read, written.sandbox_write) == (["/opt/sdk"], ["/opt/cache"])
 
 
+def test_setup_refuses_a_sandbox_read_entry_holding_a_clone(tmp_path: Path):
+    config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
+    config_dir.mkdir(parents=True)
+    before = f'sandbox_read = ["{tmp_path / "widgets"}"]\n'
+    (config_dir / "config.toml").write_text(before)
+    clone = tmp_path / "widgets"
+    clone.mkdir()
+    linear = FakeLinear("ACME")
+    with pytest.raises(Refusal) as refused:
+        make(linear).apply([*ARGS, "--clone", f"widgets={clone}"])
+    assert refused.value.rule == f"sandbox_read entry {clone} would make {clone} unwritable to a hand"
+    assert (config_dir / "config.toml").read_text() == before and linear.writes == []
+    assert not (config_dir / "captain-settings.json").exists()
+
+
 def local_files(config_dir: Path) -> dict[str, tuple[int, str]]:
     return {
         name: ((config_dir / name).stat().st_mtime_ns, (config_dir / name).read_text())

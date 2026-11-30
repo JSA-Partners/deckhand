@@ -92,11 +92,11 @@ def test_sandbox_write_must_be_strings(tmp_path):
         LocalConfig.load(path)
 
 
-def test_sandbox_read_expands_the_home(tmp_path, monkeypatch):
+def test_sandbox_read_stays_as_written(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", "/home/acme")
     path = write_config(tmp_path, 'sandbox_read = ["~/.cargo", "/opt/sdk"]\n')
 
-    assert LocalConfig.load(path).sandbox_read == ["/home/acme/.cargo", "/opt/sdk"]
+    assert LocalConfig.load(path).sandbox_read == ["~/.cargo", "/opt/sdk"]
 
 
 def test_sandbox_read_must_be_strings(tmp_path):

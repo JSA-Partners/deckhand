@@ -4,6 +4,7 @@ import json
 import re
 import shlex
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -316,6 +317,9 @@ class Setup:
             print("\n".join(run(places)))
             return
         key = parsed["team_key"]
+        current = config.local()
+        reach = replace(current, clones={**current.clones, **parsed["clones"]})
+        launch.check_sandbox_read(reach, launch.protected(config.config_dir(), answers.state_dir()))
         workspace = self._workspace_for_run()
         team = workspace.team(key)
         if team is None:
