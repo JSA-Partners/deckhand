@@ -239,6 +239,11 @@ class Setup:
             actual = gh.repo_name(clones[label], self._runner)
             if actual.lower() != repositories[label].lower():
                 raise Refusal(_elsewhere(label, clones[label], actual, repositories[label]))
+        for label, clone, repository, _ in found:
+            try:
+                policyfile.state(clone, label, repository, self._runner)
+            except Refusal as error:
+                raise Refusal(policy.described(str(error), clone, label)) from None
         return found
 
     def context(self, args: list[str]) -> None:
@@ -322,7 +327,7 @@ class Setup:
                 path.write_text(text, encoding="utf-8")
                 print(f"wrote {path}")
         for label, clone, repo, text in proposals:
-            url = policyfile.propose(clone, label, text, repo, self._runner)
+            url = policyfile.propose(clone, text, repo, self._runner)
             print(f"policy {label}: pull request open {url}" if url else f"policy {label}: on origin")
         for line in statusline.launch(Places.here()):
             print(line)

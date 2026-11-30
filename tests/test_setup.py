@@ -9,12 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, launch, policyfile
+from deckhand import answers, launch, policyfile, process
 from deckhand.cli import main
 from deckhand.config import LocalConfig
 from deckhand.linear import client
 from deckhand.linear.client import LinearError
 from deckhand.linear.workspace import Workspace
+from deckhand.process import GitError
 from deckhand.statusline import Places
 from deckhand.step import Refusal
 from deckhand.steps import setup as setup_step
@@ -131,14 +132,21 @@ def isolated_places(monkeypatch: pytest.MonkeyPatch, places: Places) -> None:
 
 
 class Shell:
-    def __init__(self, names: dict[Path, str] | None = None, on_origin: set[Path] = frozenset(), pr: str = "") -> None:
+    def __init__(
+        self, names: dict[Path, str] | None = None, on_origin: set[Path] = frozenset(), pr: str = "", **kinds: set
+    ) -> None:
         self.names, self.on_origin, self.pr = names or {}, on_origin, pr
+        self.unset, self.no_gh = kinds.get("unset", set()), kinds.get("no_gh", False)
         self.argvs: list[list[str]] = []
 
     def __call__(self, argv, cwd=None, stdin=None):
         self.argvs.append(argv)
         out, code = "", 0
-        if argv[:3] == ["gh", "repo", "view"]:
+        if argv[0] == "gh" and self.no_gh:
+            raise GitError("gh", -1, process.UNTRUSTED.format("gh"))
+        if argv[:2] == ["git", "rev-parse"] and "origin/HEAD" in argv:
+            code = 128 if cwd in self.unset else 0
+        elif argv[:3] == ["gh", "repo", "view"]:
             out = json.dumps({"nameWithOwner": self.names.get(cwd, "acme/widgets")})
         elif argv[:2] == ["git", "show"]:
             code = 0 if cwd in self.on_origin else 128
@@ -681,7 +689,7 @@ def clone_at(tmp_path: Path, label: str) -> Path:
 
 
 def written(shell: Shell) -> list[list[str]]:
-    return [argv for argv in shell.argvs if argv[:2] in (["git", "push"], ["git", "commit"], ["gh", "pr"])]
+    return [argv for argv in shell.argvs if argv[:2] in (["git", "push"], ["git", "commit"], ["git", "worktree"])]
 
 
 def test_setup_refuses_a_clone_whose_origin_is_another_repository(tmp_path: Path):
@@ -732,7 +740,7 @@ def test_setup_apply_proposes_each_policy_once_everything_is_written(
     shell = Shell()
     make(FakeLinear("ACME"), shell).apply([*ARGS, "--clone", f"widgets={clone}", "--policy", f"widgets={facts}"])
     text = policyfile.render("widgets", policyfile.parse(json.dumps(FACTS)))
-    assert proposed == [(clone, "widgets", text, "acme/widgets", shell)]
+    assert proposed == [(clone, text, "acme/widgets", shell)]
     assert "policy widgets: pull request open https://example.test/pull/3" in capsys.readouterr().out
 
 
@@ -760,3 +768,26 @@ def test_setup_refuses_a_policy_it_cannot_propose_before_any_write(
     assert linear.writes == []
     assert written(shell) == []
     assert not Path(os.environ["DECKHAND_CONFIG_DIR"]).exists()
+
+
+def test_setup_refuses_a_policy_clone_whose_origin_head_is_unset_before_any_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    clone = clone_at(tmp_path, "widgets")
+    facts = tmp_path / "widgets.json"
+    facts.write_text(json.dumps(FACTS))
+    monkeypatch.setattr(policyfile, "propose", lambda *args: pytest.fail("proposed"))
+    linear = FakeLinear("ACME")
+    shell = Shell(unset={clone})
+    with pytest.raises(Refusal, match="origin/HEAD is not set in clone widgets"):
+        make(linear, shell).apply([*ARGS, "--clone", f"widgets={clone}", "--policy", f"widgets={facts}"])
+    assert ["git", "fetch", "origin", "--prune"] in shell.argvs
+    assert linear.writes == []
+    assert written(shell) == []
+    assert not Path(os.environ["DECKHAND_CONFIG_DIR"]).exists()
+
+
+def test_setup_context_names_a_missing_gh_without_failing(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    clone = clone_at(tmp_path, "widgets")
+    make(FakeLinear("ACME"), Shell(no_gh=True)).context([*ARGS, "--clone", f"widgets={clone}"])
+    assert "policy widgets: gh failed with exit code -1: gh is on no trusted PATH directory" in capsys.readouterr().out

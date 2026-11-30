@@ -84,6 +84,13 @@ def render(label: str, facts: Facts) -> str:
     )
 
 
+def _fetch(clone: Path, runner: git.Runner) -> None:
+    try:
+        git.fetch(clone, runner)
+    except git.GitError as error:
+        raise Refusal(f"{clone / policy.FILE}: git could not fetch origin: {error}") from None
+
+
 def _on_origin(clone: Path, runner: git.Runner) -> bool:
     try:
         policy.at_origin(clone, policy.FILE, runner)
@@ -95,6 +102,7 @@ def _on_origin(clone: Path, runner: git.Runner) -> bool:
 
 
 def state(clone: Path, label: str, repo: str, runner: git.Runner = git.run) -> str:
+    _fetch(clone, runner)
     if _on_origin(clone, runner):
         return "on origin"
     found = gh.pr_for(BRANCH, repo, runner)
@@ -104,12 +112,16 @@ def state(clone: Path, label: str, repo: str, runner: git.Runner = git.run) -> s
 
 
 # The clone's own checkout is never touched: the file is committed in a scratch worktree at origin.
-def propose(clone: Path, label: str, text: str, repo: str, runner: git.Runner = git.run) -> str:
+def propose(clone: Path, text: str, repo: str, runner: git.Runner = git.run) -> str:
+    _fetch(clone, runner)
     if _on_origin(clone, runner):
         return ""
     found = gh.pr_for(BRANCH, repo, runner)
     if found:
         return found["url"]
+    # A branch left by an earlier run is reopened as it stands, since a second push is not a fast-forward.
+    if git.remote_branch(clone, BRANCH, runner):
+        return gh.ensure_pr(BRANCH, repo, TITLE, BODY, False, runner)["url"]
     scratch = Path(tempfile.mkdtemp(prefix="deckhand-"))
     try:
         git.call(["git", "worktree", "add", "--detach", str(scratch), policy.ORIGIN], clone, runner)

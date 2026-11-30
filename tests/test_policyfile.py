@@ -80,8 +80,8 @@ def test_parse_names_the_missing_or_mistyped_key(text: str, rule: str) -> None:
 
 
 class Recorder:
-    def __init__(self, on_origin: bool = False, open_pr: bool = False) -> None:
-        self.on_origin, self.open_pr = on_origin, open_pr
+    def __init__(self, on_origin: bool = False, open_pr: bool = False, branch: bool = False) -> None:
+        self.on_origin, self.open_pr, self.branch = on_origin, open_pr, branch
         self.calls: list[tuple[list[str], Path | None]] = []
         self.created = False
 
@@ -91,6 +91,8 @@ class Recorder:
         if argv[:2] == ["git", "show"]:
             code = 0 if self.on_origin else 128
             out = "repository_label = 'widgets'\n" if self.on_origin else ""
+        elif argv[:2] == ["git", "rev-parse"] and f"refs/remotes/origin/{policyfile.BRANCH}" in argv:
+            code = 0 if self.branch else 1
         elif argv[:3] == ["gh", "pr", "list"]:
             out = json.dumps([PR] if self.open_pr or self.created else [])
         elif argv[:3] == ["gh", "pr", "create"]:
@@ -98,7 +100,7 @@ class Recorder:
         return subprocess.CompletedProcess(argv, code, out, "")
 
     def writes(self) -> list[list[str]]:
-        reads = (["git", "show"], ["git", "rev-parse"], ["gh", "pr"])
+        reads = (["git", "fetch"], ["git", "show"], ["git", "rev-parse"], ["gh", "pr"])
         return [argv for argv, _ in self.calls if argv[:2] not in reads or argv[:3] == ["gh", "pr", "create"]]
 
 
@@ -114,7 +116,7 @@ def test_propose_opens_one_pull_request_from_origin_head(tmp_path: Path, scratch
     clone = tmp_path / "widgets"
     clone.mkdir()
     runner = Recorder()
-    assert policyfile.propose(clone, "widgets", "text\n", REPO, runner) == URL
+    assert policyfile.propose(clone, "text\n", REPO, runner) == URL
     assert runner.writes() == [
         ["git", "worktree", "add", "--detach", str(scratch), "origin/HEAD"],
         ["git", "add", "--", ".claude/deckhand.toml"],
@@ -124,6 +126,7 @@ def test_propose_opens_one_pull_request_from_origin_head(tmp_path: Path, scratch
          "--body", policyfile.BODY],
         ["git", "worktree", "remove", "--force", str(scratch)],
     ]  # fmt: skip
+    assert runner.calls[0] == (["git", "fetch", "origin", "--prune"], clone)
     cwds = {tuple(argv[:3]): cwd for argv, cwd in runner.calls}
     assert cwds[("git", "worktree", "add")] == clone and cwds[("git", "commit", "-m")] == scratch
     assert not scratch.exists()
@@ -131,14 +134,32 @@ def test_propose_opens_one_pull_request_from_origin_head(tmp_path: Path, scratch
 
 def test_propose_writes_nothing_when_origin_has_the_policy(tmp_path: Path, scratch: Path) -> None:
     runner = Recorder(on_origin=True)
-    assert policyfile.propose(tmp_path, "widgets", "text\n", REPO, runner) == ""
+    assert policyfile.propose(tmp_path, "text\n", REPO, runner) == ""
     assert runner.writes() == []
 
 
 def test_propose_reuses_an_open_pull_request(tmp_path: Path, scratch: Path) -> None:
     runner = Recorder(open_pr=True)
-    assert policyfile.propose(tmp_path, "widgets", "text\n", REPO, runner) == URL
+    assert policyfile.propose(tmp_path, "text\n", REPO, runner) == URL
     assert runner.writes() == []
+
+
+def test_propose_opens_the_pull_request_from_a_branch_already_on_origin(tmp_path: Path, scratch: Path) -> None:
+    runner = Recorder(branch=True)
+    assert policyfile.propose(tmp_path, "text\n", REPO, runner) == URL
+    assert runner.writes() == [
+        ["gh", "pr", "create", "--repo", REPO, "--head", "deckhand-policy", "--title", "chore: add deckhand policy",
+         "--body", policyfile.BODY],
+    ]  # fmt: skip
+    rerun = Recorder(branch=True, open_pr=True)
+    assert policyfile.propose(tmp_path, "text\n", REPO, rerun) == URL
+    assert rerun.writes() == []
+
+
+def test_state_reads_origin_after_a_fetch(tmp_path: Path) -> None:
+    runner = Recorder(on_origin=True)
+    policyfile.state(tmp_path, "widgets", REPO, runner)
+    assert runner.calls[0] == (["git", "fetch", "origin", "--prune"], tmp_path)
 
 
 def test_state_names_where_the_policy_stands(tmp_path: Path) -> None:
@@ -167,7 +188,7 @@ def test_propose_pushes_the_policy_branch_and_leaves_the_clone_alone(
         return git.run(argv, cwd, stdin)
 
     text = policyfile.render("widgets", FACTS)
-    assert policyfile.propose(clone, "widgets", text, REPO, runner) == URL
+    assert policyfile.propose(clone, text, REPO, runner) == URL
     bare = origin.bare_of(clone)
     pushed = subprocess.run(
         ["git", "--git-dir", str(bare), "show", "deckhand-policy:.claude/deckhand.toml"],

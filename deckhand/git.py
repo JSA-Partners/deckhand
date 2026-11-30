@@ -257,6 +257,11 @@ def push(worktree: Path, branch: str, runner: Runner = run) -> None:
     call(["git", "push", "--set-upstream", "origin", branch], worktree, runner)
 
 
+def remote_branch(clone: Path, branch: str, runner: Runner = run) -> bool:
+    argv = ["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"]
+    return runner(argv, clone, None).returncode == 0
+
+
 def push_head(worktree: Path, branch: str, runner: Runner = run) -> None:
     call(["git", "push", "origin", f"HEAD:refs/heads/{branch}"], worktree, runner)
 
