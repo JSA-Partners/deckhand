@@ -15,9 +15,9 @@ from deckhand.process import trusted_path as trusted_path
 from deckhand.step import Refusal, hand_role
 
 TAIL_LINES = 5
+EXCLUDE_LINE = "/.worktrees/"
 TOKEN = re.compile(r"(gh[pousr]_|github_pat_|lin_api_|lin_oauth_)\w+")
 # Without it, status and worktree diffs run git inside a nested repository a hand configured.
-EXCLUDE_LINE = "/.worktrees/"
 UNNESTED = "--ignore-submodules=all"
 GITLINK = "160000"
 NESTED = "a commit takes no nested repository: {}; remove it or list it in .gitignore"
