@@ -75,16 +75,24 @@ def plugin_root() -> Path:
     return Path(plugin) if plugin else Path(__file__).resolve().parent.parent
 
 
+# A hand could make a missing entry a link to a protected path.
+def refuse_missing_writes(local: LocalConfig) -> None:
+    check_entries(local)
+    for entry in local.sandbox_write:
+        if not _write_base(entry).exists():
+            raise Refusal(f"sandbox_write entry {entry} does not exist, so a hand could plant a link there")
+
+
 # Git, a shell and launchd run what their config names, and deckhand's push and the plugin run outside the sandbox.
 def _check_sandbox_write(local: LocalConfig, protected: Protected, worktrees: list[Path]) -> None:
     opened = _never_read(protected, *protected.state, plugin_root(), *(Path.home() / name for name in NEVER_WRITE))
     bases = [_write_base(entry) for entry in local.sandbox_write]
-    for index, (entry, base) in enumerate(zip(local.sandbox_write, bases, strict=True)):
+    for entry, base in zip(local.sandbox_write, bases, strict=True):
         if (path := next(filter(None, map(opened, forms(base))), None)) is not None:
             raise Refusal(f"sandbox_write entry {entry} would open {path}, which a hand must never write")
-        # A hand could make a missing entry, or one in a place it writes, a link to a protected path.
-        if not base.exists():
-            raise Refusal(f"sandbox_write entry {entry} does not exist, so a hand could plant a link there")
+    refuse_missing_writes(local)
+    # A hand could make an entry in a place it writes a link to a protected path.
+    for index, (entry, base) in enumerate(zip(local.sandbox_write, bases, strict=True)):
         own, others = forms(base), forms(*bases[:index], *bases[index + 1 :])
         inside = [o for o in others if any(_holds(o, form) and _key(o) != _key(form) for form in own)]
         places = forms(*worktrees, *(clone / ".worktrees" for clone in local.clones.values()), *TEMP)

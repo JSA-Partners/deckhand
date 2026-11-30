@@ -4,7 +4,7 @@ import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from deckhand import answers, asks, claims, config, fleet, git, launch, ops, queue
+from deckhand import answers, asks, claims, config, fleet, git, launch, ops, queue, sandbox
 from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.policy import Policy
@@ -135,6 +135,7 @@ class Acts:
     # A first hand-start lands before the claim, so a failed claim never reads as held elsewhere.
     def _launch(self, action: Launch) -> None:
         self._require_claude()
+        sandbox.refuse_missing_writes(config.local())
         story = action.story
         records = self._records.records(story["id"]) if story is not None else []
         branch = action.name if story is None else worktree_branch(story, records)

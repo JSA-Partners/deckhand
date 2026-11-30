@@ -104,6 +104,19 @@ def test_a_failed_fetch_starts_nothing_and_returns_a_line(clone: Path, rows: Loc
     assert shell.launches() == [] and kinds(db) == [] and store.writes == before
 
 
+@pytest.mark.parametrize("spiked", [False, True])
+def test_a_missing_sandbox_write_folder_refuses_before_any_write(clone: Path, rows: LocalState, db: Path, spiked: bool):
+    path = config.config_dir() / config.FILE
+    path.write_text('sandbox_write = ["~/missing"]\n' + path.read_text())
+    store, shell = building(), Shell()
+    before = list(store.writes)
+    line = acts(rows, db, shell, store).run(spike(clone) if spiked else a_launch(store, clone))
+    assert line is not None
+    assert line.endswith(": sandbox_write entry ~/missing does not exist, so a hand could plant a link there")
+    assert not any(argv[:2] == ["git", "worktree"] for argv in argvs(shell))
+    assert rows.hands() == {} and shell.launches() == [] and kinds(db) == [] and store.writes == before
+
+
 class Unreachable(FakeStore):
     def assign(self, issue: str, user: str) -> None:
         raise LinearError("unreachable", "Linear did not answer")
