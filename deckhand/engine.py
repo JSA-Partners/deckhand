@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import IO, Protocol
 
 from deckhand import (
+    __version__,
     acts,
     answers,
     budget,
@@ -112,6 +113,7 @@ class Engine:
         self._ticked: float | None = None
         self._beat = self._reconciled = float("-inf")
         self._newest: Linked | None = None
+        self._newer: str | None = None
         self._good: Linked | None = None
         self._reading: reading.Reading | None = None
         self._lines = Lines()
@@ -186,7 +188,7 @@ class Engine:
         newest = self._linear.latest()
         if newest is None or newest is self._newest:
             return False
-        self._newest = newest
+        self._newest, self._newer = newest, upgrade.newer(upgrade.ROOT, __version__)
         if not newest.error:
             self._good, self._reading = newest, self._held(newest.reading, newest)
             return True
@@ -293,7 +295,7 @@ class Engine:
         self._lines.clear("reconcile")
         self._lines.settle(facts.read, _stories(facts))
         for action in found:
-            if self._lines.backing_off(action, facts.now):
+            if self._lines.backing_off(action, facts.now) or (self._newer and isinstance(action, Launch | Resume)):
                 continue
             if isinstance(action, HOLDS):
                 self._holding.add(action.name)
@@ -305,7 +307,8 @@ class Engine:
         self._linear.poke()
 
     def note(self) -> str:
-        return "; ".join(line for line in (self._note(), *self._legacy) if line)
+        restart = upgrade.RESTART.format(new=self._newer, old=__version__) if self._newer else ""
+        return "; ".join(line for line in (restart, self._note(), *self._legacy) if line)
 
     def _note(self) -> str:
         newest = self._newest

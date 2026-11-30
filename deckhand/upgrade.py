@@ -7,6 +7,7 @@ from pathlib import Path
 
 from deckhand import chores, config, git, ops, order
 from deckhand.features import Feature
+from deckhand.hosts import SEMVER
 from deckhand.reading import Reading
 from deckhand.records import Record, epoch
 from deckhand.step import Refusal
@@ -18,6 +19,8 @@ MERGED_BEFORE = "merged before deckhand first ran on this machine"
 WORKTREES = Path(".claude") / "worktrees"
 SETTINGS = Path(".claude") / "settings.json"
 MARKER = "DECKHAND_PROJECT"
+ROOT = Path(__file__).resolve().parent.parent
+RESTART = "deckhand {new} is installed and this engine runs {old}: press q, then start the engine again"
 LINE = (
     "clone {label} has deckhand 5.x work in .claude/worktrees ({names}): finish or park it on 5.1.2 first"
     " (see Upgrading from 5.x in the README); 6.0 starts nothing for it"
@@ -111,3 +114,29 @@ def settle(store: Store, found: Reading | None, since: str) -> Reading | None:
 
     feature = kept(found.feature) if found.feature is not None else None
     return replace(found, feature=feature, chores=[kept(f) for f in found.chores])
+
+
+def _semver(name: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in name.split("."))
+
+
+def newest_installed(root: Path) -> str | None:
+    versions = root.parent
+    if not (SEMVER.match(root.name) and versions.name == "deckhand" and versions.parent.parent.name == "cache"):
+        return None
+    try:
+        names = [
+            place.name
+            for place in versions.iterdir()
+            if SEMVER.match(place.name)
+            and not (place / ".orphaned_at").exists()
+            and os.access(place / "bin" / "deckhand", os.X_OK)
+        ]
+    except OSError:
+        return None
+    return max(names, key=_semver, default=None)
+
+
+def newer(root: Path, running: str) -> str | None:
+    newest = newest_installed(root) if SEMVER.match(running) else None
+    return newest if newest is not None and _semver(newest) > _semver(running) else None

@@ -492,3 +492,15 @@ def test_the_input_folder_is_made_private_under_the_temporary_directory(
     assert folder == tmp_path / launch.INPUT
     assert folder.is_dir() and (folder.stat().st_mode & 0o777) == 0o700
     assert launch.input_folder() == folder
+
+
+def test_a_hands_path_names_the_running_plugin(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    versions = tmp_path / "cache" / "acme" / "deckhand"
+    for name in ("6.0.0", "6.1.0"):
+        (versions / name / "bin").mkdir(parents=True)
+    protected = launch.protected(tmp_path / "config", tmp_path / "state")
+    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(versions / "6.0.0"))
+    monkeypatch.setenv("PATH", "/usr/bin")
+    policy = Policy(repository_label="widgets")
+    env = launch.hand_settings("ACME-7", tmp_path, tmp_path, policy, LocalConfig(), protected)["env"]
+    assert env["PATH"] == f"{versions / '6.0.0' / 'bin'}:/usr/bin"

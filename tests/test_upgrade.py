@@ -72,3 +72,36 @@ def test_first_run_is_stored_once():
     with LocalState(default_path()) as state:
         assert upgrade.first_run(state, "2026-11-30T10:00:00.000Z") == "2026-11-30T10:00:00.000Z"
         assert upgrade.first_run(state, "2026-12-01T10:00:00.000Z") == "2026-11-30T10:00:00.000Z"
+
+
+def installed(versions: Path, name: str, *, runnable: bool = True, orphaned: bool = False) -> Path:
+    root = versions / name
+    (root / "bin").mkdir(parents=True)
+    if runnable:
+        (root / "bin" / "deckhand").write_text("#!/bin/sh\n")
+        (root / "bin" / "deckhand").chmod(0o755)
+    if orphaned:
+        (root / ".orphaned_at").write_text("1")
+    return root
+
+
+def test_the_newest_installed_version_skips_orphaned_and_half_written(tmp_path: Path):
+    versions = tmp_path / "cache" / "acme" / "deckhand"
+    root = installed(versions, "6.0.0")
+    installed(versions, "6.0.1", orphaned=True)
+    installed(versions, "6.0.2", runnable=False)
+    installed(versions, "6.1.0")
+    installed(versions, "6.0.10")
+    (versions / "notes").mkdir()
+    assert upgrade.newest_installed(root) == "6.1.0"
+    assert upgrade.newer(root, "6.0.0") == "6.1.0"
+    assert upgrade.newer(root, "6.1.0") is None
+    assert upgrade.newer(root, "6.0.0rc1") is None
+
+
+def test_a_plugin_dir_outside_the_cache_has_no_newer_version(tmp_path: Path):
+    root = installed(tmp_path / "plugins" / "deckhand", "6.0.0")
+    installed(tmp_path / "plugins" / "deckhand", "6.1.0")
+    assert upgrade.newest_installed(root) is None
+    assert upgrade.newer(root, "6.0.0") is None
+    assert upgrade.newer(tmp_path / "deckhand", "6.0.0") is None
