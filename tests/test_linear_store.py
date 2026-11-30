@@ -156,7 +156,7 @@ def test_issue_without_project_maps_none(records: LocalRecords) -> None:
 
 
 def test_issue_not_found_is_none(records: LocalRecords) -> None:
-    client = FakeClient(Issue=LinearError("ENTITY_NOT_FOUND", "Entity not found: Issue"))
+    client = FakeClient(Issue=LinearError("INPUT_ERROR", "Entity not found: Issue"))
     assert LinearStore(client, records).issue(UUID) is None
 
 
@@ -236,8 +236,15 @@ def test_put_document_other_duplicate_entity_propagates(records: LocalRecords) -
         LinearStore(client, records).put_document("d1", UUID, "Plan", "x")
 
 
-def test_a_not_found_message_without_the_code_is_not_missing(records: LocalRecords) -> None:
-    client = FakeClient(Issue=LinearError("graphql", "Entity not found: Issue"))
+@pytest.mark.parametrize(
+    "error",
+    [
+        LinearError("graphql", "Entity not found: Issue"),
+        LinearError("INPUT_ERROR", "Argument invalid: label not found"),
+    ],
+)
+def test_a_not_found_message_without_the_code_is_not_missing(records: LocalRecords, error: LinearError) -> None:
+    client = FakeClient(Issue=error)
     with pytest.raises(LinearError):
         LinearStore(client, records).issue(UUID)
 
@@ -261,7 +268,7 @@ def test_document_of_a_project_names_the_project(records: LocalRecords) -> None:
 
 
 def test_document_not_found_is_none(records: LocalRecords) -> None:
-    client = FakeClient(Document=LinearError("ENTITY_NOT_FOUND", "Entity not found: Document"))
+    client = FakeClient(Document=LinearError("INPUT_ERROR", "Entity not found: Document"))
     assert LinearStore(client, records).document("d1") is None
 
 
@@ -306,7 +313,7 @@ def test_relations_reads_both_directions_blocks_only_sorted(records: LocalRecord
 
 
 def test_relations_of_a_missing_issue_is_empty(records: LocalRecords) -> None:
-    client = FakeClient(IssueRelations=LinearError("ENTITY_NOT_FOUND", "Entity not found: Issue"))
+    client = FakeClient(IssueRelations=LinearError("INPUT_ERROR", "Entity not found: Issue"))
     assert LinearStore(client, records).relations("m") == []
 
 
@@ -383,7 +390,7 @@ def test_ensure_relation_writes_nothing_when_held_whichever_form_is_passed(recor
 
 
 def test_an_unknown_identifier_refuses_before_any_write(records: LocalRecords) -> None:
-    client = FakeClient(Issue=LinearError("ENTITY_NOT_FOUND", "Entity not found: Issue"))
+    client = FakeClient(Issue=LinearError("INPUT_ERROR", "Entity not found: Issue"))
     with pytest.raises(Refusal, match="ACME-99"):
         LinearStore(client, records).relate("ACME-99", UUID)
     assert client.names == ["Issue"]
@@ -487,7 +494,7 @@ def test_project_maps_the_node(records: LocalRecords) -> None:
 
 
 def test_project_not_found_is_none(records: LocalRecords) -> None:
-    client = FakeClient(Project=LinearError("ENTITY_NOT_FOUND", "Entity not found: Project"))
+    client = FakeClient(Project=LinearError("INPUT_ERROR", "Entity not found: Project"))
     assert LinearStore(client, records).project("proj-1") is None
 
 
@@ -609,7 +616,7 @@ def test_project_issues_read_labels_past_the_nested_page(records: LocalRecords) 
 
 
 def test_project_issues_of_a_missing_project_is_empty(records: LocalRecords) -> None:
-    client = FakeClient(ProjectIssues=LinearError("ENTITY_NOT_FOUND", "Entity not found: Project"))
+    client = FakeClient(ProjectIssues=LinearError("INPUT_ERROR", "Entity not found: Project"))
     assert LinearStore(client, records).project_issues("proj-1") == []
 
 
@@ -727,7 +734,7 @@ def test_project_documents_carry_their_body_across_pages(records: LocalRecords) 
 
 
 def test_project_documents_of_a_missing_project_is_empty(records: LocalRecords) -> None:
-    client = FakeClient(ProjectDocuments=LinearError("ENTITY_NOT_FOUND", "Entity not found: Project"))
+    client = FakeClient(ProjectDocuments=LinearError("INPUT_ERROR", "Entity not found: Project"))
     assert LinearStore(client, records).project_documents("proj-1") == []
 
 
@@ -916,7 +923,7 @@ def test_more_than_fifty_ids_send_two_requests(records: LocalRecords) -> None:
 
 
 STALE = "stale-team-id"
-TEAM_GONE = LinearError("ENTITY_NOT_FOUND", "Entity not found: Team")
+TEAM_GONE = LinearError("INPUT_ERROR", "Entity not found: Team")
 NO_PROJECTS = {"team": {"projects": page([])}}
 
 

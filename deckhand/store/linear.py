@@ -12,11 +12,11 @@ from deckhand.step import Refusal
 from deckhand.store import Store, require_flat
 from deckhand.store.local import LocalRecords
 
-NOT_FOUND = "ENTITY_NOT_FOUND"
+NOT_FOUND = "Entity not found"
 
 
 def _missing(error: LinearError) -> bool:
-    return error.code == NOT_FOUND
+    return error.code == "INPUT_ERROR" and error.message.startswith(NOT_FOUND)
 
 
 def _nodes(connection: dict[str, Any], issue: str, field: str, limit: int) -> list[dict[str, Any]]:
