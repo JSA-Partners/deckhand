@@ -248,3 +248,25 @@ def test_a_prompt_with_no_terminal_says_how_to_load_the_key(stderr: str) -> None
     error = process.GitError("git push", 128, stderr)
     assert error.stderr_tail == process.NO_PROMPT
     assert "Device not configured" not in str(error)
+
+
+@pytest.mark.parametrize(
+    ("name", "found"),
+    [
+        ("ANTHROPIC_API_KEY", True),
+        ("ANTHROPIC_BASE_URL", True),
+        ("CLAUDE_CODE_OAUTH_TOKEN", True),
+        ("AWS_SECRET", True),
+        ("DB_PASSWORD", True),
+        ("MY_KEY_ID", False),
+        ("anthropic_api_key", False),
+        ("PATH", False),
+    ],
+)
+def test_a_secret_is_a_model_variable_or_a_credential_suffix(name: str, found: bool) -> None:
+    assert process.secret(name) is found
+
+
+def test_the_claude_process_still_carries_the_model_credential(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a")
+    assert process.environment("claude", "/usr/bin")["ANTHROPIC_API_KEY"] == "a"

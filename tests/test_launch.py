@@ -6,6 +6,8 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from deckhand import launch, process
 from deckhand.config import LocalConfig
@@ -54,15 +56,46 @@ def layout(tmp_path: Path, home: Path) -> dict:
     protected = launch.protected(config, state)
     policy = Policy(repository_label="widgets", sandbox_domains=["github.com", "proxy.golang.org"])
     local = LocalConfig(sandbox_write=["~/.cache/uv", "/opt/cache"])
-    settings = launch.hand_settings("ACME-7", clone, worktree, policy, local, protected)
+    settings = launch.hand_settings("ACME-7", clone, worktree, policy, local, protected, environ={})
     return {
         "settings": settings,
+        "protected": protected,
         "captain": launch.captain_settings(protected),
         "secrets": [config, config_real, home / ".config" / "deckhand", home / ".config" / "gh"],
         "state": (state, state_real),
         "clone": (clone, clone_real),
         "worktree": (worktree, worktree_real),
     }
+
+
+def settings(layout: dict, environ: dict[str, str]) -> dict:
+    clone, worktree, policy = layout["clone"][0], layout["worktree"][0], Policy(repository_label="widgets")
+    return launch.hand_settings("ACME-7", clone, worktree, policy, LocalConfig(), layout["protected"], environ=environ)
+
+
+@given(st.dictionaries(st.from_regex(r"[A-Za-z_][A-Za-z0-9_]{0,30}", fullmatch=True), st.just("v")))
+def test_every_passed_secret_is_denied_to_a_hands_bash(environ: dict[str, str]) -> None:
+    denied = set(launch.denied_env(environ))
+    assert {n for n in environ if process.passed(n) and process.secret(n)} <= denied
+    assert set(launch.SECRET_ENV) <= denied
+
+
+def test_the_model_credentials_are_denied_to_a_hands_bash(layout: dict) -> None:
+    env = {"ANTHROPIC_API_KEY": "a", "ANTHROPIC_AUTH_TOKEN": "b", "CLAUDE_CODE_OAUTH_TOKEN": "c", "MY_KEY_ID": "d"}
+    envs = settings(layout, environ=env)["sandbox"]["credentials"]["envVars"]
+    names = {entry["name"] for entry in envs}
+    assert {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN"} <= names
+    assert "MY_KEY_ID" not in names
+    assert {entry["mode"] for entry in envs} == {"deny"}
+    assert [entry["name"] for entry in envs] == sorted(names)
+
+
+def test_a_hand_cannot_write_the_captains_input_folders(layout: dict) -> None:
+    deny = layout["settings"]["permissions"]["deny"]
+    deny_write = layout["settings"]["sandbox"]["filesystem"]["denyWrite"]
+    for form in launch.captain_inputs():
+        assert str(form) in deny_write
+        assert rule("Edit", form, "/**") in deny
 
 
 def covers(pattern: str, target: str) -> bool:
