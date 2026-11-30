@@ -20,6 +20,9 @@ def check_entries(local: LocalConfig) -> None:
         for entry in entries:
             if not (entry == "~" or entry.startswith(("/", "~/"))):
                 raise Refusal(f"{key} entry {entry} is not an absolute path")
+            # A .. after a symlink leads somewhere other than the text reads.
+            if ".." in entry.split("/"):
+                raise Refusal(f"{key} entry {entry} has a .. segment")
 
 
 def local() -> LocalConfig:

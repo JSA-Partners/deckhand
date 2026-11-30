@@ -613,6 +613,14 @@ def test_a_relative_sandbox_read_entry_refuses(tmp_path: Path, home: Path, reach
 
 
 @pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
+def test_an_entry_through_tmp_and_back_into_home_refuses(tmp_path: Path, home: Path, reach: dict, key: str) -> None:
+    entry = f"/tmp/..{home}/.ssh"
+    with pytest.raises(Refusal) as refused:
+        launch.check_sandbox_read(LocalConfig(**{key: [entry]}), reach["protected"])
+    assert refused.value.rule == f"{key} entry {entry} has a .. segment"
+
+
+@pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
 def test_an_entry_under_another_users_home_refuses(tmp_path: Path, home: Path, reach: dict, key: str) -> None:
     local = LocalConfig(**{key: ["~nosuchuserzz/x"]})
     with pytest.raises(Refusal, match="is not an absolute path$"):

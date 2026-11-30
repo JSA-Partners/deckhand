@@ -100,7 +100,15 @@ def test_an_entry_not_under_slash_or_tilde_slash_refuses(key, entry):
     assert refused.value.rule == f"{key} entry {entry} is not an absolute path"
 
 
-@pytest.mark.parametrize("entry", ["/opt/cache", "~", "~/", "~/.cache/uv"])
+@pytest.mark.parametrize("entry", ["/opt/../opt/cache", "/tmp/../Users/acme/.ssh", "~/..", "~/x/../.ssh/*"])
+@pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
+def test_an_entry_with_a_parent_segment_refuses(key, entry):
+    with pytest.raises(Refusal) as refused:
+        config.check_entries(LocalConfig(**{key: [entry]}))
+    assert refused.value.rule == f"{key} entry {entry} has a .. segment"
+
+
+@pytest.mark.parametrize("entry", ["/opt/cache", "~", "~/", "~/.cache/uv", "/opt/..cache", "/opt/cache.."])
 def test_an_entry_under_slash_or_tilde_slash_passes(entry):
     config.check_entries(LocalConfig(sandbox_read=[entry], sandbox_write=[entry]))
 
