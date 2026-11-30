@@ -11,7 +11,7 @@ from deckhand.checks import passing
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import DEFAULT_BASE, Located, StoryStep, branch_of
-from deckhand.summary import SHAPE, ChangeSummary, around, digest, location, parse_summary
+from deckhand.summary import SHAPE, ChangeSummary, around, digest, instruction_files, location, parse_summary
 
 USAGE = (
     "signoff takes REF and [--team-key KEY] on both verbs; context [--screen 1-5] [--json],"
@@ -118,7 +118,12 @@ class Signoff(StoryStep):
         summary = signoff.held_summary(at.records, at.story["id"], at.head)
         if summary is None or at.head is None:
             return ["no change summary is saved at this head"]
-        lines = [] if summary.to_check else ["nothing in the diff shows a new line to check"]
+        try:
+            changed = git.changed_files(at.path or at.clone, DEFAULT_BASE, self._runner, head=at.head)
+            lines = [f"instruction file changed: {path}" for path in instruction_files(changed)]
+        except git.GitError:
+            lines = [f"the changed files cannot be read at {at.head}"]
+        lines += [] if summary.to_check else ["nothing in the diff shows a new line to check"]
         for entry in summary.to_check:
             path, line = location(entry.where)
             try:

@@ -132,8 +132,8 @@ def commits_between(path: Path, base: str, head: str, runner: Runner = run) -> l
     return call(["git", "log", "--oneline", f"{base}..{head}"], path, runner).splitlines()
 
 
-def changed_files(worktree: Path, base: str, runner: Runner = run) -> list[str]:
-    out = call(["git", "diff", "--name-only", f"{base}...HEAD"], worktree, runner)
+def changed_files(worktree: Path, base: str, runner: Runner = run, head: str = "HEAD") -> list[str]:
+    out = call(["git", "diff", "--name-only", f"{base}...{head}"], worktree, runner)
     return out.splitlines()
 
 
