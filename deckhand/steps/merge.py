@@ -93,12 +93,13 @@ class Merge(StoryStep):
                 raise Refusal(f"the pull request is at {pr['headRefOid']}, behind {head}; push the signed head first")
             moved_to = f"head moved: the pull request is at {pr['headRefOid']}"
             self._void(at.story, held, moved_to, signoff.HEAD_MOVED, pr, repo)
+        mergeable = pr["mergeable"]
+        if mergeable == CONFLICTING:
+            self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
         if pr["isDraft"]:
             gh.mark_ready(pr["number"], repo, self._runner)
-        start, mergeable = self._clock(), pr["mergeable"]
+        start = self._clock()
         while True:
-            if mergeable == CONFLICTING:
-                self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
             found = gh.checks(pr["number"], repo, self._runner)
             if found.state == "fail":
                 failed = "checks failed: " + ", ".join(found.failing)
@@ -112,13 +113,17 @@ class Merge(StoryStep):
                 return
             self._sleep(min(INTERVAL, WAIT - waited))
             mergeable = self._mergeable(branch, repo)
+            if mergeable == CONFLICTING:
+                self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
         try:
             gh.merge_pinned(pr["number"], repo, head, self._runner)
         except gh.HeadMoved:
             refused = "head moved: GitHub refused the merge pinned to the signed head"
             self._void(at.story, held, refused, signoff.HEAD_MOVED, pr, repo)
         except gh.Conflict:
-            self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
+            if self._mergeable(branch, repo) == CONFLICTING:
+                self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
+            raise
         print(f"done: merged {ref} at {head}")
 
     def _void(self, story: dict, sign: Record, reason: str, cause: str, pr: dict | None, repo: str) -> None:
