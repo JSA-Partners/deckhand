@@ -265,7 +265,7 @@ def test_a_void_sign_off_is_not_merging():
     branch_round(log, 1, [])
     summary = summarized(log)
     sign = signed(log)
-    log.add(signoff.void_record("s1", sign, "checks failed: lint"))
+    log.add(signoff.void_record("s1", sign, "checks failed: lint", signoff.CHECKS_FAILED))
     assert log.of() == stage.Stage(stage.SIGN_OFF, None, summary.at)
 
 

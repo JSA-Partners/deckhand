@@ -79,7 +79,7 @@ def test_merge_refuses_when_head_moved(tmp_path: Path, repo: Path, state: Path, 
     ]
     [void] = voids(store)
     nonce = signoff.signed(store.records("s1"), "s1").data["nonce"]
-    assert (void.subject, void.data["head"]) == (f"s1:{nonce}", "c2")
+    assert (void.subject, void.data["head"], void.data["cause"]) == (f"s1:{nonce}", "c2", "head-moved")
     assert overview(store, repo, capsys)["missing"] == ["the sign-off at c2 is void: " + void.data["reason"]]
     with pytest.raises(Refusal, match="no current sign-off"):
         merge(store, repo, Gh())
@@ -122,7 +122,7 @@ def test_checks_failing_after_pending_void_the_sign_off(
     with pytest.raises(Refusal, match="checks failed: check 0"):
         merge(store, repo, gh, clock)
     assert clock.slept == [15] and gh.ran("gh", "pr", "merge") == []
-    assert [v.data["reason"] for v in voids(store)] == ["checks failed: check 0"]
+    assert [(v.data["reason"], v.data["cause"]) for v in voids(store)] == [("checks failed: check 0", "checks-failed")]
 
 
 def test_merge_refuses_when_github_finds_the_head_moved(
@@ -132,7 +132,7 @@ def test_merge_refuses_when_github_finds_the_head_moved(
     sign(store, repo, state, capsys)
     with pytest.raises(Refusal, match="void, head moved"):
         merge(store, repo, Gh(moved=True))
-    assert [v.data["head"] for v in voids(store)] == ["c2"]
+    assert [(v.data["head"], v.data["cause"]) for v in voids(store)] == [("c2", "head-moved")]
 
 
 def test_merge_refuses_on_failed_checks(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
@@ -274,7 +274,7 @@ def test_a_local_head_move_is_voided_when_github_cannot_be_reached(
     unreachable.head = "c3"
     with pytest.raises(Refusal, match="void, head moved: the worktree is at c3.*may still be ready"):
         Merge(store, unreachable, repo, clock.sleep, clock).apply(["s1", *TEAM])
-    assert [v.data["head"] for v in voids(store)] == ["c2"]
+    assert [(v.data["head"], v.data["cause"]) for v in voids(store)] == [("c2", "head-moved")]
 
 
 def test_merge_waits_for_second_signoff(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):

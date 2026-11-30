@@ -17,6 +17,7 @@ VOID = "sign-off-void"
 TUICR = "tuicr-review"
 IN_TUICR = "tuicr"
 SECOND = "second-sign-off"
+CHECKS_FAILED, HEAD_MOVED, CONFLICT = "checks-failed", "head-moved", "conflict"
 
 
 def summary_record(story: str, head: str, summary: ChangeSummary) -> Record:
@@ -123,15 +124,23 @@ def signed_head(record: Record) -> str:
     return record.version.split(":", 1)[0]
 
 
-def void_record(story: str, sign: Record, reason: str, author: str = "agent:merge") -> Record:
+def void_record(story: str, sign: Record, reason: str, cause: str, author: str = "agent:merge") -> Record:
     nonce, head = sign.data.get("nonce", ""), signed_head(sign)
     shown = {key: sign.data[key] for key in ("name", "repo") if key in sign.data}
-    data = {"head": head, "nonce": nonce, "reason": reason, "signed_at": sign.at} | shown
+    data = {"head": head, "nonce": nonce, "reason": reason, "cause": cause, "signed_at": sign.at} | shown
     return Record(VOID, f"{story}:{nonce}", head, author, data)
 
 
 def voided(records: list[Record], story: str, sign: Record) -> Record | None:
     return versions.held(records, VOID, f"{story}:{sign.data.get('nonce', '')}")
+
+
+def resign_due(records: list[Record], story: str, head: str) -> Record | None:
+    held = signed(records, story)
+    void = voided(records, story, held) if held is not None else None
+    if void is None or void.data.get("cause") != CHECKS_FAILED or void.data.get("head") != head:
+        return None
+    return void
 
 
 def _first(records: list[Record], story: str, head: str) -> bool:

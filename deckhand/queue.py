@@ -73,9 +73,16 @@ def _signoff(story: dict, records: list[Record]) -> list[Item]:
     head = summary.data.get("head") if summary else None
     version = signoff.version_at(records, story["id"], head) if isinstance(head, str) else None
     sign = versions.held(records, signoff.KIND, story["id"])
-    if summary is None or version is None or (sign is not None and sign.version == version):
+    if summary is None or version is None:
         return []
     next = [f"{SIGNOFF_SKILL} {story['identifier']}"]
+    void = signoff.resign_due(records, story["id"], head)
+    if void is not None:
+        again = "sign again once they pass, or send it back"
+        line = f"the sign-off at {head[:12]} is void: {void.data.get('reason')}; {again}"
+        return [story_item(signoff.KIND, 0, story, void.at, [line], next, head)]
+    if sign is not None and sign.version == version:
+        return []
     return [story_item(signoff.KIND, 0, story, summary.at, [f"ready to sign off at {head[:12]}"], next, head)]
 
 

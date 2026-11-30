@@ -110,7 +110,8 @@ def _void(store: Store, story: str, records: list[Record], head: str, failed: st
     if sign is None or sign.data.get("answer") != signoff.SIGN or signoff.signed_head(sign) != head:
         return
     if signoff.voided(records, story, sign) is None:
-        ops.ensure_record(store, story, signoff.void_record(story, sign, f"checks failed: {failed}", "agent:checks"))
+        void = signoff.void_record(story, sign, f"checks failed: {failed}", signoff.CHECKS_FAILED, "agent:checks")
+        ops.ensure_record(store, story, void)
 
 
 register("checks")(Checks)

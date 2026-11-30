@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, features, implplan, queue, stalls
+from deckhand import asks, features, implplan, queue, signoff, stalls
 from deckhand.fleet import Fleet
 from deckhand.policy import Policy
 from deckhand.records import HAND, Record, iso
 from deckhand.store.fake import FakeStore
 from tests.test_implplan import manifest
-from tests.test_queue import ME, alpha, asked, hand, kinds, started, waiting
+from tests.test_queue import ME, alpha, asked, checks_voided, hand, kinds, started, waiting
 from tests.test_step_build import repo, state
 from tests.test_step_signoff import ready, sign
 
@@ -189,3 +189,13 @@ def test_a_done_story_never_gets_a_stalled_item():
     assert [i.ref for i in stalled_items(store, {"ACME-1": 1})] == ["ACME-1"]
     store.set_issue_state("s1", "Done")
     assert stalled_items(store, {"ACME-1": 1}) == []
+
+
+def test_a_hand_waiting_on_a_re_sign_is_not_stalled():
+    store = alpha()
+    checks_voided(store)
+    started(store, "s1")
+    story, records = store.issue("s1") | {"state": "In Review"}, store.records("s1")
+    assert signoff.resign_due(records, "s1", "c2") is not None
+    assert stalls.waiting(story, records, second=False)
+    assert not stalls.stalled(story, records, None, "story")
