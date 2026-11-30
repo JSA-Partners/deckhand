@@ -6,6 +6,7 @@ import shlex
 import shutil
 import sys
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -105,16 +106,19 @@ def _mentions(text: str, places: Places) -> bool:
     return any(path in text or shlex.quote(path) in text for path in paths)
 
 
+def _hosted(kind: str, places: Places) -> tuple[str, Callable[[str], bool]]:
+    if kind == "ccline":
+        bare = str(places.config / SEGMENT)
+        return bare, lambda text: hosts.ccline_owns(text, bare)
+    return _segment(places), lambda text: MARK in text
+
+
 def _state(places: Places) -> dict[str, Any]:
     try:
         state = json.loads((places.config / STATE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return state if isinstance(state, dict) else {}
-
-
-def _ours(text: str) -> bool:
-    return MARK in text
 
 
 def _set_line(plan: _Plan, places: Places, data: dict, raw: bytes | None, line: dict) -> None:
@@ -128,7 +132,7 @@ def _plan(places: Places, data: dict, raw: bytes | None) -> _Plan:
     line = current if isinstance(current, dict) else {}
     command = line.get("command") if isinstance(line.get("command"), str) else ""
     plan = _Plan(hosts.owner(command), original=current if isinstance(current, dict) else None)
-    if command and _ours(command):
+    if command and MARK in command:
         plan.installed = True
         owner = _state(places).get("owner") or ("claude-hud" if "claude-hud" in command else "none")
         plan.owner = "deckhand" if owner == "none" else owner
@@ -160,7 +164,7 @@ def _plan(places: Places, data: dict, raw: bytes | None) -> _Plan:
     if plan.owner in tools:
         method, path, fit, kind = tools[plan.owner]
         raw_tool = _read(path) if path is not None else None
-        installed, after = fit(raw_tool, _segment(places), _ours)
+        installed, after = fit(raw_tool, *_hosted(kind, places))
         if installed or after is not None:
             plan.method, plan.installed = method, installed
             if after is not None:
@@ -297,7 +301,7 @@ def install(places: Places, now: datetime | None = None) -> list[str]:
         if isinstance(entry, dict)
         and entry.get("kind") in ("ccstatusline", "ccline")
         and entry.get("path") not in written
-        and _ours((_read(Path(str(entry.get("path")))) or b"").decode("utf-8", "replace"))
+        and _hosted(entry["kind"], places)[1]((_read(Path(str(entry.get("path")))) or b"").decode("utf-8", "replace"))
     ]
     state = {
         "owner": plan.owner,
@@ -336,7 +340,7 @@ def _reverse(entry: dict, current: bytes, state: dict, places: Places) -> bytes 
     if entry["kind"] == "ccstatusline":
         return hosts.drop_widget(_json(path, current), current)
     text = current.decode()
-    block = hosts.ccline_block(_segment(places))
+    block = hosts.ccline_block(_hosted("ccline", places)[0])
     return text.replace(block, "", 1).encode() if block in text else None
 
 
@@ -379,7 +383,7 @@ def remove(places: Places, now: datetime | None = None) -> list[str]:
         reversed_ = _reverse(entry, current, state, places)
         if reversed_ is not None:
             restores.append((path, reversed_))
-        elif _ours(current.decode("utf-8", "replace")):
+        elif _hosted(entry["kind"], places)[1](current.decode("utf-8", "replace")):
             raise Refusal(f"{path} changed since setup and still runs the deckhand segment; edit it by hand")
     lines = []
     for path, content in restores:

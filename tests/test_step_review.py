@@ -332,9 +332,10 @@ class BranchGit:
     def __call__(self, argv, cwd=None, stdin=None):
         self.argvs.append(argv)
         self.calls.append((argv, cwd))
-        out = {"merge-base": "base1\n", "rev-parse": f"{self.head}\n", "merge-tree": "tree1\n"}.get(argv[1], "")
-        if argv[1] == "diff":
-            out = self.diffs[" ".join(argv[2:])]
+        words = argv[3:] if argv[1:2] == ["-c"] else argv[1:]
+        out = {"merge-base": "base1\n", "rev-parse": f"{self.head}\n", "merge-tree": "tree1\n"}.get(words[0], "")
+        if words[0] == "diff":
+            out = self.diffs[" ".join(words[1:])]
         code = int(argv[2:3] == ["--is-ancestor"] and not self.ancestor)
         return subprocess.CompletedProcess(argv, code, out, "")
 

@@ -43,7 +43,7 @@ SESSION_ENV = frozenset(
         "CLAUDE_PROJECT_DIR",
     }
 )
-Runner = Callable[[list[str], Path | None, str | None], subprocess.CompletedProcess[str]]
+Runner = Callable[..., subprocess.CompletedProcess[str]]
 
 
 UNTRUSTED = (
@@ -97,7 +97,7 @@ def environment(program: str, search: str) -> dict[str, str]:
 
 
 def run(
-    argv: list[str], cwd: Path | None = None, stdin: str | None = None, alone: bool = False
+    argv: list[str], cwd: Path | None = None, stdin: str | None = None, alone: bool = False, timeout: float = TIMEOUT
 ) -> subprocess.CompletedProcess[str]:
     command = " ".join(argv[:2])
     search = trusted_path()
@@ -113,11 +113,11 @@ def run(
             capture_output=True,
             text=True,
             check=False,
-            timeout=TIMEOUT,
+            timeout=timeout,
             start_new_session=alone,
         )
     except subprocess.TimeoutExpired:
-        raise GitError(command, -1, f"timed out after {TIMEOUT} seconds") from None
+        raise GitError(command, -1, f"timed out after {timeout} seconds") from None
     except FileNotFoundError:
         raise GitError(command, -1, f"{argv[0]} not found") from None
     except OSError as error:

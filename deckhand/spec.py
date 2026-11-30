@@ -91,7 +91,7 @@ def text(spec: Spec) -> str:
     after_merge = "\n".join(f"- {item}" for item in spec.after_merge) or "none"
     return _blocks(
         [
-            ("After merge", after_merge),
+            ("After merge, in the development environment", after_merge),
             ("Contract", spec.contract),
             ("Decisions", decisions),
             ("Examples", spec.examples),

@@ -13,7 +13,10 @@ SHAPE = {
     "docs_false": 'a list of {"path", "sentence"}, the docs this story makes false',
     "contract_sites": "a list of paths where the Contract is honored",
     "invariant_sites": "a list of paths where an Invariant is enforced",
-    "after_merge": "optional, the follow-ups after the merge, with each After merge item of the spec word for word",
+    "after_merge": (
+        "optional, the follow-ups after the merge, with each After merge item of the spec word for word; "
+        "a release or deploy to production is its own story"
+    ),
 }
 _REQUIRED = ("files", "criteria", "docs_false", "contract_sites", "invariant_sites")
 

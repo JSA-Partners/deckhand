@@ -9,7 +9,7 @@ def test_long_titles_end_in_an_ellipsis_and_every_row_fits():
         lines = shown(cols=cols)
         assert all(frame.cells(line.text) <= cols for line in lines)
     row = section(shown(cols=70), "working")[0]
-    assert "Add a farewell banner to the g... branch review 2" in row
+    assert "Add a farewell banner to the... branch review 2" in row
 
 
 def test_wide_characters_count_two_cells():
@@ -107,3 +107,12 @@ def test_at_sixty_columns_a_long_ref_and_state_keep_the_age():
         status = sample(items=[item("k1", kind, ref, "Print every greeting", 14, "next")], stories=[], hands=[])
         row = section(shown(status, sessions=[], cols=60), "needs you")[0]
         assert row.split()[-2:] == [kind, "14m"] and frame.cells(row) <= 60
+
+
+def test_an_age_of_seven_hours_forty_seven_minutes_shows_whole():
+    waiting = item("k1", "sign-off", "ACME-14", "Print every greeting", 467, "next")
+    status = sample(items=[waiting], stories=[], hands=[])
+    wide = section(shown(status, sessions=[], cols=frame.WIDTH), "needs you")[0]
+    assert wide.endswith(" 7h 47m") and frame.cells(wide) <= frame.WIDTH
+    narrow = section(shown(status, sessions=[], cols=frame.NARROW), "needs you")[0]
+    assert narrow.endswith(" 7h 47m") and "Print every greeting" in narrow and frame.cells(narrow) <= frame.NARROW

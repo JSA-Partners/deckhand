@@ -26,7 +26,7 @@ def split_key(buffer: str) -> tuple[str, str]:
     if not buffer.startswith(ESC) or len(buffer) == 1:
         return buffer[:1], buffer[1:]
     if buffer[1] not in "[O":
-        return ESC, buffer[1:]
+        return buffer[:2], buffer[2:]
     end = next((n for n in range(2, len(buffer)) if buffer[n].isalpha() or buffer[n] == "~"), len(buffer) - 1)
     return buffer[: end + 1], buffer[end + 1 :]
 

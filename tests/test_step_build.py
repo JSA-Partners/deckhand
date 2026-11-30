@@ -46,7 +46,7 @@ class Shell:
         self.argvs: list[list[str]] = []
         self.created = False
 
-    def __call__(self, argv, cwd=None, stdin=None):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
         self.argvs.append(argv)
         out, code = "", 0
         if argv[:2] == ["git", "rev-parse"] and "--verify" in argv:

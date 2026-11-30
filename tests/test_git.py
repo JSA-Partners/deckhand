@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import git
+from deckhand import git, tuicr
 from deckhand.step import Refusal
 
 
@@ -46,8 +46,8 @@ def test_diff_with_and_without_paths() -> None:
     assert git.diff(WT, "main", runner=fake) == "d1"
     assert git.diff(WT, "main", ["a.py"], runner=fake) == "d2"
     assert fake.argvs == [
-        ["git", "diff", "main...HEAD"],
-        ["git", "diff", "main...HEAD", "--", "a.py"],
+        ["git", "-c", "core.quotePath=false", "diff", "main...HEAD"],
+        ["git", "-c", "core.quotePath=false", "diff", "main...HEAD", "--", "a.py"],
     ]
 
 
@@ -103,6 +103,16 @@ def test_apply_hunks_builds_in_a_scratch_worktree(tmp_path: Path, monkeypatch: p
     assert out("diff", "--name-only", "main", sha) == "a.txt"
     assert out("show", f"{sha}:a.txt") == "one\ntwo"
     assert out("worktree", "list", "--porcelain").count("worktree ") == 2
+
+
+def test_a_non_ascii_path_parses_to_its_own_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone = repo_with_story(tmp_path, monkeypatch)
+    story = git.worktree_add(clone, "story", "main")
+    name = "caf\u00e9.py"
+    (story / name).write_text("one\n")
+    subprocess.run(["git", "add", name], cwd=story, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "story"], cwd=story, check=True)
+    assert [hunk.path for hunk in tuicr.parse_hunks(git.diff(story, "main"))] == [name]
 
 
 def reviewed_story(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sibling: str = "s.txt") -> tuple[Path, Path, str]:
