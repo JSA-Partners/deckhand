@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from deckhand import answers, features, git, inputs, ops, spikes
 from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
@@ -7,7 +9,7 @@ from deckhand.store.local import default_path
 from deckhand.store.open import Stores
 from deckhand.store.state import LocalState
 
-USAGE = "spike takes KEY and [--team-key KEY] on both verbs, and on apply --file ANSWER.md"
+USAGE = "spike takes KEY and [--team-key KEY] on both verbs, context also [--json], and on apply --file ANSWER.md"
 SHAPE = (
     "what was found",
     "how it was verified",
@@ -25,10 +27,12 @@ def _with_gaps(text: str, key: str) -> str:
 
 
 def _parse(args: list[str]) -> dict:
-    found: dict = {"words": []}
+    found: dict = {"words": [], "json": False}
     rest = iter(args)
     for arg in rest:
-        if arg in ("--team-key", "--file"):
+        if arg == "--json":
+            found["json"] = True
+        elif arg in ("--team-key", "--file"):
             found[arg[2:].replace("-", "_")] = next(rest, "")
         elif arg.startswith("--"):
             raise Refusal(f"unknown argument {arg}; {USAGE}")
@@ -49,12 +53,16 @@ class Spike:
         return self._stores("app")
 
     def context(self, args: list[str]) -> None:
-        key = _parse(args)["words"][0]
+        parsed = _parse(args)
+        key = parsed["words"][0]
         path = spikes.question_path(answers.state_dir(), key)
         try:
             question = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             question = "no question is saved for this key"
+        if parsed["json"]:
+            print(json.dumps({"spike": key, "question": question, "answer_holds": list(SHAPE)}, indent=2))
+            return
         print(f"spike: {key}")
         print(f"question: {question}")
         print("the answer holds, in this order:")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pytest
 
 from deckhand import status, watch
 from deckhand.step import Refusal, hand_may_apply
-from deckhand.steps.watch import POLL, Watch
+from deckhand.steps.watch import POLL, USAGE, Watch
 from deckhand.store.state import LocalState
 from tests.test_status import AT, ROW, question, snapshot, write
 
@@ -290,3 +291,10 @@ def test_a_draft_saved_in_the_store_rings_a_held_watcher_through_the_snapshot(db
     with pytest.raises(StopIteration):
         Watch(sleep=passes({2: saved, 4: written}, 6)).apply(["captain"])
     assert capsys.readouterr().out == watch.DRAFT + "\n"
+
+
+def test_watch_context_json_prints_the_same_facts(capsys):
+    Watch().context([])
+    text = capsys.readouterr().out
+    Watch().context(["--json"])
+    assert json.loads(capsys.readouterr().out) == {"usage": USAGE} and text == f"{USAGE}\n"

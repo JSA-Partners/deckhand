@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import json
+
 from deckhand import approval, claims, features, inputs, ops, planning, queue, spec, versions
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import StoryStep
 from deckhand.store import Store
 
-USAGE = "draft takes REF and [--team-key KEY] on both verbs, and on apply --file DRAFT.md, take or drop"
+USAGE = (
+    "draft takes REF and [--team-key KEY] on both verbs, context also [--json],"
+    " and on apply --file DRAFT.md, take or drop"
+)
 PURPOSE = "draft"
 TITLE = "Draft"
 SHAPE = (
@@ -18,10 +23,12 @@ SHAPE = (
 
 
 def _parse(args: list[str]) -> dict:
-    found: dict = {"words": []}
+    found: dict = {"words": [], "json": False}
     rest = iter(args)
     for arg in rest:
-        if arg in ("--team-key", "--file"):
+        if arg == "--json":
+            found["json"] = True
+        elif arg in ("--team-key", "--file"):
             found[arg[2:].replace("-", "_")] = next(rest, "")
         elif arg.startswith("--"):
             raise Refusal(f"unknown argument {arg}; {USAGE}")
@@ -45,15 +52,29 @@ class Draft(StoryStep):
         stub = next((r for r in records if r.kind == "stub"), None)
 
         def items(name: str) -> list[str]:
-            return [f"{name}: {item}" for item in (stub.data.get(name, []) if stub else [])]
+            return [str(item) for item in (stub.data.get(name, []) if stub else [])]
 
-        def decisions() -> list[str]:
-            items = versions.drafts(records).items()
-            return [f"decisions: {item}: {approval.item_answer(records, item, draft)}" for item, draft in items]
-
+        decided = [
+            f"{item}: {approval.item_answer(records, item, draft)}" for item, draft in versions.drafts(records).items()
+        ]
+        if parsed["json"]:
+            found = {
+                "story": f"{ref} {story['title']}",
+                "contract": spec.planning_text(store, feature, ("Contract",)),
+                "decisions": decided,
+                "planning": spec.planning_text(store, feature, ("Frame", "Shape", "Examples")),
+                "description": story["description"] or "no description",
+                "unknowns": items("unknowns"),
+                "new_here": items("new_here"),
+                "draft_holds": list(SHAPE),
+            }
+            print(json.dumps(found, indent=2))
+            return
         first = [f"story: {ref} {story['title']}", spec.planning_text(store, feature, ("Contract",))]
-        first += [*decisions(), spec.planning_text(store, feature, ("Frame", "Shape", "Examples"))]
-        rest = [story["description"] or "no description", *items("unknowns"), *items("new_here")]
+        first += [f"decisions: {item}" for item in decided]
+        first += [spec.planning_text(store, feature, ("Frame", "Shape", "Examples"))]
+        rest = [story["description"] or "no description"]
+        rest += [f"unknowns: {item}" for item in items("unknowns")] + [f"new_here: {i}" for i in items("new_here")]
         rest += ["the draft holds, in this order:", *(f"- {part}" for part in SHAPE)]
         print(spec.fitted(f"{ref}-draft", "\n".join(first) + "\n", "\n".join(rest) + "\n"), end="")
 

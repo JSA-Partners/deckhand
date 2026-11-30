@@ -9,7 +9,7 @@ import pytest
 from deckhand import implplan, review
 from deckhand.records import Record
 from deckhand.step import Refusal
-from deckhand.steps.implplan import ImplPlan
+from deckhand.steps.implplan import USAGE, ImplPlan
 from deckhand.store.fake import FakeStore
 from tests import origin
 from tests.test_feature_approval import approve_everything, setup
@@ -226,3 +226,14 @@ def test_implplan_refuses_a_plan_that_drops_an_after_merge_item(tmp_path: Path, 
     with pytest.raises(Refusal, match="the plan drops the after-merge item rotate the key the person approved"):
         step(store, repo).apply(files(tmp_path, manifest(after_merge=["drop the old queue", "Rotate the key"])))
     assert store.writes == []
+
+
+def test_implplan_context_json_prints_the_same_facts(capsys: pytest.CaptureFixture[str], repo: Path):
+    step(FakeStore(), repo).context(["s1", *TEAM])
+    text = capsys.readouterr().out
+    step(FakeStore(), repo).context(["--json"])
+    found = json.loads(capsys.readouterr().out)
+    assert found == {"usage": USAGE, "fields": implplan.SHAPE}
+    assert text.splitlines()[0] == USAGE and all(
+        f"- {name}: {meaning}" in text for name, meaning in found["fields"].items()
+    )
