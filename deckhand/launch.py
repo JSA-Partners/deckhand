@@ -234,9 +234,10 @@ def _writable_in_home(local: LocalConfig, protected: Protected) -> list[Path]:
 # The plugin's code runs outside the sandbox through the exempt deckhand command, so a hand must never write it.
 def _refuse_plugin_in_reach(clone: Path, worktree: Path, local: LocalConfig) -> None:
     plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
-    for label, path in [*local.clones.items(), (str(clone), clone), (str(worktree), worktree)] if plugin else []:
+    named = [(f"clone {label}", path) for label, path in [*local.clones.items(), (str(clone), clone)]]
+    for held, path in [*named, (f"the worktree {worktree}", worktree)] if plugin else []:
         if any(_holds(outer, inner) for outer in _forms(Path(plugin)) for inner in _forms(path)):
-            raise Refusal(f"the plugin dir {plugin} holds clone {label}; run deckhand from a separate checkout")
+            raise Refusal(f"the plugin dir {plugin} holds {held}; run deckhand from a separate checkout")
 
 
 # The claude process needs its model credential; a hand's Bash never does.

@@ -716,3 +716,15 @@ def test_a_path_directory_holding_a_clone_is_not_reopened(
     hand = launch.hand_settings("ACME-7", clone, clone / ".worktrees" / "acme-7", policy, local, reach["protected"])
     assert str(work) not in hand["sandbox"]["filesystem"]["allowRead"]
     assert str(work) not in hand["sandbox"]["filesystem"]["denyWrite"]
+
+
+def test_a_plugin_dir_holding_the_worktree_names_the_worktree(
+    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worktree = tmp_path / "clone" / ".worktrees" / "acme-7"
+    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(worktree))
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [])
+    assert refused.value.rule == (
+        f"the plugin dir {worktree} holds the worktree {worktree}; run deckhand from a separate checkout"
+    )
