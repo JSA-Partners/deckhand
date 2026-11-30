@@ -129,7 +129,7 @@ def denied_env(environ: Mapping[str, str]) -> list[str]:
     return sorted({*SECRET_ENV, *(name for name in environ if process.passed(name) and process.secret(name))})
 
 
-def _hand_env(ref: str, roots: list[Path], kind: str) -> dict[str, str]:
+def _hand_env(ref: str, roots: list[Path], kind: str, web: list[str]) -> dict[str, str]:
     env = {
         "UV_NO_CACHE": "1",
         "DECKHAND_ROLE": "hand",
@@ -137,6 +137,7 @@ def _hand_env(ref: str, roots: list[Path], kind: str) -> dict[str, str]:
         ("DECKHAND_SPIKE" if kind == SPIKE else "DECKHAND_STORY"): ref,
     }
     env.update({name: os.environ[name] for name in PASSED_DIRS if os.environ.get(name)})
+    env["DECKHAND_WEB"] = " ".join(web)
     plugin_dir = os.environ.get("DECKHAND_PLUGIN_DIR")
     plugin_bin = Path(plugin_dir) / "bin" if plugin_dir else Path(__file__).resolve().parent.parent / "bin"
     env["PATH"] = os.pathsep.join([str(plugin_bin), *filter(None, git.trusted_path(roots).split(os.pathsep))])
@@ -169,9 +170,9 @@ def hand_settings(
 ) -> dict[str, Any]:
     clones = _forms(clone)
     worktrees = _forms(worktree)
-    env = _hand_env(ref, clones + worktrees, kind)
+    env = _hand_env(ref, clones + worktrees, kind, policy.sandbox_domains)
     _refuse_path_writes(local.sandbox_write, env["PATH"])
-    deny = list(NO_DIALOG)
+    deny = [*NO_DIALOG, "WebSearch", *([] if policy.sandbox_domains else ["WebFetch"])]
     deny += [_rule("Edit", path / ".git", "/**") for path in clones]
     deny += [_rule("Edit", path / ".git") for path in worktrees]
     deny += [_rule("Edit", path / name) for path in worktrees for name in CLAUDE_CONFIG]
@@ -186,7 +187,7 @@ def hand_settings(
     return {
         "env": env,
         "permissions": {
-            "allow": ["Bash(deckhand *)"],
+            "allow": ["Bash(deckhand *)", *(f"WebFetch(domain:{domain})" for domain in policy.sandbox_domains)],
             "deny": guarded["deny"],
             "blockWritesOutsideWorkingDirectories": True,
             "additionalDirectories": [str(path) for path in input_roots()],

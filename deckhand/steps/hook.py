@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+from urllib.parse import urlsplit
 
 from deckhand import answers, decisions, features, fleet, gaps, launch, ops, spec
 from deckhand.questions import HEADER_PREFIX, RECOMMENDED, valid_nonce
@@ -25,10 +26,11 @@ BASH_DENIED = (
 )
 # Quoted text is printable ASCII, and double quotes also leave out $ ` \ ! since bash expands them there.
 BARE = re.compile(r"""deckhand(?: +(?:[A-Za-z0-9_./:=@,+%-]+|'[ -&(-~]*'|"[ #%-\[\]-_a-~]*"))*""")
+FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {}"
 REASON = "A deckhand question must match its pending question and must not mark an option as recommended."
 POINTERS = {launch.STORY: spec.pointer, launch.DRAFT: spec.draft_pointer}
 USAGE = (
-    "hook apply answer|ask|bash|permission reads one hook event as JSON on stdin; "
+    "hook apply answer|ask|bash|fetch|permission reads one hook event as JSON on stdin; "
     "hook apply session reads one in the captain role and none for a hand"
 )
 
@@ -116,6 +118,31 @@ def _check_captain_bash(hook_input: dict) -> None:
         _pre_tool_denial(BASH_DENIED)
 
 
+def allowed_host(url: str, domains: list[str]) -> bool:
+    # A WHATWG parser reads a backslash as a slash, so urlsplit could name a different host than the fetch reaches.
+    if "\\" in url:
+        return False
+    try:
+        host = (urlsplit(url).hostname or "").removesuffix(".")
+    except ValueError:
+        return False
+    if not host:
+        return False
+    return any(
+        host.endswith(domain[1:].lower()) if domain.startswith("*.") else host == domain.lower() for domain in domains
+    )
+
+
+def _check_fetch(hook_input: dict, domains: list[str]) -> None:
+    url = (hook_input.get("tool_input") or {}).get("url")
+    if not isinstance(url, str) or not allowed_host(url, domains):
+        _fetch_denial(domains)
+
+
+def _fetch_denial(domains: list[str]) -> None:
+    _pre_tool_denial(FETCH_DENIED.format(", ".join(domains) or "none"))
+
+
 def _gap_fields(hook_input: dict) -> tuple:
     return (
         hook_input.get("hook_event_name"),
@@ -188,6 +215,7 @@ class Hook(StoryStep):
 
     def apply(self, args: list[str]) -> None:
         action = args[0] if args else ""
+        domains = os.environ.get("DECKHAND_WEB", "").split()
         try:
             if action == "session":
                 self._session()
@@ -200,6 +228,8 @@ class Hook(StoryStep):
             hook_input = _read()
             if action == "bash":
                 _check_captain_bash(hook_input)
+            elif action == "fetch":
+                _check_fetch(hook_input, domains)
             elif action == "permission":
                 self._permission(hook_input)
             elif action == "answer":
@@ -211,4 +241,6 @@ class Hook(StoryStep):
                 _captain_denial()
             if action == "bash":
                 _pre_tool_denial(BASH_DENIED)
+            if action == "fetch":
+                _fetch_denial(domains)
             print(f"deckhand: hook {action} skipped: {type(problem).__name__}", file=sys.stderr)
