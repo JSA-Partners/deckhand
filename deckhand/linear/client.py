@@ -37,6 +37,10 @@ class DuplicateId(LinearError):
         self.entity = message.removeprefix(CONFLICT_PREFIX).strip()
 
 
+class _Unauthorized(Exception):
+    pass
+
+
 class Reply(bytes):
     headers: Headers = {}
 
@@ -220,7 +224,3 @@ class LinearClient:
             raise LinearError("network", "could not reach Linear") from None
         except ValueError:
             raise LinearError("credentials", "the credential cannot be sent as a header") from None
-
-
-class _Unauthorized(Exception):
-    pass

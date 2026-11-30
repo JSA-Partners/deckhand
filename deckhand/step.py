@@ -39,8 +39,8 @@ class Refusal(Exception):
         self.rule = rule
 
 
-def register(name: str) -> Callable[[type], type]:
-    def add(cls: type) -> type:
+def register[T](name: str) -> Callable[[type[T]], type[T]]:
+    def add(cls: type[T]) -> type[T]:
         if name in REGISTRY:
             raise ValueError(f"command registered twice: {name}")
         REGISTRY[name] = cls()

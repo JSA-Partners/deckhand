@@ -411,3 +411,12 @@ def test_delete_project_removes_it_and_records_the_write() -> None:
     store.delete_project("p1")
     assert store.project("p1") is None
     assert [w[0] for w in store.writes] == ["create_project", "delete_project"]
+
+
+def test_a_snapshot_without_a_key_names_it(tmp_path: Path) -> None:
+    path = tmp_path / "snapshot.json"
+    snapshot = FakeStore().snapshot()
+    del snapshot["relations"]
+    path.write_text(json.dumps(snapshot))
+    with pytest.raises(ValueError, match="snapshot lacks relations"):
+        FakeStore.from_snapshot(path)

@@ -32,7 +32,7 @@ class Record:
         if not isinstance(payload, dict):
             raise ValueError("record is not a JSON object")
         schema = payload.get("schema")
-        if schema != RECORD_SCHEMA:
+        if type(schema) is not int or schema != RECORD_SCHEMA:
             raise ValueError(f"unsupported record schema {schema}")
         for name, kind in _FIELDS.items():
             if name not in payload:

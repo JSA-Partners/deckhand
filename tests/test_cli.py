@@ -144,6 +144,8 @@ def test_registering_a_name_twice_raises(registry):
         class Second:
             pass
 
+    assert type(REGISTRY["probe"]) is First
+
 
 def test_broken_step_module_does_not_stop_other_commands(tmp_path, monkeypatch, capsys, registry):
     from deckhand import steps

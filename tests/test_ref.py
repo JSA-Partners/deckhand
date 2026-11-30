@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from deckhand.ref import Ref
@@ -20,5 +22,5 @@ def test_lowercase_is_normalized():
 
 @pytest.mark.parametrize("text", ["12", "ACME", "ACME-0", "ACME-1a", ""])
 def test_rejects(text):
-    with pytest.raises(ValueError, match=f"{text!r}"):
+    with pytest.raises(ValueError, match=re.escape(repr(text))):
         Ref.parse(text)

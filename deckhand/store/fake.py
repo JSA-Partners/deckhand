@@ -46,6 +46,9 @@ class FakeStore(Store):
     @classmethod
     def from_snapshot(cls, path: Path) -> FakeStore:
         data = json.loads(path.read_text())
+        for key in ("issues", "projects", "documents", "records", "attachments", "relations", "numbers"):
+            if key not in data:
+                raise ValueError(f"snapshot lacks {key}")
         store = cls()
         store._issues = data["issues"]
         store._projects = data["projects"]
