@@ -12,6 +12,7 @@ import pytest
 
 from deckhand import answers, config, engine, linker, process, status, tui
 from deckhand.linker import Linked
+from deckhand.poller import Poller
 from deckhand.step import Refusal
 from deckhand.steps.engine import Engine, command, invocation
 from deckhand.store.local import default_path
@@ -91,6 +92,20 @@ def run(monkeypatch: pytest.MonkeyPatch, watch, shell: Shell | None = None) -> S
     monkeypatch.setattr(tui, "watch", watch)
     Engine(shell, clock=lambda: NOW).apply(["run", "--team-key", "ACME"])
     return shell
+
+
+def test_the_engine_reads_the_fleet_every_five_seconds_and_linear_every_minute(monkeypatch: pytest.MonkeyPatch):
+    intervals: list[float] = []
+
+    class Recording(Poller):
+        def __init__(self, read, every, *rest):
+            intervals.append(every)
+            super().__init__(read, every, *rest)
+
+    monkeypatch.setattr("deckhand.steps.engine.Poller", Recording)
+    with pytest.raises(RuntimeError):
+        run(monkeypatch, lambda *args: (_ for _ in ()).throw(RuntimeError("screen")))
+    assert intervals == [5.0, 60.0]
 
 
 def test_run_refuses_without_a_terminal(monkeypatch: pytest.MonkeyPatch):
