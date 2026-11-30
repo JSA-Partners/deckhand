@@ -123,6 +123,13 @@ def test_repo_name_reads_name_with_owner() -> None:
     assert fake.calls == [(["gh", "repo", "view", "--json", "nameWithOwner"], Path("/clone"), None)]
 
 
+@pytest.mark.parametrize("out", ["not json ghp_SECRET", "{}", "null", "[]", '{"nameWithOwner": 5}'])
+def test_repo_name_refuses_a_malformed_answer_without_echoing_it(out: str) -> None:
+    with pytest.raises(gh.GhError) as caught:
+        gh.repo_name(Path("/clone"), Fake((0, out, "")))
+    assert str(caught.value) == "gh repo view failed with exit code 0: its answer holds no nameWithOwner"
+
+
 def test_gh_error_carries_no_secret() -> None:
     fake = Fake((1, "", "bad credentials ghp_SECRET123 and lin_api_SECRET456"))
     with pytest.raises(gh.GhError) as caught:

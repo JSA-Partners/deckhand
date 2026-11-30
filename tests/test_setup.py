@@ -888,3 +888,18 @@ def test_setup_context_names_a_policy_on_origin_that_does_not_parse(tmp_path: Pa
     make(FakeLinear("ACME"), shell).context([*ARGS, "--clone", f"widgets={clone}"])
     out = capsys.readouterr().out.splitlines()
     assert "policy widgets: unknown key front_end in .claude/deckhand.toml of clone widgets" in out
+
+
+class Garbled(Shell):
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:3] == ["gh", "repo", "view"]:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "<html>", "")
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_setup_context_names_a_malformed_gh_answer_without_failing(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    clone = clone_at(tmp_path, "widgets")
+    make(FakeLinear("ACME"), Garbled()).context([*ARGS, "--clone", f"widgets={clone}"])
+    line = "policy widgets: gh repo view failed with exit code 0: its answer holds no nameWithOwner"
+    assert line in capsys.readouterr().out.splitlines()

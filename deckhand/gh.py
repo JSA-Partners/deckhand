@@ -15,6 +15,10 @@ class HeadMoved(GhError):
     pass
 
 
+class Malformed(GhError):
+    pass
+
+
 @dataclass(frozen=True)
 class Checks:
     state: str
@@ -92,7 +96,13 @@ def merge_pinned(number: int, repo: str, head: str, runner: Runner = run) -> Non
 
 def repo_name(clone: Path, runner: Runner = run) -> str:
     out = gh(["repo", "view", "--json", "nameWithOwner"], runner, cwd=clone)
-    return json.loads(out)["nameWithOwner"]
+    try:
+        name = json.loads(out)["nameWithOwner"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        name = None
+    if not isinstance(name, str):
+        raise Malformed("gh repo view", 0, "its answer holds no nameWithOwner")
+    return name
 
 
 def _rows(stdout: str) -> list[dict] | None:
