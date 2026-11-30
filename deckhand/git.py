@@ -15,6 +15,7 @@ from deckhand.process import trusted_path as trusted_path
 from deckhand.step import Refusal, hand_role
 
 TAIL_LINES = 5
+EXCLUDE_LINE = "/.worktrees/"
 TOKEN = re.compile(r"(gh[pousr]_|github_pat_|lin_api_|lin_oauth_)\w+")
 # Without it, status and worktree diffs run git inside a nested repository a hand configured.
 UNNESTED = "--ignore-submodules=all"
@@ -52,8 +53,19 @@ def worktree_path(clone: Path, branch: str) -> Path:
     return clone / ".worktrees" / branch
 
 
+def exclude_worktrees(clone: Path, runner: Runner = run) -> None:
+    common = call(["git", "rev-parse", "--git-common-dir"], clone, runner).strip()
+    exclude = clone / common / "info" / "exclude"
+    held = exclude.read_text() if exclude.exists() else ""
+    if EXCLUDE_LINE in held.splitlines():
+        return
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    exclude.write_text(held + ("" if held.endswith("\n") or not held else "\n") + EXCLUDE_LINE + "\n")
+
+
 def worktree_add(clone: Path, branch: str, base: str, runner: Runner = run) -> Path:
     path = worktree_path(clone, branch)
+    exclude_worktrees(clone, runner)
     if path.exists():
         return path
     known = runner(["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], clone, None)
@@ -66,6 +78,7 @@ def worktree_add(clone: Path, branch: str, base: str, runner: Runner = run) -> P
 
 def worktree_detached(clone: Path, name: str, base: str, runner: Runner = run) -> Path:
     path = worktree_path(clone, name)
+    exclude_worktrees(clone, runner)
     if not path.exists():
         call(["git", "worktree", "add", "--detach", str(path), base], clone, runner)
     return path

@@ -27,6 +27,10 @@ def _missing(entity: str) -> LinearError:
     return LinearError("INPUT_ERROR", f"Entity not found: {entity}")
 
 
+def _no_status(fields: dict[str, Any]) -> None:
+    assert "stateId" not in fields, "deckhand writes no issue status"
+
+
 class FakeGraphQL:
     def __init__(self, store: FakeStore, teams: tuple[str, ...] = ("ACME",)) -> None:
         self.store = store
@@ -176,6 +180,7 @@ class FakeGraphQL:
 
     def _IssueCreate(self, variables: dict[str, Any]) -> dict[str, Any]:
         fields = variables["input"]
+        _no_status(fields)
         self.store.create_issue(
             fields["id"],
             self._key(fields["teamId"]),
@@ -188,6 +193,7 @@ class FakeGraphQL:
 
     def _IssueUpdate(self, variables: dict[str, Any]) -> dict[str, Any]:
         id, fields = variables["id"], variables["input"]
+        _no_status(fields)
         if "labelIds" in fields:
             self.store.set_labels(id, fields["labelIds"])
         if "title" in fields:
@@ -224,6 +230,7 @@ class FakeGraphQL:
 
     def _ProjectUpdate(self, variables: dict[str, Any]) -> dict[str, Any]:
         id, fields = variables["id"], variables["input"]
+        _no_status(fields)
         if "labelIds" in fields:
             self.store.set_project_labels(id, fields["labelIds"])
         if "startDate" in fields:

@@ -111,8 +111,8 @@ def test_a_second_process_reads_what_the_first_wrote(tmp_path: Path) -> None:
 def test_an_identifier_instead_of_a_uuid_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "deckhand.db"
     store = LocalRecords(path)
-    with pytest.raises(Refusal, match="SBX-17"):
-        store.put_record("SBX-17", tier())
+    with pytest.raises(Refusal, match="ACME-17"):
+        store.put_record("ACME-17", tier())
     assert store.records(ID) == []
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT count(*) FROM records").fetchone() == (0,)

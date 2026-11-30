@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -298,3 +302,42 @@ def test_watch_context_json_prints_the_same_facts(capsys):
     text = capsys.readouterr().out
     Watch().context(["--json"])
     assert json.loads(capsys.readouterr().out) == {"usage": USAGE} and text == f"{USAGE}\n"
+
+
+MONITOR = Path(__file__).parent.parent / "monitors" / "watch.sh"
+
+
+def monitor(tmp_path: Path, role: str | None) -> tuple[subprocess.Popen, Path]:
+    (tmp_path / "monitors").mkdir()
+    (tmp_path / "bin").mkdir()
+    shutil.copy(MONITOR, tmp_path / "monitors" / "watch.sh")
+    marker = tmp_path / "ran"
+    stub = tmp_path / "bin" / "deckhand"
+    stub.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
+    stub.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "DECKHAND_ROLE"}
+    if role:
+        env["DECKHAND_ROLE"] = role
+    return subprocess.Popen(["/bin/sh", str(tmp_path / "monitors" / "watch.sh")], env=env), marker
+
+
+def test_the_watch_monitor_parks_in_a_plain_session(tmp_path: Path) -> None:
+    process, marker = monitor(tmp_path, None)
+    try:
+        time.sleep(1)
+        assert process.poll() is None and not marker.exists()
+    finally:
+        process.kill()
+        process.wait()
+
+
+def test_the_watch_monitor_runs_watch_for_a_hand(tmp_path: Path) -> None:
+    process, marker = monitor(tmp_path, "hand")
+    try:
+        deadline = time.monotonic() + 5
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert marker.exists() and process.poll() is None
+    finally:
+        process.kill()
+        process.wait()
