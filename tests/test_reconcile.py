@@ -347,7 +347,7 @@ def test_an_answer_posts_one_keyed_message_with_its_wake_record(clone: Path):
     records = store.records("s1")
     due = next(r for r in records if r.kind == asks.ANSWER)
     record = Record(asks.WAKE, "s1", "n1", HAND, {"decision": asks.ANSWER})
-    body = wakes.body(story(store, "ACME-1"), due, records)
+    body = wakes.body(story(store, "ACME-1"), [due], records)
     found = reconcile(facts(store, row("ACME-1", "working", "busy"), hands=(held(),)), store)
     assert found == [Post("hand-ACME-1", "wake:s1:n1", asks.ANSWER, body, "s1", record)]
     assert found[0].record is not None and found[0].record.kind == asks.WAKE
@@ -1036,3 +1036,18 @@ def test_a_story_added_mid_build_is_drafted_before_the_approval(clone: Path, tmp
     assert feature is not None and feature.reapproval_due
     assert not [gap for gap in features.approval_gaps(store, feature) if gap.startswith("ACME-3")]
     assert [a for a in reconcile(facts(store, working, cap=3), store) if isinstance(a, Launch)] == []
+
+
+def test_two_answers_before_a_wake_name_both_in_one_wake(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    for nonce in ("n1", "n2"):
+        store.put_record("s1", Record(asks.QUESTION, f"s1:q-{nonce}", "v1", HAND, {"question": "Which queue?"}))
+    for nonce in ("n1", "n2"):
+        data = {"answer": "Redis", "nonce": nonce, "by": ME}
+        store.put_record("s1", Record(asks.ANSWER, f"q-{nonce}", "v1", "person:session-1", data))
+    found = reconcile(facts(store, row("ACME-1", "working", "busy"), hands=(held(),)), store)
+    [post] = found
+    assert isinstance(post, Post) and post.key == "wake:s1:n2"
+    assert post.body.count("The person decided") == 2

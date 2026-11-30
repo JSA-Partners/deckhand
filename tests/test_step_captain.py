@@ -290,7 +290,7 @@ def test_a_stale_snapshot_shows_when_linear_was_last_read(clone: Path, capsys: p
     store = owned()
     asked(store, "s1")
     engine_wrote(store)
-    write(answers.state_dir(), status.stale(status.read(answers.state_dir()), iso(int(NOW * 1000))))
+    write(answers.state_dir(), status.stale(status.read(answers.state_dir()), iso(int(NOW * 1000)), "unreachable"))
     beat(NOW + 14 * 60)
     lines = output([], capsys, clock=NOW + 14 * 60).splitlines()
     assert lines[:3] == ["Linear unreachable; showing the state as of 14m ago", "", "## ● ACME-1 needs you"]

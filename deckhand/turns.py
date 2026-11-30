@@ -34,12 +34,13 @@ def finished(tick: _Tick, feature: Feature) -> list[Action]:
 def answers(tick: _Tick, feature: Feature) -> list[Action]:
     found: list[Action] = []
     for story in feature.live:
-        due = startable.wake_due(feature, story) if story["assignee"] == tick.me else None
-        if due is None:
+        decisions = startable.wakes_due(feature, story) if story["assignee"] == tick.me else []
+        if not decisions:
             continue
+        due = decisions[-1]
         version = str(due.data.get("nonce") or due.version)
         wake = Record(asks.WAKE, story["id"], version, HAND, {"decision": due.kind})
-        body = wakes.body(story, due, records_of(feature, story))
+        body = wakes.body(story, decisions, records_of(feature, story))
         name = fleet.hand_name(story["identifier"])
         found.append(Post(name, f"wake:{story['id']}:{version}", due.kind, body, story["id"], wake))
     return found

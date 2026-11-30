@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 
 from deckhand import budget, config, fleet, mirror, planning, policy, reading
-from deckhand.linear.client import LinearError, default_transport
+from deckhand.linear.client import LinearError, Unauthorized, default_transport
 from deckhand.policy import Policy
 from deckhand.reading import Reading
 from deckhand.step import Refusal
@@ -24,6 +24,7 @@ class Linked:
     reading: Reading | None
     at: float
     error: str
+    code: str = ""
     local: config.LocalConfig = field(default_factory=config.LocalConfig)
     policies: Mapping[Path, Policy] = field(default_factory=dict)
     problems: tuple[str, ...] = ()
@@ -42,6 +43,10 @@ class Kept:
     def refresh(self, now: float) -> None:
         if now - self.at >= REFRESH:
             self.teams, self.labels, self.at = {}, {}, now
+
+
+def code_of(error: Exception) -> str:
+    return "unauthorized" if isinstance(error, Unauthorized) else "unreachable"
 
 
 def _configured(problems: list[str]) -> tuple[config.LocalConfig, dict[Path, Policy], dict[Path, str], bool]:
@@ -91,10 +96,19 @@ def link(
             held_contract = planning.document(held("app"), found.feature, "Contract")
     except (LinearError, Refusal) as error:
         return Linked(
-            None, None, at, problem(error), local, policies, tuple(problems), broken=broken, configured=loaded
+            None,
+            None,
+            at,
+            problem(error),
+            code_of(error),
+            local,
+            policies,
+            tuple(problems),
+            broken=broken,
+            configured=loaded,
         )
     contract = held_contract["url"] if held_contract else ""
-    return Linked(held, found, at, "", local, policies, tuple(problems), labels, broken, contract, loaded)
+    return Linked(held, found, at, "", "", local, policies, tuple(problems), labels, broken, contract, loaded)
 
 
 # The poller calls this on its timer, on a poke and on a wake alike, so the budget gates all three.

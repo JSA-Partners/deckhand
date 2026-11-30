@@ -190,3 +190,9 @@ def test_the_board_counts_chores_in_other_features(tmp_path: Path):
         "Alpha",
         "day 4 of 7",
     )
+
+
+def test_stale_keeps_the_first_time_and_the_latest_code():
+    first = status.stale({"stale_since": None}, "t1", "unreachable")
+    later = status.stale(first, "t2", "unauthorized")
+    assert later == {"stale_since": "t1", "stale_why": "unauthorized"}

@@ -175,10 +175,13 @@ def _waited(records: list[Record], decision: Record, story: str) -> bool:
 
 
 # A decision made before the merge was for the build the merge finished, so it is never due after.
-def wake_due(records: list[Record], story: str, merged_at: str = "") -> Record | None:
-    starts = [r for r in records if r.kind == HAND_START]
-    if not starts:
-        return None
+def wakes_due(records: list[Record], story: str, merged_at: str = "") -> list[Record]:
+    if not any(r.kind == HAND_START for r in records):
+        return []
     floor = max([merged_at, *(r.at for r in records if not _person(r))])
     due = [r for r in records if _person(r) and r.kind in WAITING and r.at > floor and _waited(records, r, story)]
-    return max(due, key=lambda r: r.at, default=None)
+    return sorted(due, key=lambda r: r.at)
+
+
+def wake_due(records: list[Record], story: str, merged_at: str = "") -> Record | None:
+    return next(iter(reversed(wakes_due(records, story, merged_at))), None)

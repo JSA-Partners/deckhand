@@ -161,7 +161,8 @@ def _stale(status: dict, since: float | None) -> str:
     if not status.get("stale_since"):
         return ""
     age = brief.age(since) if since is not None else "an unknown time"
-    return f"stale: Linear is unreachable, this is the state from {age} ago"
+    why = "refused the key" if status.get("stale_why") == brief.REJECTED else "is unreachable"
+    return f"stale: Linear {why}, this is the state from {age} ago"
 
 
 def _captain(read: fleet.Fleet | None) -> str:
