@@ -18,13 +18,13 @@ def config_dir() -> Path:
 def check_entries(local: LocalConfig) -> None:
     for key, entries in (("sandbox_write", local.sandbox_write), ("sandbox_read", local.sandbox_read)):
         for entry in entries:
-            if not (entry == "~" or entry.startswith(("/", "~/"))):
-                raise Refusal(f"{key} entry {entry} is not an absolute path")
-            # A .. after a symlink leads somewhere other than the text reads.
-            if ".." in entry.split("/"):
-                raise Refusal(f"{key} entry {entry} has a .. segment")
             if any(ord(char) < 0x20 or ord(char) == 0x7F for char in entry):
                 raise Refusal(f"{key} entry {entry!r} holds a control character")
+            if not (entry == "~" or entry.startswith(("/", "~/"))):
+                raise Refusal(f"{key} entry {entry!r} is not an absolute path")
+            # A .. after a symlink leads somewhere other than the text reads.
+            if ".." in entry.split("/"):
+                raise Refusal(f"{key} entry {entry!r} has a .. segment")
 
 
 def local() -> LocalConfig:

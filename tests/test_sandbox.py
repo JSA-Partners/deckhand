@@ -62,7 +62,7 @@ def test_a_secret_named_in_another_case_refuses_on_macos(
 def test_a_relative_sandbox_read_entry_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
     with pytest.raises(Refusal) as refused:
         check(tmp_path, reach, ["cache"])
-    assert refused.value.rule == "sandbox_read entry cache is not an absolute path"
+    assert refused.value.rule == "sandbox_read entry 'cache' is not an absolute path"
 
 
 @pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
@@ -79,7 +79,7 @@ def test_an_entry_through_tmp_and_back_into_home_refuses(tmp_path: Path, home: P
     entry = f"/tmp/..{home}/.ssh"
     with pytest.raises(Refusal) as refused:
         sandbox.check_sandbox_read(LocalConfig(**{key: [entry]}), reach["protected"])
-    assert refused.value.rule == f"{key} entry {entry} has a .. segment"
+    assert refused.value.rule == f"{key} entry {entry!r} has a .. segment"
 
 
 @pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
@@ -149,7 +149,7 @@ def test_a_sandbox_write_entry_that_opens_a_secret_refuses(
 def test_a_relative_sandbox_write_entry_refuses(tmp_path: Path, home: Path, reach: dict, entry: str) -> None:
     with pytest.raises(Refusal) as refused:
         check(tmp_path, reach, [], (entry,))
-    assert refused.value.rule == f"sandbox_write entry {entry} is not an absolute path"
+    assert refused.value.rule == f"sandbox_write entry {entry!r} is not an absolute path"
 
 
 @pytest.mark.parametrize("entry", ["~/.ZLOGOUT", "~/.Config/ZSH/x", "~/.local/share/FISH"])

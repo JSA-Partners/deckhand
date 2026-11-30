@@ -92,12 +92,12 @@ def test_sandbox_write_must_be_strings(tmp_path):
         LocalConfig.load(path)
 
 
-@pytest.mark.parametrize("entry", ["~nobody/x", "~nosuchuserzz/x", "~nobody/../../.zshrc", "~\n", "x/~/y", "cache"])
+@pytest.mark.parametrize("entry", ["~nobody/x", "~nosuchuserzz/x", "~nobody/../../.zshrc", "x/~/y", "cache"])
 @pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
 def test_an_entry_not_under_slash_or_tilde_slash_refuses(key, entry):
     with pytest.raises(Refusal) as refused:
         config.check_entries(LocalConfig(**{key: [entry]}))
-    assert refused.value.rule == f"{key} entry {entry} is not an absolute path"
+    assert refused.value.rule == f"{key} entry {entry!r} is not an absolute path"
 
 
 @pytest.mark.parametrize("entry", ["/opt/../opt/cache", "/tmp/../Users/acme/.ssh", "~/..", "~/x/../.ssh/*"])
@@ -105,10 +105,13 @@ def test_an_entry_not_under_slash_or_tilde_slash_refuses(key, entry):
 def test_an_entry_with_a_parent_segment_refuses(key, entry):
     with pytest.raises(Refusal) as refused:
         config.check_entries(LocalConfig(**{key: [entry]}))
-    assert refused.value.rule == f"{key} entry {entry} has a .. segment"
+    assert refused.value.rule == f"{key} entry {entry!r} has a .. segment"
 
 
-@pytest.mark.parametrize("entry", ["/tmp/x\x00y", "/opt/a\nb", "~/\tcache", "/opt/cache\x1f", "/opt/\x7f"])
+CONTROLLED = ["/tmp/x\x00y", "/opt/a\nb", "~/\tcache", "/opt/cache\x1f", "/opt/\x7f", "~\n", "a\x00/../b"]
+
+
+@pytest.mark.parametrize("entry", CONTROLLED)
 @pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
 def test_an_entry_with_a_control_character_refuses(key, entry):
     with pytest.raises(Refusal) as refused:
