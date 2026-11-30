@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import implplan, reading, signoff
+from deckhand import git, implplan, reading, signoff
 from deckhand.config import LocalConfig
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
@@ -15,6 +15,7 @@ from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.after import After
 from deckhand.store.fake import FakeStore
+from tests.origin import publish
 from tests.test_chores import opened_next, released
 from tests.test_feature_approval import TEAM, approve_everything, setup
 from tests.test_implplan import manifest
@@ -156,3 +157,21 @@ def test_a_story_row_carries_its_draft_until_it_is_taken():
     assert rows == {"ACME-1": saved.at, "ACME-2": None}
     store.put_record("s1", Record(queue.TAKEN, "s1", "d1", "agent:captain", {}))
     assert [row["draft"] for row in read(store).facts["order"]] == [None, None]
+
+
+@pytest.mark.parametrize("text", ['repository_label = "widgets"\nsecond_signoff = true\n', "bogus = 1\n"])
+def test_one_git_show_per_clone_per_recompute(tmp_path: Path, text: str):
+    clone = tmp_path / "widgets"
+    publish(clone, {".claude/deckhand.toml": text})
+    calls: list[list[str]] = []
+
+    def runner(argv, cwd=None, stdin=None):
+        calls.append(argv)
+        return git.run(argv, cwd, stdin)
+
+    notes: list[str] = []
+    policy = reading.policy_for(notes, {"widgets": clone}, runner)
+    found = [policy({"labels": ["widgets"]}).second_signoff for _ in range(3)]
+    assert found == [text.endswith("true\n")] * 3
+    assert [argv[:2] for argv in calls].count(["git", "show"]) == 1
+    assert len(notes) == (0 if found[0] else 1)

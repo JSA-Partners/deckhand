@@ -23,7 +23,7 @@ from deckhand import (
     versions,
 )
 from deckhand.features import Phase
-from deckhand.policy import Policy
+from deckhand.policy import ORIGIN, UNSET, Policy
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.store import Store
@@ -40,7 +40,7 @@ MESSAGE_RULE = (
     "the commit message takes a conventional subject under 72 characters, a blank line before any body, and no trailer"
 )
 WORKTREE = "worktree"
-DEFAULT_BASE = "origin/HEAD"
+DEFAULT_BASE = ORIGIN
 
 
 def parse(args: list[str], usage: str) -> dict:
@@ -144,7 +144,7 @@ class StoryStep:
             raise Refusal(f"{features.describe(feature.project)} is {current.value}, not building; approve it first")
         story = features.story(store, feature, ref)
         clone = self._clone(story["labels"])
-        policy = Policy.load(clone)
+        policy = Policy.load(clone, self._runner)
         if policy.repository_label not in story["labels"]:
             raise Refusal(
                 f"{story['identifier']} belongs to another repository; this clone is {policy.repository_label}"
@@ -282,7 +282,7 @@ def sync(path: Path, ref: str, runner: git.Runner, leave: str | None = None) -> 
 
 def require_base(clone: Path, runner: git.Runner) -> None:
     if runner(["git", "rev-parse", "--verify", "--quiet", DEFAULT_BASE], clone, None).returncode != 0:
-        raise Refusal("origin/HEAD is not set in this clone; run git remote set-head origin --auto")
+        raise Refusal(UNSET)
 
 
 def fetch_origin(clone: Path, runner: git.Runner) -> None:

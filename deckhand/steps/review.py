@@ -121,7 +121,7 @@ class Review(StoryStep):
     def _lenses(self, subject: Subject, repo: Path) -> list[str]:
         if subject.stage == FEATURE:
             return ["contract"]
-        policy = Policy.load(repo)
+        policy = Policy.load(repo, self._runner)
         level = versions.tier(subject.records, subject.stories[0])
         if level is None:
             raise Refusal(f"{subject.label} has no tier in the story map")
@@ -226,7 +226,7 @@ class Review(StoryStep):
             plan = replace(plan, n=plan.n + cut)
             facts |= {"round": plan.n, "scoped": plan.scoped}
             names = self._lenses(subject, clone)
-            facts["lenses"] = [{"name": n, "path": str(lenses.path_of(n, clone))} for n in names]
+            facts["lenses"] = [{"name": n, "path": str(lenses.path_of(n, clone, self._runner))} for n in names]
             key, text = target.hash, target.text
             facts["note"] = note or facts["note"]
             if subject.stage != "branch":

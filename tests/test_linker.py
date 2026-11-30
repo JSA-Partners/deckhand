@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import budget, config, linker
+from deckhand import budget, config, git, linker
 from deckhand.fleet import Fleet
 from deckhand.step import Refusal
 from deckhand.store import open as store_open
@@ -13,6 +13,7 @@ from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from deckhand.store.open import Stores
 from tests.conftest import CountingStore, Wire
+from tests.origin import commit, publish
 
 DAY = date(2026, 11, 17)
 T = 1_763_546_400.0
@@ -130,3 +131,30 @@ def test_a_link_after_a_network_error_reads_again(monkeypatch: pytest.MonkeyPatc
     wire.up, now[0] = True, T + 1
     assert linked_now().error == ""
     assert wire.sent == 2
+
+
+def test_a_refused_policy_is_fetched_again_on_the_next_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    clone = tmp_path / "widgets"
+    publish(clone, {"README.md": "x\n"})
+    monkeypatch.setattr(linker.config, "local", lambda: config.LocalConfig(clones={"widgets": clone}))
+    calls: list[list[str]] = []
+
+    def runner(argv, cwd=None, stdin=None):
+        calls.append(argv)
+        return git.run(argv, cwd, stdin)
+
+    def linked_now() -> linker.Linked:
+        store = CountingStore(FakeStore())
+        return linker.link(
+            "ACME", Fleet, lambda: T, lambda: Stores(app=store, person=store), lambda: DAY, runner=runner
+        )
+
+    found = linked_now()
+    assert found.problems == (
+        ".claude/deckhand.toml is not on origin's default branch of clone widgets; merge the setup pull request;"
+        " its stories do not start",
+    )
+    assert [argv[:2] for argv in calls].count(["git", "fetch"]) == 1
+    commit(clone, {".claude/deckhand.toml": 'repository_label = "widgets"\n'})
+    found = linked_now()
+    assert found.problems == () and found.policies[clone].repository_label == "widgets"

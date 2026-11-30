@@ -19,6 +19,7 @@ from deckhand.steps.review import Review
 from deckhand.steps.signoff import SCREENS, Signoff
 from deckhand.store.fake import FakeStore
 from deckhand.summary import SHAPE, digest
+from tests import origin
 from tests.test_feature_approval import reapprove
 from tests.test_implplan import BASE, Git
 from tests.test_step_build import BRANCH, Shell, labeled, repo, state
@@ -157,7 +158,7 @@ def overview(store: FakeStore, repo: Path, capsys: pytest.CaptureFixture[str]) -
 
 class Showing(Shell):
     def __call__(self, argv, cwd=None, stdin=None):
-        if argv[:2] == ["git", "show"]:
+        if argv[:2] == ["git", "show"] and origin.answer(argv, cwd) is None:
             self.argvs.append(argv)
             return subprocess.CompletedProcess(argv, 0, SOURCE, "")
         return super().__call__(argv, cwd, stdin)
@@ -215,7 +216,7 @@ def test_screen_four_shows_each_line_to_check_with_its_code(
         "> 12 line 12",
         "  13 line 13",
     ]
-    assert shell.ran("git", "show") == [["git", "show", "c2:src/queue.py"]]
+    assert shell.ran("git", "show", "c2:src/queue.py") == [["git", "show", "c2:src/queue.py"]]
 
 
 def test_overview_without_a_worktree_lists_it_as_missing(

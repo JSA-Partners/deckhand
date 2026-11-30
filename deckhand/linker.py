@@ -5,11 +5,12 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from deckhand import budget, config, fleet, mirror, planning, policy, reading
+from deckhand import budget, config, fleet, git, mirror, planning, policy, reading
 from deckhand.linear.client import LinearError, default_transport
 from deckhand.policy import Policy
 from deckhand.reading import Reading
 from deckhand.step import Refusal
+from deckhand.steps.build import fetch_origin
 from deckhand.store import open as store_open
 from deckhand.store.open import Stores
 from deckhand.worker import problem
@@ -44,7 +45,9 @@ class Kept:
             self.teams, self.labels, self.at = {}, {}, now
 
 
-def _configured(problems: list[str]) -> tuple[config.LocalConfig, dict[Path, Policy], dict[Path, str], bool]:
+def _configured(
+    problems: list[str], runner: git.Runner
+) -> tuple[config.LocalConfig, dict[Path, Policy], dict[Path, str], bool]:
     try:
         local, loaded = config.local(), True
     except Refusal as error:
@@ -56,12 +59,24 @@ def _configured(problems: list[str]) -> tuple[config.LocalConfig, dict[Path, Pol
     broken: dict[Path, str] = {}
     for label, clone in local.clones.items():
         try:
-            policies[clone] = Policy.load(clone)
+            policies[clone] = _refetched(clone, runner)
         except Refusal as error:
             broken[clone] = policy.described(error.rule, clone, label)
             problems.append(f"{broken[clone]}; its stories do not start")
     # A missing or empty config would read as "no clone of any repository" and hand every chore over.
     return local, policies, broken, loaded and bool(local.clones)
+
+
+# A merged fix to a refused policy shows on the next read, not only after a launch fetches.
+def _refetched(clone: Path, runner: git.Runner) -> Policy:
+    try:
+        return Policy.load(clone, runner)
+    except Refusal:
+        try:
+            fetch_origin(clone, runner)
+        except Refusal:
+            pass
+        return Policy.load(clone, runner)
 
 
 def link(
@@ -71,11 +86,12 @@ def link(
     stores: Callable[[], Stores] | None = None,
     today: Callable[[], date] = date.today,
     kept: Kept | None = None,
+    runner: git.Runner = git.run,
 ) -> Linked:
     at, problems = clock(), []
     kept = kept if kept is not None else Kept()
     kept.refresh(at)
-    local, policies, broken, loaded = _configured(problems)
+    local, policies, broken, loaded = _configured(problems, runner)
     held = stores() if stores is not None else Stores(teams=kept.teams)
     read = fleet_now() or fleet.Fleet([], NO_FLEET)
     try:

@@ -17,6 +17,7 @@ from deckhand.steps.decide import Decide
 from deckhand.steps.implplan import ImplPlan
 from deckhand.steps.review import FeatureReview, Review
 from deckhand.store.fake import FakeStore
+from tests import origin
 from tests.test_feature_approval import P1, approve_everything, decided, load, mapped, reapprove, setup
 from tests.test_implplan import BASE, Git, manifest, repo
 
@@ -332,6 +333,9 @@ class BranchGit:
     def __call__(self, argv, cwd=None, stdin=None):
         self.argvs.append(argv)
         self.calls.append((argv, cwd))
+        shown = origin.answer(argv, cwd)
+        if shown is not None:
+            return shown
         out = {"merge-base": "base1\n", "rev-parse": f"{self.head}\n", "merge-tree": "tree1\n"}.get(argv[1], "")
         if argv[1] == "diff":
             out = self.diffs[" ".join(argv[2:])]
@@ -577,7 +581,8 @@ def test_branch_review_runs_from_the_clone_in_the_story_worktree(
     git = BranchGit("c1", {"base1...HEAD": "+one\n"})
     found = shown(Review(store, git, repo), capsys, "s1", "--stage", "branch")
     assert (found["round"], found["diff"], Path(found["target"]).read_text()) == (1, None, "+one\n")
-    assert {cwd for _, cwd in git.calls} == {path}
+    assert {cwd for argv, cwd in git.calls if argv[1] != "show"} == {path}
+    assert {cwd for argv, cwd in git.calls if argv[1] == "show"} == {repo}
 
 
 def test_branch_review_without_a_worktree_refuses(tmp_path: Path, repo: Path):

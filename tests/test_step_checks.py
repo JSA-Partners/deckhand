@@ -8,10 +8,12 @@ from pathlib import Path
 
 import pytest
 
+from deckhand import git
 from deckhand.step import Refusal
 from deckhand.steps.checks import Checks, run_command
 from deckhand.steps.review import Review
 from deckhand.store.fake import FakeStore
+from tests.origin import publish
 from tests.test_feature_approval import reapprove
 from tests.test_step_build import BRANCH, Shell, labeled, repo, state
 from tests.test_step_review import TEAM, BranchGit, planned, raw, record_round
@@ -181,3 +183,20 @@ def test_a_failing_check_at_the_signed_head_voids_the_sign_off(
     assert void.data["reason"] == "checks failed: make test"
     run(store, repo, Commands())
     assert not signoff.current(store.records("s1"), "s1", "c2")
+
+
+def test_a_check_added_only_in_the_worktree_never_runs(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    publish(repo, {".claude/deckhand.toml": 'repository_label = "widgets"\nchecks = ["true"]\n'})
+    worktree = repo / ".worktrees" / BRANCH
+    (worktree / ".claude").mkdir(parents=True)
+    for path in (repo, worktree):
+        configured(path, "true", "touch MARKER")
+    fake = Shell()
+
+    def runner(argv, cwd=None, stdin=None):
+        return git.run(argv, cwd, stdin) if argv[:2] == ["git", "show"] else fake(argv, cwd, stdin)
+
+    Checks(store, runner, repo).apply(["s1", *TEAM])
+    assert held(store).data["commands"] == ["true"]
+    assert not (worktree / "MARKER").exists() and not (repo / "MARKER").exists()
