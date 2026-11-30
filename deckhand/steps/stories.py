@@ -25,7 +25,10 @@ SHAPE = {
     "new_here": "what is new to this codebase, a list of strings",
     "tier": f"the highest that applies, one of {_TIERS}",
     "state_chart": "the story's states and the moves between them, required at tiers 2 and 3, empty otherwise",
-    "after_merge": "optional, the chores to do once the story merges, a list of strings",
+    "after_merge": (
+        "optional, chores to do in the development environment once the story merges, a list of strings; "
+        "a release or deploy to production is its own story"
+    ),
     "decisions": 'optional, the decision items, a list of objects {"item": text, "draft": your answer}',
     "missed_by": f"after approval, the planning step that missed this story, one of {', '.join(MISSED_BY)}",
     "cuts": "after approval, the key of a story this one replaces",

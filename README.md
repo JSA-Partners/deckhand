@@ -62,8 +62,9 @@ While nothing needs you, the captain stays quiet. When something new waits, the 
 its bell, and the captain asks you the top item in a dialog, which rings the bell again. Every
 answer is saved as it is given, so you can stop after any item.
 
-Every feature is searched for after-merge chores, and its release waits while any is open. A
-draft you no longer want can be dropped.
+Every feature is searched for after-merge chores, and its release waits while any is open.
+After-merge chores run in the development environment; a release or deploy to production is its own
+story. A draft you no longer want can be dropped.
 
 Linear shows your plan approval on each story as a link to the Contract document, and your sign-off
 on the story as a link to the signed commit. A Story map document in the project holds the story

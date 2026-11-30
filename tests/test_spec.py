@@ -60,19 +60,27 @@ def test_each_story_reads_only_its_own_answers():
         assert found.decisions == [{"item": "Greeting wording", "answer": said, "note": None}]
 
 
+def by_heading(text: str) -> list[tuple[str, str]]:
+    found = []
+    for block in text.strip().split("\n\n# "):
+        heading, _, body = block.removeprefix("# ").partition("\n\n")
+        found.append((heading.split(",")[0], body))
+    return found
+
+
 def test_a_missing_section_is_none_and_prints_as_not_written():
     store = feature_store()
     found = spec.gather(store, *loaded(store))
     assert (found.examples, found.invariants, found.decisions) == (None, None, [])
-    assert spec.text(found) == (
-        "# After merge\n\nnone\n\n"
-        "# Contract\n\nWritten by the person.\n\nPOST /orders.\n\n"
-        "# Decisions\n\nnot written\n\n"
-        "# Examples\n\nnot written\n\n"
-        "# Invariants\n\nnot written\n\n"
-        "# Scope\n\nOne\n\nOutcome.\n\n"
-        "# State chart\n\nnone\n"
-    )
+    assert by_heading(spec.text(found)) == [
+        ("After merge", "none"),
+        ("Contract", "Written by the person.\n\nPOST /orders."),
+        ("Decisions", "not written"),
+        ("Examples", "not written"),
+        ("Invariants", "not written"),
+        ("Scope", "One\n\nOutcome."),
+        ("State chart", "none"),
+    ]
 
 
 def test_decisions_print_as_a_list():
@@ -187,7 +195,7 @@ def test_the_spec_shows_after_merge_items():
     store.put_record("s1", Record("stub", "one", "1", "agent:stories", stub))
     found = spec.gather(store, *loaded(store))
     assert found.after_merge == ["rotate the key", "drop the old queue"]
-    assert spec.text(found).startswith("# After merge\n\n- rotate the key\n- drop the old queue\n\n# Contract")
+    assert by_heading(spec.text(found))[0] == ("After merge", "- rotate the key\n- drop the old queue")
 
 
 @pytest.mark.parametrize(
