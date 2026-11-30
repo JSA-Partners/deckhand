@@ -116,6 +116,19 @@ def _check_captain_bash(hook_input: dict) -> None:
         _pre_tool_denial(BASH_DENIED)
 
 
+def _gap_fields(hook_input: dict) -> tuple:
+    return (
+        hook_input.get("hook_event_name"),
+        hook_input.get("tool_name"),
+        (hook_input.get("tool_input") or {}).get("command"),
+        hook_input.get("reason") or hook_input.get("message"),
+    )
+
+
+def _text(fields: tuple) -> list[str]:
+    return [field if isinstance(field, str) else "" for field in fields]
+
+
 @register("hook")
 class Hook(StoryStep):
     def __init__(self, store: Store | None = None, captain: Captain | None = None) -> None:
@@ -145,24 +158,29 @@ class Hook(StoryStep):
             with LocalState(default_path()) as rows:
                 rows.turn_ended(fleet.session_of(ref))
 
+    def _spike_gap(self, hook_input: dict) -> None:
+        event, tool, command, reason = _text(_gap_fields(hook_input))
+        key = f"spike-gap:{os.environ['DECKHAND_SPIKE']}"
+        with LocalState(default_path()) as rows:
+            held = rows.get(key) or []
+            held.append({"event": event, "tool": tool, "command": command, "reason": reason})
+            rows.put(key, held)
+
     def _permission(self, hook_input: dict) -> None:
         if os.environ.get("DECKHAND_ROLE") == "captain":
             _deny_captain(hook_input)
             return
         ref = os.environ.get("DECKHAND_STORY", "")
+        if hand_role() and os.environ.get("DECKHAND_SPIKE"):
+            self._spike_gap(hook_input)
+            return
         if not hand_role() or not ref:
             return
         store = self._store_for_run()
         feature = features.owning(store, team_key({}), ref)
         story = features.story(store, feature, ref)
-        command = (hook_input.get("tool_input") or {}).get("command")
-        fields = (
-            hook_input.get("hook_event_name"),
-            hook_input.get("tool_name"),
-            command,
-            hook_input.get("reason") or hook_input.get("message"),
-        )
-        event, tool, command, reason = (field if isinstance(field, str) else "" for field in fields)
+        fields = _gap_fields(hook_input)
+        event, tool, command, reason = _text(fields)
         ops.ensure_record(store, story["id"], gaps.record(story["id"], event, tool, command, reason))
 
     def context(self, args: list[str]) -> None:

@@ -380,7 +380,10 @@ def test_hooks_json_uses_the_full_path_form():
         [entry] = hooks[event]
         assert entry["matcher"] == matcher
         [command] = entry["hooks"]
-        assert command["command"] == f'"${{CLAUDE_PLUGIN_ROOT}}/bin/deckhand" hook apply {action}'
+        assert (
+            command["command"]
+            == f'[ -n "$DECKHAND_ROLE" ] || exit 0; "${{CLAUDE_PLUGIN_ROOT}}/bin/deckhand" hook apply {action}'
+        )
     pre = {entry["matcher"]: [h["command"] for h in entry["hooks"]] for entry in hooks["PreToolUse"]}
     assert pre["Bash"] == [
         '[ "$DECKHAND_ROLE" = captain ] || exit 0; "${CLAUDE_PLUGIN_ROOT}/bin/deckhand" hook apply bash || exit 2'
@@ -625,13 +628,16 @@ def test_the_bash_hook_leaves_a_hand_and_a_plain_session_alone(monkeypatch, caps
     assert capsys.readouterr().out == ""
 
 
-def bash_hook_command() -> str:
-    hooks = json.loads((Path(__file__).parent.parent / "hooks" / "hooks.json").read_text())["hooks"]
-    entry = next(e for e in hooks["PreToolUse"] if e["matcher"] == "Bash")
-    return entry["hooks"][0]["command"]
+def hooks() -> dict:
+    return json.loads((Path(__file__).parent.parent / "hooks" / "hooks.json").read_text())["hooks"]
 
 
-def run_bash_hook(base: Path, role: str | None, stub: str | None) -> int:
+def every_hook() -> list[tuple[str, str | None]]:
+    return [(event, entry.get("matcher")) for event, entries in hooks().items() for entry in entries]
+
+
+def run_hook(base: Path, event: str, matcher: str | None, role: str | None, stub: str | None) -> int:
+    entry = next(e for e in hooks()[event] if e.get("matcher") == matcher)
     root = base / "plugin root"
     root.mkdir()
     if stub is not None:
@@ -642,7 +648,60 @@ def run_bash_hook(base: Path, role: str | None, stub: str | None) -> int:
     env = {"PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(root)}
     if role:
         env["DECKHAND_ROLE"] = role
-    return subprocess.run(["/bin/sh", "-c", bash_hook_command()], env=env, input="{}", text=True).returncode
+    command = entry["hooks"][0]["command"]
+    return subprocess.run(["/bin/sh", "-c", command], env=env, input="{}", text=True).returncode
+
+
+def run_bash_hook(base: Path, role: str | None, stub: str | None) -> int:
+    return run_hook(base, "PreToolUse", "Bash", role, stub)
+
+
+@pytest.mark.parametrize("event,matcher", every_hook())
+def test_a_plain_session_starts_deckhand_only_for_the_question_dialog(tmp_path, event, matcher):
+    marker = tmp_path / "started"
+    run_hook(tmp_path, event, matcher, None, f"#!/bin/sh\ntouch '{marker}'\n")
+    assert marker.exists() == (matcher == "AskUserQuestion")
+
+
+@pytest.mark.parametrize("event", ["Stop", "StopFailure"])
+def test_a_captain_does_not_start_deckhand_on_a_stop(tmp_path, event):
+    marker = tmp_path / "started"
+    run_hook(tmp_path, event, None, "captain", f"#!/bin/sh\ntouch '{marker}'\n")
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("event", ["Stop", "StopFailure"])
+def test_a_hand_starts_deckhand_on_a_stop(tmp_path, event):
+    marker = tmp_path / "started"
+    run_hook(tmp_path, event, None, "hand", f"#!/bin/sh\ntouch '{marker}'\n")
+    assert marker.exists()
+
+
+def test_no_hook_runs_on_a_typed_prompt():
+    assert set(hooks()) <= {
+        "SessionStart",
+        "PermissionRequest",
+        "PermissionDenied",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop",
+        "StopFailure",
+    }
+
+
+def test_a_spike_hands_permission_gap_is_kept_for_its_answer(monkeypatch, tmp_path: Path):
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_SPIKE", "abc123")
+    monkeypatch.delenv("DECKHAND_STORY", raising=False)
+    hook_with(monkeypatch, Raising(), ["permission"], GAP)
+    hook_with(monkeypatch, Raising(), ["permission"], GAP)
+    want = {"event": "PermissionDenied", "tool": "Bash", "command": "gh pr list", "reason": "not allowed"}
+    with LocalState(default_path()) as rows:
+        assert rows.get("spike-gap:abc123") == [want, want]
 
 
 def test_the_bash_hook_command_exits_2_in_the_captain_role_when_deckhand_cannot_start(tmp_path: Path):
