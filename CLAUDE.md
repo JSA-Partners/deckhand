@@ -9,8 +9,9 @@
   `step.py` the registry, `Refusal`, and the shared TOML read
 - `steps/` one module per command, each registered by name: setup, the feature and its planning
   (`feature`, `plan`, `stories`, `decide`, `hook`), and the build (`build`, `implplan`,
-  `review` and `feature-review`, `checks`, `signoff`, `merge` and `after`), `upgrade` the 5.x
-  move the `next` skill explains, a hand's planning work (`spike`, `draft`), its questions (`ask`) and its messages (`mail`), and the
+  `review` and `feature-review`, `checks`, `signoff`, `merge` and `after`), `upgrade`, which
+  prints the move from 5.x and the 5.x work a clone still holds for the `next` skill to explain, a
+  hand's planning work (`spike`, `draft`), its questions (`ask`) and its messages (`mail`), and the
   person's fleet (`hand` lists the fleet and asks the engine for a spike, `captain` prints the
   brief, the top item and whether the engine runs from the snapshot alone, the status line segment
   and the board, `engine` says whether the engine runs and how to start it, and runs it with its
@@ -145,8 +146,9 @@ install reaches them when the next fix or feature does.
 - A hand does the after-merge chores it can; only the rest reach the person's queue
 - `.claude/` is Claude Code's: a hand may edit `.claude/deckhand.toml` and
   `.claude/deckhand/lenses/`, and the instruction files in its branch (CLAUDE.md, CLAUDE.local.md,
-  AGENTS.md, `.claude/rules/`, `.claude/output-styles/`), which sign-off names on its what-to-check
-  screen; every other `.claude/` change becomes a queue item through `ask apply --edit`
+  AGENTS.md, `.claude/rules/`, `.claude/output-styles/`), each of which sign-off names on its
+  what-to-check screen; every other `.claude/` change becomes a queue item through
+  `ask apply --edit`
 - A hand reads nothing in home but what `launch.py` reopens, a credential never reaches its
   environment, and only deckhand's own push uses the SSH agent; a decision's `via` in a plain
   session is what the session reported, never proof

@@ -87,7 +87,9 @@ unreadable. The captain's Bash hook fails closed, so a command it cannot read is
   opens no Unix sockets.
 - The SSH agent is used only by deckhand's own push.
 - A hand may change instruction files in its branch (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
-  `.claude/rules/` and `.claude/output-styles/`), and sign-off lists each one to check.
+  `.claude/rules/` and `.claude/output-styles/`), and sign-off lists each one to check. It may also
+  change the policy file and the project's lenses, which steer checks, network and review once
+  merged, and sign-off lists each of those as a `policy file changed:` line on the same screen.
 - Every decision is recorded with the role of the session that gave it. In a session that is neither
   captain nor hand, the record's `via` is what that session reported, not proof, so the decision
   rests on trust plus the audit trail.
@@ -140,9 +142,11 @@ hand may also read, and `sandbox_write` lists paths it may also write. Deckhand 
 `sandbox_read` entry that opens home itself or a credential folder, or that would make a clone, a
 worktree or a `sandbox_write` path unwritable. It refuses a `sandbox_write` entry that is home
 itself, that holds or sits inside a credential folder, deckhand's config or state, `~/.gitconfig`
-or `~/.config/git`, or that holds a directory on a hand's PATH. A PATH program that
-is a link into another folder under home, such as a toolchain manager's versions folder, needs that
-folder in `sandbox_read`.
+or `~/.config/git`, or that holds a directory on a hand's PATH.
+
+A PATH program that is a link into another folder under home, such as a toolchain manager's
+versions folder, needs that folder in `sandbox_read`. Setup prints a `sandbox_read suggestion:`
+line for each such folder a hand cannot read yet, and adds none itself.
 
 ### Credentials
 
@@ -159,8 +163,8 @@ claude plugin update deckhand@jsapartners
 
 Then restart every running Claude Code session, because a session keeps the version it started
 with, and the engine too. A running engine stops launching hands and tells you when a newer version
-is installed. Run `/deckhand:setup` again when an update changes the captain's settings, since setup writes
-them.
+is installed. Run `/deckhand:setup` again when an update changes the captain's settings, since
+setup writes them.
 
 ### Upgrading from 5.x
 
