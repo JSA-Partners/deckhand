@@ -241,7 +241,7 @@ def test_what_to_check_names_each_changed_instruction_file(
         "instruction file changed: .claude/rules/x.md",
         "src/queue.py:12: a retry reuses the key",
     ]
-    assert shell.ran("git", "diff", "--name-only") == [["git", "diff", "--name-only", f"{ORIGIN}...c2"]]
+    assert shell.ran("git", "diff", "--name-only") == [["git", "diff", "--name-only", "--no-renames", f"{ORIGIN}...c2"]]
 
 
 def test_an_instruction_file_shows_when_nothing_else_is_to_check(
