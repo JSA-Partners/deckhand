@@ -613,6 +613,15 @@ def test_a_relative_sandbox_read_entry_refuses(tmp_path: Path, home: Path, reach
 
 
 @pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
+def test_an_entry_with_a_nul_byte_refuses(tmp_path: Path, home: Path, reach: dict, key: str) -> None:
+    local = LocalConfig(**{key: ["/tmp/x\x00y"]})
+    with pytest.raises(Refusal, match="holds a control character$"):
+        launch.check_sandbox_read(local, reach["protected"])
+    with pytest.raises(Refusal, match="holds a control character$"):
+        launch.suggested_reads({"PATH": str(reach["tools"])}, local, reach["protected"])
+
+
+@pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
 def test_an_entry_through_tmp_and_back_into_home_refuses(tmp_path: Path, home: Path, reach: dict, key: str) -> None:
     entry = f"/tmp/..{home}/.ssh"
     with pytest.raises(Refusal) as refused:

@@ -23,6 +23,8 @@ def check_entries(local: LocalConfig) -> None:
             # A .. after a symlink leads somewhere other than the text reads.
             if ".." in entry.split("/"):
                 raise Refusal(f"{key} entry {entry} has a .. segment")
+            if any(ord(char) < 0x20 or ord(char) == 0x7F for char in entry):
+                raise Refusal(f"{key} entry {entry!r} holds a control character")
 
 
 def local() -> LocalConfig:
