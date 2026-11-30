@@ -1,151 +1,25 @@
 from __future__ import annotations
 
 import fcntl
-import os
 import re
 import shutil
-import subprocess
 import tempfile
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 from deckhand import config
+from deckhand.process import GitError, Runner, run
+from deckhand.process import alone as alone
+from deckhand.process import trusted_path as trusted_path
 from deckhand.step import Refusal, hand_role
 
-TIMEOUT = 120
 TAIL_LINES = 5
 TOKEN = re.compile(r"(gh[pousr]_|github_pat_|lin_api_|lin_oauth_)\w+")
-NO_TERMINAL = "Device not configured"
-NO_PROMPT = (
-    "git needs a passphrase or password, and its prompt cannot run in the engine or a hand; "
-    "load the key into the SSH agent with ssh-add, or use a git credential helper"
-)
-
-UNHOOKED = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
 # Without it, status and worktree diffs run git inside a nested repository a hand configured.
 UNNESTED = "--ignore-submodules=all"
 GITLINK = "160000"
 NESTED = "a commit takes no nested repository: {}; remove it or list it in .gitignore"
-
-CLAUDE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR", "SSH_AUTH_SOCK")
-CLAUDE_ENV += ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
-CLAUDE_ENV += ("GIT_SSH_COMMAND", "GIT_SSH", "GIT_CONFIG_GLOBAL", "GIT_ASKPASS", "SSH_ASKPASS")
-CLAUDE_ENV += ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "AWS_REGION", "AWS_PROFILE", "CLOUD_ML_REGION")
-CLAUDE_ENV_PREFIXES = ("LC_", "XDG_", "ANTHROPIC_", "CLAUDE_", "DECKHAND_")
-# A running Claude Code session sets these for itself; a process started under it would take them as its own.
-SESSION_ENV = frozenset(
-    {
-        "CLAUDE_CODE_BRIDGE_SESSION_ID",
-        "CLAUDE_CODE_CHILD_SESSION",
-        "CLAUDE_CODE_ENTRYPOINT",
-        "CLAUDE_CODE_EXECPATH",
-        "CLAUDE_CODE_MESSAGING_SOCKET",
-        "CLAUDE_CODE_MESSAGING_TOKEN",
-        "CLAUDE_CODE_SESSION_ATTENDED",
-        "CLAUDE_CODE_SESSION_ID",
-        "CLAUDE_CODE_SSE_PORT",
-        "CLAUDE_EFFORT",
-        "CLAUDE_ENV_FILE",
-        "CLAUDE_PID",
-        "CLAUDE_PLUGIN_DATA",
-        "CLAUDE_PLUGIN_ROOT",
-        "CLAUDE_PROJECT_DIR",
-    }
-)
-Runner = Callable[[list[str], Path | None, str | None], subprocess.CompletedProcess[str]]
-
-
-UNTRUSTED = (
-    "{} is on no trusted PATH directory; deckhand skips empty, relative, temp, state, clone and worktree entries"
-)
-
-
-# A directory a hand can write must never supply a program deckhand runs outside the sandbox.
-def _untrusted_roots(extra: Iterable[Path] = ()) -> list[Path]:
-    from deckhand import answers
-
-    roots = [Path(tempfile.gettempdir()), Path("/tmp"), answers.state_dir()]
-    if os.environ.get("TMPDIR"):
-        roots.append(Path(os.environ["TMPDIR"]))
-    roots += [*config.local().clones.values(), *extra]
-    return [root.expanduser().resolve() for root in roots]
-
-
-def _trusted(directory: Path, untrusted: list[Path]) -> bool:
-    resolved = directory.resolve()
-    return not any(resolved.is_relative_to(root) for root in untrusted)
-
-
-def trusted_path(extra: Iterable[Path] = ()) -> str:
-    untrusted = _untrusted_roots(extra)
-    kept: list[str] = []
-    for entry in os.environ.get("PATH", "").split(os.pathsep):
-        if os.path.isabs(entry) and entry not in kept and _trusted(Path(entry), untrusted):
-            kept.append(entry)
-    return os.pathsep.join(kept)
-
-
-def _program(name: str, search: str) -> str:
-    if os.path.isabs(name):
-        found = name if _trusted(Path(name).parent, _untrusted_roots()) else None
-    else:
-        found = shutil.which(name, path=search) if search and os.sep not in name else None
-    if found is None:
-        raise GitError(name, -1, UNTRUSTED.format(name))
-    return found
-
-
-def _passed(name: str) -> bool:
-    return (name in CLAUDE_ENV or name.startswith(CLAUDE_ENV_PREFIXES)) and name not in SESSION_ENV
-
-
-# A hand inherits the engine's environment, so a claude process gets only what it needs; git may authenticate by it.
-def _environment(program: str, search: str) -> dict[str, str]:
-    held = {**os.environ, "PATH": search}
-    return {k: v for k, v in held.items() if _passed(k)} if program == "claude" else held
-
-
-def run(
-    argv: list[str], cwd: Path | None = None, stdin: str | None = None, alone: bool = False
-) -> subprocess.CompletedProcess[str]:
-    command = " ".join(argv[:2])
-    search = trusted_path()
-    program = _program(argv[0], search)
-    full = [program, *UNHOOKED, *argv[1:]] if argv[0] == "git" else [program, *argv[1:]]
-    try:
-        return subprocess.run(
-            full,
-            env=_environment(argv[0], search),
-            # Without a directory, gh and claude would run git in a repository a hand may have planted.
-            cwd=cwd or Path.home(),
-            input=stdin,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=TIMEOUT,
-            start_new_session=alone,
-        )
-    except subprocess.TimeoutExpired:
-        raise GitError(command, -1, f"timed out after {TIMEOUT} seconds") from None
-    except FileNotFoundError:
-        raise GitError(command, -1, f"{argv[0]} not found") from None
-    except OSError as error:
-        raise GitError(command, -1, f"{argv[0]} could not run: {error.strerror or error}") from None
-
-
-# For a process that owns a terminal: Ctrl-C there never reaches the child, and the child never reads its keys.
-def alone(argv: list[str], cwd: Path | None = None, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    return run(argv, cwd, "" if stdin is None else stdin, alone=True)
-
-
-class GitError(Exception):
-    def __init__(self, command: str, code: int, stderr_tail: str) -> None:
-        stderr_tail = NO_PROMPT if NO_TERMINAL in stderr_tail else stderr_tail
-        super().__init__(f"{command} failed with exit code {code}: {stderr_tail}")
-        self.command = command
-        self.code = code
-        self.stderr_tail = stderr_tail
 
 
 def stderr_tail(stderr: str, count: int = TAIL_LINES) -> str:

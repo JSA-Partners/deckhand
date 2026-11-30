@@ -47,6 +47,22 @@ def test_record_keeps_only_deckhand_questions(tmp_path: Path):
     assert row["session_id"] == "s1" and row["tool_use_id"] == "t1"
 
 
+@pytest.mark.parametrize(("role", "recorded"), [("captain", "captain"), ("hand", "hand"), (None, "plain")])
+def test_hook_answer_records_the_sessions_role(tmp_path: Path, monkeypatch, role: str | None, recorded: str):
+    if role is not None:
+        monkeypatch.setenv("DECKHAND_ROLE", role)
+    answers.record(hook_input(("dh abcd1234", "Pick?", "Alpha")), tmp_path)
+    assert json.loads((tmp_path / answers.FILE).read_text())["role"] == recorded
+    assert answers.find("abcd1234", "Pick?", tmp_path).role == recorded
+
+
+def test_a_row_without_a_role_reads_as_plain(tmp_path: Path):
+    row = {"header": "dh abcd1234", "question": "Pick?", "answer": "Alpha"}
+    (tmp_path / answers.FILE).write_text(json.dumps(row) + "\n")
+    (tmp_path / answers.FILE).chmod(0o600)
+    assert answers.find("abcd1234", "Pick?", tmp_path).role == "plain"
+
+
 def test_record_creates_owner_only_file(tmp_path: Path):
     state = tmp_path / "state"
     answers.record(hook_input(("dh abcd1234", "Pick?", "Alpha")), state)

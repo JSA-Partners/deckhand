@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply session"
+            "command": "[ -n \"$DECKHAND_ROLE\" ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply session"
           }
         ]
       }
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply permission"
+            "command": "[ -n \"$DECKHAND_ROLE\" ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply permission"
           }
         ]
       }
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply permission"
+            "command": "[ -n \"$DECKHAND_ROLE\" ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply permission"
           }
         ]
       }
@@ -69,7 +69,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop"
+            "command": "[ \"$DECKHAND_ROLE\" = hand ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop"
           }
         ]
       }
@@ -79,7 +79,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop"
+            "command": "[ \"$DECKHAND_ROLE\" = hand ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop"
           }
         ]
       }

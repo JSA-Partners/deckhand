@@ -79,3 +79,25 @@ def test_spike_context_prints_the_question_and_the_answer_shape(capsys: pytest.C
     assert QUESTION in out
     for part in ("what was found", "how it was verified", "what could not be settled"):
         assert part in out
+
+
+def test_a_spike_answer_lists_the_permission_gaps_it_hit(tmp_path: Path):
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+
+    store, key = setup(), asked()
+    gap = {"event": "PermissionDenied", "tool": "Bash", "command": "gh pr list", "reason": "not allowed"}
+    with LocalState(default_path()) as rows:
+        rows.put(f"spike-gap:{key}", [gap])
+    Spike(store).apply([key, "--file", answer_file(tmp_path), *TEAM])
+    document = store.document(spikes.answer_id(P1, key))
+    assert document is not None
+    assert document["body"] == f"{ANSWER}\n\n## Permission gaps\n- Bash: gh pr list (not allowed)"
+
+
+def test_a_spike_answer_without_gaps_is_the_answer_alone(tmp_path: Path):
+    store, key = setup(), asked()
+    Spike(store).apply([key, "--file", answer_file(tmp_path), *TEAM])
+    document = store.document(spikes.answer_id(P1, key))
+    assert document is not None
+    assert document["body"] == ANSWER

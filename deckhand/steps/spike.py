@@ -3,7 +3,9 @@ from __future__ import annotations
 from deckhand import answers, features, git, inputs, ops, spikes
 from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
+from deckhand.store.local import default_path
 from deckhand.store.open import Stores
+from deckhand.store.state import LocalState
 
 USAGE = "spike takes KEY and [--team-key KEY] on both verbs, and on apply --file ANSWER.md"
 SHAPE = (
@@ -11,6 +13,15 @@ SHAPE = (
     "how it was verified",
     "what could not be settled",
 )
+
+
+def _with_gaps(text: str, key: str) -> str:
+    with LocalState(default_path()) as rows:
+        held = rows.get(f"spike-gap:{key}") or []
+    if not held:
+        return text
+    lines = [f"- {g['tool']}: {g['command']} ({g['reason']})" for g in held]
+    return text.rstrip("\n") + "\n\n## Permission gaps\n" + "\n".join(lines)
 
 
 def _parse(args: list[str]) -> dict:
@@ -64,5 +75,5 @@ class Spike:
         if key not in spikes.keys(answers.state_dir(), project):
             raise Refusal(f"no spike {key} was asked in {feature.project['name']}")
         question = spikes.question_path(answers.state_dir(), key).read_text(encoding="utf-8")
-        ops.ensure_document(store, project, "spike:" + key, project, spikes.TITLE + question, text)
+        ops.ensure_document(store, project, "spike:" + key, project, spikes.TITLE + question, _with_gaps(text, key))
         print(f"done: saved the answer to spike {key}")

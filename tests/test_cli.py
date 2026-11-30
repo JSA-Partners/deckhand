@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -521,3 +522,9 @@ def test_what_a_command_heard_from_linear_is_kept_even_when_it_refuses(registry,
     assert main(["probe", "apply"]) == 1
     with LocalState(tmp_path / "deckhand.db") as rows:
         assert budget.kept(rows).remaining == 3
+
+
+def test_every_module_stays_under_400_lines() -> None:
+    package = Path(__file__).parent.parent / "deckhand"
+    over = {p.name: n for p in package.rglob("*.py") if (n := len(p.read_text().splitlines())) > 400}
+    assert over == {}

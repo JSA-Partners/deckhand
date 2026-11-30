@@ -85,7 +85,37 @@ def test_decide_records_on_every_story(tmp_path: Path):
             "question": question.text,
             "nonce": question.nonce,
             "by": "viewer-1",
+            "via": "plain",
         }
+
+
+@pytest.mark.parametrize(("answered_in", "deciding", "via"), [("captain", None, "plain"), (None, "captain", "captain")])
+def test_a_decision_names_the_kind_of_session_that_made_it(
+    tmp_path: Path, monkeypatch, answered_in: str | None, deciding: str | None, via: str
+):
+    question, pending = ask(tmp_path)
+    if answered_in is not None:
+        monkeypatch.setenv("DECKHAND_ROLE", answered_in)
+    answered(tmp_path, question, "Approve")
+    monkeypatch.delenv("DECKHAND_ROLE", raising=False)
+    if deciding is not None:
+        monkeypatch.setenv("DECKHAND_ROLE", deciding)
+    store = store_with("s1")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    [record] = store.records("s1")
+    assert record.data["via"] == via
+
+
+def test_an_answer_recorded_in_a_hand_never_decides(tmp_path: Path, monkeypatch):
+    question, pending = ask(tmp_path)
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    answered(tmp_path, question, "Approve")
+    monkeypatch.delenv("DECKHAND_ROLE")
+    store = store_with("s1")
+    rule = f"the answer to {question.nonce} was recorded in a hand session; ask the person again"
+    with pytest.raises(Refusal, match=rule):
+        decisions.decide(store, pending, tmp_path, "viewer-1")
+    assert store.writes == []
 
 
 def test_decide_twice_writes_once(tmp_path: Path):
