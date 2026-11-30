@@ -262,7 +262,7 @@ class Build(StoryStep):
         repo = gh.repo_name(clone, self._runner)
         git.push(path, branch, self._runner)
         title = f"{story['identifier']} {story['title']}"
-        found = gh.ensure_draft_pr(branch, repo, title, f"Draft for {story['identifier']}.", self._runner)
+        found = gh.ensure_pr(branch, repo, title, f"Draft for {story['identifier']}.", True, self._runner)
         print(f"done: pushed {branch} and opened the draft pull request {found['url']}")
 
 

@@ -38,18 +38,24 @@ def test_pr_for_returns_first_or_none() -> None:
     ]  # fmt: skip
 
 
-def test_ensure_draft_pr_creates_when_missing() -> None:
+def test_ensure_pr_creates_a_draft_when_missing() -> None:
     fake = Fake((0, "[]", ""), (0, "", ""), (0, json.dumps([PR]), ""))
-    assert gh.ensure_draft_pr("b", REPO, "T", "B", fake) == PR
+    assert gh.ensure_pr("b", REPO, "T", "B", True, fake) == PR
     assert fake.argvs[1] == [
         "gh", "pr", "create", "--repo", REPO, "--draft", "--head", "b", "--title", "T",
         "--body", "B",
     ]  # fmt: skip
 
 
-def test_ensure_draft_pr_reuses_an_open_one() -> None:
+def test_ensure_pr_creates_a_ready_one_when_not_a_draft() -> None:
+    fake = Fake((0, "[]", ""), (0, "", ""), (0, json.dumps([PR]), ""))
+    assert gh.ensure_pr("b", REPO, "T", "B", False, fake) == PR
+    assert fake.argvs[1] == ["gh", "pr", "create", "--repo", REPO, "--head", "b", "--title", "T", "--body", "B"]
+
+
+def test_ensure_pr_reuses_an_open_one() -> None:
     fake = Fake((0, json.dumps([PR]), ""))
-    assert gh.ensure_draft_pr("b", REPO, "T", "B", fake) == PR
+    assert gh.ensure_pr("b", REPO, "T", "B", True, fake) == PR
     assert len(fake.calls) == 1
 
 

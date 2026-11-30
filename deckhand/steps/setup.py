@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from deckhand import answers, config, launch, statusline
+from deckhand import answers, config, gh, git, inputs, launch, policy, policyfile, statusline
 from deckhand.credentials import Credentials
 from deckhand.linear.connect import connect
 from deckhand.linear.workspace import AUTOMATION, STATES, Workspace
@@ -17,7 +17,8 @@ from deckhand.step import Refusal, register
 REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 USAGE = (
     "setup takes --team-key KEY, --repository LABEL=owner/name (repeatable), --clone LABEL=PATH (repeatable), "
-    "--slot-cap N, and --json on context only; or --statusline or --statusline-remove alone"
+    "--slot-cap N, --policy LABEL=FILE (repeatable), and --json on context only; "
+    "or --statusline or --statusline-remove alone"
 )
 OWNERS = {"ccometixline": "CCometixLine"}
 STATUSLINE = {"--statusline": "install", "--statusline-remove": "remove"}
@@ -50,7 +51,14 @@ def _slot_cap(value: str) -> int:
 
 
 def _parse(args: list[str]) -> dict[str, Any]:
-    parsed: dict[str, Any] = {"team_key": "", "repositories": {}, "clones": {}, "slot_cap": None, "statusline": None}
+    parsed: dict[str, Any] = {
+        "team_key": "",
+        "repositories": {},
+        "clones": {},
+        "slot_cap": None,
+        "statusline": None,
+        "policies": {},
+    }
     modes = [arg for arg in args if arg in STATUSLINE]
     if modes:
         if len(args) != 1:
@@ -58,7 +66,7 @@ def _parse(args: list[str]) -> dict[str, Any]:
         return {**parsed, "statusline": STATUSLINE[modes[0]]}
     rest = iter(args)
     for arg in rest:
-        if arg not in ("--team-key", "--repository", "--clone", "--slot-cap"):
+        if arg not in ("--team-key", "--repository", "--clone", "--slot-cap", "--policy"):
             raise Refusal(f"unknown argument {arg}; {USAGE}")
         value = next(rest, "")
         if arg == "--team-key":
@@ -71,11 +79,20 @@ def _parse(args: list[str]) -> dict[str, Any]:
         elif arg == "--clone":
             label, path = _clone(value)
             parsed["clones"][label] = path
+        elif arg == "--policy":
+            label, _, path = value.partition("=")
+            if not label or not path:
+                raise Refusal(f"--policy takes LABEL=FILE, not {value!r}")
+            parsed["policies"][label] = path
         else:
             parsed["slot_cap"] = _slot_cap(value)
     if not parsed["team_key"]:
         raise Refusal(f"--team-key is required; {USAGE}")
     return parsed
+
+
+def _elsewhere(label: str, clone: Path, actual: str, given: str) -> str:
+    return f"clone {label} at {clone} pushes to {actual}, not {given}"
 
 
 def _table(name: str, rows: dict[str, str]) -> list[str]:
@@ -156,8 +173,9 @@ def _statusline_lines(report: Report) -> list[str]:
 
 @register("setup")
 class Setup:
-    def __init__(self, workspace: Workspace | None = None) -> None:
+    def __init__(self, workspace: Workspace | None = None, runner: git.Runner = git.run) -> None:
         self._workspace = workspace
+        self._runner = runner
 
     def _workspace_for_run(self) -> Workspace:
         if self._workspace is not None:
@@ -183,6 +201,46 @@ class Setup:
             "planned_changes": [change.text for change in workspace.plan(team, list(repositories))],
         }, team["id"]
 
+    def _policy_lines(self, parsed: dict[str, Any]) -> list[str]:
+        try:
+            clones = {**config.local().clones, **parsed["clones"]}
+            lines = [f"policy facts go in: {launch.input_folder()}"]
+        except (Refusal, OSError) as error:
+            return [f"policy: {error}"]
+        for label, clone in sorted(clones.items()):
+            try:
+                actual = gh.repo_name(clone, self._runner)
+                given = parsed["repositories"].get(label)
+                if given and given.lower() != actual.lower():
+                    lines.append(_elsewhere(label, clone, actual, given))
+                lines.append(f"policy {label}: {policyfile.state(clone, label, actual, self._runner)}")
+            except Refusal as error:
+                lines.append(f"policy {label}: {policy.described(str(error), clone, label)}")
+            except git.GitError as error:
+                lines.append(f"policy {label}: {error}")
+        return lines
+
+    def _proposals(self, parsed: dict[str, Any]) -> list[tuple[str, Path, str, str]]:
+        clones = {**config.local().clones, **parsed["clones"]}
+        repositories = parsed["repositories"]
+        found = []
+        for label, path in parsed["policies"].items():
+            if label not in clones:
+                raise Refusal(f"--policy {label} names no clone; pass --clone {label}=PATH")
+            if label not in repositories:
+                raise Refusal(f"--policy {label} needs --repository {label}=owner/name")
+            try:
+                text = policyfile.render(label, policyfile.parse(inputs.read(path, "--policy", USAGE)))
+            except Refusal as error:
+                raise Refusal(f"--policy {label}: {error}") from None
+            policy.Policy.parse(text, path)
+            found.append((label, clones[label], repositories[label], text))
+        for label in sorted(clones.keys() & repositories.keys()):
+            actual = gh.repo_name(clones[label], self._runner)
+            if actual.lower() != repositories[label].lower():
+                raise Refusal(_elsewhere(label, clones[label], actual, repositories[label]))
+        return found
+
     def context(self, args: list[str]) -> None:
         as_json = "--json" in args
         args = [arg for arg in args if arg != "--json"]
@@ -207,6 +265,7 @@ class Setup:
         if facts["team"]["found"]:
             local = _local_files(parsed, team_id)
             facts["local_changes"] = [str(path) for path, text in local.items() if _differs(path, text)]
+            facts["policies"] = self._policy_lines(parsed)
         report = _report()
         if as_json:
             print(json.dumps({**facts, "statusline": _statusline_facts(report)}, indent=2))
@@ -232,6 +291,8 @@ class Setup:
             print(f"  {change}")
         for path in facts["local_changes"]:
             print(f"would write {path}")
+        for line in facts["policies"]:
+            print(line)
         print("\n".join(_statusline_lines(report)))
         print(f"then launch: {_launch_line()}")
 
@@ -248,6 +309,7 @@ class Setup:
         if team is None:
             raise Refusal(f"no Linear team has the key {key}")
         files = _local_files(parsed, team["id"])
+        proposals = self._proposals(parsed)
         changes = workspace.plan(team, list(parsed["repositories"]))
         workspace.apply(team, changes)
         for change in changes:
@@ -259,6 +321,9 @@ class Setup:
                 path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
                 print(f"wrote {path}")
+        for label, clone, repo, text in proposals:
+            url = policyfile.propose(clone, label, text, repo, self._runner)
+            print(f"policy {label}: pull request open {url}" if url else f"policy {label}: on origin")
         for line in statusline.launch(Places.here()):
             print(line)
         print(_launch_line())

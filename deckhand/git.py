@@ -256,6 +256,10 @@ def push(worktree: Path, branch: str, runner: Runner = run) -> None:
     call(["git", "push", "--set-upstream", "origin", branch], worktree, runner)
 
 
+def push_head(worktree: Path, branch: str, runner: Runner = run) -> None:
+    call(["git", "push", "origin", f"HEAD:refs/heads/{branch}"], worktree, runner)
+
+
 def apply_hunks(clone: Path, base: str, patch: str, message: str, ref: str, runner: Runner = run) -> str:
     scratch = Path(tempfile.mkdtemp(prefix="deckhand-"))
     try:

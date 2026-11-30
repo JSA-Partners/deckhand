@@ -114,7 +114,7 @@ def test_push_refuses_before_plan_review_clean(tmp_path: Path, repo: Path):
     assert shell.ran("git", "push") == [] and shell.ran("gh", "pr", "create") == []
 
 
-def test_push_opens_one_draft_pr(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
+def test_build_opens_a_draft_pull_request(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
     store = labeled(tmp_path, repo)
     record_round(Review(store, Git(BASE), repo), tmp_path)
     shell = Shell()
