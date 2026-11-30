@@ -81,10 +81,12 @@ def test_every_passed_secret_is_denied_to_a_hands_bash(environ: dict[str, str]) 
 
 
 def test_the_model_credentials_are_denied_to_a_hands_bash(layout: dict) -> None:
-    env = {"ANTHROPIC_API_KEY": "a", "ANTHROPIC_AUTH_TOKEN": "b", "CLAUDE_CODE_OAUTH_TOKEN": "c", "MY_KEY_ID": "d"}
+    model = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
+    model += ["CLAUDE_CODE_CLIENT_KEY_PASSPHRASE"]
+    env = {name: "a" for name in model} | {"MY_KEY_ID": "d"}
     envs = settings(layout, environ=env)["sandbox"]["credentials"]["envVars"]
     names = {entry["name"] for entry in envs}
-    assert {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "GH_TOKEN"} <= names
+    assert {*model, "GH_TOKEN"} <= names
     assert "MY_KEY_ID" not in names
     assert {entry["mode"] for entry in envs} == {"deny"}
     assert [entry["name"] for entry in envs] == sorted(names)

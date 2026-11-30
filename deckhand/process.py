@@ -86,7 +86,7 @@ def program(name: str, search: str) -> str:
     return found
 
 
-SECRET_SUFFIXES = ("_TOKEN", "_KEY", "_SECRET", "_PASSWORD")
+SECRET_SUFFIXES = ("_TOKEN", "_KEY", "_SECRET", "_PASSWORD", "_PASSPHRASE")
 
 
 def secret(name: str) -> bool:

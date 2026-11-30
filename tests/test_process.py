@@ -258,6 +258,7 @@ def test_a_prompt_with_no_terminal_says_how_to_load_the_key(stderr: str) -> None
         ("CLAUDE_CODE_OAUTH_TOKEN", True),
         ("AWS_SECRET", True),
         ("DB_PASSWORD", True),
+        ("CLAUDE_CODE_CLIENT_KEY_PASSPHRASE", True),
         ("MY_KEY_ID", False),
         ("anthropic_api_key", False),
         ("PATH", False),
