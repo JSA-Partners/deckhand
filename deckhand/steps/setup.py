@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from deckhand import answers, config, gh, git, inputs, launch, policy, policyfile, statusline
+from deckhand import answers, config, gh, git, inputs, launch, policy, policyfile, statusline, upgrade
 from deckhand.credentials import Credentials
 from deckhand.linear.connect import connect
 from deckhand.linear.workspace import AUTOMATION, STATES, Workspace
@@ -218,7 +218,7 @@ class Setup:
                 lines.append(f"policy {label}: {policy.described(str(error), clone, label)}")
             except git.GitError as error:
                 lines.append(f"policy {label}: {error}")
-        return lines
+        return lines + upgrade.legacy(clones, Path.home(), self._runner)
 
     def _proposals(self, parsed: dict[str, Any]) -> list[tuple[str, Path, str, str]]:
         clones = {**config.local().clones, **parsed["clones"]}

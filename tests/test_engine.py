@@ -24,6 +24,7 @@ from deckhand import (
     spikes,
     stalls,
     status,
+    upgrade,
     watch,
 )
 from deckhand.actions import Action, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
@@ -49,6 +50,8 @@ from tests.test_queue import asked, started
 from tests.test_step_after import CHORES
 from tests.test_step_hand import building, clone, configure, state
 from tests.test_step_stories import setup as empty_feature
+from tests.test_upgrade import five_x_clone
+from tests.test_upgrade import named as upgrade_named
 
 __all__ = ["clone", "state"]
 
@@ -1085,3 +1088,43 @@ def test_the_answer_that_settles_an_older_features_last_chore_reaches_its_story_
     store.put_record("s1", Record(chores.AFTER, "s1:2", left.version, "person:sess", {"answer": chores.DROP}))
     rig.wait(30)
     assert [a for a in rig.worker.submitted if isinstance(a, PutDocument)][-1] is settled
+
+
+def ticking(start: float) -> Callable[[], str]:
+    ms = iter(range(int(start * 1000), int(start * 1000) + 10**9))
+    return lambda: iso(next(ms))
+
+
+@pytest.fixture
+def no_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+
+
+def test_the_engine_names_5x_work_only_on_its_first_run(clone: Path, no_home: None):
+    five_x_clone(clone, worktrees=("acme-7",))
+    rig = Rig(building())
+    line = upgrade_named("widgets", "acme-7")
+    assert rig.engine.note() == line
+    again = Engine("ACME", rig.state, rig.fleets, rig.linear, rig.worker, rig.clock, lambda: DAY, 42)
+    assert line not in again.note()
+
+
+def test_a_story_merged_before_the_first_run_starts_no_chore_hand(clone: Path, no_home: None):
+    store = released(CHORES[:1], FakeStore(now=ticking(T - 86400)))
+    rig = Rig(store)
+    rig.ready()
+    rig.step()
+    assert not [a for a in rig.worker.submitted if isinstance(a, Launch)]
+    [(n, text, why)] = chores.after_merge_for_person(store.records("s1"), "s1")
+    assert (n, text, why) == (1, CHORES[0], upgrade.MERGED_BEFORE)
+    assert chores.after_status(store.records("s1"), "s1", 1, CHORES[0])[0] == chores.FOR_PERSON
+
+
+def test_a_story_merged_after_the_first_run_still_gets_its_chore_hand(clone: Path, no_home: None):
+    store = released(CHORES[:1], FakeStore(now=ticking(T + 60)))
+    rig = Rig(store)
+    rig.ready()
+    rig.step()
+    assert [a.name for a in rig.worker.submitted if isinstance(a, Launch)] == [NAME]
+    assert chores.after_merge_for_person(store.records("s1"), "s1") == []

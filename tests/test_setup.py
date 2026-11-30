@@ -20,6 +20,7 @@ from deckhand.statusline import Places
 from deckhand.step import Refusal
 from deckhand.steps import setup as setup_step
 from deckhand.steps.setup import Setup
+from tests.test_upgrade import named
 
 
 class FakeLinear:
@@ -791,3 +792,28 @@ def test_setup_context_names_a_missing_gh_without_failing(tmp_path: Path, capsys
     clone = clone_at(tmp_path, "widgets")
     make(FakeLinear("ACME"), Shell(no_gh=True)).context([*ARGS, "--clone", f"widgets={clone}"])
     assert "policy widgets: gh failed with exit code -1: gh is on no trusted PATH directory" in capsys.readouterr().out
+
+
+class FiveX(Shell):
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:2] == ["git", "for-each-ref"]:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "abc commit\trefs/deckhand/reviewed/1\n", "")
+        if argv[:4] == ["git", "worktree", "list", "--porcelain"]:
+            self.argvs.append(argv)
+            out = f"worktree {cwd}\n\nworktree {cwd / '.claude' / 'worktrees' / 'acme-7'}\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_setup_context_names_5x_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    clone = clone_at(tmp_path, "widgets")
+    make(FakeLinear("ACME"), FiveX(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}"])
+    out = capsys.readouterr().out.splitlines()
+    assert named("widgets", "acme-7") in out
+    make(FakeLinear("ACME"), Shell(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}"])
+    assert not [line for line in capsys.readouterr().out.splitlines() if "5.x" in line]

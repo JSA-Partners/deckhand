@@ -23,6 +23,7 @@ from deckhand import (
     shown,
     spikes,
     status,
+    upgrade,
     watch,
 )
 from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Resume, Stop
@@ -105,6 +106,7 @@ class Engine:
         self._state, self._fleets, self._linear, self._worker = state, fleets, linear, worker
         self._clock, self._pid = clock, pid if pid is not None else os.getpid()
         self._runner = runner
+        self._first, self._legacy = upgrade.start(state, self._iso(clock()), runner)
         self._woke = clock()
         self._slept: float | None = None
         self._ticked: float | None = None
@@ -283,7 +285,8 @@ class Engine:
         assert good.stores is not None
         store = good.stores("app")
         try:
-            found = reconcile(facts, store)
+            self._reading = upgrade.settle(store, self._reading, self._first)
+            found = reconcile(replace(facts, reading=self._reading), store)
         except (LinearError, Refusal) as error:
             self._lines.say("reconcile", f"cannot reconcile: {problem(error)}")
             return
@@ -310,6 +313,8 @@ class Engine:
             return READING
         if self._lines.newest():
             return self._lines.newest()
+        if self._legacy:
+            return "; ".join(self._legacy)
         if watch.deaf(self._fleets.latest(), watch.heard(self._state), self._clock(), self._woke):
             return watch.DEAF
         if self._reading is not None and self._reading.facts.get("cycle"):
