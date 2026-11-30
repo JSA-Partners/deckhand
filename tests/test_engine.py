@@ -1068,3 +1068,21 @@ def test_the_answer_that_settles_an_older_features_last_chore_reaches_its_story_
     store.put_record("s1", Record(chores.AFTER, "s1:2", left.version, "person:sess", {"answer": chores.DROP}))
     rig.wait(30)
     assert [a for a in rig.worker.submitted if isinstance(a, PutDocument)][-1] is settled
+
+
+def test_a_story_canceled_after_merge_gets_no_chore_hand_while_its_mirror_waits(clone: Path):
+    configure(clone, 2)
+    store = released()
+    for story in ("s1", "s2"):
+        mapped_stub(store, story, [], [])
+    opened_next(store)
+    rig = Rig(store)
+    rig.ready()
+    assert any(isinstance(a, Launch) for a in rig.worker.submitted)
+    rig.worker.submitted.clear()
+    rig.worker.running.clear()
+    store.set_issue_state("s1", "Canceled")
+    rig.link()
+    rig.wait(30)
+    assert [a for a in rig.worker.submitted if isinstance(a, PutDocument)]
+    assert not [a for a in rig.worker.submitted if isinstance(a, Launch)]

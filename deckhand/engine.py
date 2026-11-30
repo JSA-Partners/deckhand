@@ -254,10 +254,12 @@ class Engine:
         if found is None or before is None or good.stores is None:
             return found
         try:
-            kept = mirror.leaving(before.held, found.held, good.stores("app").records, self._mirrored())
+            kept = mirror.leaving(
+                [*before.held, *before.leaving], found.held, good.stores("app").records, self._mirrored()
+            )
         except Refusal:
             return found
-        return replace(found, chores=[*found.chores, *kept]) if kept else found
+        return replace(found, leaving=kept) if kept else found
 
     def _fresh_records(self, good: Linked) -> dict[str, list[Record]] | None:
         held = self._reading.held if self._reading is not None else []

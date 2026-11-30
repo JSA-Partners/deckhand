@@ -189,6 +189,18 @@ def test_a_fresh_chore_hand_listed_before_it_attaches_is_neither_handed_over_nor
     assert [type(action).__name__ for action in late] == ["Leave"]
 
 
+def test_a_chore_launch_with_no_parsed_id_does_not_leave_within_the_grace(clone: Path):
+    store = released()
+    started(store)
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    launched = epoch(start.at)
+    fresh = held(short="")
+    assert reconcile(facts(store, hands=(fresh,), now=launched + 1), store) == []
+    late = reconcile(facts(store, hands=(fresh,), now=launched + LAUNCH_GRACE + 1), store)
+    assert [type(action).__name__ for action in late] == ["Leave"]
+
+
 def test_an_idle_chore_hand_past_its_nudge_is_stopped(clone: Path):
     store = released(CHORES[:1])
     started(store)

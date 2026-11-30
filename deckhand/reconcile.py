@@ -119,7 +119,7 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
 
 # The link reads only the current feature's Contract, so an older feature's approvals are not resent.
 def _mirrors(facts: Facts, reading: Reading) -> list[Action]:
-    held = [(f, facts.contract if f is reading.feature else "") for f in reading.held]
+    held = [(f, facts.contract if f is reading.feature else "") for f in [*reading.held, *reading.leaving]]
     return [action for feature, contract in held for action in mirror.due(feature, contract, facts.mirrored)]
 
 
@@ -202,8 +202,10 @@ def _since_merge(story: dict, records: list[Record]) -> bool:
 # A launched session lists with no status until it attaches, so a hand not yet adopted counts as starting.
 def _starting(tick: _Tick, row: HandRow | None, records: list[Record]) -> bool:
     start = queue.last_start(records)
-    if row is None or not row.short or start is None or tick.facts.now - epoch(start.at) >= LAUNCH_GRACE:
+    if row is None or start is None or tick.facts.now - epoch(start.at) >= LAUNCH_GRACE:
         return False
+    if not row.short:
+        return True
     listed = [s for s in tick.facts.read.sessions if s.id == row.short]
     return all(s.session_id != row.session and s.state == fleet.WORKING for s in listed)
 

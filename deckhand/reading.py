@@ -22,6 +22,7 @@ class Reading:
     facts: dict
     notes: list[str]
     chores: list[Feature] = field(default_factory=list)
+    leaving: list[Feature] = field(default_factory=list)
 
     @property
     def held(self) -> list[Feature]:
