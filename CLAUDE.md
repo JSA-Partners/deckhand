@@ -164,7 +164,8 @@ install reaches them when the next fix or feature does.
 - Findings are ordered by confidence and never deleted; a doubtful one is folded, and only the
   person declines one
 - Sign-off, the change summary and the checks are pinned to one head; merging is pinned to
-  the signed head, never auto-merge, and a moved head or a failed check voids the sign-off
+  the signed head, never auto-merge, and a moved head, a merge conflict, or any check GitHub
+  reports as failed on the pull request, required or not, voids the sign-off
 - Several agents may share one checkout's index: commit with an explicit pathspec
   (`git commit -- <files>`), never `git add -A`, `git commit -a`, or a bare `git stash`, and let
   only the orchestrator commit. pre-commit stashes unstaged edits, so run it only when no other
