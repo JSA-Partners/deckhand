@@ -150,3 +150,10 @@ def test_default_runner_failures_become_gh_error(error: Exception, call, monkeyp
     monkeypatch.setattr(subprocess, "run", boom)
     with pytest.raises(gh.GhError):
         call()
+
+
+def test_checks_drop_an_ignored_name_before_deciding() -> None:
+    rows = json.dumps([{"name": "deploy", "bucket": "fail"}, {"name": "lint", "bucket": "pending"}])
+    assert gh.checks(7, REPO, Fake((0, rows, "")), ["deploy", "lint"]) == gh.Checks("pass")
+    assert gh.checks(7, REPO, Fake((0, rows, "")), ["deploy"]) == gh.Checks("pending")
+    assert gh.checks(7, REPO, Fake((0, rows, "")), ["Deploy"]) == gh.Checks("fail", ["deploy"])

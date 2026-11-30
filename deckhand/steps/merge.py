@@ -100,7 +100,7 @@ class Merge(StoryStep):
             gh.mark_ready(pr["number"], repo, self._runner)
         start = self._clock()
         while True:
-            found = gh.checks(pr["number"], repo, self._runner)
+            found = gh.checks(pr["number"], repo, self._runner, at.policy.ignored_checks)
             if found.state == "fail":
                 failed = "checks failed: " + ", ".join(found.failing)
                 self._void(at.story, held, failed, signoff.CHECKS_FAILED, pr, repo)

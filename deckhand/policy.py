@@ -22,6 +22,7 @@ KEYS = frozenset(
         "tier_tools",
         "checks",
         "sensitive_paths",
+        "ignored_checks",
         "extra_lenses",
         "design",
         "second_signoff",
@@ -36,6 +37,7 @@ class Policy:
     tier_tools: dict[int, list[str]] = field(default_factory=dict)
     checks: list[str] = field(default_factory=list)
     sensitive_paths: list[str] = field(default_factory=list)
+    ignored_checks: list[str] = field(default_factory=list)
     extra_lenses: dict[str, list[str]] = field(default_factory=dict)
     design: bool = False
     second_signoff: bool = False
@@ -62,6 +64,7 @@ class Policy:
             tier_tools=_tier_tools(where, table.get("tier_tools", {})),
             checks=_strings(where, "checks", table.get("checks", [])),
             sensitive_paths=_strings(where, "sensitive_paths", table.get("sensitive_paths", [])),
+            ignored_checks=_strings(where, "ignored_checks", table.get("ignored_checks", [])),
             extra_lenses=_extra_lenses(where, table.get("extra_lenses", {})),
             design=_flag(where, table, "design"),
             second_signoff=_flag(where, table, "second_signoff"),

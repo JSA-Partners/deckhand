@@ -203,3 +203,15 @@ def test_extra_lenses_refuses_a_control_character():
     assert "extra_lenses.plan" in refused_by(
         'repository_label = "acme/widgets"\n\n[extra_lenses]\nplan = ["a\\u0000b"]\n'
     )
+
+
+def test_ignored_checks_parse_as_a_list_of_names():
+    assert parse('repository_label = "acme/widgets"\n').ignored_checks == []
+    text = 'repository_label = "acme/widgets"\nignored_checks = ["deploy preview", "lint"]\n'
+    assert parse(text).ignored_checks == ["deploy preview", "lint"]
+
+
+def test_ignored_checks_refuses_a_value_that_is_not_a_list_of_strings():
+    for bad in ('"lint"', "[1]"):
+        with pytest.raises(Refusal, match="ignored_checks must be a list of strings"):
+            parse(f'repository_label = "acme/widgets"\nignored_checks = {bad}\n')

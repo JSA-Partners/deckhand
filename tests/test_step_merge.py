@@ -424,3 +424,32 @@ def test_a_conflict_found_while_checks_are_pending_voids(
         merge(store, repo, gh)
     assert refused.value.rule == CONFLICT_REFUSAL
     assert [v.data["cause"] for v in voids(store)] == ["conflict"] and gh.ran("gh", "pr", "merge") == []
+
+
+def ignoring(repo: Path, *names: str) -> None:
+    listed = ", ".join(f'"{name}"' for name in names)
+    (repo / ".claude" / "deckhand.toml").write_text(f'repository_label = "widgets"\nignored_checks = [{listed}]\n')
+
+
+def test_an_ignored_failing_check_does_not_void_the_sign_off(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    ignoring(repo, "check 1")
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh = Gh(buckets=[["pass", "fail"]])
+    merge(store, repo, gh)
+    [merged] = gh.ran("gh", "pr", "merge")
+    assert merged == ["gh", "pr", "merge", "7", "--repo", "acme/widgets", "--squash", "--match-head-commit", "c2"]
+    assert voids(store) == []
+
+
+def test_an_ignored_pending_check_does_not_hold_the_merge(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    ignoring(repo, "check 1")
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh, clock = Gh(buckets=[["pass", "pending"]]), Clock()
+    merge(store, repo, gh, clock)
+    assert len(gh.ran("gh", "pr", "merge")) == 1 and clock.slept == []

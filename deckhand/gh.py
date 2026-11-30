@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -62,7 +63,7 @@ def mark_draft(number: int, repo: str, runner: Runner = run) -> None:
     gh(["pr", "ready", str(number), "--repo", repo, "--undo"], runner)
 
 
-def checks(number: int, repo: str, runner: Runner = run) -> Checks:
+def checks(number: int, repo: str, runner: Runner = run, ignored: Sequence[str] = ()) -> Checks:
     argv = ["gh", "pr", "checks", str(number), "--repo", repo, "--json", "name,bucket"]
     try:
         done = runner(argv, None, None)
@@ -73,6 +74,7 @@ def checks(number: int, repo: str, runner: Runner = run) -> Checks:
         if "no checks reported" in done.stderr.lower():
             return Checks("pass")
         raise GhError("gh pr", done.returncode, stderr_tail(done.stderr))
+    rows = [r for r in rows if r["name"] not in ignored]
     failing = [r["name"] for r in rows if r["bucket"] in ("fail", "cancel")]
     if failing:
         return Checks("fail", failing)
