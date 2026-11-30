@@ -6,7 +6,7 @@ from pathlib import Path
 
 from deckhand import answers, asks, features, git, implplan, inputs, lenses, ops, review, spec, versions
 from deckhand.checks import passing
-from deckhand.policy import STAGES, Policy
+from deckhand.policy import ORIGIN, STAGES, Policy
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import Located, StoryStep
@@ -146,7 +146,7 @@ class Review(StoryStep):
                     text = body
             found = Target(plan.version, text=text)
         else:
-            base = git.merge_base(repo, "HEAD", "origin/HEAD", self._runner)
+            base = git.merge_base(repo, "HEAD", ORIGIN, self._runner)
             diff = git.diff(repo, base, runner=self._runner)
             found = Target(content_hash(diff), text=diff, head=git.head(repo, self._runner), base=base)
             found.note = f"the diff to review is git diff {base}..HEAD in {repo}"

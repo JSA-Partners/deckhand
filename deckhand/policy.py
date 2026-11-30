@@ -14,6 +14,7 @@ ORIGIN = "origin/HEAD"
 UNSET = f"{ORIGIN} is not set in this clone; run git remote set-head origin --auto"
 NOT_ON_ORIGIN = "not on origin's default branch"
 NO_CLONE = "no such directory"
+NOT_A_REPOSITORY = "not a git repository"
 TIER_KEYS = ("0", "1", "2", "3", "4")
 KEYS = frozenset(
     {
@@ -22,7 +23,7 @@ KEYS = frozenset(
         "checks",
         "sensitive_paths",
         "extra_lenses",
-        "front_end",
+        "design",
         "second_signoff",
         "sandbox",
     }
@@ -36,7 +37,7 @@ class Policy:
     checks: list[str] = field(default_factory=list)
     sensitive_paths: list[str] = field(default_factory=list)
     extra_lenses: dict[str, list[str]] = field(default_factory=dict)
-    front_end: bool = False
+    design: bool = False
     second_signoff: bool = False
     sandbox_domains: list[str] = field(default_factory=list)
 
@@ -62,7 +63,7 @@ class Policy:
             checks=_strings(where, "checks", table.get("checks", [])),
             sensitive_paths=_strings(where, "sensitive_paths", table.get("sensitive_paths", [])),
             extra_lenses=_extra_lenses(where, table.get("extra_lenses", {})),
-            front_end=_flag(where, table, "front_end"),
+            design=_flag(where, table, "design"),
             second_signoff=_flag(where, table, "second_signoff"),
             sandbox_domains=_sandbox_domains(where, table.get("sandbox", {})),
         )
@@ -73,10 +74,16 @@ def at_origin(clone: Path, path: str, runner: git.Runner = git.run) -> str:
     where = clone / path
     if not clone.is_dir():
         raise Refusal(f"{where}: {NO_CLONE}")
-    shown = runner(["git", "show", f"{ORIGIN}:{path}"], clone, None)
-    if shown.returncode == 0:
-        return shown.stdout
-    if runner(["git", "rev-parse", "--verify", "--quiet", ORIGIN], clone, None).returncode != 0:
+    try:
+        shown = runner(["git", "show", f"{ORIGIN}:{path}"], clone, None)
+        if shown.returncode == 0:
+            return shown.stdout
+        if runner(["git", "rev-parse", "--git-dir"], clone, None).returncode != 0:
+            raise Refusal(f"{where}: {NOT_A_REPOSITORY}")
+        unset = runner(["git", "rev-parse", "--verify", "--quiet", ORIGIN], clone, None).returncode != 0
+    except git.GitError as error:
+        raise Refusal(f"{where}: git could not read origin: {error}") from None
+    if unset:
         raise Refusal(f"{where}: {UNSET}")
     raise Refusal(f"{where}: {NOT_ON_ORIGIN}")
 
@@ -89,6 +96,8 @@ def described(rule: str, clone: Path, label: str) -> str:
         return f"{ORIGIN} is not set in clone {label}; run git remote set-head origin --auto"
     if detail == NO_CLONE:
         return f"clone {label} has no directory at {clone}"
+    if detail == NOT_A_REPOSITORY:
+        return f"clone {label} at {clone} is not a git repository"
     if detail == "not valid TOML":
         return f"{FILE} is not valid TOML in clone {label}"
     return f"{detail} in {FILE} of clone {label}"
@@ -129,6 +138,8 @@ def _extra_lenses(where: str, value: Any) -> dict[str, list[str]]:
         for name in names:
             if not name or "/" in name or name.endswith(".md"):
                 raise Refusal(f"{where}: extra_lenses.{stage} entry {name!r} must be a lens name, not a path")
+            if any(ord(char) < 0x20 or ord(char) == 0x7F for char in name):
+                raise Refusal(f"{where}: extra_lenses.{stage} entry {name!r} must not hold a control character")
         found[stage] = names
     return found
 

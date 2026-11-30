@@ -25,8 +25,8 @@ def lenses_for(stage: str, tier: Tier, policy: Policy) -> list[str]:
             found.append("chaos")
     else:
         found = list(BRANCH)
-        if policy.front_end:
-            found.append("impeccable")
+        if policy.design:
+            found.append("design")
     found += [lens for lens in policy.extra_lenses.get(stage, []) if lens not in found]
     return found
 

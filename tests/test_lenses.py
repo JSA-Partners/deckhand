@@ -45,10 +45,10 @@ def test_tier_3_adds_chaos() -> None:
     assert "chaos" not in lenses_for("branch", CONCURRENCY, policy())
 
 
-def test_front_end_adds_impeccable() -> None:
-    assert "impeccable" in lenses_for("branch", NONE, policy(front_end=True))
-    assert "impeccable" not in lenses_for("branch", NONE, policy())
-    assert "impeccable" not in lenses_for("plan", NONE, policy(front_end=True))
+def test_design_adds_the_design_lens_to_branch_review_only() -> None:
+    assert "design" in lenses_for("branch", NONE, policy(design=True))
+    assert "design" not in lenses_for("branch", NONE, policy())
+    assert "design" not in lenses_for("plan", NONE, policy(design=True))
 
 
 def test_extra_lenses_from_policy() -> None:
@@ -62,7 +62,7 @@ def frontmatter(path: Path) -> dict[str, str]:
     return {k.strip(): v.strip() for k, _, v in (line.partition(":") for line in head.splitlines())}
 
 
-@pytest.mark.parametrize("name", sorted({*PLAN, *BRANCH, "chaos", "impeccable"}))
+@pytest.mark.parametrize("name", sorted({*PLAN, *BRANCH, "chaos", "design"}))
 def test_lens_file_names_the_contract(name: str) -> None:
     path = LENSES / f"{name}.md"
     text = path.read_text()
@@ -71,7 +71,7 @@ def test_lens_file_names_the_contract(name: str) -> None:
     stages = {s.strip() for s in fields["stage"].split(",")}
     assert stages <= {"plan", "branch"}
     assert (name in PLAN or name == "chaos") == ("plan" in stages)
-    assert (name in BRANCH or name == "impeccable") == ("branch" in stages)
+    assert (name in BRANCH or name == "design") == ("branch" in stages)
     assert "[]" in text
     assert text.isascii()
     assert len(text.split()) < 300

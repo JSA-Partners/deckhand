@@ -7,6 +7,7 @@ import pytest
 
 from deckhand import policy as policies
 from deckhand.policy import Policy
+from deckhand.process import GitError
 from deckhand.step import Refusal
 from tests.origin import publish
 
@@ -32,7 +33,7 @@ def test_policy_defaults_when_optional_fields_missing():
     assert policy.checks == []
     assert policy.sensitive_paths == []
     assert policy.extra_lenses == {}
-    assert policy.front_end is False
+    assert policy.design is False
 
 
 def test_policy_reads_every_field():
@@ -41,7 +42,7 @@ def test_policy_reads_every_field():
 repository_label = "acme/widgets"
 checks = ["uv run pytest", "uv run ruff check ."]
 sensitive_paths = ["deckhand/credentials.py"]
-front_end = true
+design = true
 
 [tier_tools]
 "0" = ["git"]
@@ -54,7 +55,7 @@ branch = ["auth"]
 
     assert policy.checks == ["uv run pytest", "uv run ruff check ."]
     assert policy.sensitive_paths == ["deckhand/credentials.py"]
-    assert policy.front_end is True
+    assert policy.design is True
     assert policy.extra_lenses == {"branch": ["auth"]}
 
 
@@ -85,7 +86,11 @@ def test_unknown_key_refuses():
 
 
 def test_wrong_value_type_refuses_naming_the_key():
-    assert "front_end" in refused_by('repository_label = "acme/widgets"\nfront_end = "yes"\n')
+    assert "design" in refused_by('repository_label = "acme/widgets"\ndesign = "yes"\n')
+
+
+def test_front_end_is_an_unknown_key():
+    assert refused_by('repository_label = "acme/widgets"\nfront_end = true\n').endswith("unknown key front_end")
 
 
 def test_malformed_toml_refuses_naming_where_it_was_read():
@@ -169,4 +174,32 @@ def test_an_unset_origin_head_refuses_naming_the_fix(tmp_path: Path):
         Policy.load(clone)
     assert policies.described(refused.value.rule, clone, "widgets") == (
         "origin/HEAD is not set in clone widgets; run git remote set-head origin --auto"
+    )
+
+
+def test_a_git_error_from_the_runner_is_a_refusal_naming_the_clone(tmp_path: Path):
+    clone = tmp_path / "widgets"
+    clone.mkdir()
+
+    def broken(argv, cwd, stdin):
+        raise GitError("git show", 128, "boom")
+
+    with pytest.raises(Refusal) as refused:
+        Policy.load(clone, broken)
+    assert str(clone) in refused.value.rule
+
+
+def test_a_directory_that_is_not_a_repository_is_described(tmp_path: Path):
+    clone = tmp_path / "widgets"
+    clone.mkdir()
+    with pytest.raises(Refusal) as refused:
+        Policy.load(clone)
+    assert (
+        policies.described(refused.value.rule, clone, "widgets") == f"clone widgets at {clone} is not a git repository"
+    )
+
+
+def test_extra_lenses_refuses_a_control_character():
+    assert "extra_lenses.plan" in refused_by(
+        'repository_label = "acme/widgets"\n\n[extra_lenses]\nplan = ["a\\u0000b"]\n'
     )
