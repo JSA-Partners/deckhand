@@ -87,7 +87,8 @@ def _check_sandbox_write(local: LocalConfig, protected: Protected, worktrees: li
             raise Refusal(f"sandbox_write entry {entry} does not exist, so a hand could plant a link there")
         own, others = forms(base), forms(*bases[:index], *bases[index + 1 :])
         inside = [o for o in others if any(_holds(o, form) and _key(o) != _key(form) for form in own)]
-        inside += [o for o in forms(*worktrees, *TEMP) if any(_holds(o, form) for form in own)]
+        places = forms(*worktrees, *(clone / ".worktrees" for clone in local.clones.values()), *TEMP)
+        inside += [o for o in places if any(_holds(o, form) for form in own)]
         if (outer := next(iter(inside), None)) is not None:
             raise Refusal(f"sandbox_write entry {entry} sits inside {outer}, where a hand could plant a link")
 

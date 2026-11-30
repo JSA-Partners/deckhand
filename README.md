@@ -145,8 +145,8 @@ that opens home itself or a credential folder, or that would make a clone, a wor
 or sits inside a credential folder, deckhand's config, state or plugin, `~/.gitconfig`,
 `~/.config/git`, a shell startup file or folder, `~/.local/share/fish/vendor_conf.d` or
 `~/Library/LaunchAgents`, or that holds a directory on a hand's PATH. A `sandbox_write` entry must
-exist, and must not sit inside another, the worktree or a system temp folder, where a hand could
-make it a link.
+exist, and must not sit inside another, a clone's `.worktrees` folder or a system temp folder, where
+a hand could make it a link.
 
 A PATH program that is a link into another folder under home, such as a toolchain manager's
 versions folder, needs that folder in `sandbox_read`. Setup prints a `sandbox_read suggestion:`

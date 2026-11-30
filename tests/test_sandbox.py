@@ -203,6 +203,20 @@ def test_a_sandbox_write_entry_inside_the_worktree_refuses(tmp_path: Path, home:
     assert refused.value.rule.endswith(f"sits inside {worktree}, where a hand could plant a link")
 
 
+@pytest.mark.parametrize("entry", ["{clone}/.worktrees", "{clone}/.worktrees/acme-9/cache", "{clone}/.worktrees/*"])
+def test_a_sandbox_write_entry_in_another_hands_worktree_refuses(
+    tmp_path: Path, home: Path, reach: dict, entry: str
+) -> None:
+    widgets, gadgets = home / "widgets", home / "gadgets"
+    (gadgets / ".worktrees" / "acme-9" / "cache").mkdir(parents=True)
+    entry = entry.format(clone=gadgets)
+    local = LocalConfig(clones={"widgets": widgets, "gadgets": gadgets}, sandbox_write=[entry])
+    with pytest.raises(Refusal) as refused:
+        sandbox.check_sandbox_read(local, reach["protected"], [widgets / ".worktrees" / "acme-7"])
+    rule = f"sandbox_write entry {entry} sits inside {gadgets / '.worktrees'}, where a hand could plant a link"
+    assert refused.value.rule == rule
+
+
 @pytest.mark.parametrize("entry", ["/tmp", "/tmp/*", "{tmp}/cache"])
 def test_a_sandbox_write_entry_in_a_system_temp_folder_refuses(
     tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch, entry: str
