@@ -91,6 +91,10 @@ def _check_sandbox_write(local: LocalConfig, protected: Protected, worktrees: li
         inside += [o for o in places if any(_holds(o, form) for form in own)]
         if (outer := next(iter(inside), None)) is not None:
             raise Refusal(f"sandbox_write entry {entry} sits inside {outer}, where a hand could plant a link")
+        # Deckhand's own git runs a clone's hooks and config outside the sandbox.
+        held = (c for c in forms(*local.clones.values()) if any(_holds(c, form) or _holds(form, c) for form in own))
+        if (clone := next(held, None)) is not None:
+            raise Refusal(f"sandbox_write entry {entry} would open {clone}, which a hand must never write")
 
 
 def _writable(local: LocalConfig, worktrees: Iterable[Path]) -> list[Path]:

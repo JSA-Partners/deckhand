@@ -217,6 +217,18 @@ def test_a_sandbox_write_entry_in_another_hands_worktree_refuses(
     assert refused.value.rule == rule
 
 
+@pytest.mark.parametrize("entry", ["~/code/widgets", "~/code/widgets/src", "~/code/widgets/.git/*", "~/code", "~/link"])
+def test_a_sandbox_write_entry_over_or_in_a_clone_refuses(tmp_path: Path, home: Path, reach: dict, entry: str) -> None:
+    clone = home / "code" / "widgets"
+    (clone / "src").mkdir(parents=True)
+    (clone / ".git").mkdir()
+    (home / "link").symlink_to(clone / ".git")
+    local = LocalConfig(clones={"widgets": clone}, sandbox_write=[entry])
+    with pytest.raises(Refusal) as refused:
+        sandbox.check_sandbox_read(local, reach["protected"])
+    assert refused.value.rule == f"sandbox_write entry {entry} would open {clone}, which a hand must never write"
+
+
 @pytest.mark.parametrize("entry", ["/tmp", "/tmp/*", "{tmp}/cache"])
 def test_a_sandbox_write_entry_in_a_system_temp_folder_refuses(
     tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch, entry: str

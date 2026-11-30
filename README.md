@@ -142,7 +142,7 @@ hand may also read, and `sandbox_write` lists absolute paths it may also write. 
 with `/` or `~/` and holds no `..` and no control character. Deckhand refuses a `sandbox_read` entry
 that opens home itself or a credential folder, or that would make a clone, a worktree or a
 `sandbox_write` path unwritable. It refuses a `sandbox_write` entry that is home itself, that holds
-or sits inside a credential folder, deckhand's config, state or plugin, `~/.gitconfig`,
+or sits inside a credential folder, deckhand's config, state or plugin, a clone, `~/.gitconfig`,
 `~/.config/git`, a shell startup file or folder, `~/.local/share/fish/vendor_conf.d` or
 `~/Library/LaunchAgents`, or that holds a directory on a hand's PATH. A `sandbox_write` entry must
 exist, and must not sit inside another, a clone's `.worktrees` folder or a system temp folder, where
