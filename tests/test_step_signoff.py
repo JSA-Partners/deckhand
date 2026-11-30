@@ -618,6 +618,26 @@ def screen(store: FakeStore, repo: Path, capsys: pytest.CaptureFixture[str], n: 
     return capsys.readouterr().out.splitlines()
 
 
+def test_screen_one_shows_each_intent_and_the_new_here_lines(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = signable(tmp_path, repo)
+    intents = [
+        {"title": "Charge once", "lines": ["retries reuse the key", "no double charge"]},
+        {"title": "Log the retry", "lines": ["one line per attempt"]},
+    ]
+    save_summary(store, tmp_path, repo, summary(1) | {"intents": intents})
+    assert screen(store, repo, capsys, 1) == [
+        "1 what changed for ACME-1 at c2",
+        "Charge once",
+        "  retries reuse the key",
+        "  no double charge",
+        "Log the retry",
+        "  one line per attempt",
+        "new here: new thing 0 (src/queue.py)",
+    ]
+
+
 def plan_round(store: FakeStore, target: str, *items: dict) -> list[review.Finding]:
     found = review.parse_findings(json.dumps(list(items)))
     plan = review.RoundPlan(2, scoped=True, base_hash="")

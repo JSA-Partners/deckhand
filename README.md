@@ -130,7 +130,7 @@ These are slash commands, typed in a Claude Code session in one of your reposito
 | `/deckhand:setup` | Fits a Linear team to the process, names its repositories and clones, removes the attachments an older version left on the team, offers the status line, and prints the captain's launch line |
 | `/deckhand:captain` | Brings you the queue one item at a time, and gives you the command that starts the engine |
 | `/deckhand:feature` | Opens, picks or parks a feature, and plans it with you a screen at a time |
-| `/deckhand:signoff REF` | Walks you through story REF's sign-off, one screen at a time |
+| `/deckhand:signoff REF` | Walks you through story REF's sign-off, from the summary screens to tuicr |
 | `/deckhand:commit` | Writes a conventional commit for the staged changes |
 | `/deckhand:document` | Records what a branch taught in `docs/claude/` |
 
