@@ -102,3 +102,24 @@ def test_instruction_files_names_every_instruction_path(path: str, named: bool) 
 def test_instruction_files_keeps_input_order_without_duplicates() -> None:
     paths = ["b/AGENTS.md", "src/a.py", "CLAUDE.md", "b/AGENTS.md"]
     assert summary.instruction_files(paths) == ["b/AGENTS.md", "CLAUDE.md"]
+
+
+@pytest.mark.parametrize(
+    ("path", "named"),
+    [
+        (".claude/deckhand.toml", True),
+        (".claude/deckhand/lenses/performance.md", True),
+        (".claude/deckhand/lenses/deep/x.md", True),
+        ("a/.claude/deckhand.toml", False),
+        (".claude/deckhand/other.md", False),
+        (".claude/settings.json", False),
+        ("CLAUDE.md", False),
+    ],
+)
+def test_policy_files_names_the_policy_and_project_lenses(path: str, named: bool) -> None:
+    assert summary.policy_files([path]) == ([path] if named else [])
+
+
+def test_policy_files_keeps_input_order_without_duplicates() -> None:
+    paths = [".claude/deckhand/lenses/b.md", "src/a.py", ".claude/deckhand.toml", ".claude/deckhand/lenses/b.md"]
+    assert summary.policy_files(paths) == [".claude/deckhand/lenses/b.md", ".claude/deckhand.toml"]

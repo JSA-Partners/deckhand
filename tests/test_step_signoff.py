@@ -258,6 +258,28 @@ def test_an_instruction_file_shows_when_nothing_else_is_to_check(
     ]
 
 
+class PolicyChanged(Showing):
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:3] == ["git", "diff", "--name-only"]:
+            self.argvs.append(argv)
+            out = "CLAUDE.md\n.claude/deckhand.toml\n.claude/deckhand/lenses/perf.md\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_what_to_check_names_each_changed_policy_file(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
+    store = signable(tmp_path, repo)
+    summarize(store, tmp_path, repo, summary() | {"to_check": []}, DELETION)
+    capsys.readouterr()
+    Signoff(store, PolicyChanged(), repo).context(["s1", *TEAM, "--screen", "4"])
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "instruction file changed: CLAUDE.md",
+        "policy file changed: .claude/deckhand.toml",
+        "policy file changed: .claude/deckhand/lenses/perf.md",
+        "nothing in the diff shows a new line to check",
+    ]
+
+
 def test_overview_without_a_worktree_lists_it_as_missing(
     tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
 ):
