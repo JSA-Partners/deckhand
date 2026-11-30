@@ -94,11 +94,12 @@ def _check_sandbox_write(local: LocalConfig, protected: Protected, worktrees: li
     # A hand could make an entry in a place it writes a link to a protected path.
     for index, (entry, base) in enumerate(zip(local.sandbox_write, bases, strict=True)):
         own, others = forms(base), forms(*bases[:index], *bases[index + 1 :])
-        inside = [o for o in others if any(_holds(o, form) and _key(o) != _key(form) for form in own)]
-        places = forms(*worktrees, *(clone / ".worktrees" for clone in local.clones.values()), *TEMP)
-        inside += [o for o in places if any(_holds(o, form) for form in own)]
-        if (outer := next(iter(inside), None)) is not None:
+        inside = (o for o in others if any(_holds(o, form) and _key(o) != _key(form) for form in own))
+        if (outer := next(inside, None)) is not None:
             raise Refusal(f"sandbox_write entry {entry} sits inside {outer}, where a hand could plant a link")
+        places = forms(*worktrees, *(clone / ".worktrees" for clone in local.clones.values()), *TEMP)
+        if (outer := next((o for o in places if any(_holds(o, form) for form in own)), None)) is not None:
+            raise Refusal(f"sandbox_write entry {entry} is or sits inside {outer}, where a hand could plant a link")
         # Deckhand's own git runs a clone's hooks and config outside the sandbox.
         held = (c for c in forms(*local.clones.values()) if any(_holds(c, form) or _holds(form, c) for form in own))
         if (clone := next(held, None)) is not None:
