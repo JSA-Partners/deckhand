@@ -208,44 +208,45 @@ def test_set_labels_empty_clears_without_lookup(records: LocalRecords) -> None:
     assert client.calls == [("IssueUpdate", {"id": UUID, "input": {"labelIds": []}})]
 
 
-def test_put_document_on_an_issue_creates(records: LocalRecords) -> None:
-    client = FakeClient(
-        Issue={"issue": ISSUE_NODE},
-        DocumentCreate={"documentCreate": {"success": True, "document": {"id": "d1"}}},
-    )
+def test_put_document_on_an_issue_creates_without_a_lookup(records: LocalRecords) -> None:
+    client = FakeClient(DocumentCreate={"documentCreate": {"success": True, "document": {"id": "d1"}}})
     LinearStore(client, records).put_document("d1", UUID, "Plan", "# Plan")
     assert client.calls == [
-        ("Issue", {"id": UUID}),
         ("DocumentCreate", {"input": {"id": "d1", "issueId": UUID, "title": "Plan", "content": "# Plan"}}),
     ]
 
 
-def test_put_document_on_a_project_creates(records: LocalRecords) -> None:
-    client = FakeClient(
-        Issue=LinearError("INPUT_ERROR", "Entity not found: Issue"),
-        DocumentCreate={"documentCreate": {"success": True, "document": {"id": "d1"}}},
-    )
-    LinearStore(client, records).put_document("d1", "proj-1", "Plan", "# Plan")
-    assert client.calls[1] == (
-        "DocumentCreate",
-        {"input": {"id": "d1", "projectId": "proj-1", "title": "Plan", "content": "# Plan"}},
-    )
+def test_a_story_map_write_makes_no_issue_lookup(records: LocalRecords) -> None:
+    client = FakeClient(DocumentCreate={"documentCreate": {"success": True, "document": {"id": "d1"}}})
+    LinearStore(client, records).put_document("d1", "proj-1", "Story map", "# Map", project=True)
+    assert client.calls == [
+        ("DocumentCreate", {"input": {"id": "d1", "projectId": "proj-1", "title": "Story map", "content": "# Map"}}),
+    ]
 
 
 def test_put_document_repeat_id_updates(records: LocalRecords) -> None:
-    client = FakeClient(
-        Issue={"issue": ISSUE_NODE},
-        DocumentCreate=duplicate("Document"),
-        DocumentUpdate={"documentUpdate": {"success": True}},
-    )
+    client = FakeClient(DocumentCreate=duplicate("Document"), DocumentUpdate={"documentUpdate": {"success": True}})
     LinearStore(client, records).put_document("d1", UUID, "Plan", "# New")
     assert client.calls[-1] == ("DocumentUpdate", {"id": "d1", "input": {"title": "Plan", "content": "# New"}})
 
 
 def test_put_document_other_duplicate_entity_propagates(records: LocalRecords) -> None:
-    client = FakeClient(Issue={"issue": ISSUE_NODE}, DocumentCreate=duplicate("Issue"))
+    client = FakeClient(DocumentCreate=duplicate("Issue"))
     with pytest.raises(DuplicateId):
         LinearStore(client, records).put_document("d1", UUID, "Plan", "x")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        LinearError("graphql", "Entity not found: Issue"),
+        LinearError("INPUT_ERROR", "Argument invalid: label not found"),
+    ],
+)
+def test_a_not_found_message_without_the_code_is_not_missing(records: LocalRecords, error: LinearError) -> None:
+    client = FakeClient(Issue=error)
+    with pytest.raises(LinearError):
+        LinearStore(client, records).issue(UUID)
 
 
 def test_document_maps_the_node(records: LocalRecords) -> None:
@@ -970,3 +971,9 @@ def test_linear_attach_resolves_an_identifier_to_its_uuid(records: LocalRecords)
     client = FakeClient(Issue={"issue": ISSUE_NODE}, AttachmentCreate={"attachmentCreate": {"success": True}})
     LinearStore(client, records).attach("ACME-5", "https://linear.app/acme/document/contract-1", "T", "S", {})
     assert client.calls[-1][1]["input"]["issueId"] == UUID
+
+
+def test_delete_project_sends_the_mutation(records: LocalRecords) -> None:
+    client = FakeClient(ProjectDelete={"projectDelete": {"success": True}})
+    LinearStore(client, records).delete_project("proj-1")
+    assert client.calls == [("ProjectDelete", {"id": "proj-1"})]

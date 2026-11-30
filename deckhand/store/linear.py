@@ -12,9 +12,11 @@ from deckhand.step import Refusal
 from deckhand.store import Store, require_flat
 from deckhand.store.local import LocalRecords
 
+NOT_FOUND = "Entity not found"
+
 
 def _missing(error: LinearError) -> bool:
-    return "not found" in error.message.lower()
+    return error.code == "INPUT_ERROR" and error.message.startswith(NOT_FOUND)
 
 
 def _nodes(connection: dict[str, Any], issue: str, field: str, limit: int) -> list[dict[str, Any]]:
@@ -202,10 +204,8 @@ class LinearStore(Store):
         found = self._team_paged(team, queries.TEAM_LABELS, {}, "labels")
         return sorted(n["name"] for n in found if (n.get("parent") or {}).get("name") == GROUP)
 
-    def put_document(self, id: str, parent: str, title: str, body: str) -> None:
-        node = self._issue_node(parent)
-        owner, parent = ("issueId", node["id"]) if node is not None else ("projectId", parent)
-        created = {"id": id, owner: parent, "title": title, "content": body}
+    def put_document(self, id: str, parent: str, title: str, body: str, project: bool = False) -> None:
+        created = {"id": id, "projectId" if project else "issueId": parent, "title": title, "content": body}
         try:
             self._client.query(queries.DOCUMENT_CREATE, {"input": created})
         except DuplicateId as error:
@@ -308,6 +308,9 @@ class LinearStore(Store):
     def set_project_dates(self, project: str, start: str | None, target: str | None) -> None:
         dates = {"startDate": start, "targetDate": target}
         self._client.query(queries.PROJECT_UPDATE, {"id": project, "input": dates})
+
+    def delete_project(self, id: str) -> None:
+        self._client.query(queries.PROJECT_DELETE, {"id": id})
 
     def project_issues(self, project: str) -> list[dict]:
         try:

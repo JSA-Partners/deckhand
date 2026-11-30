@@ -46,6 +46,9 @@ class FakeStore(Store):
     @classmethod
     def from_snapshot(cls, path: Path) -> FakeStore:
         data = json.loads(path.read_text())
+        for key in ("issues", "projects", "documents", "records", "attachments", "relations", "numbers"):
+            if key not in data:
+                raise ValueError(f"snapshot lacks {key}")
         store = cls()
         store._issues = data["issues"]
         store._projects = data["projects"]
@@ -153,7 +156,7 @@ class FakeStore(Store):
     def repository_labels(self, team: str) -> list[str]:
         return sorted(self._repositories.get(team, []))
 
-    def put_document(self, id: str, parent: str, title: str, body: str) -> None:
+    def put_document(self, id: str, parent: str, title: str, body: str, project: bool = False) -> None:
         self._documents[id] = {"id": id, "parent": parent, "title": title, "body": body, "at": self._now()}
         self._wrote("put_document", id)
 
@@ -244,6 +247,10 @@ class FakeStore(Store):
         self._projects[project]["start_date"] = start
         self._projects[project]["target_date"] = target
         self._wrote("set_project_dates", project, start, target)
+
+    def delete_project(self, id: str) -> None:
+        del self._projects[id]
+        self._wrote("delete_project", id)
 
     def project_issues(self, project: str) -> list[dict]:
         held = [i for i in self._issues.values() if i["project"] == project]

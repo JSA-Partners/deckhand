@@ -403,6 +403,23 @@ def test_revive_clears_the_latch_and_keeps_the_connection() -> None:
     assert len(connections.made) == 2 and not connections.made[1].closed
 
 
+def test_a_down_latch_older_than_thirty_seconds_is_retried() -> None:
+    now = [100.0]
+    connections = Connections([ConnectionRefusedError()], [Response(200, ok({"n": 0}))])
+    transport = KeepAliveTransport(connections, clock=lambda: now[0])
+    with pytest.raises(LinearError):
+        client(transport).query("q", {})
+    now[0] += 29.0
+    transport.revive(older_than=30.0)
+    with pytest.raises(LinearError):
+        client(transport).query("q", {})
+    assert len(connections.made) == 1
+    now[0] += 1.0
+    transport.revive(older_than=30.0)
+    assert client(transport).query("q", {}) == {"n": 0}
+    assert len(connections.made) == 2
+
+
 def test_two_threads_never_share_the_connection_mid_request() -> None:
     events: list[str] = []
 

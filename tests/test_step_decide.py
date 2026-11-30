@@ -437,3 +437,62 @@ def test_make_it_a_story_opens_a_parked_feature_named_for_the_chore(state: Path,
     assert after is not None and after.project["id"] == P1
     assert versions.feature_version(store, after) == version
     assert [p["id"] for p in features.parked(store, "ACME")] == [id]
+
+
+class Logged(FakeStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.log: list[str] = []
+
+    def project(self, id: str) -> dict | None:
+        self.log.append("project")
+        return super().project(id)
+
+    def project_issues(self, project: str) -> list[dict]:
+        self.log.append("project_issues")
+        return super().project_issues(project)
+
+    def delete_project(self, id: str) -> None:
+        self.log.append("delete_project")
+        super().delete_project(id)
+
+    def put_record(self, issue: str, record: Record) -> None:
+        if record.kind == chores.AFTER:
+            self.log.append("record")
+        super().put_record(issue, record)
+
+
+def made_story_dropped(state: Path, capsys) -> tuple[Logged, str]:
+    text = "Run every test under tests/ on main"
+    store = setup(Logged())
+    approve_everything(store)
+    store.put_record("s1", Record(implplan.PURPOSE, "s1", "p1", "agent:implplan", manifest(after_merge=[text])))
+    store.set_issue_state("s1", "Done")
+    store.assign("s1", store.viewer()["id"])
+    After(store).apply(["ACME-1", "person", "1", "--why", "it needs main", *TEAM])
+    story = store.issue("s1")
+    assert story is not None
+    id = chores.make_story(store, "ACME", story, 1, text, "it needs main")
+    capsys.readouterr()
+    Decide(store).context(["after-merge", "ACME-1", "--item", "1", *TEAM, "--json"])
+    asked = json.loads(capsys.readouterr().out)
+    record_answer(state, asked["tool_input"]["questions"][0], "the main run covers it")
+    store.log.clear()
+    Decide(store).apply([asked["nonce"], *TEAM])
+    return store, id
+
+
+def test_a_drop_after_a_made_story_deletes_the_empty_parked_feature(state: Path, capsys):
+    store, id = made_story_dropped(state, capsys)
+    assert store.log == ["project", "project_issues", "delete_project", "record"]
+    assert store.project(id) is None
+
+
+def test_a_drop_keeps_a_made_story_that_has_issues(state: Path, capsys):
+    store = Logged()
+    id = create_id("ACME:chore:s1:1", features.PURPOSE)
+    store.create_project(id, "ACME", "Chore: Run tests", "x")
+    store.create_issue("c1", "ACME", "Planned", "x", id, [])
+    chores.unmake_story(store, "ACME", {"id": "s1"}, 1)
+    assert store.log == ["project", "project_issues"]
+    assert store.project(id) is not None

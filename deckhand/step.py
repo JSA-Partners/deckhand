@@ -39,8 +39,8 @@ class Refusal(Exception):
         self.rule = rule
 
 
-def register(name: str) -> Callable[[type], type]:
-    def add(cls: type) -> type:
+def register[T](name: str) -> Callable[[type[T]], type[T]]:
+    def add(cls: type[T]) -> type[T]:
         if name in REGISTRY:
             raise ValueError(f"command registered twice: {name}")
         REGISTRY[name] = cls()
@@ -55,8 +55,12 @@ def read_toml(path: Path) -> dict[str, Any]:
             return tomllib.load(handle)
     except FileNotFoundError:
         raise Refusal(f"{path}: file not found") from None
-    except tomllib.TOMLDecodeError:
-        raise Refusal(f"{path}: not valid TOML") from None
+    except tomllib.TOMLDecodeError as error:
+        raise Refusal(f"{path}: not valid TOML: {error}") from None
+    except UnicodeDecodeError:
+        raise Refusal(f"{path}: not valid UTF-8") from None
+    except OSError as error:
+        raise Refusal(f"{path}: cannot be read: {error.strerror}") from None
 
 
 def team_key(parsed: dict) -> str:

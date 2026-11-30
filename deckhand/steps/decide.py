@@ -43,10 +43,13 @@ def _parse(args: list[str]) -> dict:
 
 
 def _made(store: Store, pending: decisions.Pending, team: str, answer: str) -> dict:
-    if pending.kind != chores.AFTER or answer != chores.MAKE_STORY:
+    if pending.kind != chores.AFTER:
         return {}
     story = store.issue(pending.stories[0])
     records, n = store.records(story["id"]), int(pending.subject.rpartition(":")[2])
+    if answer != chores.MAKE_STORY:
+        chores.unmake_story(store, team, story, n)
+        return {}
     text = chores.after_items(records, story["id"])[n - 1]
     _, left = chores.after_status(records, story["id"], n, text)
     why = str(left.data.get("why", "")) if left is not None else ""

@@ -133,7 +133,11 @@ class Engine:
         finally:
             if running.finishing():
                 print(tui.FINISHING.strip(), flush=True)
-            running.close()
-            held.close()
+            try:
+                running.close()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                held.close()
         for line in said:
             print(brief.clean(line))

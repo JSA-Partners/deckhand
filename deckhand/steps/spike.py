@@ -75,5 +75,6 @@ class Spike:
         if key not in spikes.keys(answers.state_dir(), project):
             raise Refusal(f"no spike {key} was asked in {feature.project['name']}")
         question = spikes.question_path(answers.state_dir(), key).read_text(encoding="utf-8")
-        ops.ensure_document(store, project, "spike:" + key, project, spikes.TITLE + question, _with_gaps(text, key))
+        body = _with_gaps(text, key)
+        ops.ensure_document(store, project, "spike:" + key, project, spikes.TITLE + question, body, project=True)
         print(f"done: saved the answer to spike {key}")

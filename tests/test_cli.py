@@ -76,6 +76,38 @@ def test_refusal_prints_rule_and_exits_1(registry, capsys):
     assert captured.out == ""
 
 
+def test_ctrl_c_exits_130_without_a_traceback(registry, capsys):
+    @register("probe")
+    class Probe:
+        def context(self, args):
+            raise KeyboardInterrupt
+
+        def apply(self, args):
+            raise KeyboardInterrupt
+
+    for verb in ("context", "apply"):
+        assert main(["probe", verb]) == 130
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_a_closed_pipe_exits_quietly(registry, capsys, monkeypatch, tmp_path):
+    @register("probe")
+    class Probe:
+        def context(self, args):
+            raise BrokenPipeError
+
+        def apply(self, args):
+            raise BrokenPipeError
+
+    with (tmp_path / "out").open("w") as stdout:
+        monkeypatch.setattr(sys, "stdout", stdout)
+        for verb in ("context", "apply"):
+            assert main(["probe", verb]) == 0
+        os.write(stdout.fileno(), b"after the pipe closed")
+    assert (tmp_path / "out").read_text() == ""
+    assert capsys.readouterr().err == ""
+
+
 def test_context_never_raises(registry, capsys):
     @register("probe")
     class Probe:
@@ -144,6 +176,8 @@ def test_registering_a_name_twice_raises(registry):
         @register("probe")
         class Second:
             pass
+
+    assert type(REGISTRY["probe"]) is First
 
 
 def test_broken_step_module_does_not_stop_other_commands(tmp_path, monkeypatch, capsys, registry):

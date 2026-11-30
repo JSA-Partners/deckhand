@@ -5,6 +5,7 @@ import io
 import json
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -36,6 +37,10 @@ class DuplicateId(LinearError):
         self.entity = message.removeprefix(CONFLICT_PREFIX).strip()
 
 
+class _Unauthorized(Exception):
+    pass
+
+
 class Reply(bytes):
     headers: Headers = {}
 
@@ -60,8 +65,14 @@ def _connect() -> http.client.HTTPSConnection:
 
 
 class KeepAliveTransport:
-    def __init__(self, connect: Callable[[], http.client.HTTPSConnection] = _connect) -> None:
+    def __init__(
+        self,
+        connect: Callable[[], http.client.HTTPSConnection] = _connect,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._connect = connect
+        self._clock = clock
+        self._down_at = 0.0
         self._connection: http.client.HTTPSConnection | None = None
         self._down: OSError | http.client.HTTPException | None = None
         self._lock = threading.Lock()
@@ -74,9 +85,10 @@ class KeepAliveTransport:
             self._down = None
 
     # The linker and the worker share this transport across threads, so a revive never closes the connection.
-    def revive(self) -> None:
+    def revive(self, older_than: float = 0.0) -> None:
         with self._lock:
-            self._down = None
+            if self._clock() - self._down_at >= older_than:
+                self._down = None
 
     def __call__(self, request: urllib.request.Request) -> bytes:
         with self._lock:
@@ -88,6 +100,7 @@ class KeepAliveTransport:
                 raise
             except (OSError, http.client.HTTPException) as error:
                 self._down = error
+                self._down_at = self._clock()
                 raise
 
     def _send(self, request: urllib.request.Request) -> bytes:
@@ -211,7 +224,3 @@ class LinearClient:
             raise LinearError("network", "could not reach Linear") from None
         except ValueError:
             raise LinearError("credentials", "the credential cannot be sent as a header") from None
-
-
-class _Unauthorized(Exception):
-    pass

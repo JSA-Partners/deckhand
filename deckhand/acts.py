@@ -93,7 +93,7 @@ class Acts:
             self._app().attach(action.issue, action.url, action.title, action.subtitle, dict(action.metadata))
             self._state.put(action.key, {"digest": action.digest})
         elif isinstance(action, PutDocument):
-            self._app().put_document(action.id, action.parent, action.title, action.body)
+            self._app().put_document(action.id, action.parent, action.title, action.body, project=True)
             self._state.put(action.key, {"digest": action.digest})
 
     def _claude(self, verb: str, short: str) -> str:

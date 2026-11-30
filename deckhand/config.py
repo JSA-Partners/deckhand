@@ -40,6 +40,8 @@ class LocalConfig:
         for label, clone in clones.items():
             if not isinstance(clone, str):
                 raise Refusal(f"{path}: clones.{label} must be a path string")
+            if not clone.strip():
+                raise Refusal(f"{path}: clone {label} is empty")
         slot_cap = table.get("slot_cap", 1)
         if isinstance(slot_cap, bool) or not isinstance(slot_cap, int) or slot_cap < 1:
             raise Refusal(f"{path}: slot_cap must be a positive integer")
