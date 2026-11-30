@@ -11,6 +11,7 @@ from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.implplan import ImplPlan
 from deckhand.store.fake import FakeStore
+from tests import origin
 from tests.test_feature_approval import approve_everything, setup
 
 TEAM = ["--team-key", "ACME"]
@@ -52,6 +53,9 @@ class Git:
     def __call__(self, argv, cwd=None, stdin=None):
         self.argvs.append(argv)
         self.calls.append((argv, cwd))
+        shown = origin.answer(argv, cwd)
+        if shown is not None:
+            return shown
         if argv[1] == "rev-parse":
             return subprocess.CompletedProcess(argv, 0 if self.head else 128, "", "fatal: bad ref")
         out = "base1\n" if argv[1] == "merge-base" else "\n".join(sorted(self.paths))

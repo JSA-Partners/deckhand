@@ -82,7 +82,7 @@ class Hand:
             raise Refusal(
                 f"no clone for {label or 'a repository'} in {config.config_dir() / config.FILE}; pass --repository"
             )
-        Policy.load(clone)
+        Policy.load(clone, self._runner)
         read = self._fleet()
         key = spikes.key(feature.project["id"], question)
         name = fleet.spike_name(key)

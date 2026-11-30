@@ -86,6 +86,13 @@ def program(name: str, search: str) -> str:
     return found
 
 
+SECRET_SUFFIXES = ("_TOKEN", "_KEY", "_SECRET", "_PASSWORD", "_PASSPHRASE")
+
+
+def secret(name: str) -> bool:
+    return name.startswith("ANTHROPIC_") or name.endswith(SECRET_SUFFIXES)
+
+
 def passed(name: str) -> bool:
     return (name in CLAUDE_ENV or name.startswith(CLAUDE_ENV_PREFIXES)) and name not in SESSION_ENV
 

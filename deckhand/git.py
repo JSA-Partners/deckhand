@@ -132,8 +132,9 @@ def commits_between(path: Path, base: str, head: str, runner: Runner = run) -> l
     return call(["git", "log", "--oneline", f"{base}..{head}"], path, runner).splitlines()
 
 
-def changed_files(worktree: Path, base: str, runner: Runner = run) -> list[str]:
-    out = call(["git", "diff", "--name-only", f"{base}...HEAD"], worktree, runner)
+# Without --no-renames a renamed file shows only its new path, so a moved instruction file would go unnamed.
+def changed_files(worktree: Path, base: str, runner: Runner = run, *, head: str = "HEAD") -> list[str]:
+    out = call(["git", "diff", "--name-only", "--no-renames", f"{base}...{head}"], worktree, runner)
     return out.splitlines()
 
 
@@ -254,6 +255,10 @@ def fetch(clone: Path, runner: Runner = run) -> None:
 
 def push(worktree: Path, branch: str, runner: Runner = run) -> None:
     call(["git", "push", "--set-upstream", "origin", branch], worktree, runner)
+
+
+def push_head(worktree: Path, branch: str, runner: Runner = run) -> None:
+    call(["git", "push", "origin", f"HEAD:refs/heads/{branch}"], worktree, runner)
 
 
 def apply_hunks(clone: Path, base: str, patch: str, message: str, ref: str, runner: Runner = run) -> str:

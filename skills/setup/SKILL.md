@@ -2,7 +2,7 @@
 name: setup
 description: "Fit a Linear team to the story process, name its repositories and clones on this machine, set the slot cap, and print the line that launches the captain."
 disable-model-invocation: true
-allowed-tools: Bash(deckhand *) AskUserQuestion
+allowed-tools: Bash(deckhand *) AskUserQuestion Read Grep Glob Write
 ---
 
 # Setup
@@ -26,6 +26,14 @@ Run `deckhand setup context --team-key KEY --repository LABEL=owner/name` with e
 show the person the planned changes and the files it would write, and on their yes run
 `deckhand setup apply --team-key KEY --repository LABEL=owner/name` with the same flags. A rerun
 changes only what differs, so running it again is safe.
+
+For each clone the context names as missing a policy, read the repository's README, CI workflows,
+task runner files and CLAUDE.md for the commands it runs to lint and test. Ask the person to
+confirm them, whether the repository has interface or design work of any kind (`design`), and which
+hosts its tests reach (`sandbox_domains`). Write the facts as JSON, with `checks`,
+`sensitive_paths`, `sandbox_domains` and `design`, only in the folder the context names for policy
+facts, and pass `--policy LABEL=FILE` on the next run. Setup opens a pull request with the policy;
+tell the person stories start once they merge it.
 
 The context also names the tool that draws the person's status line and how setup would add the
 captain's one-line segment to it. Ask whether they want it, with what it would change; on their

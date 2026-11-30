@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from deckhand import chores, claims, config, features, fleet, order, queue, stage
+from deckhand import chores, claims, config, features, fleet, git, order, queue, stage
 from deckhand.features import Feature, Phase
 from deckhand.policy import Policy
 from deckhand.records import Record
@@ -123,19 +123,29 @@ def _build_order(store: Store, feature: Feature, me: str | None) -> tuple[list[d
     return rows, cycle
 
 
-def policy_for(notes: list[str], clones: dict[str, Path] | None = None) -> Callable[[dict], Policy]:
+def policy_for(
+    notes: list[str], clones: dict[str, Path] | None = None, runner: git.Runner = git.run
+) -> Callable[[dict], Policy]:
     clones = clones if clones is not None else {}
+    loaded: dict[Path, Policy | Refusal] = {}
+
+    def load(clone: Path) -> Policy | Refusal:
+        if clone not in loaded:
+            try:
+                loaded[clone] = Policy.load(clone, runner)
+            except Refusal as error:
+                loaded[clone] = error
+        return loaded[clone]
 
     def policy(story: dict) -> Policy:
         clone = next((clones[label] for label in story["labels"] if label in clones), None)
-        try:
-            if clone is None:
-                raise Refusal(f"no clone for {', '.join(story['labels'])} in {config.config_dir() / config.FILE}")
-            return Policy.load(clone)
-        except Refusal as error:
-            if str(error) not in notes:
-                notes.append(str(error))
-            return Policy("")
+        found = load(clone) if clone is not None else None
+        if isinstance(found, Policy):
+            return found
+        error = found or Refusal(f"no clone for {', '.join(story['labels'])} in {config.config_dir() / config.FILE}")
+        if str(error) not in notes:
+            notes.append(str(error))
+        return Policy("")
 
     return policy
 

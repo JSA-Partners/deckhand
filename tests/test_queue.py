@@ -538,12 +538,14 @@ def test_two_broken_clones_of_one_folder_name_are_told_apart_by_their_label(tmp_
     widgets, gadgets = tmp_path / "a" / "app", tmp_path / "b" / "app"
     clones = {"widgets": widgets, "gadgets": gadgets}
     broken = {
-        path: policy.described(f"{path / policy.FILE}: file not found", path, label) for label, path in clones.items()
+        path: policy.described(f"{path / policy.FILE}: {policy.NOT_ON_ORIGIN}", path, label)
+        for label, path in clones.items()
     }
     found = queue.policy_items(feature, clones, broken)
+    merge = "merge the setup pull request"
     assert [(i.ref, i.title, i.lines[0]) for i in found] == [
-        ("gadgets", "clone gadgets", ".claude/deckhand.toml is missing in clone gadgets"),
-        ("widgets", "clone widgets", ".claude/deckhand.toml is missing in clone widgets"),
+        ("gadgets", "clone gadgets", f"{policy.FILE} is not on origin's default branch of clone gadgets; {merge}"),
+        ("widgets", "clone widgets", f"{policy.FILE} is not on origin's default branch of clone widgets; {merge}"),
     ]
 
 

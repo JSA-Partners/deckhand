@@ -17,6 +17,7 @@ from deckhand.steps.decide import Decide
 from deckhand.steps.implplan import ImplPlan
 from deckhand.steps.review import Review
 from deckhand.store.fake import FakeStore
+from tests import origin
 from tests.test_feature_approval import approve_everything, decided, mapped, reapprove, setup
 from tests.test_implplan import BASE, Git, manifest
 from tests.test_step_review import (
@@ -48,6 +49,9 @@ class Shell:
 
     def __call__(self, argv, cwd=None, stdin=None, timeout=None):
         self.argvs.append(argv)
+        shown = origin.answer(argv, cwd)
+        if shown is not None:
+            return shown
         out, code = "", 0
         if argv[:2] == ["git", "rev-parse"] and "--verify" in argv:
             code = 0 if self.origin else 128
@@ -110,7 +114,7 @@ def test_push_refuses_before_plan_review_clean(tmp_path: Path, repo: Path):
     assert shell.ran("git", "push") == [] and shell.ran("gh", "pr", "create") == []
 
 
-def test_push_opens_one_draft_pr(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
+def test_build_opens_a_draft_pull_request(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
     store = labeled(tmp_path, repo)
     record_round(Review(store, Git(BASE), repo), tmp_path)
     shell = Shell()
@@ -479,7 +483,7 @@ def real(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[F
     sh(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
     sh(repo, "init", "-q", "-b", "main")
     (repo / "a.txt").write_text("one\n")
-    sh(repo, "add", "a.txt")
+    sh(repo, "add", "a.txt", ".claude/deckhand.toml")
     sh(repo, "commit", "-qm", "chore: base")
     sh(repo, "remote", "add", "origin", str(origin))
     sh(repo, "push", "-q", "-u", "origin", "main")

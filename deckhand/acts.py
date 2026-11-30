@@ -22,9 +22,10 @@ def unheard(state: LocalState) -> frozenset[int]:
     return frozenset(body["seqs"]) if body is not None else frozenset()
 
 
-def argv(name: str, ref: str, clone: Path, worktree: Path, kind: str) -> list[str]:
+def argv(name: str, ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> list[str]:
     protected = launch.protected(config.config_dir(), answers.state_dir())
-    settings = launch.hand_settings(ref, clone, worktree, Policy.load(clone), config.local(), protected, kind=kind)
+    policy = Policy.load(clone, runner)
+    settings = launch.hand_settings(ref, clone, worktree, policy, config.local(), protected, kind=kind)
     plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
     prompt = launch.PROMPTS[kind].format(ref)
     return launch.hand_argv(name, settings, prompt, Path(plugin) if plugin else None)
@@ -125,14 +126,15 @@ class Acts:
         if session is not None:
             self._state.adopt(action.name, session.id, session.session_id)
             return
-        command = argv(action.name, action.ref, action.clone, worktree, action.kind)
         start = asks.hand_start(story, records, action.kind) if story is not None else None
         if story is None:
             fetch_origin(action.clone, self._runner)
+            command = argv(action.name, action.ref, action.clone, worktree, action.kind, self._runner)
             git.worktree_detached(action.clone, action.name, DEFAULT_BASE, self._runner)
         else:
             claims.owned(story, action.me)
             make_worktree(self._records, story, action.clone, branch, self._runner)
+            command = argv(action.name, action.ref, action.clone, worktree, action.kind, self._runner)
             if queue.last_start(records) is None:
                 ops.ensure_record(self._records, story["id"], start)
             claims.claim(self._person(), story, action.me)

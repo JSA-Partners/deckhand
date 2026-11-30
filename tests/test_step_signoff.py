@@ -10,6 +10,7 @@ import pytest
 
 from deckhand import asks, features, implplan, mirror, review, signoff, versions, wakes
 from deckhand.actions import Attach
+from deckhand.policy import ORIGIN
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.checks import Checks
@@ -19,6 +20,7 @@ from deckhand.steps.review import Review
 from deckhand.steps.signoff import SCREENS, Signoff
 from deckhand.store.fake import FakeStore
 from deckhand.summary import SHAPE, digest
+from tests import origin
 from tests.test_feature_approval import reapprove
 from tests.test_implplan import BASE, Git
 from tests.test_step_build import BRANCH, Shell, labeled, repo, state
@@ -163,7 +165,7 @@ def overview(store: FakeStore, repo: Path, capsys: pytest.CaptureFixture[str]) -
 
 class Showing(Shell):
     def __call__(self, argv, cwd=None, stdin=None):
-        if argv[:2] == ["git", "show"]:
+        if argv[:2] == ["git", "show"] and origin.answer(argv, cwd) is None:
             self.argvs.append(argv)
             return subprocess.CompletedProcess(argv, 0, SOURCE, "")
         return super().__call__(argv, cwd, stdin)
@@ -221,7 +223,45 @@ def test_screen_four_shows_each_line_to_check_with_its_code(
         "> 12 line 12",
         "  13 line 13",
     ]
-    assert shell.ran("git", "show") == [["git", "show", "c2:src/queue.py"]]
+    assert shell.ran("git", "show", "c2:src/queue.py") == [["git", "show", "c2:src/queue.py"]]
+
+
+class Changed(Showing):
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:3] == ["git", "diff", "--name-only"]:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "src/queue.py\nCLAUDE.md\n.claude/rules/x.md\n", "")
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_what_to_check_names_each_changed_instruction_file(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    shell = Changed()
+    capsys.readouterr()
+    Signoff(store, shell, repo).context(["s1", *TEAM, "--screen", "4"])
+    assert capsys.readouterr().out.splitlines()[:4] == [
+        "4 what to check for ACME-1 at c2",
+        "instruction file changed: CLAUDE.md",
+        "instruction file changed: .claude/rules/x.md",
+        "src/queue.py:12: a retry reuses the key",
+    ]
+    assert shell.ran("git", "diff", "--name-only") == [["git", "diff", "--name-only", "--no-renames", f"{ORIGIN}...c2"]]
+
+
+def test_an_instruction_file_shows_when_nothing_else_is_to_check(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = signable(tmp_path, repo)
+    summarize(store, tmp_path, repo, summary() | {"to_check": []}, DELETION)
+    capsys.readouterr()
+    Signoff(store, Changed(), repo).context(["s1", *TEAM, "--screen", "4"])
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "instruction file changed: CLAUDE.md",
+        "instruction file changed: .claude/rules/x.md",
+        "nothing in the diff shows a new line to check",
+    ]
 
 
 def test_overview_without_a_worktree_lists_it_as_missing(

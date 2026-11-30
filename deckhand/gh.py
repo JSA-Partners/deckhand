@@ -42,15 +42,12 @@ def pr_for(branch: str, repo: str, runner: Runner = run) -> dict | None:
     return found[0] if found else None
 
 
-def ensure_draft_pr(branch: str, repo: str, title: str, body: str, runner: Runner = run) -> dict:
+def ensure_pr(branch: str, repo: str, title: str, body: str, draft: bool, runner: Runner = run) -> dict:
     existing = pr_for(branch, repo, runner)
     if existing:
         return existing
-    gh(
-        ["pr", "create", "--repo", repo, "--draft", "--head", branch, "--title", title,
-         "--body", body],
-        runner,
-    )  # fmt: skip
+    flags = ["--draft"] if draft else []
+    gh(["pr", "create", "--repo", repo, *flags, "--head", branch, "--title", title, "--body", body], runner)
     created = pr_for(branch, repo, runner)
     if created is None:
         raise GhError("gh pr", 0, "pull request not found after create")

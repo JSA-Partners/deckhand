@@ -4,11 +4,12 @@ import http.client
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, launch
+from deckhand import answers, launch, policyfile
 from deckhand.cli import main
 from deckhand.config import LocalConfig
 from deckhand.linear import client
@@ -129,8 +130,25 @@ def isolated_places(monkeypatch: pytest.MonkeyPatch, places: Places) -> None:
     monkeypatch.setattr(Places, "here", classmethod(lambda cls: places))
 
 
-def make(linear: FakeLinear) -> Setup:
-    return Setup(workspace=Workspace(linear))
+class Shell:
+    def __init__(self, names: dict[Path, str] | None = None, on_origin: set[Path] = frozenset(), pr: str = "") -> None:
+        self.names, self.on_origin, self.pr = names or {}, on_origin, pr
+        self.argvs: list[list[str]] = []
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        self.argvs.append(argv)
+        out, code = "", 0
+        if argv[:3] == ["gh", "repo", "view"]:
+            out = json.dumps({"nameWithOwner": self.names.get(cwd, "acme/widgets")})
+        elif argv[:2] == ["git", "show"]:
+            code = 0 if cwd in self.on_origin else 128
+        elif argv[:3] == ["gh", "pr", "list"]:
+            out = json.dumps([{"number": 3, "url": self.pr}] if self.pr else [])
+        return subprocess.CompletedProcess(argv, code, out, "")
+
+
+def make(linear: FakeLinear, shell: Shell | None = None) -> Setup:
+    return Setup(workspace=Workspace(linear), runner=shell or Shell())
 
 
 ARGS = ["--team-key", "ACME", "--repository", "widgets=acme/widgets"]
@@ -477,6 +495,7 @@ def test_parse_returns_every_flag(tmp_path: Path):
         "clones": {"widgets": tmp_path},
         "slot_cap": 2,
         "statusline": None,
+        "policies": {},
     }
 
 
@@ -650,3 +669,94 @@ def test_rerun_after_a_failed_sweep_deletes_only_the_rest():
     setup.apply(ARGS)
     assert deletes(linear) == ["a0", "a1", "a2"]
     assert linear.attachments == []
+
+
+FACTS = {"checks": ["make test"], "sensitive_paths": [], "sandbox_domains": ["pypi.org"], "design": True}
+
+
+def clone_at(tmp_path: Path, label: str) -> Path:
+    path = tmp_path / label
+    path.mkdir()
+    return path
+
+
+def written(shell: Shell) -> list[list[str]]:
+    return [argv for argv in shell.argvs if argv[:2] in (["git", "push"], ["git", "commit"], ["gh", "pr"])]
+
+
+def test_setup_refuses_a_clone_whose_origin_is_another_repository(tmp_path: Path):
+    clone = clone_at(tmp_path, "widgets")
+    linear = FakeLinear("ACME")
+    shell = Shell({clone: "acme/gadgets"})
+    with pytest.raises(Refusal, match=f"clone widgets at {clone} pushes to acme/gadgets, not acme/widgets"):
+        make(linear, shell).apply([*ARGS, "--clone", f"widgets={clone}"])
+    assert linear.writes == []
+    assert written(shell) == []
+    assert not Path(os.environ["DECKHAND_CONFIG_DIR"]).exists()
+
+
+def test_setup_compares_the_origin_without_case(tmp_path: Path):
+    clone = clone_at(tmp_path, "widgets")
+    make(FakeLinear("ACME"), Shell({clone: "Acme/Widgets"})).apply([*ARGS, "--clone", f"widgets={clone}"])
+
+
+def test_setup_context_names_each_clones_policy_state(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    merged, waiting, missing = (clone_at(tmp_path, name) for name in ("merged", "waiting", "missing"))
+    shell = Shell({missing: "acme/other"}, on_origin={merged})
+    clones = ["--clone", f"merged={merged}", "--clone", f"missing={missing}"]
+    make(FakeLinear("ACME"), shell).context([*ARGS, "--repository", "missing=acme/missing", *clones])
+    out = capsys.readouterr().out.splitlines()
+    assert "policy merged: on origin" in out
+    assert "policy missing: missing; pass --policy missing=FILE" in out
+    assert f"clone missing at {missing} pushes to acme/other, not acme/missing" in out
+    assert f"policy facts go in: {launch.input_folder()}" in out
+    shell.pr = "https://example.test/pull/3"
+    make(FakeLinear("ACME"), shell).context([*ARGS, "--clone", f"waiting={waiting}"])
+    assert "policy waiting: pull request open https://example.test/pull/3" in capsys.readouterr().out.splitlines()
+
+
+def test_setup_apply_proposes_each_policy_once_everything_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    clone = clone_at(tmp_path, "widgets")
+    facts = tmp_path / "widgets.json"
+    facts.write_text(json.dumps(FACTS))
+    proposed: list[tuple] = []
+
+    def propose(*args):
+        assert Path(os.environ["DECKHAND_CONFIG_DIR"], "config.toml").exists()
+        proposed.append(args)
+        return "https://example.test/pull/3"
+
+    monkeypatch.setattr(policyfile, "propose", propose)
+    shell = Shell()
+    make(FakeLinear("ACME"), shell).apply([*ARGS, "--clone", f"widgets={clone}", "--policy", f"widgets={facts}"])
+    text = policyfile.render("widgets", policyfile.parse(json.dumps(FACTS)))
+    assert proposed == [(clone, "widgets", text, "acme/widgets", shell)]
+    assert "policy widgets: pull request open https://example.test/pull/3" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("facts", "flags", "rule"),
+    [
+        ({**FACTS, "design": "yes"}, ["--clone"], "--policy widgets: policy facts: design must be true or false"),
+        (FACTS, [], "--policy widgets names no clone"),
+        (FACTS, ["--clone", "--no-repository"], "--policy widgets needs --repository widgets=owner/name"),
+    ],
+)
+def test_setup_refuses_a_policy_it_cannot_propose_before_any_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, facts: dict, flags: list[str], rule: str
+):
+    clone = clone_at(tmp_path, "widgets")
+    path = tmp_path / "widgets.json"
+    path.write_text(json.dumps(facts))
+    monkeypatch.setattr(policyfile, "propose", lambda *args: pytest.fail("proposed"))
+    base = ["--team-key", "ACME"] if "--no-repository" in flags else ARGS
+    args = [*base, *(["--clone", f"widgets={clone}"] if "--clone" in flags else []), "--policy", f"widgets={path}"]
+    linear = FakeLinear("ACME")
+    shell = Shell()
+    with pytest.raises(Refusal, match=re.escape(rule)):
+        make(linear, shell).apply(args)
+    assert linear.writes == []
+    assert written(shell) == []
+    assert not Path(os.environ["DECKHAND_CONFIG_DIR"]).exists()

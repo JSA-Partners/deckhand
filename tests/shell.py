@@ -4,6 +4,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from tests import origin
+
 DOT = "\u00b7"
 LAUNCHED = (
     "Starting background service\u2026\nbackgrounded {dot} {short} {dot} {name}\n  claude agents    list sessions\n"
@@ -37,6 +39,9 @@ class Shell:
 
     def __call__(self, argv, cwd=None, stdin=None):
         self.calls.append((argv, cwd))
+        shown = origin.answer(argv, cwd)
+        if shown is not None:
+            return shown
         out, err, code = "", "", 0
         if any(tuple(argv[: len(prefix)]) == prefix for prefix in self.fail):
             err, code = "fatal: unable to access origin\n", 1
@@ -71,6 +76,9 @@ class World:
 
     def __call__(self, argv, cwd=None, stdin=None):
         self.calls.append(argv)
+        shown = origin.answer(argv, cwd)
+        if shown is not None:
+            return shown
         if any(tuple(argv[: len(prefix)]) == prefix for prefix in self.fail):
             return subprocess.CompletedProcess(argv, 1, "", "error: one\nfatal: two\n")
         out, code = "", 0

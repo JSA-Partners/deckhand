@@ -10,7 +10,22 @@ from typing import Any
 
 import pytest
 
-from deckhand import acts, answers, asks, budget, chores, engine, fleet, linker, queue, spikes, stalls, status, watch
+from deckhand import (
+    acts,
+    answers,
+    asks,
+    budget,
+    chores,
+    engine,
+    fleet,
+    linker,
+    policy,
+    queue,
+    spikes,
+    stalls,
+    status,
+    watch,
+)
 from deckhand.actions import Action, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.engine import Engine
 from deckhand.linear.client import LinearError
@@ -25,6 +40,7 @@ from deckhand.store.local import default_path
 from deckhand.store.open import Stores
 from deckhand.store.state import LocalState
 from deckhand.worker import Worker
+from tests.origin import commit, publish
 from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
 from tests.test_feature_approval import P1, TEAM
@@ -384,7 +400,7 @@ def test_a_broken_repository_policy_is_one_item_per_clone_and_a_note_in_words(ri
     rig.store.assign("s1", "viewer-1")
     rig.store.assign("s2", "viewer-1")
     asked(rig.store, "s1")
-    (clone / ".claude" / "deckhand.toml").write_text('repository_label = ""\n')
+    publish(clone, {policy.FILE: 'repository_label = ""\n'})
     rig.ready()
     assert rig.worker.submitted == []
     note = "repository_label must be a non-empty string in .claude/deckhand.toml of clone widgets"
@@ -392,7 +408,7 @@ def test_a_broken_repository_policy_is_one_item_per_clone_and_a_note_in_words(ri
     [item] = [i for i in rig.shown()["items"] if i["kind"] == queue.POLICY]
     assert rig.kinds() == ["question", queue.POLICY]
     assert (item["ref"], item["lines"], item["next"]) == ("widgets", [note, queue.POLICY_LINE], [])
-    (clone / ".claude" / "deckhand.toml").write_text('repository_label = "widgets"\n')
+    commit(clone, {policy.FILE: 'repository_label = "widgets"\n'})
     rig.link()
     rig.step()
     assert rig.engine.note() == ""
@@ -400,9 +416,10 @@ def test_a_broken_repository_policy_is_one_item_per_clone_and_a_note_in_words(ri
 
 
 def test_a_missing_repository_policy_says_so_without_a_path(rig: Rig, clone: Path):
-    (clone / ".claude" / "deckhand.toml").unlink()
+    publish(clone, {policy.FILE: None})
     rig.ready()
-    assert rig.engine.note() == ".claude/deckhand.toml is missing in clone widgets; its stories do not start"
+    missing = ".claude/deckhand.toml is not on origin's default branch of clone widgets; merge the setup pull request"
+    assert rig.engine.note() == f"{missing}; its stories do not start"
     assert rig.kinds() == [queue.POLICY]
 
 

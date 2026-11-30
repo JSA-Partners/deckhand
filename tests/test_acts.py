@@ -75,6 +75,15 @@ def test_a_launch_records_intent_fetches_then_starts_then_records_the_id(clone: 
     assert ("assign", "s1", ME) in store.writes
 
 
+@pytest.mark.parametrize("spiked", [False, True])
+def test_a_launch_reads_the_policy_after_fetching_origin(clone: Path, rows: LocalState, db: Path, spiked: bool):
+    store, shell = building(), Shell()
+    assert acts(rows, db, shell, store).run(spike(clone) if spiked else a_launch(store, clone)) is None
+    show = ["git", "show", "origin/HEAD:.claude/deckhand.toml"]
+    read = [argv for argv in argvs(shell) if argv in (FETCH, show)]
+    assert read == [FETCH, show]
+
+
 def test_a_launch_finding_a_live_session_adopts_it_and_starts_nothing(clone: Path, rows: LocalState, db: Path):
     store, shell = building(), Shell(row("ACME-1", "working", "busy"))
     before = list(store.writes)
@@ -268,7 +277,7 @@ class Loop:
     def tick(self) -> list[str | None]:
         clones = config.local().clones
         reading = Reading("ACME", features.current(self.store, "ACME"), ME, [], {}, [])
-        policies = {path: Policy.load(path) for path in clones.values()}
+        policies = {path: Policy.load(path, self.world) for path in clones.values()}
         read = fleet.sessions(self.world)
         hands, pending = self.rows.hands(), self.rows.pending()
         found = Facts(time.time(), 0.0, read, hands, pending, reading, 1, clones=clones, policies=policies)

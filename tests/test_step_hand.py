@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, asks, config, features, fleet, launch, spikes, startable
+from deckhand import answers, asks, config, features, fleet, launch, policy, spikes, startable
 from deckhand.planning import save_section
 from deckhand.policy import Policy
 from deckhand.records import HAND, Record
@@ -13,6 +13,7 @@ from deckhand.steps.hand import Hand
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import default_path
 from deckhand.store.state import HandRow, LocalState
+from tests.origin import publish
 from tests.shell import Shell, row
 from tests.test_feature_approval import P1, approve_everything, expect, setup
 from tests.test_feature_approval import decided as answered
@@ -21,6 +22,7 @@ from tests.test_step_stories import setup as empty_feature
 
 ME = "viewer-1"
 TEAM = ["--team-key", "ACME"]
+WIDGETS = 'repository_label = "widgets"\n'
 
 
 @pytest.fixture(autouse=True)
@@ -32,8 +34,8 @@ def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def clone(tmp_path: Path) -> Path:
     path = tmp_path / "widgets"
-    (path / ".claude").mkdir(parents=True)
-    (path / ".claude" / "deckhand.toml").write_text('repository_label = "widgets"\n')
+    publish(path, {policy.FILE: WIDGETS})
+    (path / policy.FILE).write_text(WIDGETS)
     configure(path, 1)
     return path
 
