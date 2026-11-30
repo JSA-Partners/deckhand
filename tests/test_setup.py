@@ -806,11 +806,7 @@ class FiveX(Shell):
         return super().__call__(argv, cwd, stdin)
 
 
-def test_setup_context_names_5x_work(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-):
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+def test_setup_context_names_5x_work(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     clone = clone_at(tmp_path, "widgets")
     make(FakeLinear("ACME"), FiveX(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}"])
     out = capsys.readouterr().out.splitlines()

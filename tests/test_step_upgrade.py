@@ -9,12 +9,6 @@ from deckhand.cli import main
 from tests.test_upgrade import five_x_clone, named
 
 
-@pytest.fixture(autouse=True)
-def no_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
-
-
 def test_upgrade_context_prints_with_no_config_or_state(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert not Path(os.environ["DECKHAND_CONFIG_DIR"]).exists()
     assert main(["upgrade", "context"]) == 0
