@@ -245,6 +245,10 @@ class FakeStore(Store):
         self._projects[project]["target_date"] = target
         self._wrote("set_project_dates", project, start, target)
 
+    def delete_project(self, id: str) -> None:
+        del self._projects[id]
+        self._wrote("delete_project", id)
+
     def project_issues(self, project: str) -> list[dict]:
         held = [i for i in self._issues.values() if i["project"] == project]
         held.sort(key=lambda i: (i["team"], i["number"]))

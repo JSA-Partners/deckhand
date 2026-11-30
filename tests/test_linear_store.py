@@ -964,3 +964,9 @@ def test_linear_attach_resolves_an_identifier_to_its_uuid(records: LocalRecords)
     client = FakeClient(Issue={"issue": ISSUE_NODE}, AttachmentCreate={"attachmentCreate": {"success": True}})
     LinearStore(client, records).attach("ACME-5", "https://linear.app/acme/document/contract-1", "T", "S", {})
     assert client.calls[-1][1]["input"]["issueId"] == UUID
+
+
+def test_delete_project_sends_the_mutation(records: LocalRecords) -> None:
+    client = FakeClient(ProjectDelete={"projectDelete": {"success": True}})
+    LinearStore(client, records).delete_project("proj-1")
+    assert client.calls == [("ProjectDelete", {"id": "proj-1"})]

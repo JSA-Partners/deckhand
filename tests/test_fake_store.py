@@ -403,3 +403,11 @@ def test_attach_refuses_an_identifier() -> None:
     with pytest.raises(Refusal, match="keyed by the issue id"):
         store.attach("ACME-1", "https://linear.app/x", "T", "S", {})
     assert store.writes == []
+
+
+def test_delete_project_removes_it_and_records_the_write() -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "about")
+    store.delete_project("p1")
+    assert store.project("p1") is None
+    assert [w[0] for w in store.writes] == ["create_project", "delete_project"]

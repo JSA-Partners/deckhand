@@ -136,6 +136,12 @@ def story_name(text: str) -> str:
     return (head if space and len(head) > len("Chore:") else name[:room]) + "..."
 
 
+def unmake_story(store: Store, team: str, story: dict, n: int) -> None:
+    id = ops.create_id(f"{team}:chore:{story['id']}:{n}", features.PURPOSE)
+    if store.project(id) is not None and not store.project_issues(id):
+        store.delete_project(id)
+
+
 def make_story(store: Store, team: str, story: dict, n: int, text: str, why: str) -> str:
     ref = f"{story['identifier']} {story['title']}"
     description = f"{text}\n\nAfter-merge item {n} of {ref}, left to the person: {why}"

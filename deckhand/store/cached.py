@@ -33,6 +33,7 @@ WRITES = frozenset(
         "create_project",
         "set_project_labels",
         "set_project_dates",
+        "delete_project",
         "assign",
         "attach",
     }
@@ -132,6 +133,9 @@ class CachedStore(Store):
 
     def team_projects(self, team: str) -> list[dict]:
         return self._read("team_projects", team)
+
+    def delete_project(self, id: str) -> None:
+        self._write("delete_project", id)
 
     def set_project_dates(self, project: str, start: str | None, target: str | None) -> None:
         self._write("set_project_dates", project, start, target)

@@ -139,6 +139,12 @@ mutation ProjectUpdate($id: String!, $input: ProjectUpdateInput!) {
 }
 """
 
+PROJECT_DELETE = """
+mutation ProjectDelete($id: String!) {
+  projectDelete(id: $id) { success }
+}
+"""
+
 PROJECT_DOCUMENTS = f"""
 query ProjectDocuments($id: String!, $after: String) {{
   project(id: $id) {{

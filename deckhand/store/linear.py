@@ -309,6 +309,9 @@ class LinearStore(Store):
         dates = {"startDate": start, "targetDate": target}
         self._client.query(queries.PROJECT_UPDATE, {"id": project, "input": dates})
 
+    def delete_project(self, id: str) -> None:
+        self._client.query(queries.PROJECT_DELETE, {"id": id})
+
     def project_issues(self, project: str) -> list[dict]:
         try:
             nodes = self._paged(queries.PROJECT_ISSUES, {"id": project}, ("project", "issues"))
