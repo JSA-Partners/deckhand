@@ -136,6 +136,16 @@ def test_a_sandbox_write_over_a_clone_refuses_before_any_write(
     assert rows.hands() == {} and shell.launches() == [] and kinds(db) == [] and store.writes == before
 
 
+def test_a_live_hand_is_adopted_though_a_sandbox_write_folder_is_missing(clone: Path, rows: LocalState, db: Path):
+    path = config.config_dir() / config.FILE
+    path.write_text('sandbox_write = ["~/missing"]\n' + path.read_text())
+    store, shell = building(), Shell(row("ACME-1", "working", "busy"))
+    assert acts(rows, db, shell, store).run(a_launch(store, clone)) is None
+    held = rows.hands()[NAME]
+    assert (held.short, held.session) == ("id-ACME-1", "sid-ACME-1")
+    assert shell.launches() == [] and FETCH not in argvs(shell)
+
+
 class Unreachable(FakeStore):
     def assign(self, issue: str, user: str) -> None:
         raise LinearError("unreachable", "Linear did not answer")

@@ -142,10 +142,12 @@ class Acts:
         records = self._records.records(story["id"]) if story is not None else []
         branch = action.name if story is None else worktree_branch(story, records)
         worktree = git.worktree_path(action.clone, branch)
-        launch.check_hand(action.clone, worktree, config.local(), _protected())
+        session = self._alive(action.name)
+        # A live hand is adopted as it runs; only a new start must pass the sandbox checks.
+        if session is None:
+            launch.check_hand(action.clone, worktree, config.local(), _protected())
         self._state.want(action.name, action.ref, story["id"] if story else "", action.kind, str(worktree))
         row = self._state.hands().get(action.name)
-        session = self._alive(action.name)
         if session is not None:
             self._state.adopt(action.name, session.id, session.session_id)
             return
