@@ -14,6 +14,7 @@ from deckhand.policy import Policy
 from deckhand.sandbox import (
     CREDENTIALS,
     Protected,
+    check_sandbox_read,
     forms,
     plugin_root,
     readable,
@@ -141,10 +142,19 @@ def _hand_env(ref: str, roots: list[Path], kind: str, web: list[str]) -> dict[st
     }
     env.update({name: os.environ[name] for name in PASSED_DIRS if os.environ.get(name)})
     env["DECKHAND_WEB"] = " ".join(web)
-    env["PATH"] = os.pathsep.join(
-        [str(plugin_root() / "bin"), *filter(None, git.trusted_path(roots).split(os.pathsep))]
-    )
+    env["PATH"] = _hand_path(roots)
     return env
+
+
+def _hand_path(roots: list[Path]) -> str:
+    return os.pathsep.join([str(plugin_root() / "bin"), *filter(None, git.trusted_path(roots).split(os.pathsep))])
+
+
+# Every refusal a hand's settings apply, run before a launch writes anything.
+def check_hand(clone: Path, worktree: Path, local: LocalConfig, protected: Protected) -> None:
+    refuse_plugin_in_reach(clone, worktree, local)
+    check_sandbox_read(local, protected, [worktree])
+    refuse_path_writes(local.sandbox_write, _hand_path(forms(clone) + forms(worktree)))
 
 
 def hand_settings(
@@ -157,6 +167,7 @@ def hand_settings(
     kind: str = STORY,
     environ: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
+    check_hand(clone, worktree, local, protected)
     clones = forms(clone)
     worktrees = forms(worktree)
     env = _hand_env(ref, clones + worktrees, kind, policy.sandbox_domains)
@@ -165,9 +176,7 @@ def hand_settings(
     deny += [_rule("Edit", path / ".git") for path in worktrees]
     deny += [_rule("Edit", path / name) for path in worktrees for name in CLAUDE_CONFIG]
     inputs = captain_inputs()
-    refuse_plugin_in_reach(clone, worktree, local)
     reopened = readable(local, env, protected, [worktree])
-    refuse_path_writes(local.sandbox_write, env["PATH"])
     writable = [path for path in writable_in_home(local, protected) if path not in reopened]
     # additionalDirectories opens the file tools for writes too, so each reopened path is denied them.
     fresh = [path for path in reopened if path not in protected.state]

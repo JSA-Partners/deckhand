@@ -4,7 +4,7 @@ import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from deckhand import answers, asks, claims, config, fleet, git, launch, ops, queue, sandbox
+from deckhand import answers, asks, claims, config, fleet, git, launch, ops, queue
 from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.policy import Policy
@@ -22,10 +22,13 @@ def unheard(state: LocalState) -> frozenset[int]:
     return frozenset(body["seqs"]) if body is not None else frozenset()
 
 
+def _protected() -> launch.Protected:
+    return launch.protected(config.config_dir(), answers.state_dir())
+
+
 def settings(ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> dict:
-    protected = launch.protected(config.config_dir(), answers.state_dir())
     policy = Policy.load(clone, runner)
-    return launch.hand_settings(ref, clone, worktree, policy, config.local(), protected, kind=kind)
+    return launch.hand_settings(ref, clone, worktree, policy, config.local(), _protected(), kind=kind)
 
 
 def argv(name: str, ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> list[str]:
@@ -135,11 +138,11 @@ class Acts:
     # A first hand-start lands before the claim, so a failed claim never reads as held elsewhere.
     def _launch(self, action: Launch) -> None:
         self._require_claude()
-        sandbox.refuse_missing_writes(config.local())
         story = action.story
         records = self._records.records(story["id"]) if story is not None else []
         branch = action.name if story is None else worktree_branch(story, records)
         worktree = git.worktree_path(action.clone, branch)
+        launch.check_hand(action.clone, worktree, config.local(), _protected())
         self._state.want(action.name, action.ref, story["id"] if story else "", action.kind, str(worktree))
         row = self._state.hands().get(action.name)
         session = self._alive(action.name)

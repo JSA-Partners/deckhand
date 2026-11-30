@@ -75,14 +75,6 @@ def plugin_root() -> Path:
     return Path(plugin) if plugin else Path(__file__).resolve().parent.parent
 
 
-# A hand could make a missing entry a link to a protected path.
-def refuse_missing_writes(local: LocalConfig) -> None:
-    check_entries(local)
-    for entry in local.sandbox_write:
-        if not _write_base(entry).exists():
-            raise Refusal(f"sandbox_write entry {entry} does not exist, so a hand could plant a link there")
-
-
 # Git, a shell and launchd run what their config names, and deckhand's push and the plugin run outside the sandbox.
 def _check_sandbox_write(local: LocalConfig, protected: Protected, worktrees: list[Path]) -> None:
     opened = _never_read(protected, *protected.state, plugin_root(), *(Path.home() / name for name in NEVER_WRITE))
@@ -90,8 +82,10 @@ def _check_sandbox_write(local: LocalConfig, protected: Protected, worktrees: li
     for entry, base in zip(local.sandbox_write, bases, strict=True):
         if (path := next(filter(None, map(opened, forms(base))), None)) is not None:
             raise Refusal(f"sandbox_write entry {entry} would open {path}, which a hand must never write")
-    refuse_missing_writes(local)
-    # A hand could make an entry in a place it writes a link to a protected path.
+    # A hand could make a missing entry, or one in a place it writes, a link to a protected path.
+    missing = (entry for entry, base in zip(local.sandbox_write, bases, strict=True) if not base.exists())
+    if (entry := next(missing, None)) is not None:
+        raise Refusal(f"sandbox_write entry {entry} does not exist, so a hand could plant a link there")
     for index, (entry, base) in enumerate(zip(local.sandbox_write, bases, strict=True)):
         own, others = forms(base), forms(*bases[:index], *bases[index + 1 :])
         inside = (o for o in others if any(_holds(o, form) and _key(o) != _key(form) for form in own))
@@ -130,10 +124,11 @@ def _path_in_home(env: Mapping[str, str]) -> list[Path]:
     return [path for path in on_path if any(_holds(root, path.resolve()) for root in home)]
 
 
-# A reopened path is denied writes, so a PATH directory that holds a writable path is left out.
-def _reach(local: LocalConfig, env: Mapping[str, str], protected: Protected, worktrees: Iterable[Path]) -> list[Path]:
+# Reads in home are blocked, so the state, the plugin and the hand's own PATH directories there are reopened.
+def readable(local: LocalConfig, env: Mapping[str, str], protected: Protected, worktrees: Iterable[Path]) -> list[Path]:
     plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
     writable = _writable(local, worktrees)
+    # A reopened path is denied writes, so a PATH directory that holds a writable path is left out.
     kept = [path for path in _path_in_home(env) if not any(_holds(f, w) for f in forms(path) for w in writable)]
     reach = [*protected.state, *([Path(plugin)] if plugin else []), *kept, *map(Path, local.sandbox_read)]
     return _clean(reach, _never_read(protected))
@@ -153,21 +148,13 @@ def _linked_out(folder: Path) -> Iterable[Path]:
 # A toolchain's PATH program often links into a versions folder elsewhere in home, which a hand cannot read.
 def suggested_reads(env: Mapping[str, str], local: LocalConfig, protected: Protected) -> list[Path]:
     check_entries(local)
-    home, reach, opened = forms(Path.home()), _reach(local, env, protected, ()), _never_read(protected)
+    home, reach, opened = forms(Path.home()), readable(local, env, protected, ()), _never_read(protected)
     found = {path for folder in _path_in_home(env) for path in _linked_out(folder)}
     kept = [path for path in found if any(_holds(root, path) for root in home)]
     writable = _writable(local, ())
     kept = [path for path in kept if not any(_holds(root, path) for root in [*reach, *writable])]
     kept = [path for path in kept if not any(_holds(path, held) for held in writable)]
     return sorted(path for path in kept if not any(map(opened, forms(path))))
-
-
-# Reads in home are blocked, so the state, the plugin and the hand's own PATH directories there are reopened.
-def readable(
-    local: LocalConfig, env: dict[str, str], protected: Protected, worktrees: Iterable[Path] = ()
-) -> list[Path]:
-    check_sandbox_read(local, protected, worktrees)
-    return _reach(local, env, protected, worktrees)
 
 
 def writable_in_home(local: LocalConfig, protected: Protected) -> list[Path]:

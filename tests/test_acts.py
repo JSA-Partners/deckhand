@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import acts as acts_module
-from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, stalls
+from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, sandbox, stalls
 from deckhand.actions import Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
@@ -113,6 +113,25 @@ def test_a_missing_sandbox_write_folder_refuses_before_any_write(clone: Path, ro
     line = acts(rows, db, shell, store).run(spike(clone) if spiked else a_launch(store, clone))
     assert line is not None
     assert line.endswith(": sandbox_write entry ~/missing does not exist, so a hand could plant a link there")
+    assert not any(argv[:2] == ["git", "worktree"] for argv in argvs(shell))
+    assert rows.hands() == {} and shell.launches() == [] and kinds(db) == [] and store.writes == before
+
+
+@pytest.mark.parametrize("spiked", [False, True])
+def test_a_sandbox_write_over_a_clone_refuses_before_any_write(
+    clone: Path, rows: LocalState, db: Path, monkeypatch: pytest.MonkeyPatch, spiked: bool
+):
+    # The test folder sits under the system temp folders, where a sandbox_write entry may never be.
+    monkeypatch.setattr(sandbox, "TEMP", ())
+    gadgets = Path.home() / "code" / "gadgets"
+    gadgets.mkdir(parents=True)
+    path = config.config_dir() / config.FILE
+    path.write_text(f'sandbox_write = ["~/code"]\n{path.read_text()}gadgets = "{gadgets}"\n')
+    store, shell = building(), Shell()
+    before = list(store.writes)
+    line = acts(rows, db, shell, store).run(spike(clone) if spiked else a_launch(store, clone))
+    assert line is not None
+    assert line.endswith(f": sandbox_write entry ~/code would open {gadgets}, which a hand must never write")
     assert not any(argv[:2] == ["git", "worktree"] for argv in argvs(shell))
     assert rows.hands() == {} and shell.launches() == [] and kinds(db) == [] and store.writes == before
 
