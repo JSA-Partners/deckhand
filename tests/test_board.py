@@ -336,3 +336,8 @@ def test_the_engine_tab_shows_the_engines_count_and_a_reserved_hand_as_resuming(
     assert built.slots == ("2", "2")
     assert [row.ref for row in working.rows] == ["ACME-15", "ACME-17"]
     assert "resuming" in working.rows[1].state
+
+
+def test_a_rejected_key_names_the_key_on_the_board():
+    banner = texts(shown(sample(written_at=at(5), stale_since=at(1), stale_why="unauthorized")))[1]
+    assert banner == " - stale: Linear refused the key, this is the state from 5m ago"

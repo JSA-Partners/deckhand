@@ -7,6 +7,8 @@ import pytest
 
 from deckhand import budget, config, linker
 from deckhand.fleet import Fleet
+from deckhand.linear.client import LinearError
+from deckhand.linear.client import Unauthorized as Rejected
 from deckhand.step import Refusal
 from deckhand.store import open as store_open
 from deckhand.store.cached import CachedStore
@@ -130,3 +132,16 @@ def test_a_link_after_a_network_error_reads_again(monkeypatch: pytest.MonkeyPatc
     wire.up, now[0] = True, T + 1
     assert linked_now().error == ""
     assert wire.sent == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [(Rejected("unauthorized: check the key"), "unauthorized"), (LinearError("network", "down"), "unreachable")],
+)
+def test_a_failed_read_carries_the_code_of_its_error(monkeypatch: pytest.MonkeyPatch, error: Exception, code: str):
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(linker.reading, "read", refuse)
+    store = CountingStore(FakeStore())
+    assert linked(store, T, linker.Kept()).code == code

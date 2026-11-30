@@ -15,6 +15,7 @@ import pytest
 from deckhand import __version__
 from deckhand.credentials import APP_FILE
 from deckhand.linear.client import DuplicateId, KeepAliveTransport, LinearClient, LinearError
+from deckhand.linear.client import Unauthorized as Rejected
 from deckhand.linear.meter import Meter, clock
 from deckhand.linear.oauth import fetch_app_token
 from deckhand.step import Refusal
@@ -553,3 +554,10 @@ def test_a_plain_transport_is_metered_without_headers() -> None:
     meter = Meter(lambda: 5.0)
     LinearClient(lambda: BEARER, Unauthorized(), Transport(ok({})), meter=meter).query("query Viewer { v }", {})
     assert meter.taken() == {"budget": {"at": 5.0, "until": None}, "costs": {}}
+
+
+def test_a_second_401_and_a_refused_app_token_raise_the_typed_rejection() -> None:
+    with pytest.raises(Rejected):
+        client(Transport(http_error(401), http_error(401))).query("q", {})
+    with pytest.raises(Rejected):
+        fetch_app_token("id1", "sec1", Transport(http_error(401, {"error": "invalid_client"})))

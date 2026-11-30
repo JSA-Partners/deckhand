@@ -84,7 +84,7 @@ def test_the_captain_watcher_keeps_its_top_across_a_failed_snapshot_read(db: Pat
 
 
 def test_the_captain_watcher_rings_the_same_item_when_linear_reads_clean_again(db: Path, capsys):
-    write(db.parent, status.stale(snapshot([question("q1")]), "2026-11-24T09:00:00.000Z"))
+    write(db.parent, status.stale(snapshot([question("q1")]), "2026-11-24T09:00:00.000Z", "unreachable"))
 
     def recovered() -> None:
         write(db.parent, snapshot([question("q1")]))

@@ -281,7 +281,7 @@ def test_a_sign_off_in_the_persons_own_words_is_not_yet_and_reaches_the_hand(
     assert not signoff.current(store.records("s1"), "s1", "c2")
     woken = asks.wake_due(store.records("s1"), "s1")
     assert woken == held
-    assert "Reason: Tax first, then ship it." in wakes.body(store.issue("s1"), woken, store.records("s1"))
+    assert "Reason: Tax first, then ship it." in wakes.body(store.issue("s1"), [woken], store.records("s1"))
 
 
 @pytest.mark.parametrize("words", ["Sign off, Not yet", ""])

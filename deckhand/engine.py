@@ -166,7 +166,7 @@ class Engine:
             self._reconcile(good, now_facts)
         quiet, slots, resuming = shown.held(now_facts, frozenset(self._holding | self._settled()))
         if changed or linked or fresh is not None or self._shown.moved(read, quiet, self._idle, slots):
-            stale = self._iso(now) if self._newest is not None and self._newest.error else None
+            stale = (self._iso(now), self._newest.code) if self._newest is not None and self._newest.error else None
             found = self._shown.read(good, read, hands, self._idle, quiet, (slots, resuming), self._limit(now), stale)
             if found is not None:
                 self._reading = self._held(found, good)
@@ -188,7 +188,7 @@ class Engine:
         if not newest.error:
             self._good, self._reading = newest, self._held(newest.reading, newest)
             return True
-        self._shown.stale(self._iso(now))
+        self._shown.stale(self._iso(now), newest.code)
         return False
 
     def _limit(self, now: float) -> str | None:

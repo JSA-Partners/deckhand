@@ -124,12 +124,16 @@ def due(
     return stalls.auto_restart(records, launch, restarts) or stalls.stall_answer(records, launch) == stalls.RESTART
 
 
-def wake_due(feature: Feature, story: dict) -> Record | None:
+def wakes_due(feature: Feature, story: dict) -> list[Record]:
     records = feature.records.get(story["id"], [])
-    due = asks.wake_due(records, story["id"], queue.merged_at(story))
+    due = asks.wakes_due(records, story["id"], queue.merged_at(story))
     launch = launch_of(kind(feature, story))
-    if due is None or queue.last_start(records, launch) is None:
-        return None
+    if not due or queue.last_start(records, launch) is None:
+        return []
     if launch == queue.DRAFT_HAND and any(r.kind in (queue.DRAFT, *queue.TAKEN_KINDS) for r in records):
-        return None
+        return []
     return due
+
+
+def wake_due(feature: Feature, story: dict) -> Record | None:
+    return next(iter(reversed(wakes_due(feature, story))), None)

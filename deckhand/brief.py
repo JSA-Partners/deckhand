@@ -10,6 +10,7 @@ from deckhand.linear.meter import clock
 
 LINE_LIMIT = 50
 LINE_STALE_SECONDS = 30 * 60
+REJECTED = "unauthorized"
 SETUP = "run /deckhand:setup"
 UNKNOWN = f"cannot tell what needs you: the personal Linear key could not be read; {SETUP}"
 UNKNOWN_LINE = "personal key unreadable"
@@ -81,6 +82,8 @@ def stage_label(stage: dict | None) -> str:
 def unreachable_line(status: dict | None, now: float) -> str:
     if status is None:
         return "Linear unreachable; no earlier state"
+    if status.get("stale_why") == REJECTED:
+        return "Linear refused the key; run setup"
     return f"Linear unreachable; showing the state as of {age(elapsed(status['written_at'], now))} ago"
 
 

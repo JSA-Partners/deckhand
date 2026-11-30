@@ -240,3 +240,10 @@ def test_color_flag_is_dropped_for_no_color_and_a_dumb_terminal():
     assert brief.colored({"NO_COLOR": "1"}) is False
     assert brief.colored({"NO_COLOR": ""}) is True
     assert brief.colored({"TERM": "dumb"}) is False
+
+
+def test_a_rejected_key_reads_as_unauthorized_not_unreachable():
+    stale = held([], written_at=at(14), stale_since=at(10), stale_why="unauthorized")
+    assert brief.text(stale, NOW, brief.UNICODE).splitlines()[0] == "Linear refused the key; run setup"
+    other = held([], written_at=at(14), stale_since=at(10), stale_why="unreachable")
+    assert brief.text(other, NOW, brief.UNICODE).splitlines()[0].startswith("Linear unreachable")

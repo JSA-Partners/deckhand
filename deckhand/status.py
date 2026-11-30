@@ -164,5 +164,5 @@ def chores_line(count: int) -> str:
     return f"chores open in other features: {count}"
 
 
-def stale(previous: dict, at: str) -> dict:
-    return previous | {"stale_since": previous.get("stale_since") or at}
+def stale(previous: dict, at: str, why: str) -> dict:
+    return previous | {"stale_since": previous.get("stale_since") or at, "stale_why": why}

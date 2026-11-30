@@ -37,7 +37,7 @@ class DuplicateId(LinearError):
         self.entity = message.removeprefix(CONFLICT_PREFIX).strip()
 
 
-class _Unauthorized(Exception):
+class Unauthorized(Refusal):
     pass
 
 
@@ -176,12 +176,12 @@ class LinearClient:
         payload = json.dumps({"query": document, "variables": variables}).encode()
         try:
             raw, headers = self._send(payload)
-        except _Unauthorized:
+        except Unauthorized:
             self._on_unauthorized()
             try:
                 raw, headers = self._send(payload)
-            except _Unauthorized:
-                raise Refusal(f"unauthorized: check {self._source}") from None
+            except Unauthorized:
+                raise Unauthorized(f"unauthorized: check {self._source}") from None
         body = _parse(raw)
         errors = body.get("errors")
         error = _error_from(errors if isinstance(errors, list) else []) if errors else None
@@ -208,7 +208,7 @@ class LinearClient:
             return raw, raw.headers if isinstance(raw, Reply) else {}
         except urllib.error.HTTPError as error:
             if error.code == 401:
-                raise _Unauthorized from None
+                raise Unauthorized("unauthorized") from None
             try:
                 body = error.read()
             except (OSError, http.client.HTTPException):
