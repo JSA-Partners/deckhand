@@ -4,12 +4,12 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from deckhand import git
+from deckhand import git, process
 from deckhand.config import LocalConfig
 from deckhand.policy import Policy
 from deckhand.step import Refusal
@@ -92,7 +92,9 @@ def _rule(tool: str, path: Path, suffix: str = "") -> str:
     return f"{tool}(//{str(path).lstrip('/')}{suffix})"
 
 
-def _guarded(protected: Protected, deny: list[str], deny_write: list[str]) -> dict[str, Any]:
+def _guarded(
+    protected: Protected, deny: list[str], deny_write: list[str], env: Iterable[str] = SECRET_ENV
+) -> dict[str, Any]:
     secrets = [str(path) for path in protected.secrets]
     credentials = _forms(*(Path.home() / name for name in CREDENTIALS))
     permissions_deny = [*deny]
@@ -106,7 +108,7 @@ def _guarded(protected: Protected, deny: list[str], deny_write: list[str]) -> di
         "filesystem": {"denyWrite": secrets + state + deny_write, "denyRead": secrets + [str(p) for p in credentials]},
         "credentials": {
             "files": [{"path": path, "mode": "deny"} for path in secrets],
-            "envVars": [{"name": name, "mode": "deny"} for name in SECRET_ENV],
+            "envVars": [{"name": name, "mode": "deny"} for name in env],
         },
     }
 
@@ -120,6 +122,11 @@ def _sandbox(exempt: list[str], filesystem: dict, credentials: dict, auto_allow:
         "filesystem": filesystem,
         "credentials": credentials,
     }
+
+
+# The claude process needs its model credential; a hand's Bash never does.
+def denied_env(environ: Mapping[str, str]) -> list[str]:
+    return sorted({*SECRET_ENV, *(name for name in environ if process.passed(name) and process.secret(name))})
 
 
 def _hand_env(ref: str, roots: list[Path], kind: str) -> dict[str, str]:
@@ -158,6 +165,7 @@ def hand_settings(
     local: LocalConfig,
     protected: Protected,
     kind: str = STORY,
+    environ: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     clones = _forms(clone)
     worktrees = _forms(worktree)
@@ -167,8 +175,11 @@ def hand_settings(
     deny += [_rule("Edit", path / ".git", "/**") for path in clones]
     deny += [_rule("Edit", path / ".git") for path in worktrees]
     deny += [_rule("Edit", path / name) for path in worktrees for name in CLAUDE_CONFIG]
-    metadata = [str(path / ".git") for path in clones + worktrees]
-    guarded = _guarded(protected, deny, metadata)
+    inputs = captain_inputs()
+    deny += [_rule("Edit", path, "/**") for path in inputs]
+    unwritable = [str(path / ".git") for path in clones + worktrees] + [str(path) for path in inputs]
+    denied = denied_env(os.environ if environ is None else environ)
+    guarded = _guarded(protected, deny, unwritable, denied)
     filesystem = {"allowWrite": list(local.sandbox_write), **guarded["filesystem"]}
     sandbox = _sandbox(HAND_EXEMPT, filesystem, guarded["credentials"])
     sandbox["network"] = {"allowedDomains": list(policy.sandbox_domains)}

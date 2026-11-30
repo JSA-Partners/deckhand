@@ -56,7 +56,7 @@ def test_changed_files_and_ls_files_split_lines() -> None:
     assert git.changed_files(WT, "main", fake) == ["a.py", "b.py"]
     assert git.ls_files(Path("/clone"), "main", fake) == ["x", "y"]
     assert fake.argvs == [
-        ["git", "diff", "--name-only", "main...HEAD"],
+        ["git", "diff", "--name-only", "--no-renames", "main...HEAD"],
         ["git", "ls-tree", "-r", "--name-only", "main"],
     ]
 
@@ -82,6 +82,17 @@ def repo_with_story(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git_("add", "a.txt")
     git_("commit", "-q", "-m", "base")
     return clone
+
+
+def test_a_renamed_file_names_its_old_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone = repo_with_story(tmp_path, monkeypatch)
+    (clone / "CLAUDE.md").write_text("rules\n")
+    subprocess.run(["git", "add", "CLAUDE.md"], cwd=clone, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "rules"], cwd=clone, check=True)
+    base = git.head(clone)
+    subprocess.run(["git", "mv", "CLAUDE.md", "notes.md"], cwd=clone, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "move"], cwd=clone, check=True)
+    assert sorted(git.changed_files(clone, base, head=git.head(clone))) == ["CLAUDE.md", "notes.md"]
 
 
 def test_apply_hunks_builds_in_a_scratch_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

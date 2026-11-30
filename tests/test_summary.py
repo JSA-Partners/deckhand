@@ -76,3 +76,29 @@ def test_digest_ignores_layout_and_key_order() -> None:
     spaced = summary.parse_summary(json.dumps(dict(reversed(GOOD.items())), indent=4))
     assert summary.digest(spaced) == summary.digest(parse())
     assert summary.digest(parse(state_diagram="docs/state.svg")) != summary.digest(parse())
+
+
+@pytest.mark.parametrize(
+    ("path", "named"),
+    [
+        ("CLAUDE.md", True),
+        ("docs/CLAUDE.md", True),
+        ("AGENTS.md", True),
+        ("CLAUDE.local.md", True),
+        (".claude/rules/x.md", True),
+        ("a/.claude/output-styles/y.md", True),
+        ("skills/story/SKILL.md", True),
+        (".claude/skills/z/SKILL.md", True),
+        ("src/claude.py", False),
+        ("README.md", False),
+        ("docs/rules/x.md", False),
+        ("CLAUDE.md.bak", False),
+    ],
+)
+def test_instruction_files_names_every_instruction_path(path: str, named: bool) -> None:
+    assert summary.instruction_files([path]) == ([path] if named else [])
+
+
+def test_instruction_files_keeps_input_order_without_duplicates() -> None:
+    paths = ["b/AGENTS.md", "src/a.py", "CLAUDE.md", "b/AGENTS.md"]
+    assert summary.instruction_files(paths) == ["b/AGENTS.md", "CLAUDE.md"]
