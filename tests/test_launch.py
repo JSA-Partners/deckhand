@@ -156,12 +156,28 @@ def test_no_exempt_pattern_runs_git(layout: dict) -> None:
     sandbox = layout["settings"]["sandbox"]
     assert sandbox["excludedCommands"] == ["deckhand *", "gh pr view *", "gh pr diff *", "gh pr checks *"]
     assert layout["captain"]["sandbox"]["excludedCommands"] == ["deckhand *"]
-    for settings in (layout["settings"], layout["captain"]):
-        assert not any(c.split()[0] == "git" for c in settings["sandbox"]["excludedCommands"])
-        assert settings["sandbox"]["enabled"] is True
-        assert settings["sandbox"]["allowUnsandboxedCommands"] is False
+    for each in (layout["settings"], layout["captain"]):
+        assert not any(c.split()[0] == "git" for c in each["sandbox"]["excludedCommands"])
+        assert each["sandbox"]["enabled"] is True
+        assert each["sandbox"]["allowUnsandboxedCommands"] is False
     assert layout["settings"]["sandbox"]["autoAllowBashIfSandboxed"] is True
-    assert layout["settings"]["permissions"]["allow"] == ["Bash(deckhand *)"]
+    assert settings(layout, {})["permissions"]["allow"] == ["Bash(deckhand *)"]
+
+
+def test_a_hand_without_domains_has_no_web_tools(layout: dict) -> None:
+    hand = settings(layout, {})
+    assert {"WebSearch", "WebFetch"} <= set(hand["permissions"]["deny"])
+    assert not any(entry.startswith("WebFetch") for entry in hand["permissions"]["allow"])
+    assert hand["env"]["DECKHAND_WEB"] == ""
+
+
+def test_a_hand_fetches_only_listed_domains(layout: dict) -> None:
+    permissions = layout["settings"]["permissions"]
+    fetches = [entry for entry in permissions["allow"] if entry.startswith("WebFetch")]
+    assert fetches == ["WebFetch(domain:github.com)", "WebFetch(domain:proxy.golang.org)"]
+    assert "WebSearch" in permissions["deny"]
+    assert "WebFetch" not in permissions["deny"]
+    assert layout["settings"]["env"]["DECKHAND_WEB"] == "github.com proxy.golang.org"
 
 
 def test_a_hand_refuses_peer_messages_and_cannot_notify(layout: dict) -> None:
@@ -297,6 +313,7 @@ def test_hand_env_carries_dirs_and_plugin_bin_first(
         "DECKHAND_STORY": "ACME-7",
         "DECKHAND_CONFIG_DIR": "/c",
         "DECKHAND_STATE_DIR": "/s",
+        "DECKHAND_WEB": "",
         "PATH": f"{PLUGIN_BIN}:/usr/bin",
     }
     monkeypatch.setenv("DECKHAND_PLUGIN_DIR", "/plugin")
