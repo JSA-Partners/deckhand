@@ -243,10 +243,9 @@ def test_draft_context_json_prints_the_same_facts(capsys: pytest.CaptureFixture[
     assert found["new_here"] == ["the queue"] and "new_here: the queue" in lines
     assert found["description"] == "Outcome: an order is placed." and found["description"] in lines
     text = "\n".join(lines)
-    assert (
-        found["contract"] == "# Contract\n\nWritten by the person.\n\nThe Contract of Alpha." in text
-        or found["contract"] in text
-    )
+    contract = "# Contract\n\nWritten by the person.\n\nThe Contract of Alpha.\n"
+    assert found["contract"] == contract
+    assert text.startswith(f"story: {found['story']}\n{contract}")
     assert found["planning"] in text and "# Frame" in found["planning"] and "# Examples" in found["planning"]
     assert found["draft_holds"] == [x[2:] for x in lines if x.startswith("- ")]
     assert found["draft_holds"][0].startswith("Outcome:") and all(part in text for part in found["draft_holds"])
