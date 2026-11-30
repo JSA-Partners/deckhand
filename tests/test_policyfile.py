@@ -119,7 +119,7 @@ def test_propose_opens_one_pull_request_from_origin_head(tmp_path: Path, scratch
     assert policyfile.propose(clone, "text\n", REPO, runner) == URL
     assert runner.writes() == [
         ["git", "worktree", "add", "--detach", str(scratch), "origin/HEAD"],
-        ["git", "add", "--", ".claude/deckhand.toml"],
+        ["git", "add", "--force", "--", ".claude/deckhand.toml"],
         ["git", "commit", "-m", "chore: add deckhand policy", "--", ".claude/deckhand.toml"],
         ["git", "push", "origin", "HEAD:refs/heads/deckhand-policy"],
         ["gh", "pr", "create", "--repo", REPO, "--head", "deckhand-policy", "--title", "chore: add deckhand policy",
@@ -168,14 +168,15 @@ def test_state_names_where_the_policy_stands(tmp_path: Path) -> None:
     assert policyfile.state(tmp_path, "widgets", REPO, Recorder()) == "missing; pass --policy widgets=FILE"
 
 
+@pytest.mark.parametrize("ignored", [{}, {".gitignore": ".claude/\n"}])
 def test_propose_pushes_the_policy_branch_and_leaves_the_clone_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ignored: dict[str, str]
 ) -> None:
     for role in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{role}_NAME", "Acme")
         monkeypatch.setenv(f"GIT_{role}_EMAIL", "acme@example.test")
     clone = tmp_path / "widgets"
-    origin.publish(clone, {"README.md": "widgets\n"})
+    origin.publish(clone, {"README.md": "widgets\n", **ignored})
     subprocess.run(["git", "checkout", "--quiet", "-b", "main", "origin/main"], cwd=clone, check=True)
     before = git.head(clone)
     created: list[list[str]] = []

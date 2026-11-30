@@ -128,7 +128,7 @@ def propose(clone: Path, text: str, repo: str, runner: git.Runner = git.run) -> 
         target = scratch / policy.FILE
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-        git.call(["git", "add", "--", policy.FILE], scratch, runner)
+        git.call(["git", "add", "--force", "--", policy.FILE], scratch, runner)
         git.call(["git", "commit", "-m", TITLE, "--", policy.FILE], scratch, runner)
         git.push_head(scratch, BRANCH, runner)
         return gh.ensure_pr(BRANCH, repo, TITLE, BODY, False, runner)["url"]
