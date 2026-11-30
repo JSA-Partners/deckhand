@@ -217,6 +217,26 @@ def _reach(local: LocalConfig, env: Mapping[str, str], protected: Protected, wor
     return _clean([*protected.state, *kept, *map(Path, local.sandbox_read)], _never_read(protected))
 
 
+def _linked_out(folder: Path) -> Iterable[Path]:
+    own = folder.resolve()
+    for program in folder.iterdir() if folder.is_dir() else ():
+        try:
+            target = program.resolve()
+        except (OSError, RuntimeError):
+            continue
+        if target.is_file() and os.access(target, os.X_OK) and not _holds(own, target):
+            yield target.parent
+
+
+# A toolchain's PATH program often links into a versions folder elsewhere in home, which a hand cannot read.
+def suggested_reads(env: Mapping[str, str], local: LocalConfig, protected: Protected) -> list[Path]:
+    home, reach, opened = _forms(Path.home()), _reach(local, env, protected, ()), _never_read(protected)
+    found = {path for folder in _path_in_home(env) for path in _linked_out(folder)}
+    kept = [path for path in found if any(_holds(root, path) for root in home)]
+    kept = [path for path in kept if not any(_holds(root, path) for root in reach)]
+    return sorted(path for path in kept if not any(map(opened, _forms(path))))
+
+
 # Reads in home are blocked, so the state, the plugin and the hand's own PATH directories there are reopened.
 def readable(
     local: LocalConfig, env: dict[str, str], protected: Protected, worktrees: Iterable[Path] = ()

@@ -855,3 +855,26 @@ def test_setup_context_names_5x_work(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert named("widgets", "acme-7") in out
     make(FakeLinear("ACME"), Shell(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}"])
     assert not [line for line in capsys.readouterr().out.splitlines() if "5.x" in line]
+
+
+def test_setup_context_suggests_the_folder_a_toolchain_links_into(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    clone = clone_at(tmp_path, "widgets")
+    make(FakeLinear("ACME"), Shell(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}"])
+    assert not [line for line in capsys.readouterr().out.splitlines() if "sandbox_read suggestion" in line]
+    tools, target = Path.home() / ".local" / "bin", Path.home() / ".local" / "share" / "tool" / "1.0" / "bin" / "tool"
+    tools.mkdir(parents=True)
+    target.parent.mkdir(parents=True)
+    target.write_text("#!/bin/sh\n")
+    target.chmod(0o755)
+    (tools / "tool").symlink_to(target)
+    monkeypatch.setattr(process, "_untrusted_roots", lambda extra=(): [])
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tools), "/usr/bin"]))
+    make(FakeLinear("ACME"), Shell(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}"])
+    out = capsys.readouterr().out.splitlines()
+    assert [line for line in out if "sandbox_read suggestion" in line] == [
+        f"sandbox_read suggestion: {target.resolve().parent}"
+    ]
+    make(FakeLinear("ACME"), Shell(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}", "--json"])
+    assert json.loads(capsys.readouterr().out)["sandbox_read_suggestions"] == [str(target.resolve().parent)]

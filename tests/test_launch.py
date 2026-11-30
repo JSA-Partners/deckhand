@@ -728,3 +728,28 @@ def test_a_plugin_dir_holding_the_worktree_names_the_worktree(
     assert refused.value.rule == (
         f"the plugin dir {worktree} holds the worktree {worktree}; run deckhand from a separate checkout"
     )
+
+
+def program(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n")
+    path.chmod(0o755)
+    return path
+
+
+def test_setup_suggests_the_folder_a_path_program_links_into(tmp_path: Path, home: Path, reach: dict) -> None:
+    tools = reach["tools"]
+    (tools / "tool").symlink_to(program(home / ".local" / "share" / "tool" / "1.0" / "bin" / "tool"))
+    (tools / "here").symlink_to(program(tools / "real"))
+    (tools / "system").symlink_to("/bin/sh")
+    (tools / "secret").symlink_to(program(home / ".aws" / "bin" / "aws"))
+    (tools / "read").symlink_to(program(home / ".cargo" / "bin" / "cargo"))
+    (tools / "broken").symlink_to(home / "gone")
+    local = LocalConfig(sandbox_read=["~/.cargo"])
+    found = launch.suggested_reads({"PATH": f"{tools}{os.pathsep}/usr/bin"}, local, reach["protected"])
+    assert found == [home / ".local" / "share" / "tool" / "1.0" / "bin"]
+
+
+def test_setup_suggests_nothing_without_a_linked_path_program(tmp_path: Path, home: Path, reach: dict) -> None:
+    program(reach["tools"] / "tool")
+    assert launch.suggested_reads({"PATH": str(reach["tools"])}, LocalConfig(), reach["protected"]) == []

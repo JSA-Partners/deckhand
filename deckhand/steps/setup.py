@@ -179,6 +179,17 @@ def _statusline_lines(report: Report) -> list[str]:
     return lines + [f"status line note: {note}" for note in report.notes]
 
 
+def _suggestions(parsed: dict[str, Any]) -> list[str]:
+    try:
+        current = config.local()
+        local = replace(current, clones={**current.clones, **parsed["clones"]})
+        env = {"PATH": git.trusted_path(list(local.clones.values()))}
+        protected = launch.protected(config.config_dir(), answers.state_dir())
+        return [str(path) for path in launch.suggested_reads(env, local, protected)]
+    except (Refusal, OSError):
+        return []
+
+
 @register("setup")
 class Setup:
     def __init__(self, workspace: Workspace | None = None, runner: git.Runner = git.run) -> None:
@@ -279,6 +290,7 @@ class Setup:
             local = _local_files(parsed, team_id)
             facts["local_changes"] = [str(path) for path, text in local.items() if _differs(path, text)]
             facts["policies"] = self._policy_lines(parsed)
+            facts["sandbox_read_suggestions"] = _suggestions(parsed)
         report = _report()
         if as_json:
             print(json.dumps({**facts, "statusline": _statusline_facts(report)}, indent=2))
@@ -306,6 +318,8 @@ class Setup:
             print(f"would write {path}")
         for line in facts["policies"]:
             print(line)
+        for path in facts["sandbox_read_suggestions"]:
+            print(f"sandbox_read suggestion: {path}")
         print("\n".join(_statusline_lines(report)))
         print(f"then launch: {_launch_line()}")
 
