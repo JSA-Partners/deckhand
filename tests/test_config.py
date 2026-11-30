@@ -92,6 +92,20 @@ def test_sandbox_write_must_be_strings(tmp_path):
         LocalConfig.load(path)
 
 
+def test_sandbox_read_stays_as_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", "/home/acme")
+    path = write_config(tmp_path, 'sandbox_read = ["~/.cargo", "/opt/sdk"]\n')
+
+    assert LocalConfig.load(path).sandbox_read == ["~/.cargo", "/opt/sdk"]
+
+
+def test_sandbox_read_must_be_strings(tmp_path):
+    path = write_config(tmp_path, 'sandbox_read = "~/.cargo"\n')
+
+    with pytest.raises(Refusal, match="sandbox_read must be a list of strings"):
+        LocalConfig.load(path)
+
+
 def test_local_reads_the_config_dir_from_the_environment(tmp_path, monkeypatch):
     write_config(tmp_path, 'team_key = "ACME"\n')
     monkeypatch.setenv("DECKHAND_CONFIG_DIR", str(tmp_path))
