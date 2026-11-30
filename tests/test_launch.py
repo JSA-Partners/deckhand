@@ -514,6 +514,40 @@ def reach_settings(tmp_path: Path, reach: dict, sandbox_read: list[str], sandbox
     return launch.hand_settings("ACME-7", tmp_path / "clone", worktree, policy, local, reach["protected"], environ={})
 
 
+def test_a_hand_launch_refuses_a_write_over_a_directory_on_its_own_path(
+    tmp_path: Path, home: Path, reach: dict
+) -> None:
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [], ("~/.local/bin",))
+    found = reach["tools"]
+    assert refused.value.rule == (
+        f"sandbox_write entry ~/.local/bin holds {found}, a PATH directory a hand could plant a command in"
+    )
+
+
+def test_a_hand_launch_refuses_a_plugin_dir_holding_its_clone(
+    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(tmp_path))
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [])
+    assert refused.value.rule == f"the plugin dir {tmp_path} holds clone widgets; run deckhand from a separate checkout"
+
+
+def test_a_hand_launch_refuses_a_write_over_a_credential_folder(tmp_path: Path, home: Path, reach: dict) -> None:
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [], ("~/.ssh",))
+    assert refused.value.rule == f"sandbox_write entry ~/.ssh would open {home / '.ssh'}, which a hand must never write"
+
+
+def test_a_hand_launch_refuses_a_write_over_its_clone(tmp_path: Path, home: Path, reach: dict) -> None:
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [], (str(clone),))
+    assert refused.value.rule == f"sandbox_write entry {clone} would open {clone}, which a hand must never write"
+
+
 def test_a_hand_reads_only_what_it_needs_in_home(tmp_path: Path, home: Path, reach: dict) -> None:
     hand = reach_settings(tmp_path, reach, ["~/.cargo"])
     plugin = reach["plugin"]
