@@ -46,10 +46,14 @@ class Gh(Shell):
         moved: bool = False,
         behind: bool = False,
         draft: bool = True,
+        mergeable: list[str] | None = None,
+        refused: str = "",
     ) -> None:
         super().__init__()
         self.pr_head, self.moved, self.behind, self.draft = pr_head, moved, behind, draft
         self.buckets = buckets if buckets is not None else [["pass"]]
+        self.mergeable = mergeable if mergeable is not None else ["MERGEABLE"]
+        self.refused = refused
 
     def __call__(self, argv, cwd=None, stdin=None):
         if argv[:3] == ["git", "merge-base", "--is-ancestor"]:
@@ -57,10 +61,9 @@ class Gh(Shell):
             return subprocess.CompletedProcess(argv, 0 if self.behind else 1, "", "")
         if argv[:3] == ["gh", "pr", "list"]:
             self.argvs.append(argv)
-            found = [
-                {"number": 7, "url": "https://example.test/pull/7", "isDraft": self.draft, "headRefOid": self.pr_head}
-            ]
-            return subprocess.CompletedProcess(argv, 0, json.dumps(found), "")
+            state = self.mergeable.pop(0) if len(self.mergeable) > 1 else self.mergeable[0]
+            pr = {"number": 7, "url": "https://example.test/pull/7", "isDraft": self.draft, "headRefOid": self.pr_head}
+            return subprocess.CompletedProcess(argv, 0, json.dumps([pr | {"mergeable": state}]), "")
         if argv[:3] == ["gh", "pr", "checks"]:
             self.argvs.append(argv)
             now = self.buckets.pop(0) if len(self.buckets) > 1 else self.buckets[0]
@@ -69,6 +72,9 @@ class Gh(Shell):
         if argv[:3] == ["gh", "pr", "merge"] and self.moved:
             self.argvs.append(argv)
             return subprocess.CompletedProcess(argv, 1, "", "Head branch was modified. Review and try the merge again.")
+        if argv[:3] == ["gh", "pr", "merge"] and self.refused:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 1, "", self.refused)
         return super().__call__(argv, cwd, stdin)
 
 

@@ -15,6 +15,10 @@ class HeadMoved(GhError):
     pass
 
 
+class Conflict(GhError):
+    pass
+
+
 @dataclass(frozen=True)
 class Checks:
     state: str
@@ -31,7 +35,7 @@ def gh(argv: list[str], runner: Runner, cwd: Path | None = None) -> str:
 def pr_for(branch: str, repo: str, runner: Runner = run) -> dict | None:
     out = gh(
         ["pr", "list", "--repo", repo, "--head", branch, "--state", "open",
-         "--json", "number,url,isDraft,headRefOid", "--limit", "1"],
+         "--json", "number,url,isDraft,headRefOid,mergeable", "--limit", "1"],
         runner,
     )  # fmt: skip
     found = json.loads(out)
@@ -62,14 +66,14 @@ def mark_draft(number: int, repo: str, runner: Runner = run) -> None:
 
 
 def checks(number: int, repo: str, runner: Runner = run) -> Checks:
-    argv = ["gh", "pr", "checks", str(number), "--repo", repo, "--required", "--json", "name,bucket"]
+    argv = ["gh", "pr", "checks", str(number), "--repo", repo, "--json", "name,bucket"]
     try:
         done = runner(argv, None, None)
     except GitError as error:
         raise GhError(error.command, error.code, error.stderr_tail) from None
     rows = _rows(done.stdout)
     if rows is None:
-        if any(none in done.stderr.lower() for none in ("no required checks", "no checks reported")):
+        if "no checks reported" in done.stderr.lower():
             return Checks("pass")
         raise GhError("gh pr", done.returncode, stderr_tail(done.stderr))
     failing = [r["name"] for r in rows if r["bucket"] in ("fail", "cancel")]
@@ -88,8 +92,11 @@ def merge_pinned(number: int, repo: str, head: str, runner: Runner = run) -> Non
             runner,
         )  # fmt: skip
     except GhError as error:
-        if "head branch was modified" in error.stderr_tail.lower():
+        said = error.stderr_tail.lower()
+        if "head branch was modified" in said:
             raise HeadMoved(error.command, error.code, error.stderr_tail) from None
+        if "not mergeable" in said:
+            raise Conflict(error.command, error.code, error.stderr_tail) from None
         raise
 
 

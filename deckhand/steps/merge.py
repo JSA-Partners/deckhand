@@ -14,6 +14,8 @@ USAGE = "merge takes REF and [--team-key KEY] on both verbs"
 WAIT = 100
 INTERVAL = 15
 STILL_READY = "; the pull request may still be ready, run merge apply again to return it to draft"
+CONFLICTING, UNKNOWN = "CONFLICTING", "UNKNOWN"
+CONFLICT = "merge conflict with the default branch"
 
 
 def _parse(args: list[str]) -> dict:
@@ -93,24 +95,30 @@ class Merge(StoryStep):
             self._void(at.story, held, moved_to, signoff.HEAD_MOVED, pr, repo)
         if pr["isDraft"]:
             gh.mark_ready(pr["number"], repo, self._runner)
-        start = self._clock()
+        start, mergeable = self._clock(), pr["mergeable"]
         while True:
+            if mergeable == CONFLICTING:
+                self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
             found = gh.checks(pr["number"], repo, self._runner)
             if found.state == "fail":
                 failed = "checks failed: " + ", ".join(found.failing)
                 self._void(at.story, held, failed, signoff.CHECKS_FAILED, pr, repo)
-            if found.state == "pass":
+            if found.state == "pass" and mergeable != UNKNOWN:
                 break
             waited = self._clock() - start
             if waited >= WAIT:
-                print(f"checks pending, run merge apply {ref} again")
+                pending = "checks" if found.state == "pending" else "mergeability"
+                print(f"{pending} pending, run merge apply {ref} again")
                 return
             self._sleep(min(INTERVAL, WAIT - waited))
+            mergeable = self._mergeable(branch, repo)
         try:
             gh.merge_pinned(pr["number"], repo, head, self._runner)
         except gh.HeadMoved:
             refused = "head moved: GitHub refused the merge pinned to the signed head"
             self._void(at.story, held, refused, signoff.HEAD_MOVED, pr, repo)
+        except gh.Conflict:
+            self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
         print(f"done: merged {ref} at {head}")
 
     def _void(self, story: dict, sign: Record, reason: str, cause: str, pr: dict | None, repo: str) -> None:
@@ -120,6 +128,10 @@ class Merge(StoryStep):
         if pr is not None:
             note = self._draft(pr["number"], repo)
         raise Refusal(f"the sign-off at {head} is void, {reason}; {story['identifier']} needs a new sign-off{note}")
+
+    def _mergeable(self, branch: str | None, repo: str) -> str:
+        pr = gh.pr_for(branch, repo, self._runner) if branch else None
+        return pr["mergeable"] if pr is not None else UNKNOWN
 
     def _draft(self, number: int, repo: str) -> str:
         try:
