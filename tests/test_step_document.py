@@ -137,7 +137,8 @@ def test_document_context_reads_json_as_a_flag_not_a_directory(repo: Path, capsy
     (repo / "notes" / "n.md").write_text("See `lib/gone.py`.\n")
     commit(repo, "notes")
     found = json.loads(shown(repo, capsys, "--json", "notes"))
-    assert found["directory"] == "notes" and "docs/claude" not in found["findings"]
+    assert found["directory"] == "notes" and found["exists"] is True
+    assert list(found["findings"]) == ["notes/n.md"]
     assert json.loads(shown(repo, capsys, "notes", "--json"))["directory"] == "notes"
     assert json.loads(shown(repo, capsys, "--json"))["exists"] is False
 
