@@ -26,7 +26,8 @@ CAPTAIN_SETTINGS = "captain-settings.json"
 CREDENTIALS = (".ssh", ".git-credentials", ".netrc", ".config/git/credentials", ".gnupg", ".aws", ".config/gcloud")
 NEVER_READ = (*CREDENTIALS, ".npmrc", ".docker", ".kube", ".config/doctl", "Library/Application Support/doctl")
 NEVER_READ += (".claude.json", ".claude")
-NEVER_WRITE = (".gitconfig", ".config/git")
+NEVER_WRITE = (".gitconfig", ".config/git", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile")
+NEVER_WRITE += (".profile", ".config/fish", "Library/LaunchAgents")
 CLAUDE_CONFIG = (
     ".claude/settings.json",
     ".claude/settings.local.json",
@@ -181,7 +182,7 @@ def _plugin() -> Path:
     return Path(plugin) if plugin else Path(__file__).resolve().parent.parent
 
 
-# Git runs a command its config names, and deckhand's own push and the plugin run outside the sandbox.
+# Git, a shell and launchd run what their config names, and deckhand's push and the plugin run outside the sandbox.
 def _check_sandbox_write(local: LocalConfig, protected: Protected) -> None:
     never = (Path.home() / name for name in NEVER_WRITE)
     opened = _never_read(protected, *protected.state, _plugin(), *never)

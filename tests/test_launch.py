@@ -687,6 +687,9 @@ WRITE_SECRETS += [
     ("~/.config/git/hooks/*", ".config/git"),
     ("~/.aws/*", ".aws"),
 ]
+STARTUP = [".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".profile", ".config/fish"]
+WRITE_SECRETS += [(f"~/{name}", name) for name in [*STARTUP, "Library/LaunchAgents"]]
+WRITE_SECRETS += [("~/.config/fish/conf.d", ".config/fish"), ("~/Library/LaunchAgents/*", "Library/LaunchAgents")]
 
 
 @pytest.mark.parametrize(("entry", "opened"), WRITE_SECRETS)
