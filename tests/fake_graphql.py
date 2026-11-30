@@ -24,7 +24,7 @@ def _labels(names: list[str]) -> dict[str, Any]:
 
 
 def _missing(entity: str) -> LinearError:
-    return LinearError("INPUT_ERROR", f"Entity not found: {entity}")
+    return LinearError("ENTITY_NOT_FOUND", f"Entity not found: {entity}")
 
 
 class FakeGraphQL:

@@ -45,11 +45,13 @@ def ensure_issue_text(store: Store, issue: str, title: str, description: str) ->
     store.set_issue_text(issue, title, description)
 
 
-def ensure_document(store: Store, key: str, purpose: str, parent: str, title: str, body: str) -> str:
+def ensure_document(
+    store: Store, key: str, purpose: str, parent: str, title: str, body: str, project: bool = False
+) -> str:
     id = create_id(key, purpose)
     found = store.document(id)
     if found is None or found["title"] != title or found["body"] != body:
-        store.put_document(id, parent, title, body)
+        store.put_document(id, parent, title, body, project)
     return id
 
 

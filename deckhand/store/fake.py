@@ -153,7 +153,7 @@ class FakeStore(Store):
     def repository_labels(self, team: str) -> list[str]:
         return sorted(self._repositories.get(team, []))
 
-    def put_document(self, id: str, parent: str, title: str, body: str) -> None:
+    def put_document(self, id: str, parent: str, title: str, body: str, project: bool = False) -> None:
         self._documents[id] = {"id": id, "parent": parent, "title": title, "body": body, "at": self._now()}
         self._wrote("put_document", id)
 

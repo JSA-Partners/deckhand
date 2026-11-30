@@ -27,7 +27,7 @@ def save_section(store: Store, feature: Feature, name: str, body: str, drafted: 
         raise Refusal(f"the {name} section is empty")
     text = f"{DRAFTED if drafted else WRITTEN}\n\n{body.strip()}"
     key, purpose = _id(feature, name)
-    ops.ensure_document(store, key, purpose, key, name, text)
+    ops.ensure_document(store, key, purpose, key, name, text, project=True)
 
 
 def document(store: Store, feature: Feature, name: str) -> dict | None:

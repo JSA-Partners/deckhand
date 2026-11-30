@@ -97,8 +97,8 @@ class CachedStore(Store):
     def repository_labels(self, team: str) -> list[str]:
         return self._read("repository_labels", team)
 
-    def put_document(self, id: str, parent: str, title: str, body: str) -> None:
-        self._write("put_document", id, parent, title, body)
+    def put_document(self, id: str, parent: str, title: str, body: str, project: bool = False) -> None:
+        self._write("put_document", id, parent, title, body, project)
 
     def document(self, id: str) -> dict | None:
         return self._read("document", id)
