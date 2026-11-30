@@ -272,10 +272,11 @@ def _spikes(
     feature: Feature,
     read: fleet.Fleet,
     restarts: Mapping[str, int],
+    failures: Mapping[str, int],
     idle: frozenset[str],
     quiet: frozenset[str],
 ) -> list[Item]:
-    from deckhand import stalls
+    from deckhand import stalls, turns
 
     if feature.stories:
         return []
@@ -299,7 +300,7 @@ def _spikes(
         if fleet.alive(session) and session.waiting_for:
             lines = [f"{session.name} waits on {session.waiting_for}"]
             found.append(Item("prompt", 4, key, session.name, session.started_at, 0, lines, next))
-        elif key in answered or key in quiet or restarts.get(key) == 0:
+        elif key in answered or key in quiet or restarts.get(key) == 0 or turns.failed_turn(failures.get(key, 0)):
             continue
         elif fleet.failed(session) or key in idle:
             lines = [f"{session.name} is {'idle' if key in idle else session.state} with no answer document"]
@@ -317,12 +318,13 @@ def items(
     *,
     quiet: frozenset[str] = frozenset(),
     restarts: Mapping[str, int] | None = None,
+    failures: Mapping[str, int] | None = None,
     idle: frozenset[str] = frozenset(),
     elsewhere: Sequence[Feature] = (),
 ) -> list[Item]:
     found = _after_merge([*([feature] if feature is not None else []), *elsewhere], me)
     if feature is not None:
-        found += _feature_items(store, feature, me, read, policy_for, quiet, restarts or {}, idle)
+        found += _feature_items(store, feature, me, read, policy_for, quiet, (restarts or {}, failures or {}), idle)
     for chore in elsewhere:
         found += _chore_items(chore, me, read)
     return ranked(found)
@@ -349,11 +351,12 @@ def _feature_items(
     read: fleet.Fleet,
     policy_for: Callable[[dict], Policy],
     quiet: frozenset[str],
-    restarts: Mapping[str, int],
+    counts: tuple[Mapping[str, int], Mapping[str, int]],
     idle: frozenset[str],
 ) -> list[Item]:
     from deckhand import stalls
 
+    restarts, failures = counts
     building = features.phase(feature) is Phase.BUILDING
     rank = 2 if building else 4
     edges = order.edges(store, feature)
@@ -373,12 +376,13 @@ def _feature_items(
                 found += _prompt(story, records, session, rank)
                 ref = story["identifier"]
                 if ref not in quiet:
-                    found += stalls.items(story, records, session, rank, launch, second, restarts.get(ref), ref in idle)
+                    turn = (restarts.get(ref), ref in idle, failures.get(ref, 0))
+                    found += stalls.items(story, records, session, rank, launch, second, *turn)
         elif story["assignee"] is not None:
             found += _second(story, records, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found] + _feature_findings(feature)
     cap = _feature_cap(feature) if features.replanning(feature) else []
     found += cap + _planning(store, feature, cap)
     if not building:
-        found += _spikes(store, feature, read, restarts, idle, quiet)
+        found += _spikes(store, feature, read, restarts, failures, idle, quiet)
     return found

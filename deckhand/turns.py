@@ -48,8 +48,11 @@ def answers(tick: _Tick, feature: Feature) -> list[Action]:
 FAILURE_NUDGES = 2
 
 
-# A turn killed by an API error gets a nudge that keeps the one automatic restart, a few times in a row.
-# Past those, an idle hand's nudge is its restart, and past that a chore hand stops and any other waits for the person.
+def failed_turn(failures: int) -> bool:
+    return 0 < failures <= FAILURE_NUDGES
+
+
+# A failed turn's nudge keeps the one restart; any other idle nudge spends it, and past it the person decides.
 def nudges(tick: _Tick, feature: Feature) -> list[Action]:
     found: list[Action] = []
     for story in feature.live if tick.facts.readable else []:
@@ -63,7 +66,7 @@ def nudges(tick: _Tick, feature: Feature) -> list[Action]:
         if story["assignee"] != tick.me or not stalls.stalled(story, records, session, launch, second, idle=True):
             continue
         key = f"nudge:{story['id']}:{row.turn_ended}"
-        if 0 < row.turn_failures <= FAILURE_NUDGES:
+        if failed_turn(row.turn_failures):
             found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], None))
         elif stalls.auto_restart(records, launch, row.restarts):
             start = asks.hand_start(story, records, launch)

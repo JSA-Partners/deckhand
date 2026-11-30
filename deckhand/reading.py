@@ -40,13 +40,15 @@ def read(
     notes: list[str] | None = None,
     restarts: Mapping[str, int] | None = None,
     idle: frozenset[str] = frozenset(),
+    failures: Mapping[str, int] | None = None,
 ) -> Reading:
     if notes is None:
         notes = [fleet_read.note] if fleet_read.note else []
     feature = _current(store, team, notes)
     elsewhere = _elsewhere(store, team, feature, fleet_read, notes)
     me = _me(person, notes)
-    waiting = _waiting(store, team, feature, elsewhere, me, fleet_read, local, notes, quiet, restarts, idle)
+    counts = (restarts, failures)
+    waiting = _waiting(store, team, feature, elsewhere, me, fleet_read, local, notes, quiet, counts, idle)
     facts = _facts(store, feature, elsewhere, waiting, fleet_read, me, local, today, notes)
     return Reading(team, feature, me, waiting, facts, notes, elsewhere)
 
@@ -148,14 +150,25 @@ def _waiting(
     local: config.LocalConfig,
     notes: list[str],
     quiet: frozenset[str],
-    restarts: Mapping[str, int] | None,
+    counts: tuple[Mapping[str, int] | None, Mapping[str, int] | None],
     idle: frozenset[str],
 ) -> list[queue.Item]:
     if me is None:
         return []
     policy = policy_for(notes, local.clones)
+    restarts, failures = counts
     return queue.items(
-        store, team, feature, me, read, policy, quiet=quiet, restarts=restarts, idle=idle, elsewhere=elsewhere
+        store,
+        team,
+        feature,
+        me,
+        read,
+        policy,
+        quiet=quiet,
+        restarts=restarts,
+        failures=failures,
+        idle=idle,
+        elsewhere=elsewhere,
     )
 
 

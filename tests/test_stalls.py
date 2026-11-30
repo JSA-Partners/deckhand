@@ -156,11 +156,21 @@ def test_second_signoff_due_is_waiting_not_stalled(
     assert stalls.stalled(story, later, None, "story") and stalls.auto_restart(later, "story", None)
 
 
-def idle_items(store: FakeStore, idle: frozenset[str], restarts: dict[str, int]) -> list[queue.Item]:
+def idle_items(
+    store: FakeStore, idle: frozenset[str], restarts: dict[str, int], failures: dict[str, int] | None = None
+) -> list[queue.Item]:
     feature = features.open_feature(store, "ACME")
     blocked = Fleet([hand("ACME-1", "blocked", "busy", None, iso(1795000000500))])
     found = queue.items(
-        store, "ACME", feature, ME, blocked, lambda story: Policy("widgets"), restarts=restarts, idle=idle
+        store,
+        "ACME",
+        feature,
+        ME,
+        blocked,
+        lambda story: Policy("widgets"),
+        restarts=restarts,
+        failures=failures,
+        idle=idle,
     )
     return [i for i in found if i.kind == stalls.STALLED]
 
@@ -172,6 +182,13 @@ def test_an_idle_hand_past_its_one_restart_is_a_stalled_item():
     assert item.lines[1:] == ["its hand is idle, and no record is new since it last started"]
     assert idle_items(store, frozenset(), {"ACME-1": 1}) == []
     assert idle_items(store, frozenset({"ACME-1"}), {"ACME-1": 0}) == []
+
+
+def test_an_idle_hand_after_a_failed_turn_is_stalled_only_past_its_failure_nudges():
+    store = alpha()
+    started(store, "s1")
+    idle = frozenset({"ACME-1"})
+    assert [len(idle_items(store, idle, {"ACME-1": 1}, {"ACME-1": n})) for n in (0, 1, 2, 3)] == [1, 0, 0, 1]
 
 
 def test_an_idle_hand_waiting_on_the_person_is_not_stalled():

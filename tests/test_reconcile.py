@@ -679,6 +679,17 @@ def test_an_idle_hand_after_a_killed_turn_gets_its_nudge(clone: Path):
     assert reconcile(facts(store, blocked, hands=(idle,), idle=quiet), store) == []
 
 
+def test_a_failed_spike_turn_gets_a_nudge_that_keeps_its_restart(clone: Path):
+    store = empty_feature()
+    blocked, idle = spike_row(spike_hand(clone).ref, "blocked", "idle"), frozenset({spike_hand(clone).name})
+    for restarts, failures, want in ((1, 1, False), (0, 2, False), (0, 3, True)):
+        failed = spike_hand(clone, turn_ended=at(T - 200), restarts=restarts, turn_failures=failures)
+        [nudge] = reconcile(facts(store, blocked, hands=(failed,), idle=idle), store)
+        assert isinstance(nudge, Post) and (nudge.kind, nudge.restart) == (wakes.NUDGE, want)
+    spent = spike_hand(clone, turn_ended=at(T - 200), restarts=1, turn_failures=3)
+    assert reconcile(facts(store, blocked, hands=(spent,), idle=idle), store) == []
+
+
 def test_a_first_stop_is_restarted_once_with_the_restart_flag(clone: Path):
     store = alone()
     started(store)
@@ -848,18 +859,15 @@ def idle_story(clone: Path) -> FakeStore:
 
 
 def test_a_turn_killed_by_sleep_after_the_restart_is_spent_gets_a_nudge(clone: Path):
-    from deckhand import shown
-
     store = idle_story(clone)
     hand = held(turn_ended=ENDED, restarts=1, turn_failures=1)
     [nudge] = reconcile(idle_facts(store, hand), store)
     assert isinstance(nudge, Post)
     assert (nudge.kind, nudge.key, nudge.restart) == (wakes.NUDGE, f"nudge:s1:{ENDED}", False)
-    posted = Message(1, nudge.key, nudge.name, nudge.kind, nudge.body, at(T), None, None)
-    quiet, _, _ = shown.held(idle_facts(store, hand, pending=(posted,)), frozenset())
     feature, read = features.current(store, "ACME"), fleet.sessions(Shell(row("ACME-1", "blocked", "busy")))
-    found = queue.items(store, "ACME", feature, ME, read, policy, quiet=quiet, restarts={"ACME-1": 1}, idle=quiet)
-    assert [item.kind for item in found if item.ref == "ACME-1" and item.kind == stalls.STALLED] == []
+    counts = {"restarts": {"ACME-1": 1}, "failures": {"ACME-1": 1}}
+    found = queue.items(store, "ACME", feature, ME, read, policy, **counts, idle=frozenset({"ACME-1"}))
+    assert [item for item in found if item.kind == stalls.STALLED] == []
 
 
 def test_a_third_failed_turn_in_a_row_reaches_the_person(clone: Path):
@@ -867,8 +875,15 @@ def test_a_third_failed_turn_in_a_row_reaches_the_person(clone: Path):
     hand = held(turn_ended=ENDED, restarts=1, turn_failures=3)
     assert reconcile(idle_facts(store, hand), store) == []
     session = fleet.sessions(Shell(row("ACME-1", "blocked", "busy"))).sessions[0]
-    found = stalls.items(story(store, "ACME-1"), store.records("s1"), session, 2, queue.STORY_HAND, False, 1, idle=True)
+    records = store.records("s1")
+    found = stalls.items(story(store, "ACME-1"), records, session, 2, queue.STORY_HAND, False, 1, True, 3)
     assert [(item.kind, item.ref) for item in found] == [(stalls.STALLED, "ACME-1")]
+
+
+def test_a_third_failed_turn_with_its_restart_unspent_spends_it(clone: Path):
+    store = idle_story(clone)
+    [nudge] = reconcile(idle_facts(store, held(turn_ended=ENDED, turn_failures=3)), store)
+    assert isinstance(nudge, Post) and (nudge.kind, nudge.restart) == (wakes.NUDGE, True)
 
 
 def test_a_rate_limited_first_turn_keeps_its_restart(clone: Path):

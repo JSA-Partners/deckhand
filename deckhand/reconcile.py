@@ -273,10 +273,11 @@ def _spikes(tick: _Tick) -> list[Action]:
     return found
 
 
-# A spike that died or idles with no answer gets one restart; past it, the stalled item waits for the person.
+# A spike that died or idles with no answer gets one restart, and a failed turn a nudge that keeps it.
 def _stalled_spikes(tick: _Tick, store: Store, feature: Feature | None) -> list[Action]:
-    asked = tick.facts.asked
-    rows = [r for r in tick.facts.hands.values() if r.kind == SPIKE and r.short and not r.restarts and r.ref in asked]
+    asked, hands = tick.facts.asked, tick.facts.hands.values()
+    due = (r for r in hands if not r.restarts or turns.failed_turn(r.turn_failures))
+    rows = [r for r in due if r.kind == SPIKE and r.short and r.ref in asked]
     if feature is None or feature.stories or not tick.facts.readable or not rows:
         return []
     project = feature.project["id"]
@@ -288,8 +289,9 @@ def _stalled_spikes(tick: _Tick, store: Store, feature: Feature | None) -> list[
         session = tick.alive(row.name)
         if session is not None and row.name in tick.facts.idle and row.turn_ended:
             key = f"nudge:{row.ref}:{row.turn_ended}"
-            found.append(Post(row.name, key, wakes.NUDGE, wakes.nudge_body(), row.issue, None, restart=True))
-        elif session is None and tick.free() and not tick.backing_off(row.name):
+            restart = not turns.failed_turn(row.turn_failures)
+            found.append(Post(row.name, key, wakes.NUDGE, wakes.nudge_body(), row.issue, None, restart=restart))
+        elif session is None and not row.restarts and tick.free() and not tick.backing_off(row.name):
             found += [tick.take(action, slot=True) for action in _restarted_spike(tick, row)]
     return found
 

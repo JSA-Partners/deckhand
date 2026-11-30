@@ -346,17 +346,14 @@ def test_want_for_another_kind_clears_the_last_turn_end_and_start(tmp_path: Path
 def test_a_failed_turn_end_counts_until_a_clean_stop_or_a_launch(tmp_path: Path) -> None:
     rows = state(tmp_path)
     rows.want("hand", "ACME-1", ISSUE, STORY_HAND, "/work")
-    counted = []
-    for end in (rows.turn_ended, lambda name: rows.turn_ended(name, failed=True)):
-        end("hand")
-        end("hand")
-        counted.append(rows.hands()["hand"].turn_failures)
+    rows.turn_ended("hand", failed=True)
+    rows.turn_ended("hand", failed=True)
+    assert rows.hands()["hand"].turn_failures == 2
     rows.turn_ended("hand")
-    counted.append(rows.hands()["hand"].turn_failures)
+    assert rows.hands()["hand"].turn_failures == 0
     rows.turn_ended("hand", failed=True)
     rows.launched("hand", "1444880d")
-    counted.append(rows.hands()["hand"].turn_failures)
-    assert counted == [0, 2, 0, 0]
+    assert rows.hands()["hand"].turn_failures == 0
 
 
 def test_turn_started_stamps_the_hand(tmp_path: Path) -> None:

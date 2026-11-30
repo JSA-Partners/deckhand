@@ -61,6 +61,7 @@ class Shown:
         stores = good.stores
         assert stores is not None
         restarts = {row.ref: row.restarts for row in hands.values()}
+        failures = {row.ref: row.turn_failures for row in hands.values()}
         try:
             found = reading.read(
                 stores("app"),
@@ -71,6 +72,7 @@ class Shown:
                 self._today(),
                 quiet=quiet,
                 restarts=restarts,
+                failures=failures,
                 idle=frozenset(fleet.ref_of(name) for name in idle),
             )
         except (LinearError, Refusal) as error:
