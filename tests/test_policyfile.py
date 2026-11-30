@@ -25,7 +25,9 @@ facts = st.builds(
     Facts,
     checks=st.lists(texts, max_size=3),
     sensitive_paths=st.lists(texts, max_size=3),
-    sandbox_domains=st.lists(texts, max_size=3),
+    sandbox_domains=st.lists(
+        st.from_regex(r"(\*\.)?[a-z0-9]{1,8}(-[a-z0-9]{1,4})?\.[a-z]{2,5}", fullmatch=True), max_size=3
+    ),
     design=st.booleans(),
 )
 

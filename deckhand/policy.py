@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,6 +17,8 @@ NOT_ON_ORIGIN = "not on origin's default branch"
 NO_CLONE = "no such directory"
 NOT_A_REPOSITORY = "not a git repository"
 TIER_KEYS = ("0", "1", "2", "3", "4")
+DOMAIN = "must be a hostname, or *. and a hostname of two labels or more"
+HOST = re.compile(r"(?!-)[a-z0-9-]+(\.[a-z0-9-]+)*(?<!-)")
 KEYS = frozenset(
     {
         "repository_label",
@@ -150,4 +153,9 @@ def _sandbox_domains(where: str, value: Any) -> list[str]:
     for key in value:
         if key != "domains":
             raise Refusal(f"{where}: unknown key sandbox.{key}")
-    return _strings(where, "sandbox.domains", value.get("domains", []))
+    domains = _strings(where, "sandbox.domains", value.get("domains", []))
+    for entry in domains:
+        name = entry.removeprefix("*.")
+        if not HOST.fullmatch(name) or (name != entry and "." not in name):
+            raise Refusal(f"{where}: sandbox.domains entry {entry!r} {DOMAIN}")
+    return domains
