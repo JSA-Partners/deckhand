@@ -10,9 +10,9 @@ from deckhand.records import epoch
 from deckhand.store.state import Message
 
 if TYPE_CHECKING:
-    from deckhand.reconcile import _Tick
+    from deckhand.reconcile import Facts, _Tick
 
-UNHEARD = 120.0
+UNHEARD_AFTER = 120.0
 _started = attrgetter("started_at")
 
 
@@ -38,19 +38,15 @@ def deliver(tick: _Tick, held: list[Feature]) -> list[Action]:
 
 
 def _resume(tick: _Tick, held: list[Feature], name: str, messages: list[Message]) -> Resume | None:
+    session = resumable_session(tick.facts, name)
+    if session is None or not tick.room(name) or tick.backing_off(name):
+        return None
     row = tick.facts.hands.get(name)
     last = max((s for s in tick.sessions if s.name == name), key=_started, default=None)
-    if row is not None:
-        session, cwd = row.session, row.cwd
-    else:
-        session, cwd = (last.session_id, last.cwd) if last is not None else (None, "")
-    if session is None or not tick.listed(session) or not tick.room(name) or tick.backing_off(name):
-        return None
+    cwd = row.cwd if row is not None else last.cwd if last is not None else ""
     feature, story = story_of(held, name)
     records = feature.records.get(story["id"], []) if feature is not None and story is not None else []
     start = queue.last_start(records)
-    if story is not None and start is not None and chores.finished(story, records, start):
-        return None
     text, seqs = wakes.prompt(messages), tuple(m.seq for m in messages)
     if any(m.seq in tick.facts.unheard and m.delivered is None for m in messages):
         return Resume(name, session, cwd, text, seqs)
@@ -60,6 +56,21 @@ def _resume(tick: _Tick, held: list[Feature], name: str, messages: list[Message]
         return None
     fresh = asks.hand_start(story, records, launch) if story is not None else None
     return Resume(name, session, cwd, text, seqs, fresh, restart=True)
+
+
+def resumable_session(facts: Facts, name: str) -> str | None:
+    sessions = [s for s in facts.read.sessions if s.name == name]
+    row = facts.hands.get(name)
+    newest = max(sessions, key=_started, default=None)
+    session = row.session if row is not None else newest.session_id if newest is not None else None
+    if not session or not any(s.session_id == session for s in facts.read.sessions):
+        return None
+    feature, story = story_of(facts.reading.held if facts.reading is not None else [], name)
+    if feature is None or story is None:
+        return session
+    records = feature.records.get(story["id"], [])
+    start = queue.last_start(records)
+    return None if start is not None and chores.finished(story, records, start) else session
 
 
 def story_of(held: list[Feature], name: str) -> tuple[Feature | None, dict | None]:
@@ -75,4 +86,4 @@ def _deaf(tick: _Tick, name: str, messages: list[Message]) -> bool:
     row = tick.facts.hands.get(name)
     ended = epoch(row.turn_ended) if row is not None and row.turn_ended else 0.0
     oldest = min(epoch(m.written) for m in messages)
-    return tick.facts.now - max(oldest, ended, tick.facts.woke) > UNHEARD
+    return tick.facts.now - max(oldest, ended, tick.facts.woke) > UNHEARD_AFTER

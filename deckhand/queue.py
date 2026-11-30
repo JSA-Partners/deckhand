@@ -63,7 +63,7 @@ def policy_items(feature: Feature | None, clones: Mapping[str, Path], broken: Ma
     ]
 
 
-def _story_item(kind: str, rank: int, story: dict, at: str, lines: list[str], next: list[str], head: str = "") -> Item:
+def story_item(kind: str, rank: int, story: dict, at: str, lines: list[str], next: list[str], head: str = "") -> Item:
     first = f"{story['identifier']} {story['title']}"
     return Item(kind, rank, story["identifier"], story["title"], at, 0, [first, *lines], next, head)
 
@@ -76,7 +76,7 @@ def _signoff(story: dict, records: list[Record]) -> list[Item]:
     if summary is None or version is None or (sign is not None and sign.version == version):
         return []
     next = [f"{SIGNOFF_SKILL} {story['identifier']}"]
-    return [_story_item(signoff.KIND, 0, story, summary.at, [f"ready to sign off at {head[:12]}"], next, head)]
+    return [story_item(signoff.KIND, 0, story, summary.at, [f"ready to sign off at {head[:12]}"], next, head)]
 
 
 def second_due(story: dict, records: list[Record], policy_for: Callable[[dict], Policy]) -> Record | None:
@@ -96,7 +96,7 @@ def _second(story: dict, records: list[Record], policy_for: Callable[[dict], Pol
     head = signoff.signed_head(sign)
     lines = [f"signed off at {head[:12]} by {story['assignee_name']}; a second sign-off is due"]
     next = [f"decide context second-sign-off {story['identifier']}"]
-    return [_story_item(signoff.SECOND, 0, story, sign.at, lines, next, head)]
+    return [story_item(signoff.SECOND, 0, story, sign.at, lines, next, head)]
 
 
 def finding_line(records: list[Record], finding: str) -> tuple[str, str]:
@@ -127,7 +127,7 @@ def _findings(story: dict, records: list[Record]) -> list[Item]:
             continue
         lines = finding_lines(records, proposal.subject)
         next = [f"decide context finding {ref} --finding {proposal.subject}"]
-        found.append(_story_item(review.DECISION, 1, story, proposal.at, lines, next))
+        found.append(story_item(review.DECISION, 1, story, proposal.at, lines, next))
     for stage in STAGES:
         found += _cap(story, records, stage)
     return found
@@ -176,7 +176,7 @@ def _cap(story: dict, records: list[Record], stage: str) -> list[Item]:
         return []
     lines = [f"three {stage} review rounds left a P1 open"]
     next = [f"decide context review-cap {story['identifier']} --stage {stage}"]
-    return [_story_item(review.DECISION, 1, story, latest.at, lines, next)]
+    return [story_item(review.DECISION, 1, story, latest.at, lines, next)]
 
 
 def _subject_id(record: Record) -> str:
@@ -191,7 +191,7 @@ def _questions(story: dict, records: list[Record], rank: int) -> list[Item]:
             continue
         lines = [str(held.data.get("question", "")), "options: " + ", ".join(map(str, held.data.get("options", [])))]
         next = [f"decide context question {qid} --story {story['identifier']}"]
-        found.append(_story_item(asks.ANSWER, rank, story, held.at, lines, next))
+        found.append(story_item(asks.ANSWER, rank, story, held.at, lines, next))
     return found
 
 
@@ -203,7 +203,7 @@ def _edits(story: dict, records: list[Record], rank: int) -> list[Item]:
             continue
         lines = [f"{held.data.get('path')}: {held.data.get('change')}", str(held.data.get("why", ""))]
         next = [f"decide context config-edit {story['identifier']} --item {item}"]
-        found.append(_story_item(asks.EDIT, rank, story, held.at, lines, next))
+        found.append(story_item(asks.EDIT, rank, story, held.at, lines, next))
     return found
 
 
@@ -215,10 +215,10 @@ def _prompt(story: dict, records: list[Record], session: fleet.Session | None, r
     if gap is not None:
         lines.append(f"{gap.data.get('tool')}: {gap.data.get('command')}")
     at = gap.at if gap is not None else session.started_at
-    return [_story_item("prompt", rank, story, at, lines, [f"claude attach {session.id}"])]
+    return [story_item("prompt", rank, story, at, lines, [f"claude attach {session.id}"])]
 
 
-def _for_person(story: dict, records: list[Record], rank: int) -> list[Item]:
+def for_person(story: dict, records: list[Record], rank: int) -> list[Item]:
     findings = _findings(story, records)
     found = ([] if findings else _signoff(story, records)) + findings
     return found + _questions(story, records, rank) + _edits(story, records, rank)
@@ -238,7 +238,7 @@ def _after_merge(held: list[Feature], me: str) -> list[Item]:
     for story, n, text, why, at in chores.after_merge_queue(held, me):
         lines = [f"item {n}: {text}", f"left for the person: {why}"]
         next = [f"decide context after-merge {story['identifier']} --item {n}"]
-        found.append(_story_item(chores.AFTER, 2, story, at, lines, next))
+        found.append(story_item(chores.AFTER, 2, story, at, lines, next))
     return found
 
 
@@ -326,7 +326,7 @@ def _chore_items(feature: Feature, me: str, read: fleet.Fleet) -> list[Item]:
     hands, found = fleet.hands(read.sessions), []
     for story in (s for s in feature.live if s["state"] == order.DONE and s["assignee"] == me):
         records = feature.records.get(story["id"], [])
-        found += _for_person(story, records, 2)
+        found += for_person(story, records, 2)
         found += [] if read.note else _prompt(story, records, hands.get(story["identifier"]), 2)
     return found
 
@@ -357,7 +357,7 @@ def _feature_items(
     for story in feature.live:
         records = feature.records.get(story["id"], [])
         if story["assignee"] == me:
-            found += _for_person(story, records, rank)
+            found += for_person(story, records, rank)
             if not read.note:
                 session = hands.get(story["identifier"])
                 second = second_due(story, records, policy_for) is not None

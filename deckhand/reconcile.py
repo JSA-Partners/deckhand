@@ -4,13 +4,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from deckhand import asks, chores, delivery, fleet, mirror, order, queue, spikes, stalls, startable, wakes
+from deckhand import asks, chores, delivery, fleet, mirror, order, queue, spikes, stalls, startable, turns, wakes
 from deckhand.actions import Action, Adopt, Launch, Leave, Post, Remove, Resume, Stop
 from deckhand.features import Feature
 from deckhand.launch import SPIKE
 from deckhand.policy import Policy
 from deckhand.reading import Reading
-from deckhand.records import HAND, Record, epoch
+from deckhand.records import Record, epoch
 from deckhand.store import Store
 from deckhand.store.state import HandRow, Message
 
@@ -101,9 +101,10 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         tick = _Tick(facts, sessions, reading.me, used(facts), set(facts.busy), set(reserved(facts)))
         feature = reading.feature
         if feature is not None:
-            found += _finished(tick, feature) + _answers(tick, feature) + _idle(tick, feature) + _sync(tick, feature)
+            found += turns.finished(tick, feature) + turns.answers(tick, feature)
+            found += turns.nudges(tick, feature) + turns.sync(tick, feature)
         for chore in reading.chores:
-            found += _finished(tick, chore) + _answers(tick, chore) + _idle(tick, chore)
+            found += turns.finished(tick, chore) + turns.answers(tick, chore) + turns.nudges(tick, chore)
         found += delivery.deliver(tick, reading.held)
         if feature is not None:
             found += _start(tick, feature, startable.startable(store, feature, tick.me, facts.clones))
@@ -134,19 +135,7 @@ def reserved(facts: Facts) -> frozenset[str]:
 
 def _resumable(facts: Facts, name: str) -> bool:
     sessions = [s for s in facts.read.sessions if s.name == name]
-    if any(fleet.alive(s) for s in sessions):
-        return False
-    row = facts.hands.get(name)
-    newest = max(sessions, key=_started, default=None)
-    session = row.session if row is not None else newest.session_id if newest is not None else None
-    if not session or not any(s.session_id == session for s in facts.read.sessions):
-        return False
-    feature, story = delivery.story_of(facts.reading.held if facts.reading is not None else [], name)
-    if feature is None or story is None:
-        return True
-    records = _records(feature, story)
-    start = queue.last_start(records)
-    return start is None or not chores.finished(story, records, start)
+    return not any(fleet.alive(s) for s in sessions) and delivery.resumable_session(facts, name) is not None
 
 
 def used(facts: Facts) -> int:
@@ -201,79 +190,6 @@ def _adopt(facts: Facts, sessions: list[fleet.Session]) -> list[Action]:
     return found
 
 
-def _records(feature: Feature, story: dict) -> list[Record]:
-    return feature.records.get(story["id"], [])
-
-
-# A saved draft ends a draft hand's work, so it stops whatever state the fleet reports.
-def _finished(tick: _Tick, feature: Feature) -> list[Action]:
-    found = []
-    for story in feature.live:
-        name, records = fleet.hand_name(story["identifier"]), _records(feature, story)
-        session, start = tick.alive(name), queue.last_start(records)
-        if session is None or start is None:
-            continue
-        if session.state == fleet.WORKING and start.data.get("kind") != queue.DRAFT_HAND:
-            continue
-        if chores.finished(story, records, start):
-            found.append(tick.take(Stop(name, session.id, "finished"), slot=False))
-    return found
-
-
-def _answers(tick: _Tick, feature: Feature) -> list[Action]:
-    found: list[Action] = []
-    for story in feature.live:
-        due = startable.wake_due(feature, story) if story["assignee"] == tick.me else None
-        if due is None:
-            continue
-        version = str(due.data.get("nonce") or due.version)
-        wake = Record(asks.WAKE, story["id"], version, HAND, {"decision": due.kind})
-        body = wakes.body(story, due, _records(feature, story))
-        name = fleet.hand_name(story["identifier"])
-        found.append(Post(name, f"wake:{story['id']}:{version}", due.kind, body, story["id"], wake))
-    return found
-
-
-# An idle hand's nudge is its one automatic restart; past it, a chore hand stops and any other waits for the person.
-def _idle(tick: _Tick, feature: Feature) -> list[Action]:
-    found: list[Action] = []
-    for story in feature.live if tick.facts.readable else []:
-        name, records = fleet.hand_name(story["identifier"]), _records(feature, story)
-        row, session = tick.facts.hands.get(name), tick.alive(name)
-        if name not in tick.facts.idle or row is None or not row.turn_ended or session is None:
-            continue
-        launch = startable.launch_of(startable.kind(feature, story))
-        known = startable.clone_of(story, tick.facts.clones) in tick.facts.policies
-        second = known and queue.second_due(story, records, tick.policy_for) is not None
-        if story["assignee"] != tick.me or not stalls.stalled(story, records, session, launch, second, idle=True):
-            continue
-        if stalls.auto_restart(records, launch, row.restarts):
-            start = asks.hand_start(story, records, launch)
-            key = f"nudge:{story['id']}:{row.turn_ended}"
-            found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start, restart=True))
-        elif story["state"] == order.DONE or stalls.stall_answer(records, launch) is not None:
-            found.append(tick.take(Stop(name, session.id, "idle"), slot=False))
-    return found
-
-
-def _sync(tick: _Tick, feature: Feature) -> list[Action]:
-    found: list[Action] = []
-    for done in feature.live:
-        if done["state"] != order.DONE or not done.get("completed_at"):
-            continue
-        labels = set(tick.facts.labels.get(done["team"], [])) & set(done["labels"])
-        for other in feature.live:
-            if other["state"] == order.DONE or not labels & set(other["labels"]):
-                continue
-            name = fleet.hand_name(other["identifier"])
-            row, key = tick.facts.hands.get(name), f"sync:{done['id']}:{name}"
-            if row is None or row.kind != queue.STORY_HAND or epoch(row.wanted) >= epoch(done["completed_at"]):
-                continue
-            if key not in tick.facts.posted:
-                found.append(Post(name, key, wakes.SYNC, wakes.sync_body(done), other["id"], None))
-    return found
-
-
 def _held_elsewhere(story: dict, records: list[Record], me: str) -> bool:
     return story["state"] == IN_PROGRESS and story["assignee"] == me and queue.last_start(records) is None
 
@@ -296,7 +212,7 @@ def _start(tick: _Tick, feature: Feature, works: list[startable.Work]) -> list[A
     hands = fleet.hands(tick.sessions)
     found: list[Action] = []
     for work in works:
-        story, records = work.story, _records(feature, work.story)
+        story, records = work.story, turns.records_of(feature, work.story)
         name = fleet.hand_name(story["identifier"])
         row = tick.facts.hands.get(name)
         if name in tick.acted or tick.alive(name) is not None or _held_elsewhere(story, records, tick.me):
@@ -334,7 +250,7 @@ def _start(tick: _Tick, feature: Feature, works: list[startable.Work]) -> list[A
 def _cloneless(tick: _Tick, feature: Feature) -> list[Action]:
     found: list[Action] = []
     for story in startable.cloneless(feature, tick.me, tick.facts.clones):
-        name, records = fleet.hand_name(story["identifier"]), _records(feature, story)
+        name, records = fleet.hand_name(story["identifier"]), turns.records_of(feature, story)
         if name in tick.acted or tick.alive(name) is not None or stalls.waiting(story, records, False):
             continue
         tick.acted.add(name)

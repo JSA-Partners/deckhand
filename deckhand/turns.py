@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from deckhand import asks, chores, fleet, order, queue, stalls, startable, wakes
+from deckhand.actions import Action, Post, Stop
+from deckhand.features import Feature
+from deckhand.records import HAND, Record, epoch
+
+if TYPE_CHECKING:
+    from deckhand.reconcile import _Tick
+
+
+def records_of(feature: Feature, story: dict) -> list[Record]:
+    return feature.records.get(story["id"], [])
+
+
+# A saved draft ends a draft hand's work, so it stops whatever state the fleet reports.
+def finished(tick: _Tick, feature: Feature) -> list[Action]:
+    found = []
+    for story in feature.live:
+        name, records = fleet.hand_name(story["identifier"]), records_of(feature, story)
+        session, start = tick.alive(name), queue.last_start(records)
+        if session is None or start is None:
+            continue
+        if session.state == fleet.WORKING and start.data.get("kind") != queue.DRAFT_HAND:
+            continue
+        if chores.finished(story, records, start):
+            found.append(tick.take(Stop(name, session.id, "finished"), slot=False))
+    return found
+
+
+def answers(tick: _Tick, feature: Feature) -> list[Action]:
+    found: list[Action] = []
+    for story in feature.live:
+        due = startable.wake_due(feature, story) if story["assignee"] == tick.me else None
+        if due is None:
+            continue
+        version = str(due.data.get("nonce") or due.version)
+        wake = Record(asks.WAKE, story["id"], version, HAND, {"decision": due.kind})
+        body = wakes.body(story, due, records_of(feature, story))
+        name = fleet.hand_name(story["identifier"])
+        found.append(Post(name, f"wake:{story['id']}:{version}", due.kind, body, story["id"], wake))
+    return found
+
+
+# An idle hand's nudge is its one automatic restart; past it, a chore hand stops and any other waits for the person.
+def nudges(tick: _Tick, feature: Feature) -> list[Action]:
+    found: list[Action] = []
+    for story in feature.live if tick.facts.readable else []:
+        name, records = fleet.hand_name(story["identifier"]), records_of(feature, story)
+        row, session = tick.facts.hands.get(name), tick.alive(name)
+        if name not in tick.facts.idle or row is None or not row.turn_ended or session is None:
+            continue
+        launch = startable.launch_of(startable.kind(feature, story))
+        known = startable.clone_of(story, tick.facts.clones) in tick.facts.policies
+        second = known and queue.second_due(story, records, tick.policy_for) is not None
+        if story["assignee"] != tick.me or not stalls.stalled(story, records, session, launch, second, idle=True):
+            continue
+        if stalls.auto_restart(records, launch, row.restarts):
+            start = asks.hand_start(story, records, launch)
+            key = f"nudge:{story['id']}:{row.turn_ended}"
+            found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start, restart=True))
+        elif story["state"] == order.DONE or stalls.stall_answer(records, launch) is not None:
+            found.append(tick.take(Stop(name, session.id, "idle"), slot=False))
+    return found
+
+
+def sync(tick: _Tick, feature: Feature) -> list[Action]:
+    found: list[Action] = []
+    for done in feature.live:
+        if done["state"] != order.DONE or not done.get("completed_at"):
+            continue
+        labels = set(tick.facts.labels.get(done["team"], [])) & set(done["labels"])
+        for other in feature.live:
+            if other["state"] == order.DONE or not labels & set(other["labels"]):
+                continue
+            name = fleet.hand_name(other["identifier"])
+            row, key = tick.facts.hands.get(name), f"sync:{done['id']}:{name}"
+            if row is None or row.kind != queue.STORY_HAND or epoch(row.wanted) >= epoch(done["completed_at"]):
+                continue
+            if key not in tick.facts.posted:
+                found.append(Post(name, key, wakes.SYNC, wakes.sync_body(done), other["id"], None))
+    return found

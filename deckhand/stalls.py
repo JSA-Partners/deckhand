@@ -8,7 +8,7 @@ RESTART, LEAVE = "Restart", "Leave it stopped"
 
 
 def waiting(story: dict, records: list[Record], second: bool) -> bool:
-    asked = queue._for_person(story, records, 2) or asks.open_proposals(records)
+    asked = queue.for_person(story, records, 2) or asks.open_proposals(records)
     if second or asked:
         return True
     return asks.wake_due(records, story["id"], queue.merged_at(story)) is not None
@@ -66,4 +66,4 @@ def items(
     state = "idle" if idle else session.state if session is not None else "gone"
     lines = [f"its hand is {state}, and no record is new since it last started"]
     next = [f"decide context {STALLED} {story['identifier']}"]
-    return [queue._story_item(STALLED, rank, story, start.at, lines, next)]
+    return [queue.story_item(STALLED, rank, story, start.at, lines, next)]
