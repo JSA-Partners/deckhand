@@ -187,6 +187,23 @@ def ccline_block(segment: str) -> str:
     return f'\n[[line]]\nleft = [{{ metric = "cmd", options = {{ run = {run}, cache_s = 5 }} }}]\n'
 
 
+def ccline_owns(text: str, segment: str) -> bool:
+    try:
+        lines = tomllib.loads(text).get("line")
+    except tomllib.TOMLDecodeError:
+        return False
+    items = [item for line in lines or [] if isinstance(line, dict) for item in line.get("left", [])]
+    runs = [item["options"].get("run") for item in items if isinstance(item, dict) and "options" in item]
+    return any(isinstance(run, str) and (run == segment or _marked_path(run) == segment) for run in runs)
+
+
+def _marked_path(command: str) -> str:
+    try:
+        return shlex.split(command)[-1]
+    except (ValueError, IndexError):
+        return ""
+
+
 def cmd_item(raw: bytes | None, segment: str, ours: Callable[[str], bool]) -> tuple[bool, bytes | None]:
     if raw is None:
         return False, None

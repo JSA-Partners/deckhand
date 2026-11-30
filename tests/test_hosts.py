@@ -114,3 +114,15 @@ def test_cmd_item_keeps_the_text_and_adds_one_line():
 def test_cmd_item_reports_an_existing_segment():
     raw = b'[[line]]\nleft = ["model"]\n'
     assert hosts.cmd_item(raw, SEGMENT, lambda text: True) == (True, None)
+
+
+def test_a_cmd_item_is_ours_by_the_segment_path_alone():
+    bare = "/home/a b/.config/deckhand/statusline-segment"
+
+    def config(run: str) -> str:
+        return f'[[line]]\nleft = ["model", {{ metric = "cmd", options = {{ run = {json.dumps(run)} }} }}]\n'
+
+    assert hosts.ccline_owns(config(bare), bare)
+    assert hosts.ccline_owns(config(f"DECKHAND_STATUSLINE=1 {shlex.quote(bare)}"), bare)
+    assert not hosts.ccline_owns(config("/opt/other"), bare)
+    assert not hosts.ccline_owns("not toml [", bare)

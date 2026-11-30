@@ -217,7 +217,7 @@ def test_ccstatusline_without_its_settings_file_is_wrapped(places: Places):
     assert (report.owner, report.method) == ("ccstatusline", "wrapper")
 
 
-def test_ccometixline_gets_a_cmd_line(places: Places):
+def test_ccline_cmd_item_runs_the_segment_with_no_env_prefix(places: Places):
     owner_setup(places, "ccometixline")
     settings_before = places.settings.read_bytes()
     statusline.install(places, NOW)
@@ -226,8 +226,9 @@ def test_ccometixline_gets_a_cmd_line(places: Places):
     assert text.startswith(CCLINE)
     lines = tomllib.loads(text)["line"]
     assert lines[0] == {"left": ["model", "context"]}
-    assert lines[1] == {"left": [{"metric": "cmd", "options": {"run": segment(places), "cache_s": 5}}]}
-    assert run(lines[1]["left"][0]["options"]["run"]).stdout == PLAIN + "\n"
+    bare = str(places.config / "statusline-segment")
+    assert lines[1] == {"left": [{"metric": "cmd", "options": {"run": bare, "cache_s": 5}}]}
+    assert subprocess.run([bare], input=INPUT, capture_output=True, text=True, check=False).stdout == PLAIN + "\n"
 
 
 @pytest.mark.parametrize("text", [None, 'skin = "plain"\n', "line = []\n", "not toml ["])
