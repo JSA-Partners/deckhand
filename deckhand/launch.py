@@ -184,10 +184,14 @@ def _check_sandbox_write(local: LocalConfig, protected: Protected) -> None:
             raise Refusal(f"sandbox_write entry {entry} would open {path}, which a hand must never write")
 
 
+def _writable(local: LocalConfig, worktrees: Iterable[Path]) -> list[Path]:
+    return _forms(*local.clones.values(), *worktrees, *map(_write_base, local.sandbox_write))
+
+
 def check_sandbox_read(local: LocalConfig, protected: Protected, worktrees: Iterable[Path] = ()) -> None:
     _check_sandbox_write(local, protected)
     opened = _never_read(protected)
-    writable = _forms(*local.clones.values(), *worktrees, *map(_write_base, local.sandbox_write))
+    writable = _writable(local, worktrees)
     for entry in local.sandbox_read:
         if not Path(entry).expanduser().is_absolute():
             raise Refusal(f"sandbox_read entry {entry} is not an absolute path")
@@ -198,17 +202,27 @@ def check_sandbox_read(local: LocalConfig, protected: Protected, worktrees: Iter
             raise Refusal(f"sandbox_read entry {entry} would make {held} unwritable to a hand")
 
 
+def _path_in_home(env: Mapping[str, str]) -> list[Path]:
+    home = _forms(Path.home())
+    on_path = [Path(entry) for entry in env.get("PATH", "").split(os.pathsep) if entry]
+    return [path for path in on_path if any(_holds(root, path.resolve()) for root in home)]
+
+
+# A reopened path is denied writes, so a computed one that holds a writable path is left out.
+def _reach(local: LocalConfig, env: Mapping[str, str], protected: Protected, worktrees: Iterable[Path]) -> list[Path]:
+    plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
+    writable = _writable(local, worktrees)
+    computed = [*([Path(plugin)] if plugin else []), *_path_in_home(env)]
+    kept = [path for path in computed if not any(_holds(form, held) for form in _forms(path) for held in writable)]
+    return _clean([*protected.state, *kept, *map(Path, local.sandbox_read)], _never_read(protected))
+
+
 # Reads in home are blocked, so the state, the plugin and the hand's own PATH directories there are reopened.
 def readable(
     local: LocalConfig, env: dict[str, str], protected: Protected, worktrees: Iterable[Path] = ()
 ) -> list[Path]:
     check_sandbox_read(local, protected, worktrees)
-    home = _forms(Path.home())
-    plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
-    on_path = [Path(entry) for entry in env.get("PATH", "").split(os.pathsep) if entry]
-    in_home = [path for path in on_path if any(_holds(root, path.resolve()) for root in home)]
-    reach = [*protected.state, *([Path(plugin)] if plugin else []), *in_home, *map(Path, local.sandbox_read)]
-    return _clean(reach, _never_read(protected))
+    return _reach(local, env, protected, worktrees)
 
 
 def _writable_in_home(local: LocalConfig, protected: Protected) -> list[Path]:

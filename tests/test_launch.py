@@ -685,3 +685,34 @@ def test_a_sandbox_write_entry_holding_a_protected_path_refuses(
 ) -> None:
     with pytest.raises(Refusal, match="^sandbox_write entry .* which a hand must never write$"):
         reach_settings(tmp_path, reach, [], (entry.format(tmp=tmp_path),))
+
+
+def test_a_path_directory_holding_a_sandbox_write_entry_is_not_reopened(
+    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (home / "tools" / "bin").mkdir(parents=True)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(home / "tools"), str(reach["tools"]), "/usr/bin"]))
+    hand = reach_settings(tmp_path, reach, [], ("~/tools/cache",))
+    filesystem = hand["sandbox"]["filesystem"]
+    assert str(home / "tools") not in filesystem["allowRead"] and str(reach["tools"]) in filesystem["allowRead"]
+    assert not [path for path in filesystem["denyWrite"] if covers(path, str(home / "tools" / "cache"))]
+
+
+def test_a_plugin_dir_holding_a_sandbox_write_entry_is_not_reopened(tmp_path: Path, home: Path, reach: dict) -> None:
+    hand = reach_settings(tmp_path, reach, [], ("~/plugin/cache",))
+    filesystem = hand["sandbox"]["filesystem"]
+    assert str(reach["plugin"]) not in filesystem["allowRead"]
+    assert not [path for path in filesystem["denyWrite"] if covers(path, str(reach["plugin"] / "cache"))]
+
+
+def test_a_path_directory_holding_a_clone_is_not_reopened(
+    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, clone = home / "work", home / "work" / "widgets"
+    (work / "bin").mkdir(parents=True)
+    clone.mkdir()
+    monkeypatch.setenv("PATH", os.pathsep.join([str(work), "/usr/bin"]))
+    local, policy = LocalConfig(clones={"widgets": clone}), Policy(repository_label="widgets")
+    hand = launch.hand_settings("ACME-7", clone, clone / ".worktrees" / "acme-7", policy, local, reach["protected"])
+    assert str(work) not in hand["sandbox"]["filesystem"]["allowRead"]
+    assert str(work) not in hand["sandbox"]["filesystem"]["denyWrite"]
