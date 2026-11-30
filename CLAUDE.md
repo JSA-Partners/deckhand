@@ -55,7 +55,8 @@
   tests use, and the store backed by Linear; `local.py` the records in deckhand's local SQLite
   file, `state.py` its message, hand and engine rows; `ops.py` the idempotent ensure operations over
   any store, with deterministic ids
-- `git.py` every git call and `gh.py` every `gh` call, each behind an injected runner; `policy.py`
+- `git.py` every git call, `process.py` the environment each program runs with and which PATH
+  entries are trusted, and `gh.py` every `gh` call, each behind an injected runner; `policy.py`
   a repository's `.claude/deckhand.toml`; `config.py` and `credentials.py` what stays on one
   person's machine; `launch.py` the sandboxed settings a hand or the captain runs under
 - Skills: `skills/<name>/SKILL.md` with YAML frontmatter: a hand's (story, spike, draft) and the
