@@ -26,8 +26,9 @@ CAPTAIN_SETTINGS = "captain-settings.json"
 CREDENTIALS = (".ssh", ".git-credentials", ".netrc", ".config/git/credentials", ".gnupg", ".aws", ".config/gcloud")
 NEVER_READ = (*CREDENTIALS, ".npmrc", ".docker", ".kube", ".config/doctl", "Library/Application Support/doctl")
 NEVER_READ += (".claude.json", ".claude")
-NEVER_WRITE = (".gitconfig", ".config/git", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile")
-NEVER_WRITE += (".profile", ".config/fish", "Library/LaunchAgents")
+NEVER_WRITE = (".gitconfig", ".config/git", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".config/zsh")
+NEVER_WRITE += (".bashrc", ".bash_profile", ".bash_login", ".profile", ".config/fish")
+NEVER_WRITE += (".local/share/fish/vendor_conf.d", "Library/LaunchAgents")
 CLAUDE_CONFIG = (
     ".claude/settings.json",
     ".claude/settings.local.json",

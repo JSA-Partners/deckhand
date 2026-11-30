@@ -469,7 +469,7 @@ def test_a_path_dir_named_in_another_case_refuses_on_macos(
 ) -> None:
     monkeypatch.setattr(sys, "platform", "darwin")
     with pytest.raises(Refusal, match="a PATH directory a hand could plant a command in$"):
-        reach_settings(tmp_path, reach, [], ("~/.LOCAL",))
+        reach_settings(tmp_path, reach, [], ("~/.LOCAL/BIN",))
 
 
 def test_the_captain_opens_in_focus_view_and_a_hand_does_not(layout: dict) -> None:
@@ -704,7 +704,8 @@ WRITE_SECRETS += [
     ("~/.config/git/hooks/*", ".config/git"),
     ("~/.aws/*", ".aws"),
 ]
-STARTUP = [".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".profile", ".config/fish"]
+STARTUP = [".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".config/zsh", ".bashrc", ".bash_profile"]
+STARTUP += [".bash_login", ".profile", ".config/fish", ".local/share/fish/vendor_conf.d"]
 WRITE_SECRETS += [(f"~/{name}", name) for name in [*STARTUP, "Library/LaunchAgents"]]
 WRITE_SECRETS += [("~/.config/fish/conf.d", ".config/fish"), ("~/Library/LaunchAgents/*", "Library/LaunchAgents")]
 
@@ -724,6 +725,15 @@ def test_a_relative_sandbox_write_entry_refuses(tmp_path: Path, home: Path, reac
     with pytest.raises(Refusal) as refused:
         reach_settings(tmp_path, reach, [], (entry,))
     assert refused.value.rule == f"sandbox_write entry {entry} is not an absolute path"
+
+
+@pytest.mark.parametrize("entry", ["~/.ZLOGOUT", "~/.Config/ZSH/x", "~/.local/share/FISH"])
+def test_a_never_write_path_named_in_another_case_refuses_on_macos(
+    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with pytest.raises(Refusal, match="which a hand must never write$"):
+        reach_settings(tmp_path, reach, [], (entry,))
 
 
 @pytest.mark.parametrize("entry", ["~/.config", "{tmp}/state", "{tmp}"])
