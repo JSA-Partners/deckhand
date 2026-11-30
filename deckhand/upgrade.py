@@ -68,14 +68,18 @@ def first_run(state: LocalState, now: str) -> str:
     return now
 
 
-# Clones come from config at start, so the notice is computed once, only on the run that stores the mark.
 def start(state: LocalState, now: str, runner: git.Runner) -> tuple[str, list[str]]:
     try:
         known = state.get(FIRST_RUN) is not None
         mark = first_run(state, now)
-        return mark, [] if known else legacy(config.local().clones, Path.home(), runner)
     except (Refusal, OSError):
         return "", []
+    if known:
+        return mark, []
+    try:
+        return mark, legacy(config.local().clones, Path.home(), runner)
+    except (Refusal, OSError):
+        return mark, []
 
 
 def merged_before(features: Iterable[Feature], me: str, since: str) -> list[tuple[str, Record]]:

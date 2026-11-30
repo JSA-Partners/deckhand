@@ -305,6 +305,9 @@ class Engine:
         self._linear.poke()
 
     def note(self) -> str:
+        return "; ".join(line for line in (self._note(), *self._legacy) if line)
+
+    def _note(self) -> str:
         newest = self._newest
         paused = budget.phrase(self._budget, self._clock())
         if paused:
@@ -313,8 +316,6 @@ class Engine:
             return READING
         if self._lines.newest():
             return self._lines.newest()
-        if self._legacy:
-            return "; ".join(self._legacy)
         if watch.deaf(self._fleets.latest(), watch.heard(self._state), self._clock(), self._woke):
             return watch.DEAF
         if self._reading is not None and self._reading.facts.get("cycle"):

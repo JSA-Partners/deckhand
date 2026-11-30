@@ -1095,13 +1095,7 @@ def ticking(start: float) -> Callable[[], str]:
     return lambda: iso(next(ms))
 
 
-@pytest.fixture
-def no_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
-
-
-def test_the_engine_names_5x_work_only_on_its_first_run(clone: Path, no_home: None):
+def test_the_engine_names_5x_work_only_on_its_first_run(clone: Path):
     five_x_clone(clone, worktrees=("acme-7",))
     rig = Rig(building())
     line = upgrade_named("widgets", "acme-7")
@@ -1110,7 +1104,7 @@ def test_the_engine_names_5x_work_only_on_its_first_run(clone: Path, no_home: No
     assert line not in again.note()
 
 
-def test_a_story_merged_before_the_first_run_starts_no_chore_hand(clone: Path, no_home: None):
+def test_a_story_merged_before_the_first_run_starts_no_chore_hand(clone: Path):
     store = released(CHORES[:1], FakeStore(now=ticking(T - 86400)))
     rig = Rig(store)
     rig.ready()
@@ -1121,10 +1115,19 @@ def test_a_story_merged_before_the_first_run_starts_no_chore_hand(clone: Path, n
     assert chores.after_status(store.records("s1"), "s1", 1, CHORES[0])[0] == chores.FOR_PERSON
 
 
-def test_a_story_merged_after_the_first_run_still_gets_its_chore_hand(clone: Path, no_home: None):
+def test_a_story_merged_after_the_first_run_still_gets_its_chore_hand(clone: Path):
     store = released(CHORES[:1], FakeStore(now=ticking(T + 60)))
     rig = Rig(store)
     rig.ready()
     rig.step()
     assert [a.name for a in rig.worker.submitted if isinstance(a, Launch)] == [NAME]
     assert chores.after_merge_for_person(store.records("s1"), "s1") == []
+
+
+def test_a_first_run_note_keeps_the_linear_failure_and_adds_the_5x_work(clone: Path):
+    five_x_clone(clone, worktrees=("acme-7",))
+    rig = Rig(building())
+    rig.linear.value = Linked(stores=None, reading=None, at=rig.clock(), error="network: Linear is unreachable")
+    rig.step()
+    line = upgrade_named("widgets", "acme-7")
+    assert rig.engine.note() == f"cannot read Linear: network: Linear is unreachable; {line}"

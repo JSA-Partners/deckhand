@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import upgrade
+from deckhand import git, upgrade
+from deckhand.step import Refusal
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 from tests.origin import IDENTITY
@@ -33,11 +34,6 @@ def named(label: str, *worktrees: str) -> str:
     )
 
 
-@pytest.fixture(autouse=True)
-def no_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
-
-
 def test_a_clone_with_5x_refs_and_worktrees_is_named(tmp_path: Path):
     clone = five_x_clone(tmp_path / "widgets")
     assert upgrade.legacy({"widgets": clone}, tmp_path / "home") == [named("widgets", "a", "b")]
@@ -60,6 +56,16 @@ def test_a_5x_project_setting_marks_the_clone(tmp_path: Path):
 def test_a_5x_clone_with_no_worktrees_and_a_missing_clone_name_nothing(tmp_path: Path):
     clone = five_x_clone(tmp_path / "widgets", worktrees=())
     assert upgrade.legacy({"widgets": clone, "gone": tmp_path / "gone"}, tmp_path / "home") == []
+
+
+def test_a_config_failure_keeps_the_mark_and_drops_only_the_notice(monkeypatch: pytest.MonkeyPatch):
+    def broken() -> None:
+        raise Refusal("config.toml: not valid TOML")
+
+    monkeypatch.setattr(upgrade.config, "local", broken)
+    with LocalState(default_path()) as state:
+        assert upgrade.start(state, "2026-11-30T10:00:00.000Z", git.run) == ("2026-11-30T10:00:00.000Z", [])
+        assert upgrade.first_run(state, "2026-12-01T10:00:00.000Z") == "2026-11-30T10:00:00.000Z"
 
 
 def test_first_run_is_stored_once():
