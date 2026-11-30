@@ -439,15 +439,17 @@ def test_apply_refuses_json():
     assert linear.writes == []
 
 
-def test_a_setup_rerun_keeps_sandbox_read(tmp_path: Path):
+def test_a_setup_rerun_keeps_sandbox_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(launch, "TEMP", ())
+    (Path.home() / "cache").mkdir(parents=True)
     config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
     config_dir.mkdir(parents=True)
-    (config_dir / "config.toml").write_text('sandbox_read = ["/opt/sdk"]\nsandbox_write = ["/opt/cache"]\n')
+    (config_dir / "config.toml").write_text('sandbox_read = ["/opt/sdk"]\nsandbox_write = ["~/cache"]\n')
     clone = tmp_path / "widgets"
     clone.mkdir()
     make(FakeLinear("ACME")).apply([*ARGS, "--clone", f"widgets={clone}"])
     written = LocalConfig.load(config_dir / "config.toml")
-    assert (written.sandbox_read, written.sandbox_write) == (["/opt/sdk"], ["/opt/cache"])
+    assert (written.sandbox_read, written.sandbox_write) == (["/opt/sdk"], ["~/cache"])
 
 
 def test_setup_refuses_a_sandbox_read_entry_holding_a_clone(tmp_path: Path):
@@ -488,7 +490,9 @@ def local_files(config_dir: Path) -> dict[str, tuple[int, str]]:
     }
 
 
-def test_setup_writes_config_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+def test_setup_writes_config_once(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(launch, "TEMP", ())
+    (Path.home() / ".cache" / "uv").mkdir(parents=True)
     config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
     config_dir.mkdir(parents=True)
     (config_dir / "config.toml").write_text('sandbox_write = ["~/.cache/uv"]\n\n[clones]\ngadgets = "/elsewhere"\n')

@@ -46,9 +46,8 @@ STORY, DRAFT, SPIKE = "story", "draft", "spike"
 PROMPTS = {STORY: "/deckhand:story {}", DRAFT: "/deckhand:draft {}", SPIKE: "/deckhand:spike {}"}
 BACKGROUNDED = re.compile(r"^backgrounded \u00b7 (\w+)", re.MULTILINE)
 COPY = re.compile(r"started a copy as (\w+)")
-
-
 WILDCARDS = frozenset("*?[")
+TEMP = (*map(Path, ("/tmp", "/private/tmp", "/var/folders", "/private/var/folders")), Path(tempfile.gettempdir()))
 
 
 @dataclass(frozen=True)
@@ -184,12 +183,18 @@ def _plugin() -> Path:
 
 
 # Git, a shell and launchd run what their config names, and deckhand's push and the plugin run outside the sandbox.
-def _check_sandbox_write(local: LocalConfig, protected: Protected) -> None:
-    never = (Path.home() / name for name in NEVER_WRITE)
-    opened = _never_read(protected, *protected.state, _plugin(), *never)
-    for entry in local.sandbox_write:
-        if (path := next(filter(None, map(opened, _forms(_write_base(entry)))), None)) is not None:
+def _check_sandbox_write(local: LocalConfig, protected: Protected, worktrees: list[Path]) -> None:
+    opened = _never_read(protected, *protected.state, _plugin(), *(Path.home() / name for name in NEVER_WRITE))
+    bases = [_write_base(entry) for entry in local.sandbox_write]
+    for index, (entry, base) in enumerate(zip(local.sandbox_write, bases, strict=True)):
+        if (path := next(filter(None, map(opened, _forms(base))), None)) is not None:
             raise Refusal(f"sandbox_write entry {entry} would open {path}, which a hand must never write")
+        # A hand could make a missing entry, or one in a place it writes, a link to a protected path.
+        if not base.exists():
+            raise Refusal(f"sandbox_write entry {entry} does not exist, so a hand could plant a link there")
+        places = _forms(*bases[:index], *bases[index + 1 :], *worktrees, *TEMP)
+        if (outer := next((o for o in places if any(_holds(o, form) for form in _forms(base))), None)) is not None:
+            raise Refusal(f"sandbox_write entry {entry} sits inside {outer}, where a hand could plant a link")
 
 
 def _writable(local: LocalConfig, worktrees: Iterable[Path]) -> list[Path]:
@@ -198,7 +203,8 @@ def _writable(local: LocalConfig, worktrees: Iterable[Path]) -> list[Path]:
 
 def check_sandbox_read(local: LocalConfig, protected: Protected, worktrees: Iterable[Path] = ()) -> None:
     check_entries(local)
-    _check_sandbox_write(local, protected)
+    worktrees = list(worktrees)
+    _check_sandbox_write(local, protected, worktrees)
     opened = _never_read(protected)
     writable = _writable(local, worktrees)
     for entry in local.sandbox_read:

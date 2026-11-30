@@ -29,11 +29,16 @@ CLAUDE_CONFIG = (
 )
 
 
+SYSTEM_TEMP = launch.TEMP
+
+
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = (tmp_path / "home").resolve()
     path.mkdir()
     monkeypatch.setenv("HOME", str(path))
+    # The test folder sits under the system temp folders, where a sandbox_write entry may never be.
+    monkeypatch.setattr(launch, "TEMP", ())
     return path
 
 
@@ -57,7 +62,9 @@ def layout(tmp_path: Path, home: Path) -> dict:
     worktree, worktree_real = linked(tmp_path, "worktree")
     protected = launch.protected(config, state)
     policy = Policy(repository_label="widgets", sandbox_domains=["github.com", "proxy.golang.org"])
-    local = LocalConfig(sandbox_write=["~/.cache/uv", "/opt/cache"])
+    (home / ".cache" / "uv").mkdir(parents=True)
+    (tmp_path / "cache").mkdir()
+    local = LocalConfig(sandbox_write=["~/.cache/uv", str(tmp_path / "cache")])
     settings = launch.hand_settings("ACME-7", clone, worktree, policy, local, protected, environ={})
     return {
         "settings": settings,
@@ -67,6 +74,7 @@ def layout(tmp_path: Path, home: Path) -> dict:
         "state": (state, state_real),
         "clone": (clone, clone_real),
         "worktree": (worktree, worktree_real),
+        "cache": tmp_path / "cache",
     }
 
 
@@ -195,7 +203,7 @@ def test_a_hand_refuses_peer_messages_and_cannot_notify(layout: dict) -> None:
     assert settings["env"]["DECKHAND_ROLE"] == "hand"
     assert settings["env"]["DECKHAND_STORY"] == "ACME-7"
     assert settings["sandbox"]["network"]["allowedDomains"] == ["github.com", "proxy.golang.org"]
-    assert settings["sandbox"]["filesystem"]["allowWrite"] == ["~/.cache/uv", "/opt/cache"]
+    assert settings["sandbox"]["filesystem"]["allowWrite"] == ["~/.cache/uv", str(layout["cache"])]
 
 
 def test_a_hand_sandbox_allows_no_unix_socket(layout: dict) -> None:
@@ -460,6 +468,7 @@ def test_sandbox_write_holding_a_path_dir_refuses(
     local = LocalConfig(sandbox_write=[str(tmp_path / entry)])
     with pytest.raises(Refusal, match="PATH"):
         launch.hand_settings("ACME-7", tmp_path / "clone", tmp_path / "clone", policy, local, protected)
+    (tmp_path / "cache").mkdir()
     local = LocalConfig(sandbox_write=[str(tmp_path / "cache")])
     launch.hand_settings("ACME-7", tmp_path / "clone", tmp_path / "clone", policy, local, protected)
 
@@ -545,6 +554,7 @@ def test_an_installed_hands_path_names_the_plugin_it_runs_from(
 def reach(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     tools, plugin = home / ".local" / "bin", home / "plugin"
     tools.mkdir(parents=True)
+    (home / ".cache" / "uv").mkdir(parents=True)
     plugin.mkdir()
     # The test folder sits under the temporary directory, which deckhand never trusts on PATH.
     monkeypatch.setattr(process, "_untrusted_roots", lambda extra=(): [])
@@ -753,10 +763,48 @@ def test_a_sandbox_write_entry_holding_a_protected_path_refuses(
         reach_settings(tmp_path, reach, [], (entry.format(tmp=tmp_path),))
 
 
+def test_a_sandbox_write_entry_that_does_not_exist_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [], ("~/cache/*",))
+    assert refused.value.rule == "sandbox_write entry ~/cache/* does not exist, so a hand could plant a link there"
+
+
+@pytest.mark.parametrize(("entries", "outer"), [(("~/a", "~/a/b"), "a"), (("~/a/b/*", "~/a/*"), "a")])
+def test_a_sandbox_write_entry_inside_another_refuses(
+    tmp_path: Path, home: Path, reach: dict, entries: tuple[str, str], outer: str
+) -> None:
+    (home / "a" / "b").mkdir(parents=True)
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [], entries)
+    inner = next(entry for entry in entries if "/b" in entry)
+    rule = f"sandbox_write entry {inner} sits inside {home / outer}, where a hand could plant a link"
+    assert refused.value.rule == rule
+
+
+def test_a_sandbox_write_entry_inside_the_worktree_refuses(tmp_path: Path, home: Path, reach: dict) -> None:
+    worktree = tmp_path / "clone" / ".worktrees" / "acme-7"
+    (worktree / "cache").mkdir(parents=True)
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [], (str(worktree / "cache"),))
+    assert refused.value.rule.endswith(f"sits inside {worktree}, where a hand could plant a link")
+
+
+@pytest.mark.parametrize("entry", ["/tmp", "/tmp/*", "{tmp}/cache"])
+def test_a_sandbox_write_entry_in_a_system_temp_folder_refuses(
+    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    (tmp_path / "cache").mkdir()
+    monkeypatch.setattr(launch, "TEMP", SYSTEM_TEMP)
+    local = LocalConfig(sandbox_write=[entry.format(tmp=tmp_path)])
+    with pytest.raises(Refusal, match="^sandbox_write entry .* sits inside .*, where a hand could plant a link$"):
+        launch.check_sandbox_read(local, reach["protected"])
+
+
 def test_a_path_directory_holding_a_sandbox_write_entry_is_not_reopened(
     tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (home / "tools" / "bin").mkdir(parents=True)
+    (home / "tools" / "cache").mkdir()
     monkeypatch.setenv("PATH", os.pathsep.join([str(home / "tools"), str(reach["tools"]), "/usr/bin"]))
     hand = reach_settings(tmp_path, reach, [], ("~/tools/cache",))
     filesystem = hand["sandbox"]["filesystem"]
