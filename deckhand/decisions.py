@@ -273,6 +273,8 @@ def check(pending: Pending, state: Path) -> Answer:
         raise Refusal(f"the pending question for {pending.nonce} differs from the question the person saw")
     if not _saw_the_options(pending, found):
         raise Refusal(f"the options the person saw for {pending.nonce} differ from the pending question")
+    if found.role == "hand":
+        raise Refusal(f"the answer to {pending.nonce} was recorded in a hand session; ask the person again")
     if found.copied:
         raise Refusal(f"the answer for {pending.nonce} is copied from recent agent output")
     said = found.answer.strip().casefold()
@@ -321,7 +323,7 @@ def decide(
         pending.subject,
         pending.version,
         f"person:{found.session_id}",
-        {"answer": answer, "question": pending.question, "nonce": pending.nonce, "by": by}
+        {"answer": answer, "question": pending.question, "nonce": pending.nonce, "by": by, "via": answers.role()}
         | ({"note": note} if note is not None else {})
         | ({"item": pending.detail} if pending.kind == ITEM else {})
         | ({"name": name} if name and pending.kind in _MIRRORED else {})
