@@ -447,7 +447,7 @@ class Diffing(Shell):
         self.broken = ""
 
     def __call__(self, argv, cwd=None, stdin=None, timeout=None):
-        if argv[:2] == ["git", "diff"]:
+        if argv[3:4] == ["diff"]:
             self.argvs.append(argv)
             return subprocess.CompletedProcess(argv, 0, self.diff, "")
         if argv[:3] == ["git", "branch", "--show-current"]:

@@ -58,7 +58,7 @@ def _paths(header: list[str]) -> tuple[str, str]:
                     return line[len(prefix) :].split("\t")[0]
         return ""
 
-    new = find("+++ b/", "rename to ")
+    new = find("+++ b/", "rename to ", "--- a/")
     old = find("--- a/", "rename from ")
     if not new or not old:
         both = re.match(r"diff --git a/(.+) b/(.+)$", header[0])

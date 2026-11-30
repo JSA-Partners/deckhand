@@ -239,6 +239,14 @@ def test_a_hung_tuicr_does_not_hold_signoff_context() -> None:
     assert fake.timeouts == [10, 10]
 
 
+def test_a_deleted_file_takes_its_path_from_the_minus_line() -> None:
+    path = "x b/y.py"
+    diff = (
+        f"diff --git a/{path} b/{path}\ndeleted file mode 100644\n--- a/{path}\t\n+++ /dev/null\n@@ -1 +0,0 @@\n-one\n"
+    )
+    assert [(hunk.path, hunk.old_path) for hunk in tuicr.parse_hunks(diff)] == [(path, path)]
+
+
 def test_a_slug_without_a_commit_range_matches_no_review_commit() -> None:
     fake = Tuicr(sessions=[{"slug": "acme/widgets@acme-1-orders/pr/7"}])
     assert tuicr.session_for(Path("/work"), "e024343" + "1" * 33, fake) is None

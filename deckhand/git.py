@@ -236,7 +236,7 @@ def dirty(worktree: Path, runner: Runner = run) -> bool:
 
 
 def diff(worktree: Path, base: str, paths: list[str] | None = None, runner: Runner = run) -> str:
-    argv = ["git", "diff", f"{base}...HEAD"]
+    argv = ["git", "-c", "core.quotePath=false", "diff", f"{base}...HEAD"]
     if paths:
         argv += ["--", *paths]
     return call(argv, worktree, runner)
