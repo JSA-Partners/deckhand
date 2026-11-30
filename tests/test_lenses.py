@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from deckhand import answers, lenses
+from deckhand import policy as policies
 from deckhand.lenses import BRANCH, PLAN, lenses_for
 from deckhand.policy import Policy
 from deckhand.step import Refusal
@@ -93,6 +95,15 @@ def test_a_project_lens_gone_from_origin_refuses(tmp_path: Path) -> None:
     (clone / ".claude" / "deckhand" / "lenses" / "money.md").write_text("local")
     with pytest.raises(Refusal, match="the lens money has no file"):
         lenses.path_of("money", clone)
+
+
+def test_a_project_lens_with_origin_head_unset_refuses_with_that_rule(tmp_path: Path) -> None:
+    clone = tmp_path / "widgets"
+    publish(clone, {".claude/deckhand/lenses/money.md": "origin"})
+    subprocess.run(["git", "remote", "set-head", "origin", "--delete"], cwd=clone, check=True)
+    with pytest.raises(Refusal) as refused:
+        lenses.path_of("money", clone)
+    assert refused.value.rule == f"{clone / lenses.PROJECT / 'money.md'}: {policies.UNSET}"
 
 
 def test_a_plugin_lens_is_its_own_file(tmp_path: Path) -> None:
