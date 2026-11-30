@@ -54,6 +54,25 @@ def test_slot_cap_must_be_an_integer(tmp_path, text):
     assert "slot_cap" in refused.value.rule
 
 
+def test_a_toml_typo_names_its_line_and_column(tmp_path):
+    path = write_config(tmp_path, "slot_cap = 2\nteam_key = = 1\n")
+
+    with pytest.raises(Refusal) as refused:
+        LocalConfig.load(path)
+
+    assert refused.value.rule.startswith(f"{path}: not valid TOML: ")
+    assert "line 2, column" in refused.value.rule
+
+
+def test_an_empty_clone_path_refuses(tmp_path):
+    path = write_config(tmp_path, '[clones]\n"acme/widgets" = ""\n')
+
+    with pytest.raises(Refusal) as refused:
+        LocalConfig.load(path)
+
+    assert refused.value.rule == f"{path}: clone acme/widgets is empty"
+
+
 def test_unknown_key_refuses(tmp_path):
     path = write_config(tmp_path, "slot_capp = 2\n")
 

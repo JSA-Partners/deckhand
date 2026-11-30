@@ -30,9 +30,24 @@ def _sandboxed() -> bool:
     return False
 
 
+def _silence_stdout() -> None:
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, sys.stdout.fileno())
+    except (OSError, ValueError):
+        pass
+    finally:
+        os.close(devnull)
+
+
 def main(argv: list[str]) -> int:
     try:
         return _main(argv)
+    except KeyboardInterrupt:
+        return 130
+    except BrokenPipeError:
+        _silence_stdout()
+        return 0
     finally:
         store_open.flush()
 
@@ -68,6 +83,8 @@ def _main(argv: list[str]) -> int:
             print(f"deckhand: {argv[0]} context: {error.command} failed (exit {error.code}): {error.stderr_tail}")
         except LinearError as error:
             print(f"deckhand: {argv[0]} context could not be read: {error.code}: {error.message}")
+        except BrokenPipeError:
+            raise
         except Exception as problem:
             print(f"deckhand: {argv[0]} context could not be read: {type(problem).__name__}")
         return 0
@@ -82,6 +99,8 @@ def _main(argv: list[str]) -> int:
     except GitError as error:
         print(f"deckhand: {argv[0]} failed (exit {error.code}): {error.stderr_tail}", file=sys.stderr)
         return 1
+    except BrokenPipeError:
+        raise
     except Exception as problem:
         print(f"deckhand: {argv[0]} apply failed: {type(problem).__name__}", file=sys.stderr)
         return 1

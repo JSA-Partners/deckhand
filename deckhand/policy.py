@@ -61,8 +61,8 @@ def described(rule: str, clone: Path, label: str) -> str:
     detail = rule.removeprefix(f"{clone / FILE}: ")
     if detail == "file not found":
         return f"{FILE} is missing in clone {label}"
-    if detail == "not valid TOML":
-        return f"{FILE} is not valid TOML in clone {label}"
+    if detail.startswith("not valid TOML"):
+        return f"{FILE} {detail.replace('not valid TOML', 'is not valid TOML', 1)} in clone {label}"
     return f"{detail} in {FILE} of clone {label}"
 
 

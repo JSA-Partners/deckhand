@@ -167,6 +167,19 @@ def test_run_prints_what_stopping_the_hands_left_after_the_screen(
     assert capsys.readouterr().out == "ACME-1: error: one fatal: [2Jtwo\n"
 
 
+def test_a_second_ctrl_c_during_close_exits_quietly(monkeypatch: pytest.MonkeyPatch, capsys):
+    def watch(read_status, poller, clock, color, g, running):
+        def interrupted() -> None:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(running, "close", interrupted)
+        return []
+
+    run(monkeypatch, watch)
+    assert "Traceback" not in capsys.readouterr().err
+    assert engine.lock(answers.state_dir()) is not None
+
+
 def test_leaving_says_it_finishes_an_action_in_flight(monkeypatch: pytest.MonkeyPatch, capsys):
     def watch(read_status, poller, clock, color, g, running):
         monkeypatch.setattr(running, "finishing", lambda: True)

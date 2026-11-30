@@ -184,7 +184,10 @@ def test_policy_sandbox_domains(tmp_path):
     ("text", "said"),
     [
         (None, ".claude/deckhand.toml is missing in clone widgets"),
-        ("repository_label = [", ".claude/deckhand.toml is not valid TOML in clone widgets"),
+        (
+            "repository_label = [",
+            ".claude/deckhand.toml is not valid TOML: Invalid value (at end of document) in clone widgets",
+        ),
         ('repository_label = "w"\nbogus = 1\n', "unknown key bogus in .claude/deckhand.toml of clone widgets"),
     ],
 )
