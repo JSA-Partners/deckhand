@@ -176,6 +176,12 @@ def test_a_hand_refuses_peer_messages_and_cannot_notify(layout: dict) -> None:
     assert settings["sandbox"]["filesystem"]["allowWrite"] == ["~/.cache/uv", "/opt/cache"]
 
 
+def test_a_hand_sandbox_allows_no_unix_socket(layout: dict) -> None:
+    network = layout["settings"]["sandbox"]["network"]
+    assert network["allowAllUnixSockets"] is False
+    assert "allowUnixSockets" not in network
+
+
 def test_git_metadata_unwritable(layout: dict) -> None:
     deny = layout["settings"]["permissions"]["deny"]
     deny_write = layout["settings"]["sandbox"]["filesystem"]["denyWrite"]

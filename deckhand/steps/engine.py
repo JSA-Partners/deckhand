@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from deckhand import answers, brief, config, engine, fleet, git, hosts, linker, status
+from deckhand import answers, brief, config, engine, fleet, git, hosts, linker, process, status
 from deckhand.poller import Poller
 from deckhand.step import Refusal, register, team_key
 from deckhand.store.local import default_path
@@ -101,6 +101,7 @@ class Engine:
         held = engine.lock(state_dir)
         if held is None:
             raise Refusal(f"the engine already runs in another tab{_holder(state_dir)}")
+        process.record_agent(state_dir, os.environ)
         from deckhand import tui
 
         runner, clock = self._runner, self._clock

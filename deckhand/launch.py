@@ -182,7 +182,7 @@ def hand_settings(
     guarded = _guarded(protected, deny, unwritable, denied)
     filesystem = {"allowWrite": list(local.sandbox_write), **guarded["filesystem"]}
     sandbox = _sandbox(HAND_EXEMPT, filesystem, guarded["credentials"])
-    sandbox["network"] = {"allowedDomains": list(policy.sandbox_domains)}
+    sandbox["network"] = {"allowedDomains": list(policy.sandbox_domains), "allowAllUnixSockets": False}
     return {
         "env": env,
         "permissions": {

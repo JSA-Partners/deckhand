@@ -4,7 +4,7 @@ import os
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from deckhand import config
@@ -18,7 +18,7 @@ NO_PROMPT = (
 
 UNHOOKED = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
 
-CLAUDE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR", "SSH_AUTH_SOCK")
+CLAUDE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "TMPDIR")
 CLAUDE_ENV += ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 CLAUDE_ENV += ("GIT_SSH_COMMAND", "GIT_SSH", "GIT_CONFIG_GLOBAL", "GIT_ASKPASS", "SSH_ASKPASS")
 CLAUDE_ENV += ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "AWS_REGION", "AWS_PROFILE", "CLOUD_ML_REGION")
@@ -99,8 +99,33 @@ def passed(name: str) -> bool:
 
 # A hand inherits the engine's environment, so a claude process gets only what it needs; git may authenticate by it.
 def environment(program: str, search: str) -> dict[str, str]:
+    from deckhand import answers
+
     held = {**os.environ, "PATH": search}
-    return {k: v for k, v in held.items() if passed(k)} if program == "claude" else held
+    if program == "claude":
+        return {k: v for k, v in held.items() if passed(k)}
+    if "SSH_AUTH_SOCK" not in held and (socket := agent_socket(answers.state_dir())):
+        held["SSH_AUTH_SOCK"] = socket
+    return held
+
+
+AGENT_FILE = "ssh-agent"
+
+
+def record_agent(state: Path, environ: Mapping[str, str]) -> None:
+    path = state / AGENT_FILE
+    path.unlink(missing_ok=True)
+    if environ.get("SSH_AUTH_SOCK"):
+        state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
+            handle.write(environ["SSH_AUTH_SOCK"])
+
+
+def agent_socket(state: Path) -> str | None:
+    try:
+        return (state / AGENT_FILE).read_text().strip() or None
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def run(
