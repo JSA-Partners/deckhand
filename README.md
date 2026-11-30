@@ -68,16 +68,32 @@ draft you no longer want can be dropped.
 Linear shows your plan approval on each story as a link to the Contract document, and your sign-off
 on the story as a link to the signed commit. A Story map document in the project holds the story
 map for teammates. deckhand writes these and never reads them back. Each command reads Linear fewer
-than ten times, except saving the story map, plus one read for each older feature with an open
-chore.
+than ten times, except saving the story map, plus at most two reads for the first older feature
+with an open chore and one for each further one.
 
-Hands run in Claude Code's sandbox. The captain's Bash hook fails closed, so a command it cannot
-read is refused. A hand cannot read credentials (deckhand's config, `gh`, ssh,
-git), cannot push or write to GitHub except through deckhand, cannot forge your answers, cannot
-write `.git` or Claude Code's settings, and runs without MCP tools, messages or notifications. A
-change it wants to Claude Code's own config reaches you as a queue item. One gap is deliberate:
-`checks apply` runs a hand's tests, and any check command a hand adds to `.claude/deckhand.toml`,
-with deckhand's access.
+Hands run in Claude Code's sandbox, and Claude Code 2.1.257 or later is needed to keep your home
+unreadable. The captain's Bash hook fails closed, so a command it cannot read is refused.
+
+- A hand reads nothing in your home outside its worktree, the clone's git folder, the plugin, the
+  directories on its PATH and deckhand's state. Everything else in home is denied by default, and
+  `sandbox_read` in `config.toml` opens more.
+- A hand cannot read credentials (deckhand's config, `gh`, ssh, git), cannot push or write to GitHub
+  except through deckhand, cannot forge your answers, cannot write `.git` or Claude Code's settings,
+  and runs without MCP tools, messages or notifications. A change it wants to Claude Code's own
+  config reaches you as a queue item.
+- Model credentials, and any variable ending in `_TOKEN`, `_KEY`, `_SECRET`, `_PASSWORD` or
+  `_PASSPHRASE`, never reach a hand's shell.
+- WebSearch is off for hands, and WebFetch reaches only the policy's `sandbox.domains`. The sandbox
+  opens no Unix sockets.
+- The SSH agent is used only by deckhand's own push.
+- A hand may change instruction files in its branch (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
+  `.claude/rules/` and `.claude/output-styles/`), and sign-off lists each one to check.
+- Every decision is recorded with the role of the session that gave it. In a session that is neither
+  captain nor hand, the record's `via` is what that session reported, not proof, so the decision
+  rests on trust plus the audit trail.
+- One gap is deliberate: `checks apply` runs a hand's tests with deckhand's access. A check a hand
+  adds to `.claude/deckhand.toml` runs only after you merge it, since policy is read from origin's
+  default branch.
 
 ## Install
 
@@ -103,6 +119,28 @@ claude plugin marketplace add JSA-Partners/deckhand
 claude plugin install deckhand@jsapartners
 ```
 
+### Repository policy
+
+`/deckhand:setup` reads each repository and opens a pull request that adds `.claude/deckhand.toml`.
+Stories in that repository start after you merge it, because policy is read from origin's default
+branch and never from a checkout. The keys:
+
+- `repository_label`: the label the repository carries on the team's board
+- `checks`: the commands that lint and test the repository
+- `tier_tools`: tools a hand may add at a risk tier, keyed `0` to `4`
+- `sensitive_paths`: path globs whose change a review flags
+- `extra_lenses`: lenses a review adds at the `plan` or `branch` stage, named from
+  `.claude/deckhand/lenses/`
+- `design`: whether the repository has design work, which adds the design lens
+- `second_signoff`: whether a merge waits for a second sign-off
+- `sandbox.domains`: the hosts the tests reach, open to a hand's sandbox
+
+Two keys in `~/.config/deckhand/config.toml` are yours alone. `sandbox_read` lists absolute paths a
+hand may also read, and `sandbox_write` lists paths it may also write. Deckhand refuses an entry
+that would open a credential folder or make a hand's own worktree unwritable. A PATH program that
+is a link into another folder under home, such as a toolchain manager's versions folder, needs that
+folder in `sandbox_read`.
+
 ### Credentials
 
 Both files live in `~/.config/deckhand/`, readable by you alone (`chmod 600`):
@@ -117,8 +155,25 @@ claude plugin update deckhand@jsapartners
 ```
 
 Then restart every running Claude Code session, because a session keeps the version it started
-with. Run `/deckhand:setup` again when an update changes the captain's settings, since setup writes
+with, and the engine too. A running engine stops launching hands and tells you when a newer version
+is installed. Run `/deckhand:setup` again when an update changes the captain's settings, since setup writes
 them.
+
+### Upgrading from 5.x
+
+6.0 does not migrate. It keeps stories in Linear in place of GitHub issues, and it leaves 5.x data
+and worktrees where they are and starts nothing for them. Finish or park 5.x stories first, or pin
+5.1.2 until they are done:
+
+```bash
+claude plugin marketplace remove jsapartners
+claude plugin marketplace add JSA-Partners/deckhand#v5.1.2
+claude plugin install deckhand@jsapartners
+```
+
+`/deckhand:next` no longer runs a step. It explains the move and names any 5.x worktrees in the
+clone. Setup and the engine's first run list the same worktrees. A chore of a story you merged
+before deckhand first ran on the machine comes to your queue once, rather than going to a hand.
 
 ## Usage
 
