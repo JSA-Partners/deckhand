@@ -26,6 +26,7 @@ CAPTAIN_SETTINGS = "captain-settings.json"
 CREDENTIALS = (".ssh", ".git-credentials", ".netrc", ".config/git/credentials", ".gnupg", ".aws", ".config/gcloud")
 NEVER_READ = (*CREDENTIALS, ".npmrc", ".docker", ".kube", ".config/doctl", "Library/Application Support/doctl")
 NEVER_READ += (".claude.json", ".claude")
+NEVER_WRITE = (".gitconfig", ".config/git")
 CLAUDE_CONFIG = (
     ".claude/settings.json",
     ".claude/settings.local.json",
@@ -159,9 +160,9 @@ def _write_base(entry: str) -> Path:
     ).expanduser()
 
 
-def _never_read(protected: Protected) -> Callable[[Path], Path | None]:
+def _never_read(protected: Protected, *more: Path) -> Callable[[Path], Path | None]:
     home = _forms(Path.home())
-    secrets = [*protected.secrets, *_forms(*(Path.home() / name for name in NEVER_READ))]
+    secrets = [*protected.secrets, *_forms(*(Path.home() / name for name in NEVER_READ), *more)]
 
     def opened(path: Path) -> Path | None:
         if any(_key(path) == _key(root) for root in home):
@@ -175,7 +176,16 @@ def _clean(paths: Iterable[Path], opened: Callable[[Path], Path | None]) -> list
     return _forms(*(path for path in paths if not any(opened(form) for form in _forms(path))))
 
 
+# Git runs a command its config names, and deckhand's own push runs git outside the sandbox.
+def _check_sandbox_write(local: LocalConfig, protected: Protected) -> None:
+    opened = _never_read(protected, *protected.state, *(Path.home() / name for name in NEVER_WRITE))
+    for entry in local.sandbox_write:
+        if (path := next(filter(None, map(opened, _forms(_write_base(entry)))), None)) is not None:
+            raise Refusal(f"sandbox_write entry {entry} would open {path}, which a hand must never write")
+
+
 def check_sandbox_read(local: LocalConfig, protected: Protected, worktrees: Iterable[Path] = ()) -> None:
+    _check_sandbox_write(local, protected)
     opened = _never_read(protected)
     writable = _forms(*local.clones.values(), *worktrees, *map(_write_base, local.sandbox_write))
     for entry in local.sandbox_read:
@@ -260,7 +270,6 @@ def hand_settings(
     clones = _forms(clone)
     worktrees = _forms(worktree)
     env = _hand_env(ref, clones + worktrees, kind, policy.sandbox_domains)
-    _refuse_path_writes(local.sandbox_write, env["PATH"])
     deny = [*NO_DIALOG, "WebSearch", *([] if policy.sandbox_domains else ["WebFetch"])]
     deny += [_rule("Edit", path / ".git", "/**") for path in clones]
     deny += [_rule("Edit", path / ".git") for path in worktrees]
@@ -268,6 +277,7 @@ def hand_settings(
     inputs = captain_inputs()
     _refuse_plugin_in_reach(clone, worktree, local)
     reopened = readable(local, env, protected, [worktree])
+    _refuse_path_writes(local.sandbox_write, env["PATH"])
     writable = [path for path in _writable_in_home(local, protected) if path not in reopened]
     # additionalDirectories opens the file tools for writes too, so each reopened path is denied them.
     fresh = [path for path in reopened if path not in protected.state]

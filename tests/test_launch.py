@@ -649,3 +649,29 @@ def test_an_old_or_unreadable_claude_refuses(output: str, shown: str) -> None:
         f"Claude Code {shown} is older than 2.1.257, which a hand needs to keep your home unreadable; "
         "update Claude Code"
     )
+
+
+WRITE_SECRETS = [("~", ""), ("~/*", ""), ("~/.ssh", ".ssh"), ("~/.ssh/keys", ".ssh"), ("~/.gitconfig", ".gitconfig")]
+WRITE_SECRETS += [
+    ("~/.config/git", ".config/git/credentials"),
+    ("~/.config/git/hooks/*", ".config/git"),
+    ("~/.aws/*", ".aws"),
+]
+
+
+@pytest.mark.parametrize(("entry", "opened"), WRITE_SECRETS)
+def test_a_sandbox_write_entry_that_opens_a_secret_refuses(
+    tmp_path: Path, home: Path, reach: dict, entry: str, opened: str
+) -> None:
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [], (entry,))
+    path = home / opened if opened else home
+    assert refused.value.rule == f"sandbox_write entry {entry} would open {path}, which a hand must never write"
+
+
+@pytest.mark.parametrize("entry", ["~/.config", "{tmp}/state", "{tmp}"])
+def test_a_sandbox_write_entry_holding_a_protected_path_refuses(
+    tmp_path: Path, home: Path, reach: dict, entry: str
+) -> None:
+    with pytest.raises(Refusal, match="^sandbox_write entry .* which a hand must never write$"):
+        reach_settings(tmp_path, reach, [], (entry.format(tmp=tmp_path),))
