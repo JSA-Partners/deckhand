@@ -710,11 +710,24 @@ def test_a_path_directory_holding_a_sandbox_write_entry_is_not_reopened(
     assert not [path for path in filesystem["denyWrite"] if covers(path, str(home / "tools" / "cache"))]
 
 
-def test_a_plugin_dir_holding_a_sandbox_write_entry_is_not_reopened(tmp_path: Path, home: Path, reach: dict) -> None:
-    hand = reach_settings(tmp_path, reach, [], ("~/plugin/cache",))
-    filesystem = hand["sandbox"]["filesystem"]
-    assert str(reach["plugin"]) not in filesystem["allowRead"]
-    assert not [path for path in filesystem["denyWrite"] if covers(path, str(reach["plugin"] / "cache"))]
+@pytest.mark.parametrize("entry", ["~/plugin/deckhand", "~/plugin"])
+def test_a_sandbox_write_entry_in_or_over_the_plugin_dir_refuses(
+    tmp_path: Path, home: Path, reach: dict, entry: str
+) -> None:
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [], (entry,))
+    assert (
+        refused.value.rule == f"sandbox_write entry {entry} would open {reach['plugin']}, which a hand must never write"
+    )
+
+
+def test_a_sandbox_write_entry_over_the_installed_plugin_refuses(
+    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DECKHAND_PLUGIN_DIR")
+    installed = Path(launch.__file__).resolve().parent.parent
+    with pytest.raises(Refusal, match=f"would open {re.escape(str(installed))}, which a hand must never write"):
+        launch.check_sandbox_read(LocalConfig(sandbox_write=[str(installed / "deckhand")]), reach["protected"])
 
 
 def test_a_path_directory_holding_a_clone_is_not_reopened(
@@ -757,7 +770,9 @@ def test_setup_suggests_the_folder_a_path_program_links_into(tmp_path: Path, hom
     (tools / "secret").symlink_to(program(home / ".aws" / "bin" / "aws"))
     (tools / "read").symlink_to(program(home / ".cargo" / "bin" / "cargo"))
     (tools / "broken").symlink_to(home / "gone")
-    local = LocalConfig(sandbox_read=["~/.cargo"])
+    (tools / "cached").symlink_to(program(home / ".cache" / "uv" / "bin" / "uvx"))
+    (tools / "cloned").symlink_to(program(home / "work" / "widgets" / "bin" / "w"))
+    local = LocalConfig(sandbox_read=["~/.cargo"], sandbox_write=["~/.cache/uv"], clones={"widgets": home / "work"})
     found = launch.suggested_reads({"PATH": f"{tools}{os.pathsep}/usr/bin"}, local, reach["protected"])
     assert found == [home / ".local" / "share" / "tool" / "1.0" / "bin"]
 

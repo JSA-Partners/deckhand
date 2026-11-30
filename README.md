@@ -141,8 +141,8 @@ Two keys in `~/.config/deckhand/config.toml` are yours alone. `sandbox_read` lis
 hand may also read, and `sandbox_write` lists paths it may also write. Deckhand refuses a
 `sandbox_read` entry that opens home itself or a credential folder, or that would make a clone, a
 worktree or a `sandbox_write` path unwritable. It refuses a `sandbox_write` entry that is home
-itself, that holds or sits inside a credential folder, deckhand's config or state, `~/.gitconfig`
-or `~/.config/git`, or that holds a directory on a hand's PATH.
+itself, that holds or sits inside a credential folder, deckhand's config, state or plugin,
+`~/.gitconfig` or `~/.config/git`, or that holds a directory on a hand's PATH.
 
 A PATH program that is a link into another folder under home, such as a toolchain manager's
 versions folder, needs that folder in `sandbox_read`. Setup prints a `sandbox_read suggestion:`

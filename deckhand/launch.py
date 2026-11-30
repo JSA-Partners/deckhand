@@ -176,9 +176,15 @@ def _clean(paths: Iterable[Path], opened: Callable[[Path], Path | None]) -> list
     return _forms(*(path for path in paths if not any(opened(form) for form in _forms(path))))
 
 
-# Git runs a command its config names, and deckhand's own push runs git outside the sandbox.
+def _plugin() -> Path:
+    plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
+    return Path(plugin) if plugin else Path(__file__).resolve().parent.parent
+
+
+# Git runs a command its config names, and deckhand's own push and the plugin run outside the sandbox.
 def _check_sandbox_write(local: LocalConfig, protected: Protected) -> None:
-    opened = _never_read(protected, *protected.state, *(Path.home() / name for name in NEVER_WRITE))
+    never = (Path.home() / name for name in NEVER_WRITE)
+    opened = _never_read(protected, *protected.state, _plugin(), *never)
     for entry in local.sandbox_write:
         if (path := next(filter(None, map(opened, _forms(_write_base(entry)))), None)) is not None:
             raise Refusal(f"sandbox_write entry {entry} would open {path}, which a hand must never write")
@@ -208,13 +214,13 @@ def _path_in_home(env: Mapping[str, str]) -> list[Path]:
     return [path for path in on_path if any(_holds(root, path.resolve()) for root in home)]
 
 
-# A reopened path is denied writes, so a computed one that holds a writable path is left out.
+# A reopened path is denied writes, so a PATH directory that holds a writable path is left out.
 def _reach(local: LocalConfig, env: Mapping[str, str], protected: Protected, worktrees: Iterable[Path]) -> list[Path]:
     plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
     writable = _writable(local, worktrees)
-    computed = [*([Path(plugin)] if plugin else []), *_path_in_home(env)]
-    kept = [path for path in computed if not any(_holds(form, held) for form in _forms(path) for held in writable)]
-    return _clean([*protected.state, *kept, *map(Path, local.sandbox_read)], _never_read(protected))
+    kept = [path for path in _path_in_home(env) if not any(_holds(f, w) for f in _forms(path) for w in writable)]
+    reach = [*protected.state, *([Path(plugin)] if plugin else []), *kept, *map(Path, local.sandbox_read)]
+    return _clean(reach, _never_read(protected))
 
 
 def _linked_out(folder: Path) -> Iterable[Path]:
@@ -233,7 +239,9 @@ def suggested_reads(env: Mapping[str, str], local: LocalConfig, protected: Prote
     home, reach, opened = _forms(Path.home()), _reach(local, env, protected, ()), _never_read(protected)
     found = {path for folder in _path_in_home(env) for path in _linked_out(folder)}
     kept = [path for path in found if any(_holds(root, path) for root in home)]
-    kept = [path for path in kept if not any(_holds(root, path) for root in reach)]
+    writable = _writable(local, ())
+    kept = [path for path in kept if not any(_holds(root, path) for root in [*reach, *writable])]
+    kept = [path for path in kept if not any(_holds(path, held) for held in writable)]
     return sorted(path for path in kept if not any(map(opened, _forms(path))))
 
 
@@ -274,9 +282,7 @@ def _hand_env(ref: str, roots: list[Path], kind: str, web: list[str]) -> dict[st
     }
     env.update({name: os.environ[name] for name in PASSED_DIRS if os.environ.get(name)})
     env["DECKHAND_WEB"] = " ".join(web)
-    plugin_dir = os.environ.get("DECKHAND_PLUGIN_DIR")
-    plugin_bin = Path(plugin_dir) / "bin" if plugin_dir else Path(__file__).resolve().parent.parent / "bin"
-    env["PATH"] = os.pathsep.join([str(plugin_bin), *filter(None, git.trusted_path(roots).split(os.pathsep))])
+    env["PATH"] = os.pathsep.join([str(_plugin() / "bin"), *filter(None, git.trusted_path(roots).split(os.pathsep))])
     return env
 
 
