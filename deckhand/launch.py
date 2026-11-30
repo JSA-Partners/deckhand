@@ -186,6 +186,8 @@ def _check_sandbox_write(local: LocalConfig, protected: Protected) -> None:
     never = (Path.home() / name for name in NEVER_WRITE)
     opened = _never_read(protected, *protected.state, _plugin(), *never)
     for entry in local.sandbox_write:
+        if not Path(entry).expanduser().is_absolute():
+            raise Refusal(f"sandbox_write entry {entry} is not an absolute path")
         if (path := next(filter(None, map(opened, _forms(_write_base(entry)))), None)) is not None:
             raise Refusal(f"sandbox_write entry {entry} would open {path}, which a hand must never write")
 

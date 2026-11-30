@@ -691,6 +691,13 @@ def test_a_sandbox_write_entry_that_opens_a_secret_refuses(
     assert refused.value.rule == f"sandbox_write entry {entry} would open {path}, which a hand must never write"
 
 
+@pytest.mark.parametrize("entry", ["cache", ".ssh", "../home/.ssh"])
+def test_a_relative_sandbox_write_entry_refuses(tmp_path: Path, home: Path, reach: dict, entry: str) -> None:
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [], (entry,))
+    assert refused.value.rule == f"sandbox_write entry {entry} is not an absolute path"
+
+
 @pytest.mark.parametrize("entry", ["~/.config", "{tmp}/state", "{tmp}"])
 def test_a_sandbox_write_entry_holding_a_protected_path_refuses(
     tmp_path: Path, home: Path, reach: dict, entry: str

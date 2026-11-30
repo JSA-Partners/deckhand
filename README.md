@@ -138,7 +138,7 @@ branch and never from a checkout. The keys:
 - `sandbox.domains`: the hosts the tests reach, open to a hand's sandbox
 
 Two keys in `~/.config/deckhand/config.toml` are yours alone. `sandbox_read` lists absolute paths a
-hand may also read, and `sandbox_write` lists paths it may also write. Deckhand refuses a
+hand may also read, and `sandbox_write` lists absolute paths it may also write. Deckhand refuses a
 `sandbox_read` entry that opens home itself or a credential folder, or that would make a clone, a
 worktree or a `sandbox_write` path unwritable. It refuses a `sandbox_write` entry that is home
 itself, that holds or sits inside a credential folder, deckhand's config, state or plugin,
