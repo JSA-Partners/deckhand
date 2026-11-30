@@ -60,10 +60,12 @@ def hand_row(
     issue: str = "s1",
     turn_ended: str | None = None,
     turn_started: str | None = None,
+    turn_failures: int = 0,
 ) -> HandRow:
     cwd = f"/w/{ref.lower()}"
     name = fleet.hand_name(ref)
-    return HandRow(name, ref, issue, kind, cwd, wanted, short, session, turn_ended, restarts, turn_started)
+    turn = (turn_ended, restarts, turn_started, turn_failures)
+    return HandRow(name, ref, issue, kind, cwd, wanted, short, session, *turn)
 
 
 def held(ref: str = "ACME-1", **changes: object) -> HandRow:
@@ -836,6 +838,61 @@ def test_a_hand_working_by_the_fleet_after_its_turn_ended_is_nudged_then_left_fo
         assert found == {hand.name}
         acts = reconcile(facts(store, working, hands=(hand,), idle=found, now=now), store)
         assert [a.kind if isinstance(a, Post) else a for a in acts] == want
+
+
+def idle_story(clone: Path) -> FakeStore:
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    return store
+
+
+def test_a_turn_killed_by_sleep_after_the_restart_is_spent_gets_a_nudge(clone: Path):
+    from deckhand import shown
+
+    store = idle_story(clone)
+    hand = held(turn_ended=ENDED, restarts=1, turn_failures=1)
+    [nudge] = reconcile(idle_facts(store, hand), store)
+    assert isinstance(nudge, Post)
+    assert (nudge.kind, nudge.key, nudge.restart) == (wakes.NUDGE, f"nudge:s1:{ENDED}", False)
+    posted = Message(1, nudge.key, nudge.name, nudge.kind, nudge.body, at(T), None, None)
+    quiet, _, _ = shown.held(idle_facts(store, hand, pending=(posted,)), frozenset())
+    feature, read = features.current(store, "ACME"), fleet.sessions(Shell(row("ACME-1", "blocked", "busy")))
+    found = queue.items(store, "ACME", feature, ME, read, policy, quiet=quiet, restarts={"ACME-1": 1}, idle=quiet)
+    assert [item.kind for item in found if item.ref == "ACME-1" and item.kind == stalls.STALLED] == []
+
+
+def test_a_third_failed_turn_in_a_row_reaches_the_person(clone: Path):
+    store = idle_story(clone)
+    hand = held(turn_ended=ENDED, restarts=1, turn_failures=3)
+    assert reconcile(idle_facts(store, hand), store) == []
+    session = fleet.sessions(Shell(row("ACME-1", "blocked", "busy"))).sessions[0]
+    found = stalls.items(story(store, "ACME-1"), store.records("s1"), session, 2, queue.STORY_HAND, False, 1, idle=True)
+    assert [(item.kind, item.ref) for item in found] == [(stalls.STALLED, "ACME-1")]
+
+
+def test_a_rate_limited_first_turn_keeps_its_restart(clone: Path):
+    store = idle_story(clone)
+    [nudge] = reconcile(idle_facts(store, held(turn_ended=ENDED, turn_failures=1)), store)
+    assert isinstance(nudge, Post) and (nudge.kind, nudge.restart) == (wakes.NUDGE, False)
+
+
+def test_a_failure_nudge_does_not_spend_the_restart(clone: Path, tmp_path: Path):
+    from deckhand.acts import Acts
+    from deckhand.store.local import LocalRecords
+    from deckhand.store.state import LocalState
+
+    store = idle_story(clone)
+    with LocalState(tmp_path / "deckhand.db", now=lambda: ENDED) as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, "/w/acme-1")
+        rows.launched("hand-ACME-1", "id-ACME-1")
+        rows.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
+        rows.restarted("hand-ACME-1")
+        rows.turn_ended("hand-ACME-1", failed=True)
+        [nudge] = reconcile(idle_facts(store, rows.hands()["hand-ACME-1"]), store)
+        assert Acts(rows, LocalRecords(tmp_path / "records.db"), lambda: store, Shell()).run(nudge) is None
+        assert [m.kind for m in rows.pending("hand-ACME-1")] == [wakes.NUDGE]
+        assert rows.hands()["hand-ACME-1"].restarts == 1
 
 
 def test_no_nudge_while_linear_is_unreadable(clone: Path):

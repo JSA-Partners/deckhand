@@ -424,7 +424,9 @@ def test_permission_gap_recorded_once_the_next_feature_opens(monkeypatch, tmp_pa
     assert len(store.records("s1")) == 1
 
 
-def turn_marked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str | None, action: str) -> HandRow:
+def turn_marked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str | None, action: str, stdin: str = ""
+) -> HandRow:
     from deckhand.steps.hook import Hook
     from deckhand.store.state import LocalState
 
@@ -434,7 +436,7 @@ def turn_marked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str | Non
         monkeypatch.delenv("DECKHAND_ROLE", raising=False)
     else:
         monkeypatch.setenv("DECKHAND_ROLE", role)
-    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
     with LocalState(tmp_path / "deckhand.db") as rows:
         rows.want("hand-ACME-1", "ACME-1", "s1", "story", str(tmp_path))
     Hook(Raising()).apply([action])
@@ -448,6 +450,17 @@ def turn_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str | None
 
 def test_hook_stop_marks_the_turn_end_for_a_hand(monkeypatch, tmp_path: Path, capsys):
     assert turn_ended(tmp_path, monkeypatch, "hand") is not None
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", "")
+
+
+@pytest.mark.parametrize(
+    ("stdin", "failures"),
+    [('{"hook_event_name": "StopFailure"}', 1), ('{"hook_event_name": "Stop"}', 0), ("not json", 0)],
+)
+def test_a_stop_failure_marks_the_turn_failed(monkeypatch, tmp_path: Path, capsys, stdin, failures):
+    hand = turn_marked(tmp_path, monkeypatch, "hand", "stop", stdin)
+    assert (hand.turn_ended is not None, hand.turn_failures) == (True, failures)
     out = capsys.readouterr()
     assert (out.out, out.err) == ("", "")
 

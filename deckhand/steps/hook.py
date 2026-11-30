@@ -40,6 +40,14 @@ def _read() -> dict:
     return data
 
 
+# Unreadable input still ends the turn, so it counts as a clean stop.
+def _failed() -> bool:
+    try:
+        return _read().get("hook_event_name") == "StopFailure"
+    except ValueError:
+        return False
+
+
 # Unreadable input still starts the captain, so it counts as a fresh start.
 def _source() -> object:
     try:
@@ -156,8 +164,10 @@ class Hook(StoryStep):
         ref = own_ref()
         if hand_role() and ref:
             with LocalState(default_path()) as rows:
-                mark = rows.turn_started if action == "start" else rows.turn_ended
-                mark(fleet.session_of(ref))
+                if action == "start":
+                    rows.turn_started(fleet.session_of(ref))
+                else:
+                    rows.turn_ended(fleet.session_of(ref), failed=_failed())
 
     def _spike_gap(self, hook_input: dict) -> None:
         event, tool, command, reason = _text(_gap_fields(hook_input))

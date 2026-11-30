@@ -151,7 +151,10 @@ class LocalState:
             db.execute(sql, params)
 
     def launched(self, name: str, short: str) -> None:
-        self._update("UPDATE hands SET short = ?, turn_ended = NULL, turn_started = NULL WHERE name = ?", (short, name))
+        self._update(
+            "UPDATE hands SET short = ?, turn_ended = NULL, turn_started = NULL, turn_failures = 0 WHERE name = ?",
+            (short, name),
+        )
 
     def restarted(self, name: str) -> None:
         self._update("UPDATE hands SET restarts = restarts + 1 WHERE name = ?", (name,))
@@ -159,8 +162,9 @@ class LocalState:
     def adopt(self, name: str, short: str, session: str) -> None:
         self._update("UPDATE hands SET short = ?, session = ? WHERE name = ?", (short, session, name))
 
-    def turn_ended(self, name: str) -> None:
-        self._update("UPDATE hands SET turn_ended = ? WHERE name = ?", (self._now(), name))
+    def turn_ended(self, name: str, failed: bool = False) -> None:
+        failures = "turn_failures + 1" if failed else "0"
+        self._update(f"UPDATE hands SET turn_ended = ?, turn_failures = {failures} WHERE name = ?", (self._now(), name))
 
     def turn_started(self, name: str) -> None:
         self._update("UPDATE hands SET turn_started = ? WHERE name = ?", (self._now(), name))
