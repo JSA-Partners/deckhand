@@ -14,7 +14,7 @@ from deckhand.records import Clock, Record
 from deckhand.ref import Ref
 from deckhand.step import Refusal
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 BUSY_SECONDS = 5
 
 _PROBLEMS = {
@@ -60,7 +60,9 @@ _TABLES = (
         short TEXT,
         session TEXT,
         turn_ended TEXT,
-        restarts INTEGER NOT NULL DEFAULT 0
+        restarts INTEGER NOT NULL DEFAULT 0,
+        turn_started TEXT,
+        turn_failures INTEGER NOT NULL DEFAULT 0
     )
     """,
     """
@@ -71,6 +73,8 @@ _TABLES = (
     )
     """,
 )
+
+_HAND_COLUMNS = {"turn_started": "TEXT", "turn_failures": "INTEGER NOT NULL DEFAULT 0"}
 
 _UPSERT = """
 INSERT INTO records (issue, kind, subject, body, written) VALUES (?, ?, ?, ?, ?)
@@ -185,6 +189,10 @@ def _create(db: sqlite3.Connection) -> None:
     if db.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
         for table in _TABLES:
             db.execute(table)
+        held = {row[1] for row in db.execute("PRAGMA table_info(hands)")}
+        for column, kind in _HAND_COLUMNS.items():
+            if column not in held:
+                db.execute(f"ALTER TABLE hands ADD COLUMN {column} {kind}")
         db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     db.execute("COMMIT")
 

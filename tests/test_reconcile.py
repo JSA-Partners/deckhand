@@ -59,9 +59,11 @@ def hand_row(
     wanted: str = BEFORE,
     issue: str = "s1",
     turn_ended: str | None = None,
+    turn_started: str | None = None,
 ) -> HandRow:
     cwd = f"/w/{ref.lower()}"
-    return HandRow(fleet.hand_name(ref), ref, issue, kind, cwd, wanted, short, session, turn_ended, restarts)
+    name = fleet.hand_name(ref)
+    return HandRow(name, ref, issue, kind, cwd, wanted, short, session, turn_ended, restarts, turn_started)
 
 
 def held(ref: str = "ACME-1", **changes: object) -> HandRow:
@@ -535,6 +537,18 @@ def test_a_finished_story_stops_its_idle_hand(clone: Path):
     assert reconcile(facts(store, row("ACME-1", "working", "busy"), hands=(held(),)), store) == []
 
 
+def test_a_finished_story_hand_stops_once_its_turn_ended_though_the_fleet_says_working(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    store.set_issue_state("s1", "Done")
+    working = row("ACME-1", "working", "busy")
+    ended = held(turn_started=at(T - 60), turn_ended=at(T - 30))
+    assert reconcile(facts(store, working, hands=(ended,)), store) == [Stop("hand-ACME-1", "id-ACME-1", "finished")]
+    busy = held(turn_started=at(T - 10), turn_ended=at(T - 30))
+    assert reconcile(facts(store, working, hands=(busy,)), store) == []
+
+
 def test_a_written_draft_stops_its_idle_hand(clone: Path):
     store = setup()
     store.assign("s2", "someone-else")
@@ -807,6 +821,21 @@ def test_an_idle_hand_is_nudged_once_per_turn_end_as_its_restart(clone: Path):
     [nudge] = reconcile(idle_facts(store, hand), store)
     start = asks.hand_start(story(store, "ACME-1"), store.records("s1"), queue.STORY_HAND)
     assert nudge == Post("hand-ACME-1", f"nudge:s1:{ENDED}", wakes.NUDGE, wakes.nudge_body(), "s1", start, True)
+
+
+def test_a_hand_working_by_the_fleet_after_its_turn_ended_is_nudged_then_left_for_the_person(clone: Path):
+    from deckhand.idle import idle
+
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    working, now = row("ACME-1", "working", "busy"), T + 601
+    for restarts, want in ((0, [wakes.NUDGE]), (1, [])):
+        hand = held(turn_started=at(T - 60), turn_ended=at(T), restarts=restarts)
+        found = idle(fleet.sessions(Shell(working)), {hand.name: hand}, [], now, 0.0)
+        assert found == {hand.name}
+        acts = reconcile(facts(store, working, hands=(hand,), idle=found, now=now), store)
+        assert [a.kind if isinstance(a, Post) else a for a in acts] == want
 
 
 def test_no_nudge_while_linear_is_unreadable(clone: Path):

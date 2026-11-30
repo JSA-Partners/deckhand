@@ -44,10 +44,15 @@ class HandRow:
     session: str | None
     turn_ended: str | None
     restarts: int
+    turn_started: str | None = None
+    turn_failures: int = 0
 
 
 _MESSAGE = "SELECT seq, key, hand, kind, body, written, delivered, acked FROM messages"
-_HAND = "SELECT name, ref, issue, kind, cwd, wanted, short, session, turn_ended, restarts FROM hands"
+_HAND = (
+    "SELECT name, ref, issue, kind, cwd, wanted, short, session, turn_ended, restarts, turn_started, turn_failures"
+    " FROM hands"
+)
 
 
 class LocalState:
@@ -137,7 +142,7 @@ class LocalState:
             else:
                 db.execute(
                     "UPDATE hands SET ref = ?, issue = ?, kind = ?, cwd = ?, wanted = ?, short = NULL, "
-                    "session = NULL, turn_ended = NULL, restarts = 0 WHERE name = ?",
+                    "session = NULL, turn_ended = NULL, turn_started = NULL, restarts = 0 WHERE name = ?",
                     (ref, issue, kind, cwd, self._now(), name),
                 )
 
@@ -146,7 +151,7 @@ class LocalState:
             db.execute(sql, params)
 
     def launched(self, name: str, short: str) -> None:
-        self._update("UPDATE hands SET short = ?, turn_ended = NULL WHERE name = ?", (short, name))
+        self._update("UPDATE hands SET short = ?, turn_ended = NULL, turn_started = NULL WHERE name = ?", (short, name))
 
     def restarted(self, name: str) -> None:
         self._update("UPDATE hands SET restarts = restarts + 1 WHERE name = ?", (name,))
@@ -156,6 +161,9 @@ class LocalState:
 
     def turn_ended(self, name: str) -> None:
         self._update("UPDATE hands SET turn_ended = ? WHERE name = ?", (self._now(), name))
+
+    def turn_started(self, name: str) -> None:
+        self._update("UPDATE hands SET turn_started = ? WHERE name = ?", (self._now(), name))
 
     def hands(self) -> dict[str, HandRow]:
         return {row[0]: HandRow(*row) for row in self._read(f"{_HAND} ORDER BY name")}

@@ -64,12 +64,22 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$DECKHAND_ROLE\" = hand ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply start >/dev/null 2>&1; exit 0"
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$DECKHAND_ROLE\" = hand ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop"
+            "command": "[ \"$DECKHAND_ROLE\" = hand ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop >/dev/null 2>&1; exit 0"
           }
         ]
       }
@@ -79,7 +89,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$DECKHAND_ROLE\" = hand ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop"
+            "command": "[ \"$DECKHAND_ROLE\" = hand ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop >/dev/null 2>&1; exit 0"
           }
         ]
       }

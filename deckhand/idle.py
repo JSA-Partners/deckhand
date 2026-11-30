@@ -7,7 +7,14 @@ from deckhand.records import epoch
 from deckhand.store.state import HandRow, Message
 
 IDLE_AFTER = 120.0
-BLOCKED = "blocked"
+# A turn can start without a prompt hook and so without a stamp, so a working hand gets a longer window.
+WORKING_IDLE_AFTER = 600.0
+
+
+def ended(row: HandRow) -> bool:
+    if not row.turn_ended:
+        return False
+    return row.turn_started is None or epoch(row.turn_started) < epoch(row.turn_ended)
 
 
 # A hand's own nudge does not end its idleness, so it still reads as idle while the nudge goes unheard.
@@ -21,9 +28,12 @@ def idle(
     for name, row in hands.items():
         alive = [s for s in read.sessions if s.name == name and fleet.alive(s)]
         session = max(alive, key=lambda s: s.started_at, default=None)
-        if session is None or session.state != BLOCKED or session.waiting_for or name in mailed:
+        if session is None or session.waiting_for or name in mailed or not row.turn_ended:
             continue
-        if row.turn_ended and now - max(epoch(row.turn_ended), woke) > IDLE_AFTER:
+        working = session.state == fleet.WORKING
+        if working and not ended(row):
+            continue
+        if now - max(epoch(row.turn_ended), woke) > (WORKING_IDLE_AFTER if working else IDLE_AFTER):
             found.add(name)
     return frozenset(found)
 

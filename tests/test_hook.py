@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import answers, cli
+from deckhand.store.state import HandRow
 
 
 def run(monkeypatch: pytest.MonkeyPatch, args: list[str], payload: object) -> int:
@@ -423,7 +424,7 @@ def test_permission_gap_recorded_once_the_next_feature_opens(monkeypatch, tmp_pa
     assert len(store.records("s1")) == 1
 
 
-def turn_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str | None) -> str | None:
+def turn_marked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str | None, action: str) -> HandRow:
     from deckhand.steps.hook import Hook
     from deckhand.store.state import LocalState
 
@@ -436,9 +437,13 @@ def turn_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str | None
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     with LocalState(tmp_path / "deckhand.db") as rows:
         rows.want("hand-ACME-1", "ACME-1", "s1", "story", str(tmp_path))
-    Hook(Raising()).apply(["stop"])
+    Hook(Raising()).apply([action])
     with LocalState(tmp_path / "deckhand.db") as rows:
-        return rows.hands()["hand-ACME-1"].turn_ended
+        return rows.hands()["hand-ACME-1"]
+
+
+def turn_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str | None) -> str | None:
+    return turn_marked(tmp_path, monkeypatch, role, "stop").turn_ended
 
 
 def test_hook_stop_marks_the_turn_end_for_a_hand(monkeypatch, tmp_path: Path, capsys):
@@ -459,6 +464,18 @@ def test_a_hand_may_apply_the_stop_hook(monkeypatch):
 
     monkeypatch.setenv("DECKHAND_ROLE", "hand")
     assert hand_may_apply("hook", ["stop"])
+
+
+@pytest.mark.parametrize("role", ["captain", None])
+def test_hook_start_writes_turn_started_in_the_hand_role_only(monkeypatch, tmp_path: Path, capsys, role):
+    from deckhand.step import hand_may_apply
+
+    assert turn_marked(tmp_path / "hand", monkeypatch, "hand", "start").turn_started is not None
+    assert turn_marked(tmp_path / "other", monkeypatch, role, "start").turn_started is None
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", "")
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    assert hand_may_apply("hook", ["start"])
 
 
 def test_hook_stop_marks_the_turn_end_for_a_spike_hand(monkeypatch, tmp_path: Path, capsys):
@@ -636,7 +653,9 @@ def every_hook() -> list[tuple[str, str | None]]:
     return [(event, entry.get("matcher")) for event, entries in hooks().items() for entry in entries]
 
 
-def run_hook(base: Path, event: str, matcher: str | None, role: str | None, stub: str | None) -> int:
+def run_hook_process(
+    base: Path, event: str, matcher: str | None, role: str | None, stub: str | None
+) -> subprocess.CompletedProcess[str]:
     entry = next(e for e in hooks()[event] if e.get("matcher") == matcher)
     root = base / "plugin root"
     root.mkdir()
@@ -649,7 +668,11 @@ def run_hook(base: Path, event: str, matcher: str | None, role: str | None, stub
     if role:
         env["DECKHAND_ROLE"] = role
     command = entry["hooks"][0]["command"]
-    return subprocess.run(["/bin/sh", "-c", command], env=env, input="{}", text=True).returncode
+    return subprocess.run(["/bin/sh", "-c", command], env=env, input="{}", text=True, capture_output=True)
+
+
+def run_hook(base: Path, event: str, matcher: str | None, role: str | None, stub: str | None) -> int:
+    return run_hook_process(base, event, matcher, role, stub).returncode
 
 
 def run_bash_hook(base: Path, role: str | None, stub: str | None) -> int:
@@ -677,16 +700,30 @@ def test_a_hand_starts_deckhand_on_a_stop(tmp_path, event):
     assert marker.exists()
 
 
-def test_no_hook_runs_on_a_typed_prompt():
-    assert set(hooks()) <= {
-        "SessionStart",
-        "PermissionRequest",
-        "PermissionDenied",
-        "PreToolUse",
-        "PostToolUse",
-        "Stop",
-        "StopFailure",
-    }
+PER_TURN = ["SessionStart", "Stop", "StopFailure", "UserPromptSubmit", "PermissionRequest", "PermissionDenied"]
+
+
+@pytest.mark.parametrize("event", PER_TURN)
+def test_per_turn_hooks_start_nothing_outside_a_deckhand_role(tmp_path, event):
+    argv = tmp_path / "argv"
+    [entry] = hooks()[event]
+    assert run_hook(tmp_path, event, entry.get("matcher"), None, f"#!/bin/sh\necho \"$@\" >> '{argv}'\n") == 0
+    assert not argv.exists()
+
+
+@pytest.mark.parametrize("role,starts", [("hand", True), ("captain", False)])
+def test_a_typed_prompt_starts_deckhand_only_for_a_hand(tmp_path, role, starts):
+    argv = tmp_path / "argv"
+    run_hook(tmp_path, "UserPromptSubmit", None, role, f"#!/bin/sh\necho \"$@\" >> '{argv}'\n")
+    assert argv.exists() == starts
+    if starts:
+        assert argv.read_text() == "hook apply start\n"
+
+
+@pytest.mark.parametrize("event", ["UserPromptSubmit", "Stop", "StopFailure"])
+def test_a_hands_turn_hook_exits_0_and_prints_nothing_when_deckhand_fails(tmp_path, event):
+    done = run_hook_process(tmp_path, event, None, "hand", "#!/bin/sh\necho context; echo oops >&2; exit 2\n")
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
 
 
 def test_a_spike_hands_permission_gap_is_kept_for_its_answer(monkeypatch, tmp_path: Path):

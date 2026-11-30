@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from deckhand import asks, chores, fleet, queue, stalls, wakes
 from deckhand.actions import Action, Resume, Stop
 from deckhand.features import Feature
+from deckhand.idle import ended
 from deckhand.records import epoch
 from deckhand.store.state import Message
 
@@ -30,8 +31,8 @@ def deliver(tick: _Tick, held: list[Feature]) -> list[Action]:
             resume = _resume(tick, held, name, messages)
             if resume is not None:
                 found.append(tick.take(resume, slot=True))
-        elif unheard and session.state != fleet.WORKING and not session.waiting_for and _deaf(tick, name, unheard):
-            if tick.free():
+        elif unheard and _over(tick, name, session.state) and not session.waiting_for and _deaf(tick, name, unheard):
+            if tick.free() or fleet.holds_slot(session):
                 stop = Stop(name, session.id, "unheard", tuple(m.seq for m in unheard))
                 found.append(tick.take(stop, slot=not fleet.holds_slot(session)))
     return found
@@ -80,6 +81,11 @@ def story_of(held: list[Feature], name: str) -> tuple[Feature | None, dict | Non
             if story is not None:
                 return feature, story
     return None, None
+
+
+def _over(tick: _Tick, name: str, state: str) -> bool:
+    row = tick.facts.hands.get(name)
+    return state != fleet.WORKING or (row is not None and ended(row))
 
 
 def _deaf(tick: _Tick, name: str, messages: list[Message]) -> bool:

@@ -45,10 +45,20 @@ def test_an_idle_alive_hand_deaf_for_two_minutes_is_stopped(clone: Path):
     assert reconcile(facts(store, idle, hands=(held(),), pending=(seen,), now=T + 121), store) == []
 
 
-def test_a_working_hand_or_one_at_a_native_prompt_is_never_stopped_as_deaf(clone: Path):
+def test_a_working_hand_mid_turn_or_one_at_a_native_prompt_is_never_stopped_as_deaf(clone: Path):
     store = alone()
     for session in (row("ACME-1", "working", "busy"), row("ACME-1", "idle", "idle") | {"waitingFor": "input needed"}):
         assert reconcile(facts(store, session, hands=(held(),), pending=(mail(),), now=T + 600), store) == []
+
+
+def test_unheard_mail_stops_a_hand_whose_turn_ended_though_the_fleet_says_working(clone: Path):
+    store = alone()
+    working = row("ACME-1", "working", "busy")
+    ended = held(turn_started=at(T - 60), turn_ended=at(T - 30))
+    found = reconcile(facts(store, working, hands=(ended,), pending=(mail(),), now=T + 121), store)
+    assert found == [Stop("hand-ACME-1", "id-ACME-1", "unheard", (1,))]
+    busy = held(turn_started=at(T - 10), turn_ended=at(T - 30))
+    assert reconcile(facts(store, working, hands=(busy,), pending=(mail(),), now=T + 121), store) == []
 
 
 def test_a_due_story_with_unacknowledged_mail_is_not_nudged(clone: Path):

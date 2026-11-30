@@ -152,11 +152,12 @@ class Hook(StoryStep):
             (self._captain or Captain()).context([])
         print(buffer.getvalue(), end="")
 
-    def _stop(self) -> None:
+    def _turn(self, action: str) -> None:
         ref = own_ref()
         if hand_role() and ref:
             with LocalState(default_path()) as rows:
-                rows.turn_ended(fleet.session_of(ref))
+                mark = rows.turn_started if action == "start" else rows.turn_ended
+                mark(fleet.session_of(ref))
 
     def _spike_gap(self, hook_input: dict) -> None:
         event, tool, command, reason = _text(_gap_fields(hook_input))
@@ -192,8 +193,8 @@ class Hook(StoryStep):
             if action == "session":
                 self._session()
                 return
-            if action == "stop":
-                self._stop()
+            if action in ("start", "stop"):
+                self._turn(action)
                 return
             if action == "bash" and os.environ.get("DECKHAND_ROLE") != "captain":
                 return
