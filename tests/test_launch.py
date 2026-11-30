@@ -521,6 +521,18 @@ def test_a_hands_path_names_the_running_plugin(tmp_path: Path, home: Path, monke
     assert env["PATH"] == f"{versions / '6.0.0' / 'bin'}:/usr/bin"
 
 
+def test_an_installed_hands_path_names_the_plugin_it_runs_from(
+    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DECKHAND_PLUGIN_DIR", raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    protected = launch.protected(tmp_path / "config", tmp_path / "state")
+    policy = Policy(repository_label="widgets")
+    env = launch.hand_settings("ACME-7", tmp_path, tmp_path, policy, LocalConfig(), protected)["env"]
+    installed = Path(launch.__file__).resolve().parent.parent
+    assert env["PATH"] == f"{installed / 'bin'}:/usr/bin"
+
+
 @pytest.fixture
 def reach(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     tools, plugin = home / ".local" / "bin", home / "plugin"
