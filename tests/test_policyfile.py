@@ -80,8 +80,14 @@ def test_parse_names_the_missing_or_mistyped_key(text: str, rule: str) -> None:
 
 
 class Recorder:
-    def __init__(self, on_origin: bool = False, open_pr: bool = False, branch: bool = False) -> None:
-        self.on_origin, self.open_pr, self.branch = on_origin, open_pr, branch
+    def __init__(
+        self,
+        on_origin: bool = False,
+        open_pr: bool = False,
+        branch: bool = False,
+        text: str = "repository_label = 'w'\n",
+    ) -> None:
+        self.on_origin, self.open_pr, self.branch, self.text = on_origin, open_pr, branch, text
         self.calls: list[tuple[list[str], Path | None]] = []
         self.created = False
 
@@ -90,7 +96,7 @@ class Recorder:
         out, code = "", 0
         if argv[:2] == ["git", "show"]:
             code = 0 if self.on_origin else 128
-            out = "repository_label = 'widgets'\n" if self.on_origin else ""
+            out = self.text if self.on_origin else ""
         elif argv[:2] == ["git", "rev-parse"] and f"refs/remotes/origin/{policyfile.BRANCH}" in argv:
             code = 0 if self.branch else 1
         elif argv[:3] == ["gh", "pr", "list"]:
@@ -166,6 +172,13 @@ def test_state_names_where_the_policy_stands(tmp_path: Path) -> None:
     assert policyfile.state(tmp_path, "widgets", REPO, Recorder(on_origin=True)) == "on origin"
     assert policyfile.state(tmp_path, "widgets", REPO, Recorder(open_pr=True)) == f"pull request open {URL}"
     assert policyfile.state(tmp_path, "widgets", REPO, Recorder()) == "missing; pass --policy widgets=FILE"
+
+
+def test_state_refuses_a_policy_on_origin_that_does_not_parse(tmp_path: Path) -> None:
+    runner = Recorder(on_origin=True, text="repository_label = 'widgets'\nfront_end = true\n")
+    with pytest.raises(Refusal) as refused:
+        policyfile.state(tmp_path, "widgets", REPO, runner)
+    assert refused.value.rule == f"{tmp_path / policy.FILE}: unknown key front_end"
 
 
 @pytest.mark.parametrize("ignored", [{}, {".gitignore": ".claude/\n"}])

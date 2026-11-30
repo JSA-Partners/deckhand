@@ -91,19 +91,19 @@ def _fetch(clone: Path, runner: git.Runner) -> None:
         raise Refusal(f"{clone / policy.FILE}: git could not fetch origin: {error}") from None
 
 
-def _on_origin(clone: Path, runner: git.Runner) -> bool:
+def _on_origin(clone: Path, runner: git.Runner) -> str | None:
     try:
-        policy.at_origin(clone, policy.FILE, runner)
+        return policy.at_origin(clone, policy.FILE, runner)
     except Refusal as refusal:
         if str(refusal).endswith(policy.NOT_ON_ORIGIN):
-            return False
+            return None
         raise
-    return True
 
 
 def state(clone: Path, label: str, repo: str, runner: git.Runner = git.run) -> str:
     _fetch(clone, runner)
-    if _on_origin(clone, runner):
+    if (text := _on_origin(clone, runner)) is not None:
+        policy.Policy.parse(text, str(clone / policy.FILE))
         return "on origin"
     found = gh.pr_for(BRANCH, repo, runner)
     if found:
@@ -114,7 +114,7 @@ def state(clone: Path, label: str, repo: str, runner: git.Runner = git.run) -> s
 # The clone's own checkout is never touched: the file is committed in a scratch worktree at origin.
 def propose(clone: Path, text: str, repo: str, runner: git.Runner = git.run) -> str:
     _fetch(clone, runner)
-    if _on_origin(clone, runner):
+    if _on_origin(clone, runner) is not None:
         return ""
     found = gh.pr_for(BRANCH, repo, runner)
     if found:

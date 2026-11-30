@@ -137,6 +137,7 @@ class Shell:
         self, names: dict[Path, str] | None = None, on_origin: set[Path] = frozenset(), pr: str = "", **kinds: set
     ) -> None:
         self.names, self.on_origin, self.pr = names or {}, on_origin, pr
+        self.policy = "repository_label = 'widgets'\n"
         self.unset, self.no_gh = kinds.get("unset", set()), kinds.get("no_gh", False)
         self.argvs: list[list[str]] = []
 
@@ -150,7 +151,7 @@ class Shell:
         elif argv[:3] == ["gh", "repo", "view"]:
             out = json.dumps({"nameWithOwner": self.names.get(cwd, "acme/widgets")})
         elif argv[:2] == ["git", "show"]:
-            code = 0 if cwd in self.on_origin else 128
+            code, out = (0, self.policy) if cwd in self.on_origin else (128, "")
         elif argv[:3] == ["gh", "pr", "list"]:
             out = json.dumps([{"number": 3, "url": self.pr}] if self.pr else [])
         return subprocess.CompletedProcess(argv, code, out, "")
@@ -878,3 +879,12 @@ def test_setup_context_suggests_the_folder_a_toolchain_links_into(
     ]
     make(FakeLinear("ACME"), Shell(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}", "--json"])
     assert json.loads(capsys.readouterr().out)["sandbox_read_suggestions"] == [str(target.resolve().parent)]
+
+
+def test_setup_context_names_a_policy_on_origin_that_does_not_parse(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    clone = clone_at(tmp_path, "widgets")
+    shell = Shell(on_origin={clone})
+    shell.policy = "repository_label = 'widgets'\nfront_end = true\n"
+    make(FakeLinear("ACME"), shell).context([*ARGS, "--clone", f"widgets={clone}"])
+    out = capsys.readouterr().out.splitlines()
+    assert "policy widgets: unknown key front_end in .claude/deckhand.toml of clone widgets" in out
