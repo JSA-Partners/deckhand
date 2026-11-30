@@ -273,6 +273,8 @@ def test_a_version_two_state_file_gains_the_turn_columns_on_open(tmp_path: Path)
         db.execute("PRAGMA user_version=2")
     row = opened(path).hands()["hand"]
     assert (row.turn_started, row.turn_failures) == (None, 0)
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute("PRAGMA user_version").fetchone() == (local.SCHEMA_VERSION,)
 
 
 def test_a_newer_file_is_not_stamped_back(tmp_path: Path) -> None:

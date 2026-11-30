@@ -6,9 +6,9 @@ from typing import TYPE_CHECKING
 from deckhand import asks, chores, fleet, queue, stalls, wakes
 from deckhand.actions import Action, Resume, Stop
 from deckhand.features import Feature
-from deckhand.idle import ended
+from deckhand.idle import WORKING_IDLE_AFTER, over
 from deckhand.records import epoch
-from deckhand.store.state import Message
+from deckhand.store.state import HandRow, Message
 
 if TYPE_CHECKING:
     from deckhand.reconcile import Facts, _Tick
@@ -26,12 +26,12 @@ def deliver(tick: _Tick, held: list[Feature]) -> list[Action]:
         if name in tick.acted:
             continue
         unheard = [m for m in messages if m.delivered is None and m.seq not in tick.facts.unheard]
-        session = tick.alive(name)
+        session, row = tick.alive(name), tick.facts.hands.get(name)
         if session is None:
             resume = _resume(tick, held, name, messages)
             if resume is not None:
                 found.append(tick.take(resume, slot=True))
-        elif unheard and _over(tick, name, session.state) and not session.waiting_for and _deaf(tick, name, unheard):
+        elif unheard and over(session, row) and not session.waiting_for and _deaf(tick, session, row, unheard):
             if tick.free() or fleet.holds_slot(session):
                 stop = Stop(name, session.id, "unheard", tuple(m.seq for m in unheard))
                 found.append(tick.take(stop, slot=not fleet.holds_slot(session)))
@@ -83,13 +83,9 @@ def story_of(held: list[Feature], name: str) -> tuple[Feature | None, dict | Non
     return None, None
 
 
-def _over(tick: _Tick, name: str, state: str) -> bool:
-    row = tick.facts.hands.get(name)
-    return state != fleet.WORKING or (row is not None and ended(row))
-
-
-def _deaf(tick: _Tick, name: str, messages: list[Message]) -> bool:
-    row = tick.facts.hands.get(name)
-    ended = epoch(row.turn_ended) if row is not None and row.turn_ended else 0.0
+# A turn can start with no stamp, so mail to a hand the fleet calls working waits out the long window.
+def _deaf(tick: _Tick, session: fleet.Session, row: HandRow | None, messages: list[Message]) -> bool:
+    last_end = epoch(row.turn_ended) if row is not None and row.turn_ended else 0.0
     oldest = min(epoch(m.written) for m in messages)
-    return tick.facts.now - max(oldest, ended, tick.facts.woke) > UNHEARD_AFTER
+    window = WORKING_IDLE_AFTER if session.state == fleet.WORKING else UNHEARD_AFTER
+    return tick.facts.now - max(oldest, last_end, tick.facts.woke) > window

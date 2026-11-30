@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from deckhand import asks, chores, fleet, order, queue, stalls, startable, wakes
 from deckhand.actions import Action, Post, Stop
 from deckhand.features import Feature
-from deckhand.idle import ended
+from deckhand.idle import over
 from deckhand.records import HAND, Record, epoch
 
 if TYPE_CHECKING:
@@ -24,9 +24,7 @@ def finished(tick: _Tick, feature: Feature) -> list[Action]:
         session, start = tick.alive(name), queue.last_start(records)
         if session is None or start is None:
             continue
-        row = tick.facts.hands.get(name)
-        over = session.state != fleet.WORKING or (row is not None and ended(row))
-        if not over and start.data.get("kind") != queue.DRAFT_HAND:
+        if not over(session, tick.facts.hands.get(name)) and start.data.get("kind") != queue.DRAFT_HAND:
             continue
         if chores.finished(story, records, start):
             found.append(tick.take(Stop(name, session.id, "finished"), slot=False))

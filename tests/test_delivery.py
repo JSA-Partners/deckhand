@@ -55,10 +55,17 @@ def test_unheard_mail_stops_a_hand_whose_turn_ended_though_the_fleet_says_workin
     store = alone()
     working = row("ACME-1", "working", "busy")
     ended = held(turn_started=at(T - 60), turn_ended=at(T - 30))
-    found = reconcile(facts(store, working, hands=(ended,), pending=(mail(),), now=T + 121), store)
+    found = reconcile(facts(store, working, hands=(ended,), pending=(mail(),), now=T + 601), store)
     assert found == [Stop("hand-ACME-1", "id-ACME-1", "unheard", (1,))]
     busy = held(turn_started=at(T - 10), turn_ended=at(T - 30))
-    assert reconcile(facts(store, working, hands=(busy,), pending=(mail(),), now=T + 121), store) == []
+    assert reconcile(facts(store, working, hands=(busy,), pending=(mail(),), now=T + 601), store) == []
+
+
+def test_a_hand_the_fleet_says_is_working_is_not_stopped_as_deaf_at_two_minutes(clone: Path):
+    store = alone()
+    working = row("ACME-1", "working", "busy")
+    ended = held(turn_started=at(T - 60), turn_ended=at(T - 30))
+    assert reconcile(facts(store, working, hands=(ended,), pending=(mail(),), now=T + 121), store) == []
 
 
 def test_a_due_story_with_unacknowledged_mail_is_not_nudged(clone: Path):

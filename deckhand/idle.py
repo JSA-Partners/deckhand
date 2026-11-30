@@ -17,6 +17,10 @@ def ended(row: HandRow) -> bool:
     return row.turn_started is None or epoch(row.turn_started) < epoch(row.turn_ended)
 
 
+def over(session: fleet.Session, row: HandRow | None) -> bool:
+    return session.state != fleet.WORKING or (row is not None and ended(row))
+
+
 # A hand's own nudge does not end its idleness, so it still reads as idle while the nudge goes unheard.
 def idle(
     read: fleet.Fleet, hands: Mapping[str, HandRow], pending: list[Message], now: float, woke: float

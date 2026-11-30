@@ -92,7 +92,6 @@ def test_a_turn_started_after_it_ended_keeps_the_hand_working() -> None:
 def test_a_working_hand_whose_turn_ended_ten_minutes_ago_is_idle() -> None:
     ended = hand(turn_ended=T, turn_started=T - 60)
     assert idle_module.ended(ended)
-    assert idle_module.WORKING_IDLE_AFTER == 600.0
     assert found(working(), row_=ended, now=T + 601) == {NAME}
     assert found(working(), row_=ended, now=T + 599) == frozenset()
     assert found(working(), row_=hand(turn_started=None), now=T + 601) == {NAME}
