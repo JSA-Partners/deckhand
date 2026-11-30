@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, config, engine, linker, status, tui
+from deckhand import answers, config, engine, linker, process, status, tui
 from deckhand.linker import Linked
 from deckhand.step import Refusal
 from deckhand.steps.engine import Engine, command, invocation
@@ -143,6 +143,27 @@ def test_run_holds_the_lock_while_the_screen_runs_and_drops_the_heartbeat_after(
     with LocalState(default_path()) as rows:
         assert rows.heartbeat() is None
     assert capsys.readouterr().out == ""
+
+
+def screen(*args) -> None:
+    raise RuntimeError("screen")
+
+
+def test_an_engine_start_records_its_agent_socket_owner_only(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+    with pytest.raises(RuntimeError):
+        run(monkeypatch, screen)
+    recorded = answers.state_dir() / process.AGENT_FILE
+    assert recorded.read_text() == "/tmp/agent.sock"
+    assert recorded.stat().st_mode & 0o777 == 0o600
+
+
+def test_an_engine_without_an_agent_leaves_no_stale_socket(monkeypatch: pytest.MonkeyPatch):
+    process.record_agent(answers.state_dir(), {"SSH_AUTH_SOCK": "/tmp/old.sock"})
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    with pytest.raises(RuntimeError):
+        run(monkeypatch, screen)
+    assert not (answers.state_dir() / process.AGENT_FILE).exists()
 
 
 def test_run_drops_the_snapshot_an_earlier_engine_left(monkeypatch: pytest.MonkeyPatch):
