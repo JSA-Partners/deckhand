@@ -464,6 +464,14 @@ def test_sandbox_write_holding_a_path_dir_refuses(
     launch.hand_settings("ACME-7", tmp_path / "clone", tmp_path / "clone", policy, local, protected)
 
 
+def test_a_path_dir_named_in_another_case_refuses_on_macos(
+    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with pytest.raises(Refusal, match="a PATH directory a hand could plant a command in$"):
+        reach_settings(tmp_path, reach, [], ("~/.LOCAL",))
+
+
 def test_the_captain_opens_in_focus_view_and_a_hand_does_not(layout: dict) -> None:
     assert layout["captain"]["viewMode"] == "focus"
     assert "viewMode" not in layout["settings"]

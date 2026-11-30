@@ -294,7 +294,7 @@ def _refuse_path_writes(sandbox_write: list[str], search_path: str) -> None:
     for entry in sandbox_write:
         root = _write_base(entry).resolve()
         for found in dirs:
-            if found.is_relative_to(root):
+            if _holds(root, found):
                 raise Refusal(
                     f"sandbox_write entry {entry} holds {found}, a PATH directory a hand could plant a command in"
                 )
