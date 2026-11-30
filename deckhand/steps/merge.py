@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -10,7 +11,7 @@ from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import Located, StoryStep, branch_of, parse
 from deckhand.store import Store
 
-USAGE = "merge takes REF and [--team-key KEY] on both verbs"
+USAGE = "merge takes REF and [--team-key KEY] on both verbs, context also [--json]"
 WAIT = 100
 INTERVAL = 15
 STILL_READY = "; the pull request may still be ready, run merge apply again to return it to draft"
@@ -53,13 +54,17 @@ class Merge(StoryStep):
         parsed = _parse(args)
         merged = self.merged(parsed["words"][0], team_key(parsed))
         if merged is not None:
-            print(merged)
+            print(json.dumps({"merged": merged}, indent=2) if parsed["json"] else merged)
             return
         at = self.locate(parsed["words"][0], team_key(parsed))
-        print(_standing(at))
-        if hand_role():
-            for line in wakes.unfixed_lines(at.records):
-                print(line)
+        standing = _standing(at)
+        unfixed = wakes.unfixed_lines(at.records) if hand_role() else []
+        if parsed["json"]:
+            print(json.dumps({"standing": standing, "unfixed": list(unfixed)}, indent=2))
+            return
+        print(standing)
+        for line in unfixed:
+            print(line)
 
     def apply(self, args: list[str]) -> None:
         parsed = _parse(args)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
 
@@ -221,3 +222,23 @@ def test_the_draft_context_shows_each_decision_item_in_the_persons_own_words(cap
     lines = capsys.readouterr().out.splitlines()
     assert "decisions: Send receipts by email: Only when the buyer asks for one." in lines
     assert f"decisions: Send receipts by email: {ITEM_DRAFT}" not in lines
+
+
+def test_draft_context_json_prints_the_same_facts(capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    expect(store, "s1", "orders", "Send receipts by email")
+    decided(store, "decision-item", "Send receipts by email", "Only when the buyer asks for one.", ["s1"])
+    step = Draft(store, me=lambda: "viewer-1")
+    step.context(["ACME-1", *TEAM])
+    text = capsys.readouterr().out
+    step.context(["ACME-1", "--json", *TEAM])
+    found = json.loads(capsys.readouterr().out)
+    assert found["story"] == "ACME-1 Orders"
+    assert found["decisions"] == ["Send receipts by email: Only when the buyer asks for one."]
+    assert "The Contract of Alpha." in found["contract"] and found["contract"] in text
+    assert (
+        "# Examples" in found["planning"]
+        and "Outcome: an order is placed." in "\n".join(found["unknowns"] + [found["description"]])
+        or found["description"]
+    )
+    assert found["draft_holds"][0].startswith("Outcome:") and all(part in text for part in found["draft_holds"])

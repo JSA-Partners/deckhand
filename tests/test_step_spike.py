@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from deckhand import answers, features, spikes
 from deckhand.step import Refusal
-from deckhand.steps.spike import Spike
+from deckhand.steps.spike import SHAPE, Spike
 from deckhand.store.fake import FakeStore
 from tests.test_step_stories import P1, TEAM, setup
 
@@ -101,3 +102,18 @@ def test_a_spike_answer_without_gaps_is_the_answer_alone(tmp_path: Path):
     document = store.document(spikes.answer_id(P1, key))
     assert document is not None
     assert document["body"] == ANSWER
+
+
+def test_spike_context_json_prints_the_same_facts(capsys: pytest.CaptureFixture[str]):
+    key = asked()
+    Spike(FakeStore()).context([key])
+    text = capsys.readouterr().out
+    Spike(FakeStore()).context(["--json", key])
+    found = json.loads(capsys.readouterr().out)
+    assert found == {"spike": key, "question": QUESTION, "answer_holds": list(SHAPE)}
+    assert f"question: {QUESTION}" in text
+
+
+def test_spike_context_json_names_a_missing_question(capsys: pytest.CaptureFixture[str]):
+    Spike(FakeStore()).context(["nokey", "--json"])
+    assert json.loads(capsys.readouterr().out)["question"] == "no question is saved for this key"

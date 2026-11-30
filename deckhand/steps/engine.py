@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import shutil
@@ -15,7 +16,7 @@ from deckhand.store.local import default_path
 from deckhand.store.state import LocalState, alive
 from deckhand.worker import Worker, opened_acts, problem
 
-USAGE = "engine takes [--team-key KEY]; context, apply run, or apply copy"
+USAGE = "engine takes [--team-key KEY]; context [--json], apply run, or apply copy"
 ACTIONS = ("run", "copy")
 PLACES = ("DECKHAND_CONFIG_DIR", "DECKHAND_STATE_DIR")
 
@@ -77,6 +78,9 @@ class Engine:
 
     def context(self, args: list[str]) -> None:
         pid = _running(self._clock())
+        if "--json" in args:
+            print(json.dumps({"running": pid is not None, "pid": pid, "start": command()}, indent=2))
+            return
         print(f"engine: running (pid {pid})" if pid is not None else "engine: not running")
         print(f"start: {command()}")
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -102,3 +103,45 @@ def test_a_hand_audits_only_from_a_listed_worktree(repo: Path, monkeypatch, caps
     monkeypatch.chdir(worktree)
     Document().context([])
     assert capsys.readouterr().out == "No docs directory at docs/claude.\n"
+
+
+def test_document_context_json_prints_the_same_facts(repo: Path, capsys: pytest.CaptureFixture[str]):
+    (repo / "lib").mkdir()
+    (repo / "lib" / "thing.py").write_text("x = 1\n")
+    commit(repo, "thing")
+    docs(repo, a="## Setup\n\nSee `lib/thing.py`.\n", b="## Setup\n\nSee `lib/gone.py`.\n")
+    commit(repo, "docs")
+    text = shown(repo, capsys)
+    found = json.loads(shown(repo, capsys, "--json"))
+    assert found["directory"] == "docs/claude" and found["exists"] is True
+    assert (
+        "broken reference: `lib/gone.py` (a file in another repository is a link)"
+        in found["findings"]["docs/claude/b.md"]
+    )
+    assert all(item in text for items in found["findings"].values() for item in items)
+    assert found["branch"] == {}
+
+
+def test_document_context_json_lists_docs_naming_a_changed_file(repo: Path, capsys: pytest.CaptureFixture[str]):
+    (repo / "app.py").write_text("x = 1\n")
+    docs(repo, a="See `app.py`.\n")
+    commit(repo, "docs")
+    git(repo, "update-ref", "refs/remotes/origin/HEAD", git(repo, "rev-parse", "HEAD"))
+    (repo / "app.py").write_text("x = 2\n")
+    commit(repo, "change app")
+    assert json.loads(shown(repo, capsys, "--json"))["branch"] == {"docs/claude/a.md": ["app.py"]}
+
+
+def test_document_context_reads_json_as_a_flag_not_a_directory(repo: Path, capsys: pytest.CaptureFixture[str]):
+    (repo / "notes").mkdir()
+    (repo / "notes" / "n.md").write_text("See `lib/gone.py`.\n")
+    commit(repo, "notes")
+    found = json.loads(shown(repo, capsys, "--json", "notes"))
+    assert found["directory"] == "notes" and "docs/claude" not in found["findings"]
+    assert json.loads(shown(repo, capsys, "notes", "--json"))["directory"] == "notes"
+    assert json.loads(shown(repo, capsys, "--json"))["exists"] is False
+
+
+def test_document_context_json_says_a_missing_directory(repo: Path, capsys: pytest.CaptureFixture[str]):
+    found = json.loads(shown(repo, capsys, "--json"))
+    assert found == {"directory": "docs/claude", "exists": False, "findings": {}, "branch": {}}

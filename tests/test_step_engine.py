@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import shutil
@@ -227,3 +228,14 @@ def test_without_a_launcher_the_start_command_names_this_deckhand(monkeypatch: p
     program.write_text("#!/bin/sh\n")
     monkeypatch.setattr(sys, "argv", [str(program.parent / ".." / "bin" / "deckhand"), "engine", "apply"])
     assert command().endswith(f" {shlex.quote(str(program.resolve()))} engine apply run")
+
+
+def test_context_json_prints_the_same_facts(capsys):
+    with LocalState(default_path()) as rows:
+        rows.beat(4242, NOW - 10)
+    Engine(Shell(), clock=lambda: NOW).context(["--json"])
+    assert json.loads(capsys.readouterr().out) == {"running": True, "pid": 4242, "start": command()}
+    with LocalState(default_path()) as rows:
+        rows.beat(4242, NOW - 31)
+    Engine(Shell(), clock=lambda: NOW).context(["--json"])
+    assert json.loads(capsys.readouterr().out) == {"running": False, "pid": None, "start": command()}
