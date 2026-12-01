@@ -266,6 +266,18 @@ def test_context_prints_the_briefing(tmp_path: Path, repo: Path, capsys: pytest.
     assert "sitting" not in facts
 
 
+def test_build_context_names_the_hands_input_folder(
+    tmp_path: Path, repo: Path, hand_in, capsys: pytest.CaptureFixture[str]
+):
+    store = labeled(tmp_path, repo)
+    (tmp_path / "isolated-config").mkdir(exist_ok=True)
+    (tmp_path / "isolated-config" / "config.toml").write_text(f'[clones]\nwidgets = "{repo}"\n', encoding="utf-8")
+    capsys.readouterr()
+    line = hand_in("s1", "story")
+    Build(store, Shell(), repo).context(["s1", *TEAM])
+    assert capsys.readouterr().out.splitlines()[0] == line
+
+
 @pytest.mark.parametrize(
     "fact,chart,shown", [("concurrency", "queued -> sent", "queued -> sent"), ("data_rule", "", "none")]
 )

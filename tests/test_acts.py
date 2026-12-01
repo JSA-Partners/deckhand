@@ -531,6 +531,7 @@ def test_an_engine_launch_carries_the_hands_settings(
         assert f"Edit(//{str(form / '.git').lstrip('/')})" in deny
         assert f"Edit(//{str(form / '.claude/settings.json').lstrip('/')})" in deny
     assert str(worktree / ".git") in settings["sandbox"]["filesystem"]["denyWrite"]
+    assert launch.hand_input(ref, kind).is_dir()
 
 
 class Refusing(FakeStore):

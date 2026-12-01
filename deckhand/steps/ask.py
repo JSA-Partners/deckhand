@@ -45,6 +45,8 @@ class Ask(StoryStep):
 
     def context(self, args: list[str]) -> None:
         parsed = _arguments(args)
+        if not parsed["json"]:
+            inputs.name_folder()
         story, records = self._find(parsed)
         questions = [{"id": r.subject.rpartition(":")[2]} | r.data for r in records if r.kind == asks.QUESTION]
         edits = [{"id": r.subject.rpartition(":")[2]} | r.data for r in records if r.kind == asks.EDIT_REQUEST]

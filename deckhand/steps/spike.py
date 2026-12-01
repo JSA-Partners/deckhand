@@ -55,6 +55,8 @@ class Spike:
     def context(self, args: list[str]) -> None:
         parsed = _parse(args)
         key = parsed["words"][0]
+        if not parsed["json"]:
+            inputs.name_folder()
         path = spikes.question_path(answers.state_dir(), key)
         try:
             question = path.read_text(encoding="utf-8")

@@ -28,7 +28,9 @@ def _protected() -> launch.Protected:
 
 def settings(ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> dict:
     policy = Policy.load(clone, runner)
-    return launch.hand_settings(ref, clone, worktree, policy, config.local(), _protected(), kind=kind)
+    hand = launch.hand_settings(ref, clone, worktree, policy, config.local(), _protected(), kind=kind)
+    launch.make_hand_input(ref, kind)
+    return hand
 
 
 def argv(name: str, ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> list[str]:

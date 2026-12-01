@@ -14,6 +14,7 @@ from deckhand.config import LocalConfig
 from deckhand.policy import Policy
 from deckhand.step import Refusal
 
+SANDBOX_TMP = launch.sandbox_tmp
 CLAUDE_CONFIG = (
     ".claude/settings.json",
     ".claude/settings.local.json",
@@ -279,9 +280,13 @@ def test_the_captain_writes_only_in_the_deckhand_input_folders(layout: dict) -> 
     assert not {"Write", "Edit"} & set(permissions["allow"])
     assert permissions["additionalDirectories"] == [str(root) for root in roots]
     assert str(Path(tempfile.gettempdir()).resolve() / launch.INPUT) in permissions["additionalDirectories"]
-    assert f"/tmp/claude-{os.getuid()}/{launch.INPUT}" in permissions["additionalDirectories"]
+    assert str(launch.sandbox_tmp()[0] / launch.INPUT) in permissions["additionalDirectories"]
     for path in layout["secrets"]:
         assert rule("Edit", path, "/**") in permissions["deny"]
+
+
+def test_the_sandbox_temp_folder_is_the_one_a_sandboxed_shell_names_in_tmpdir() -> None:
+    assert SANDBOX_TMP()[0] == Path(f"/tmp/claude-{os.getuid()}")
 
 
 def test_the_captain_rings_the_terminal_bell_and_refuses_peer_messages(layout: dict) -> None:
@@ -394,9 +399,7 @@ def test_file_tools_write_only_in_working_directories(
     policy = Policy(repository_label="widgets")
     permissions = launch.hand_settings("ACME-7", tmp_path, tmp_path, policy, LocalConfig(), protected)["permissions"]
     assert permissions["blockWritesOutsideWorkingDirectories"] is True
-    uid = os.getuid()
-    sandbox_tmp = [f"/tmp/claude-{uid}", str(Path(f"/tmp/claude-{uid}").resolve())]
-    inputs = [str(temp), str(temp_real), *dict.fromkeys(sandbox_tmp)]
+    inputs = [str(temp), str(temp_real), *map(str, launch.sandbox_tmp())]
     assert permissions["additionalDirectories"][: len(inputs)] == inputs
     assert "blockWritesOutsideWorkingDirectories" not in layout["captain"]["permissions"]
 
@@ -435,6 +438,41 @@ def test_the_captain_cannot_read_a_key_or_cat_netrc(tmp_path: Path, home: Path) 
     assert sandbox["enabled"] is True and sandbox["allowUnsandboxedCommands"] is False
     assert not [command for command in sandbox["excludedCommands"] if command.startswith("cat")]
     assert any(covers(pattern, str(home / ".netrc")) for pattern in captain["sandbox"]["filesystem"]["denyRead"])
+
+
+def test_a_hand_reads_and_writes_its_own_input_folder(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch):
+    sandbox_tmp, real = linked(tmp_path, "claude-501")
+    monkeypatch.setattr(launch, "sandbox_tmp", lambda: [sandbox_tmp, real])
+    planted = tmp_path / "planted"
+    planted.mkdir()
+    (real / "deckhand-draft-ACME-7").symlink_to(planted)
+    protected = launch.protected(tmp_path / "config", tmp_path / "state")
+    policy, local = Policy(repository_label="widgets"), LocalConfig()
+    settings = launch.hand_settings("ACME-7", tmp_path / "c", tmp_path / "w", policy, local, protected, kind="draft")
+    assert launch.hand_input("ACME-7", "draft") == sandbox_tmp / "deckhand-draft-ACME-7"
+    filesystem, permissions = settings["sandbox"]["filesystem"], settings["permissions"]
+    edits = [entry[len("Edit(/") : -1] for entry in permissions["deny"] if entry.startswith("Edit(")]
+    for form in (str(sandbox_tmp / "deckhand-draft-ACME-7"), str(real / "deckhand-draft-ACME-7")):
+        assert form in filesystem["allowRead"]
+        assert form in permissions["additionalDirectories"]
+        assert not any(covers(pattern, f"{form}/DRAFT.md") for pattern in [*edits, *filesystem["denyWrite"]])
+    assert str(planted) not in [
+        *filesystem["allowRead"],
+        *filesystem["allowWrite"],
+        *permissions["additionalDirectories"],
+    ]
+
+
+def test_a_hand_input_folder_is_made_private_and_a_planted_link_refuses(tmp_path: Path) -> None:
+    folder = launch.make_hand_input("owner/name#3", "story")
+    assert folder == launch.sandbox_tmp()[0] / "deckhand-story-owner-name-3"
+    assert folder.is_dir() and (folder.stat().st_mode & 0o777) == 0o700
+    launch.hand_input("ACME-8", "spike").symlink_to(tmp_path)
+    with pytest.raises(Refusal, match="not a plain folder"):
+        launch.make_hand_input("ACME-8", "spike")
+    launch.hand_input("ACME-9", "draft").write_text("")
+    with pytest.raises(Refusal, match="not a plain folder"):
+        launch.make_hand_input("ACME-9", "draft")
 
 
 TOOL_CONFIGS = (".npmrc", ".docker/config.json", ".kube/config", ".config/doctl/config.yaml")
@@ -576,6 +614,7 @@ def test_a_hand_reads_only_what_it_needs_in_home(tmp_path: Path, home: Path, rea
     hand = reach_settings(tmp_path, reach, ["~/.cargo"])
     plugin = reach["plugin"]
     expected = [*reach["protected"].state, plugin, plugin / "bin", reach["tools"], home / ".cargo"]
+    expected.append(launch.hand_input("ACME-7", "story"))
     assert hand["permissions"]["blockReadsOutsideWorkingDirectories"] is True
     assert hand["sandbox"]["filesystem"]["allowRead"] == [str(path) for path in expected]
     inputs = [str(path) for path in launch.input_roots()]
@@ -591,7 +630,8 @@ def test_a_path_directory_under_home_stays_readable(tmp_path: Path, home: Path, 
 
 def test_every_reopened_read_stays_unwritable(tmp_path: Path, home: Path, reach: dict) -> None:
     hand = reach_settings(tmp_path, reach, [str(home / ".cargo")])
-    reopened = hand["sandbox"]["filesystem"]["allowRead"]
+    own = str(launch.hand_input("ACME-7", "story"))
+    reopened = [path for path in hand["sandbox"]["filesystem"]["allowRead"] if path != own]
     assert reopened
     for path in reopened:
         assert rule("Edit", Path(path), "/**") in hand["permissions"]["deny"]

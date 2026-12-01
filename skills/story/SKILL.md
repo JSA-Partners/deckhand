@@ -20,8 +20,9 @@ stop. A Claude Code config change adds `--edit`. On `deckhand: a message waits`,
 with message text, do what `deckhand mail context REF` says, then `deckhand mail apply REF ack SEQ`.
 A rerun resumes at the first step the contexts show undone; `deckhand merge context REF` shows a
 sign-off. Fix the rule a refusing command names; on RATELIMITED, wait in-turn and rerun.
-Run each deckhand call alone, never after `cd`. Input files go in a temporary
-directory outside the worktree. Never narrate reviewer returns or reread a context.
+Run each deckhand call alone, never after `cd`. Write input files in the input folder the context
+names, by its literal path, never through a variable. Never narrate reviewer returns or reread a
+context.
 
 Plan with superpowers:writing-plans and a manifest shaped as
 `deckhand implplan context REF` prints; save both with `deckhand implplan apply REF --plan PLAN.md --manifest MANIFEST.json`.

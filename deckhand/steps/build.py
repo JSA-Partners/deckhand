@@ -175,6 +175,8 @@ class Build(StoryStep):
         parsed = parse(args, USAGE)
         if len(parsed["words"]) != 1:
             raise Refusal(f"build takes one story REF; {USAGE}")
+        if not parsed["json"]:
+            inputs.name_folder()
         merged = self.merged(parsed["words"][0], team_key(parsed))
         if merged is not None:
             print(merged)

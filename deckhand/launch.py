@@ -49,6 +49,7 @@ STORY, DRAFT, SPIKE = "story", "draft", "spike"
 PROMPTS = {STORY: "/deckhand:story {}", DRAFT: "/deckhand:draft {}", SPIKE: "/deckhand:spike {}"}
 BACKGROUNDED = re.compile(r"^backgrounded \u00b7 (\w+)", re.MULTILINE)
 COPY = re.compile(r"started a copy as (\w+)")
+UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
 
 # A sandboxed shell's $TMPDIR points here, so a hand writes its input files under it.
@@ -58,6 +59,27 @@ def sandbox_tmp() -> list[Path]:
 
 def input_roots(temp: Path | None = None) -> list[Path]:
     return forms(temp or Path(tempfile.gettempdir()), *sandbox_tmp())
+
+
+def hand_input(ref: str, kind: str) -> Path:
+    return sandbox_tmp()[0] / f"deckhand-{kind}-{UNSAFE.sub('-', ref)}"
+
+
+# Every hand writes the sandbox temp folder, so each form comes from the parent and never resolves a planted link.
+def _hand_inputs(ref: str, kind: str) -> list[Path]:
+    return [root / hand_input(ref, kind).name for root in sandbox_tmp()]
+
+
+def make_hand_input(ref: str, kind: str) -> Path:
+    folder = hand_input(ref, kind)
+    try:
+        if not folder.is_symlink():
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError:
+        pass
+    if folder.is_symlink() or not folder.is_dir():
+        raise Refusal(f"{folder} is not a plain folder; remove it so the hand can hand in its files there")
+    return folder
 
 
 def captain_inputs(temp: Path | None = None) -> list[Path]:
@@ -184,7 +206,11 @@ def hand_settings(
     unwritable = [str(path / ".git") for path in clones + worktrees] + [str(path) for path in [*inputs, *fresh]]
     denied = denied_env(os.environ if environ is None else environ)
     guarded = _guarded(protected, deny, unwritable, denied)
-    filesystem = {"allowWrite": list(local.sandbox_write), "allowRead": [str(path) for path in [*reopened, *writable]]}
+    own = [str(path) for path in _hand_inputs(ref, kind)]
+    filesystem = {
+        "allowWrite": list(local.sandbox_write),
+        "allowRead": [str(p) for p in [*reopened, *writable]] + own,
+    }
     filesystem.update(guarded["filesystem"])
     sandbox = _sandbox(HAND_EXEMPT, filesystem, guarded["credentials"])
     sandbox["network"] = {"allowedDomains": list(policy.sandbox_domains), "allowAllUnixSockets": False}
@@ -195,7 +221,7 @@ def hand_settings(
             "deny": guarded["deny"],
             "blockWritesOutsideWorkingDirectories": True,
             "blockReadsOutsideWorkingDirectories": True,
-            "additionalDirectories": [str(path) for path in [*input_roots(), *reopened, *writable]],
+            "additionalDirectories": [str(path) for path in [*input_roots(), *reopened, *writable]] + own,
         },
         "crossSessionInbound": "refuse",
         "disableClaudeAiConnectors": True,
