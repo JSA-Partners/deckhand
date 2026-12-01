@@ -136,6 +136,7 @@ branch and never from a checkout. The keys:
   `.claude/deckhand/lenses/`
 - `design`: whether the repository has design work, which adds the design lens
 - `second_signoff`: whether a merge waits for a second sign-off
+- `ignored_checks`: GitHub check names merge leaves out, for a check that fails by design
 - `sandbox.domains`: the hosts the tests reach, open to a hand's sandbox
 
 Two keys in `~/.config/deckhand/config.toml` are yours alone. `sandbox_read` lists absolute paths a
