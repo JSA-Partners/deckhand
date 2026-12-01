@@ -1126,7 +1126,8 @@ def test_a_story_canceled_after_merge_gets_no_chore_hand_while_its_mirror_waits(
     store.set_issue_state("s1", "Canceled")
     rig.link()
     rig.wait(30)
-    assert [a for a in rig.worker.submitted if isinstance(a, PutDocument)]
+    [document] = [a for a in rig.worker.submitted if isinstance(a, PutDocument)]
+    assert document.parent == P1 and "## ACME-1 Orders" in document.body
     assert not [a for a in rig.worker.submitted if isinstance(a, Launch)]
 
 
