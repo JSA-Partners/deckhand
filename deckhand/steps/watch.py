@@ -47,11 +47,13 @@ def _drafts(read: dict) -> Rings:
     return tuple(found)
 
 
-# A feature's half-week note rings under its project, once, while the feature is still in planning.
+# A crewed feature's half-week note rings under its project, once, while the feature is still in planning.
 def _notes(read: dict) -> Rings:
     found = []
     for feature in read.get("features") or []:
-        budget = feature.get("budget") if isinstance(feature, dict) else None
+        if not isinstance(feature, dict) or feature.get("mine") is not True:
+            continue
+        budget = feature.get("budget")
         if feature.get("phase") == "planning" and isinstance(budget, dict) and budget.get("half"):
             found.append((f"half:{budget['project']}", watch.HALF.format(feature=budget["feature"])))
     return tuple(found)
