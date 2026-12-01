@@ -92,7 +92,11 @@ class Snapshots:
                     lines.append(f"the {kinds} records of an issue Linear no longer has are dropped")
             elif failed is not None:
                 lines.append(f"Linear did not take the records for {failed.ref} yet: {failed.problem}")
-        for id in self._cache.doomed():
+        try:
+            me = self._viewer()
+        except LinearError:
+            return lines
+        for id in self._cache.doomed(me["id"]):
             problem = self._delete(id)
             if problem is not None:
                 lines.append(f"Linear did not delete a replaced records snapshot yet: {problem}")
@@ -115,7 +119,6 @@ class Snapshots:
     def _viewer(self) -> dict:
         if self._me is None:
             self._me = self._linear.viewer()
-            self._cache.know(self._me["id"])
         return self._me
 
     def _send(self, issue: str) -> Failed | None:

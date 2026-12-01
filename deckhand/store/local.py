@@ -97,7 +97,17 @@ _TABLES = (
     """,
     """
     CREATE TABLE IF NOT EXISTS deletes (
-        attachment TEXT PRIMARY KEY
+        attachment TEXT PRIMARY KEY,
+        writer TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS unread (
+        token TEXT NOT NULL,
+        issue TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        version INTEGER NOT NULL
     )
     """,
 )

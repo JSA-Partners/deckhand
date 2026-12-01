@@ -657,17 +657,19 @@ def test_a_snapshot_of_another_writer_is_never_doomed_by_a_token_in_the_outbox(t
     old = attachment(shared.snapshot([row(1, by="user-z")], "user-z", "2026-12-01T10:00:00.000Z", "t0"), "user-z")
     sent = shared.snapshot([row(1, by="user-z")], "user-z", "2026-12-01T10:00:01.000Z", token)
     cache.absorb(STORY, [old, attachment(sent, "user-z", "att-2")])
-    assert cache.doomed() == []
+    assert cache.doomed(A) == [] and cache.doomed("user-z") == []
+
+
+def two_own(fake: FakeStore) -> None:
+    for n, subjects in enumerate([["s1:q1"], ["s1:q1", "s1:q2"]]):
+        rows = [Shared("", STORY, item(subject), 1, A) for subject in subjects]
+        metadata = shared.snapshot(rows, A, f"2026-12-01T10:00:0{n}.000Z", f"t{n}")
+        fake.attach(STORY, shared.url(URL, A, f"t{n}"), "deckhand records (A)", "", metadata)
 
 
 def test_a_read_under_another_person_dooms_nothing_the_saved_viewer_wrote(tmp_path: Path) -> None:
     fake = team()
-    for n, subjects in enumerate([["s1:q1"], ["s1:q1", "s1:q2"]]):
-        rows = [Shared("", STORY, item(subject), 1, A) for subject in subjects]
-        at = f"2026-12-01T10:00:0{n}.000Z"
-        fake.attach(
-            STORY, shared.url(URL, A, f"t{n}"), "deckhand records (A)", "", shared.snapshot(rows, A, at, f"t{n}")
-        )
+    two_own(fake)
     before = fake.attachments_of(STORY)
     store, client = opened(tmp_path, fake.operator(B, "Bea"), "a")
     with sqlite3.connect(tmp_path / "a.db") as db:
@@ -681,12 +683,73 @@ def test_a_read_under_another_person_dooms_nothing_the_saved_viewer_wrote(tmp_pa
 
 def test_a_covered_own_snapshot_read_before_the_viewer_is_known_goes_with_the_next_write(tmp_path: Path) -> None:
     fake = team()
-    for n, subjects in enumerate([["s1:q1"], ["s1:q1", "s1:q2"]]):
-        rows = [Shared("", STORY, item(subject), 1, A) for subject in subjects]
-        metadata = shared.snapshot(rows, A, f"2026-12-01T10:00:0{n}.000Z", f"t{n}")
-        fake.attach(STORY, shared.url(URL, A, f"t{n}"), "deckhand records (A)", "", metadata)
+    two_own(fake)
     store, _ = opened(tmp_path, fake)
     store.project_issues(PROJECT)
     store.put_record(STORY, item("s1:q3"))
     assert store.flush() == []
     assert entries(fake) == ALL_THREE
+
+
+def versions(fake: FakeStore) -> list[tuple[int, str]]:
+    held = [json.loads(a["metadata"]["records"]) for a in fake.attachments_of(STORY)]
+    return [(e["version"], e["data"]["answer"]) for found in held for e in found if e["subject"] == "s1:q1"]
+
+
+def answer(store: LinearStore, subject: str = "s1:q1") -> list[dict[str, Any]]:
+    store.project_issues(PROJECT)
+    return [r.data for r in store.records(STORY) if r.subject == subject]
+
+
+def test_a_write_after_a_duplicate_send_never_ties_what_the_duplicate_carried(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1", "Yes"))
+    client.lost = [True]
+    store.put_record(STORY, item("s1:q1", "No"))
+    client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
+    assert store.flush() == []
+    store.put_record(STORY, item("s1:q1", "Maybe"))
+    assert sorted(versions(fake)) == [(2, "No"), (3, "Maybe")]
+    assert answer(opened(tmp_path, fake, "reader")[0]) == [{"answer": "Maybe"}]
+
+
+def test_a_write_after_a_duplicate_send_never_falls_below_what_it_carried(tmp_path: Path) -> None:
+    fake = team()
+    opened(tmp_path, fake)[0].put_record(STORY, item("s1:q1", "Yes"))
+    store, client = opened(tmp_path, fake)
+    client.blind = [down(), down()]
+    store.put_record(STORY, item("s1:q1", "No"))
+    store.put_record(STORY, item("s1:q1", "Maybe"))
+    client.lost = [True]
+    store.flush()
+    client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
+    assert store.flush() == []
+    store.put_record(STORY, item("s1:q1", "Later"))
+    assert answer(opened(tmp_path, fake, "reader")[0]) == [{"answer": "Later"}]
+
+
+def test_an_engine_that_reads_its_viewer_deletes_a_covered_own_snapshot_after_a_restart(tmp_path: Path) -> None:
+    fake = team()
+    two_own(fake)
+    engine, client = opened(tmp_path, fake)
+    engine.viewer()
+    engine.project_issues(PROJECT)
+    assert engine.waiting() == 1
+    assert engine.flush() == []
+    assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2")]]
+
+
+def test_a_queued_delete_is_sent_only_by_the_writer_who_queued_it(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1"))
+    [old] = fake.attachments_of(STORY)
+    client.undeletable = [down()]
+    store.put_record(STORY, item("s1:q2"))
+    other, other_client = opened(tmp_path, fake.operator(B, "Bea"))
+    other.put_record(STORY, item("s1:q9"))
+    assert other.flush() == []
+    assert deleted(other_client) == [] and old in fake.attachments_of(STORY)
+    assert store.flush() == []
+    assert deleted(client)[-1:] == [old["id"]] and old not in fake.attachments_of(STORY)

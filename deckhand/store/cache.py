@@ -63,6 +63,11 @@ def _settle(db: sqlite3.Connection, attachments: list[dict]) -> None:
         token = _token(attachment)
         if isinstance(token, str):
             db.execute("DELETE FROM records WHERE outbox = ?", (token,))
+            db.execute("DELETE FROM unread WHERE token = ?", (token,))
+
+
+def _doom(db: sqlite3.Connection, attachment: str, writer: str) -> None:
+    db.execute("INSERT OR IGNORE INTO deletes (attachment, writer) VALUES (?, ?)", (attachment, writer))
 
 
 class SharedCache:
@@ -116,7 +121,7 @@ class SharedCache:
                         if me is None:
                             self._keep(db, issue, attachment)
                         elif writer == me:
-                            db.execute("INSERT OR IGNORE INTO deletes (attachment) VALUES (?)", (attachment["id"],))
+                            _doom(db, attachment["id"], writer)
                         continue
                     won = shared.winners([*won.values(), *rows])
                     self._keep(db, issue, attachment)
@@ -151,7 +156,9 @@ class SharedCache:
     def _next(cls, db: sqlite3.Connection, kind: str, subject: str) -> int:
         cached = [s.version for s in cls._held(db) if (s.record.kind, s.record.subject) == (kind, subject)]
         (queued,) = db.execute(
-            "SELECT max(version) FROM outbox WHERE kind = ? AND subject = ?", (kind, subject)
+            "SELECT max(version) FROM (SELECT version FROM outbox WHERE kind = ? AND subject = ? "
+            "UNION ALL SELECT version FROM unread WHERE kind = ? AND subject = ?)",
+            (kind, subject, kind, subject),
         ).fetchone()
         return max([*cached, queued or 0, 0]) + 1
 
@@ -199,15 +206,22 @@ class SharedCache:
         merged = shared.winners([*own, *queued]).values()
         return sorted(merged, key=lambda s: (s.record.kind, s.record.subject)), replaced, seqs, token
 
+    # A duplicate's versions stay counted until a read caches it, so no later write falls to or below them.
     def landed(self, issue: str, attachment: dict | None, seqs: list[int], replaced: list[str]) -> list[str]:
+        sent = ",".join("?" * len(seqs))
         with self._locked() as db:
-            if attachment is not None:
+            if attachment is None:
+                db.execute(
+                    f"INSERT INTO unread SELECT token, issue, kind, subject, version FROM outbox WHERE seq IN ({sent})",
+                    seqs,
+                )
+            else:
                 self._keep(db, issue, attachment)
                 _settle(db, [attachment])
-            db.execute(f"DELETE FROM outbox WHERE seq IN ({','.join('?' * len(seqs))})", seqs)
-            doomed = [id for id in replaced if attachment is None or id != attachment["id"]]
+            db.execute(f"DELETE FROM outbox WHERE seq IN ({sent})", seqs)
+            doomed = [] if attachment is None else [id for id in replaced if id != attachment["id"]]
             for id in doomed:
-                db.execute("INSERT OR IGNORE INTO deletes (attachment) VALUES (?)", (id,))
+                _doom(db, id, attachment["creator"])
                 db.execute("DELETE FROM shared WHERE attachment = ?", (id,))
         return doomed
 
@@ -261,7 +275,9 @@ class SharedCache:
             (legacy,) = db.execute(
                 f"SELECT count(*) FROM records WHERE outbox IS NULL AND kind IN ({_KINDS})", _SHARED
             ).fetchone()
-            (doomed,) = db.execute("SELECT count(*) FROM deletes").fetchone()
+            (doomed,) = db.execute(
+                "SELECT count(*) FROM deletes WHERE writer = coalesce(?, writer)", (_KNOWN.get(self._path),)
+            ).fetchone()
             return queued + legacy + doomed
 
     # A deleted issue takes its own rows along; a feature record it was home to moves to the lowest sibling holding it.
@@ -286,8 +302,10 @@ class SharedCache:
                     (moved, token, kind, subject),
                 )
             db.execute(f"DELETE FROM records WHERE issue = ? AND kind IN ({_KINDS})", (issue, *_SHARED))
+            db.execute("DELETE FROM unread WHERE issue = ?", (issue,))
         return sorted(dropped)
 
-    def doomed(self) -> list[str]:
+    def doomed(self, writer: str) -> list[str]:
         with opened(self._path) as db:
-            return [id for (id,) in db.execute("SELECT attachment FROM deletes ORDER BY attachment")]
+            rows = db.execute("SELECT attachment FROM deletes WHERE writer = ? ORDER BY attachment", (writer,))
+            return [id for (id,) in rows]

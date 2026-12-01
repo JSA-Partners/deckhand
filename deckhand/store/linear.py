@@ -33,6 +33,7 @@ class LinearStore(Store):
         self._records = records
         self._cache = SharedCache(records.path)
         self._snapshots = Snapshots(self._cache, self, Clock(), role, person, places)
+        self._role = role
         self._kept = Kept(self._rest, self._cache.absorb)
         self._teams = teams if teams is not None else {}
         self._pairs: dict[str, set[tuple[str, str]]] = {}
@@ -382,4 +383,6 @@ class LinearStore(Store):
         if self._viewer is None:
             node = self._client.query(queries.VIEWER, {})["viewer"]
             self._viewer = {"id": node["id"], "name": node["name"]}
+        if self._role == "person":
+            self._cache.know(self._viewer["id"])
         return dict(self._viewer)
