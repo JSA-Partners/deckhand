@@ -290,6 +290,7 @@ def test_the_feature_skill_alone_reaches_building(tmp_path: Path, monkeypatch: p
 
     session.skill("feature", "apply", "new", *TEAM, "--name", "Alpha")
     [alpha] = (p["id"] for p in store.team_projects("ACME"))
+    session.ask("budget", alpha, "Two weeks")
     for section in planning.SECTIONS:
         assert section in session.skill("plan", "context", *TEAM)
         path = session.write(f"{section}.md", written(section))
@@ -309,7 +310,6 @@ def test_the_feature_skill_alone_reaches_building(tmp_path: Path, monkeypatch: p
         "story: ACME-3 owner",
     ]
 
-    session.ask("budget", alpha, "Two weeks")
     session.ask("decision-item", ITEM, "Yes", "--story", "ACME-2")
     assert session.gaps() == ["the feature review has not run"]
     session.review_feature(session.skill)

@@ -14,7 +14,7 @@ Without a team, ask the person for its key: the prefix of their Linear team's is
 When it names a missing credentials file, tell the person which file and stop; it holds a secret,
 so they write it themselves, owner-only, and never paste it here.
 
-Then settle, one question at a time:
+Then settle, asking each in a dialog:
 
 - Each repository the team works in, with a short label: `--repository LABEL=owner/name`. The label
   becomes a Linear label in the Repository group.
@@ -23,7 +23,7 @@ Then settle, one question at a time:
   session; start low.
 
 Run `deckhand setup context --team-key KEY --repository LABEL=owner/name` with every flag settled,
-show the person the planned changes and the files it would write, and on their yes run
+show the person the planned changes and the files it would write, and on Yes in a dialog run
 `deckhand setup apply --team-key KEY --repository LABEL=owner/name` with the same flags. A rerun
 changes only what differs, so running it again is safe.
 
@@ -36,10 +36,10 @@ facts, and pass `--policy LABEL=FILE` on the next run. Setup opens a pull reques
 tell the person stories start once they merge it.
 
 The context also names the tool that draws the person's status line and how setup would add the
-captain's one-line segment to it. Ask whether they want it, with what it would change; on their
-yes run `deckhand setup apply --statusline`. It backs up each file first, and a rerun changes
+captain's one-line segment to it. Ask whether they want it, with what it would change; on Yes in a
+dialog run `deckhand setup apply --statusline`. It backs up each file first, and a rerun changes
 nothing. `deckhand setup apply --statusline-remove` puts every file back as it was. When managed
 settings block the status line, say so and leave it.
 
 Say what setup did, then give the launch line it printed last, as a plain message the person
-copies to a terminal. The captain runs in that session, under its own settings; this one is done.
+copies to a terminal. This session is done.
