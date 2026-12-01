@@ -228,7 +228,9 @@ def pin(
         draft = found.pop() or ""
         ids, labels = [s["id"] for s in held], [_label(s) for s in held]
         version = versions.item_version(subject, draft)
-        return Pin(versions.item_subject(subject), version, ids, subject, "", labels, draft=draft)
+        about_customers = all(subject in versions.customer_items(feature.records.get(s["id"], [])) for s in held)
+        options = dialogs.CUSTOMER_OPTIONS if about_customers else []
+        return Pin(versions.item_subject(subject), version, ids, subject, "", labels, options, draft=draft)
     if kind in versions.STORY_KINDS:
         story = features.story(store, feature, subject)
         version = versions.version_for(store, feature, kind, story["id"])
