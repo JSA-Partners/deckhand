@@ -122,9 +122,9 @@ def _inside(path: str) -> None:
         raise Refusal(f"path {path} must be relative, inside the repository and outside .git")
 
 
-def _size(model: Model) -> int:
-    texts = [*model.files.values(), *(t for i in model.invariants for t in i.broken.values())]
-    return sum(len(text.encode("utf-8")) for text in texts)
+# Encoded as Record.to_json encodes it, so the cap bounds what the record carries.
+def _serialized(model: Model) -> str:
+    return json.dumps(asdict(model), sort_keys=True)
 
 
 def _no_folder_is_a_file(paths: set[str]) -> None:
@@ -138,7 +138,7 @@ def _no_folder_is_a_file(paths: set[str]) -> None:
 
 def parse(text: str) -> Model:
     model = _shaped(text)
-    size = _size(model)
+    size = len(_serialized(model).encode("utf-8"))
     if size > LIMIT:
         raise Refusal(f"the model is {size} bytes; the limit is {LIMIT}")
     paths = {*model.files, *(p for i in model.invariants for p in i.broken)}
@@ -166,7 +166,7 @@ def parse(text: str) -> Model:
 
 
 def version(model: Model) -> str:
-    return content_hash(json.dumps(asdict(model), sort_keys=True))
+    return content_hash(_serialized(model))
 
 
 @dataclass(frozen=True)

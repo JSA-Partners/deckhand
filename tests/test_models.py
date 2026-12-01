@@ -231,29 +231,51 @@ def test_an_invariant_may_bring_a_new_file_in_its_broken_copy():
     assert models.parse(json.dumps(found)).invariants[0].broken == {"spec/Extra.cfg": "Broken = guard"}
 
 
+def serialized_size(found: dict) -> int:
+    return len(json.dumps(found, sort_keys=True).encode())
+
+
+def padded(pad: str) -> dict:
+    return shape(files=shape()["files"] | {"spec/Pad": pad})
+
+
 def test_a_model_over_the_limit_is_refused():
-    head = shape()
-    size = sum(len(t.encode()) for t in head["files"].values()) + sum(
-        len(t.encode()) for i in head["invariants"] for t in i["broken"].values()
-    )
-    exact = head["files"] | {"spec/Pad": "x" * (models.LIMIT - size)}
-    assert model(files=exact).files["spec/Pad"]
-    over = head["files"] | {"spec/Pad": "x" * (models.LIMIT - size + 1)}
+    room = models.LIMIT - serialized_size(padded(""))
+    assert model(files=padded("x" * room)["files"]).files["spec/Pad"]
     with pytest.raises(Refusal) as caught:
-        model(files=over)
+        model(files=padded("x" * (room + 1))["files"])
     assert caught.value.rule == f"the model is {models.LIMIT + 1} bytes; the limit is 65536"
 
 
+@pytest.mark.parametrize(
+    "found",
+    [
+        shape(states=["holder: " + "p" * 1000] * 70),
+        padded("\x01" * 11000),
+        shape(invariants=[shape()["invariants"][0] | {"says": "One writer. " * 6000}]),
+    ],
+    ids=["states", "escaped", "says"],
+)
+def test_a_model_with_small_files_over_the_limit_when_serialized_is_refused(found: dict):
+    size = serialized_size(found)
+    assert size > models.LIMIT
+    with pytest.raises(Refusal) as caught:
+        models.parse(json.dumps(found))
+    assert caught.value.rule == f"the model is {size} bytes; the limit is 65536"
+
+
+VERDICT_ALLOWANCE = 4096
+
+
 def test_a_model_at_the_limit_keeps_its_record_bounded():
-    head = shape()
-    size = sum(len(t.encode()) for t in head["files"].values()) + sum(
-        len(t.encode()) for i in head["invariants"] for t in i["broken"].values()
-    )
-    worst = "\x01" * (models.LIMIT - size)
-    found = model(files=head["files"] | {"spec/Pad": worst})
-    verdict = models.Verdict(False, "invariant A does not fail on its broken copy", None, "tail " * 200, False)
-    body = json.dumps(models.record("s1", found, verdict, TOOLS).data)
-    assert len(body.encode()) < 7 * models.LIMIT
+    room = models.LIMIT - serialized_size(padded(""))
+    controls = room // 6
+    found = model(files=padded("\x01" * controls + "x" * (room - 6 * controls))["files"])
+    assert len(json.dumps(asdict(found), sort_keys=True).encode()) == models.LIMIT
+    tail = "\n".join(["E" + "r" * 79] * 20)
+    verdict = models.Verdict(False, "invariant A does not fail on its broken copy", models.KEY, tail, False, 12)
+    body = models.record("s1", found, verdict, TOOLS).to_json()
+    assert len(body.encode()) <= models.LIMIT + VERDICT_ALLOWANCE
 
 
 def test_a_parsed_model_round_trips_through_its_record():
