@@ -419,3 +419,12 @@ def test_a_merged_story_keeps_the_plan_and_sign_off_of_the_owner_who_merged_it()
     assert chores.after_items(feature.records["s1"], "s1") == CHORES
     assert signoff.signed(feature.records["s1"], "s1") is not None
     assert chores.unsettled(feature) == len(CHORES)
+
+
+def test_parked_features_follow_linears_order() -> None:
+    store = FakeStore()
+    for id, name, order in (("a", "Zulu", 1.0), ("b", "Alpha", 2.0), ("c", "Mike", 2.0), ("d", "Open", 0.5)):
+        store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
+        store.set_project_sort_order(id, order)
+    store.set_project_dates("d", "2026-11-16", "2026-11-23")
+    assert [p["name"] for p in features.parked(store, "ACME")] == ["Zulu", "Alpha", "Mike"]

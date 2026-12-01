@@ -122,6 +122,24 @@ def test_new_counts_against_the_team_limit_too():
     assert store.writes == []
 
 
+def test_new_park_while_a_feature_is_open(capsys):
+    store = FakeStore()
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    store.writes.clear()
+    step(store, Git()).apply(["new", *TEAM, "--name", "Beta", "--park", "--reference", "https://example.com/a"])
+    assert store.writes == [("create_project", create_id("ACME:Beta", "feature"))]
+    held = store.project(create_id("ACME:Beta", "feature"))
+    assert (held["labels"], held["start_date"], held["target_date"], held["lead"]) == (
+        [FEATURE_LABEL],
+        None,
+        None,
+        None,
+    )
+    assert held["description"] == "Reference (not a decision):\n- https://example.com/a"
+    assert capsys.readouterr().out == f"done: parked Beta ({create_id('ACME:Beta', 'feature')})\n"
+
+
 LEAD = ("set_project_lead", P1, "viewer-1")
 SETTINGS = settings.issue_id("ACME")
 ENSURED = [("create_issue", SETTINGS), ("cancel_issue", SETTINGS), ("put_record", SETTINGS, "team-settings", "ACME")]

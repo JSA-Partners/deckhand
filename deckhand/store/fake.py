@@ -318,10 +318,14 @@ class FakeStore(Store):
             "lead_name": None,
             "start_date": None,
             "target_date": None,
+            "sort_order": 0.0,
             "labels": sorted(labels or []),
         }
         self._wrote("create_project", id)
         return id
+
+    def set_project_sort_order(self, project: str, sort_order: float) -> None:
+        self._projects[project]["sort_order"] = sort_order
 
     def set_project_labels(self, project: str, labels: list[str]) -> None:
         self._projects[project]["labels"] = sorted(labels)
