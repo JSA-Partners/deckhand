@@ -138,7 +138,7 @@ SYNCED = [
     ["git", "rev-parse", "--verify", "--quiet", "origin/HEAD"],
     ["git", "status", "--porcelain", "--ignore-submodules=all"],
     ["git", "fetch", "--no-recurse-submodules", "origin"],
-    ["git", "merge", "--no-edit", "origin/HEAD"],
+    ["git", "merge", "--no-edit", "--ff", "origin/HEAD"],
     ["git", "rev-parse", "HEAD"],
 ]
 
@@ -193,5 +193,6 @@ def test_an_after_merge_sync_conflict_leaves_the_item_to_the_person(tmp_path: Pa
     with pytest.raises(Refusal, match=r"conflicts in a\.txt") as refused:
         After(store, shell, repo).apply(["ACME-1", "sync", *TEAM])
     assert refused.value.rule.endswith(LEAVE)
-    assert shell.ran("git", "merge") == [["git", "merge", "--no-edit", "origin/HEAD"], ["git", "merge", "--abort"]]
+    merged = ["git", "merge", "--no-edit", "--ff", "origin/HEAD"]
+    assert shell.ran("git", "merge") == [merged, ["git", "merge", "--abort"]]
     assert "build apply" not in refused.value.rule

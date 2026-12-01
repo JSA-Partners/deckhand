@@ -158,6 +158,7 @@ class Pending:
     draft: str = ""
     stage: str = ""
     repo: str = ""
+    screens: str = ""
 
 
 @dataclass(frozen=True)
@@ -171,6 +172,7 @@ class Pin:
     options: list[str] = field(default_factory=list)
     draft: str = ""
     stage: str = ""
+    screens: str = ""
 
 
 def make_question(kind: str, pin: Pin) -> Question:
@@ -197,7 +199,8 @@ def question_text(kind: str, pin: Pin) -> str:
     stories = pin.story_labels or pin.stories
     if stories != [pin.label]:
         shown += f" (stories {', '.join(stories)})"
-    return f"{shown.rstrip('?')}? [{check}]"
+    asked = f"{shown.rstrip('?')}? [{check}]"
+    return f"{pin.screens}\n\n{asked}" if pin.screens else asked
 
 
 def save_pending(question: Question, pin: Pin, state: Path, repo: str = "") -> None:
@@ -217,6 +220,7 @@ def save_pending(question: Question, pin: Pin, state: Path, repo: str = "") -> N
         pin.draft,
         pin.stage,
         repo,
+        pin.screens,
     )
     folder = state / PENDING
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -281,6 +285,7 @@ def check(pending: Pending, state: Path) -> Answer:
         options,
         pending.draft,
         pending.stage,
+        pending.screens,
     )
     asked = question_text(pending.kind, pin)
     if pending.question != asked:

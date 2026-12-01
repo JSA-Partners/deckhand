@@ -20,30 +20,33 @@
 - The core modules beside them hold the rules the steps share and never print: features and their
   phases, decisions and their pending answers, versions of held records, tiers, implementation plans
   and their checks, review rounds and their stops, lenses, checks, the change summary and its lines
-  to check, tuicr and the sign-off; `review_gaps.py` the review's gaps, worded for the hand or the
-  person, and the shared outcome of the feature review they are read from, and `approval.py` the
-  feature's one approval screen; `queue.py` the person's ranked items, `fleet.py` the Claude Code
-  sessions and their slots, `startable.py` which stories a hand may start and when one is due,
-  `claims.py` who owns a story, `asks.py` a hand's questions and wakes,
-  `wakes.py` the text of the messages a hand is sent, `gaps.py` permission gaps, `spikes.py` spike
-  questions and answers, `order.py` the build order, `answers.py` the dialog answers the hook
-  stores, `inputs.py` the files a hand may hand in; `stage.py` where each story is in the build and
-  its review round, `reading.py` the full read the engine makes, `spec.py` what the person approved
-  for a story and how a hand's context fits its injection, `status.py` the snapshot kept in
-  deckhand's local SQLite file, `standing.py` how the snapshot and the fleet sort into needs you,
-  working, stopped, queued, team and done today, `brief.py` the brief and the status line segment,
-  `board.py` the board's sections and rows, `chores.py` the after-merge chores of a merged story
-  and their answers, `stalls.py` a hand that stopped before its work was done;
-  `watch.py` when a session's watcher rings and when the captain's has gone silent
+  to check, tuicr and the sign-off; `screens.py` the sign-off screens, folded copy-safe for the
+  dialog question; `review_gaps.py` the review's gaps, worded for the hand or the person, and the
+  shared outcome of the feature review they are read from, and `approval.py` the feature's one
+  approval screen; `queue.py` the person's ranked items, `fleet.py` the Claude Code sessions and
+  their slots, `startable.py` which stories a hand may start and when one is due, `claims.py` who
+  owns a story, `asks.py` a hand's questions and wakes, `wakes.py` the text of the messages a hand
+  is sent, `gaps.py` permission gaps, `spikes.py` spike questions and answers, `order.py` the build
+  order, `answers.py` the dialog answers the hook stores, `inputs.py` the files a hand may hand in;
+  `stage.py` where each story is in the build and its review round, `reading.py` the full read the
+  engine makes, `spec.py` what the person approved for a story and how a hand's context fits its
+  injection, `status.py` the snapshot kept in deckhand's local SQLite file, `standing.py` how the
+  snapshot and the fleet sort into needs you, working, stopped, queued, team and done today,
+  `brief.py` the brief and the status line segment, `board.py` the board's sections and rows,
+  `chores.py` the after-merge chores of a merged story and their answers, `stalls.py` a hand that
+  stopped before its work was done; `watch.py` when a session's watcher rings and when the
+  captain's has gone silent
 - The engine: `reconcile.py` turns the fleet, the local rows and the last Linear read into the
   actions of `actions.py` and writes nothing, `idle.py` which live hands sit idle past their turn,
-  `acts.py` carries one action out and builds every hand's launch, `worker.py` runs them in order on
-  one thread, `poller.py` reads the fleet and Linear on their own threads, `linker.py` the Linear
-  read the engine takes from that thread, `lines.py` the failures the engine shows, `shown.py` the
-  snapshot the engine writes and the stories, slots and resuming hands it holds, and `engine.py` is
-  the loop, its lock and its heartbeat; `delivery.py` which message goes to which hand and when a
-  hand is resumed for it, `mirror.py` what Linear shows a person of an approval, a sign-off and the
-  story map, written by its owner's engine from the shared records and never read
+  `turns.py` a hand's turn rules, which finished hands stop, answers posted as wakes, nudges, and
+  sibling sync, `acts.py` carries one action out and builds every hand's launch, `worker.py` runs
+  them in order on one thread, `poller.py` reads the fleet and Linear on their own threads,
+  `linker.py` the Linear read the engine takes from that thread, `lines.py` the failures the engine
+  shows, `shown.py` the snapshot the engine writes and the stories, slots and resuming hands it
+  holds, and `engine.py` is the loop, its lock and its heartbeat; `delivery.py` which message goes
+  to which hand and when a hand is resumed for it, `mirror.py` what Linear shows a person of an
+  approval, a sign-off and the story map, written by its owner's engine from the shared records
+  and never read
 - Several operators: `crew.py` who crews a feature and its join item, `settings.py` the team's
   settings issue and its flags, `reassign.py` a story that changed hands mid-build and the hand it
   stops, `feature_items.py` the items of a feature, by whether the reader plans or only crews it,

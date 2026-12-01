@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, features, implplan, mirror, review, settings, signoff, versions, wakes
+from deckhand import answers, asks, decisions, features, implplan, mirror, review, settings, signoff, versions, wakes
 from deckhand.actions import Attach
 from deckhand.policy import ORIGIN
 from deckhand.records import Record
@@ -1231,3 +1231,115 @@ def test_no_selected_hunk_needs_no_done_in_tuicr(
     store = ready(tmp_path, repo, state, capsys)
     assert tuicr_held(store).data["sha"] is None
     assert [g for g in signoff.gaps(store.records("s1"), "s1", "c2", "ACME-1") if g.id == "tuicr"] == []
+
+
+def asked_text(store: FakeStore, shell: Shell, repo: Path, capsys: pytest.CaptureFixture[str], kind: str) -> str:
+    capsys.readouterr()
+    Decide(store, runner=shell, repo=repo).context([kind, "ACME-1", *TEAM, "--json"])
+    return json.loads(capsys.readouterr().out)["tool_input"]["questions"][0]["question"]
+
+
+def test_the_tuicr_question_carries_screens_one_to_four_and_the_tuicr_command(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    data = tuicr_held(store).data
+    text = asked_text(store, shell, repo, capsys, "tuicr")
+    assert all(name in text for name in SCREENS[:4])
+    worktree = shlex.quote(str(repo / ".worktrees" / BRANCH))
+    assert f"cd {worktree} && tuicr -r {data['base']}..{data['sha']}" in text
+
+
+def test_a_sign_off_with_no_hunk_to_review_carries_the_four_screens(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    text = asked_text(store, Shell(), repo, capsys, "sign-off")
+    assert all(name in text for name in SCREENS[:4])
+    assert "tuicr -r" not in text
+
+
+def test_a_sign_off_after_tuicr_leaves_the_screens_to_the_tuicr_question(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert SCREENS[0] not in asked_text(store, shell, repo, capsys, "sign-off")
+
+
+def test_the_tuicr_question_before_the_review_commit_is_built_refuses_and_writes_nothing(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys, tuicr=False)
+    before = list(store.writes)
+    with pytest.raises(Refusal, match="no tuicr review is built at c2"):
+        Decide(store, runner=Diffing(), repo=repo).context(["tuicr", "ACME-1", *TEAM, "--json"])
+    assert store.writes == before
+    assert not (answers.state_dir() / decisions.PENDING).exists()
+
+
+def test_a_long_screen_is_folded_in_the_tuicr_question(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    branch_round(store, *(raw(severity="P3", summary=f"Finding {n}.", line=n) for n in range(1, 21)), n=2)
+    text = asked_text(store, shell, repo, capsys, "tuicr")
+    shown = [line for line in text.splitlines() if line.strip().startswith("- P3")]
+    assert len(shown) == 6
+    assert "and 14 more" in text
+
+
+THREE_HUNK = "diff --git a/src/queue.py b/src/queue.py\n--- a/src/queue.py\n+++ b/src/queue.py\n"
+THREE_HUNK += "@@ -10,3 +10,6 @@\n line 10\n line 11\n+line 12\n+line 13\n+line 14\n line 13\n"
+BLANK_SOURCE = "".join(f"line {n}\n" if n != 11 else "\n" for n in range(1, 31))
+
+
+class Blank(Diffing):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
+        if argv[:2] == ["git", "show"] and origin.answer(argv, cwd) is None:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, BLANK_SOURCE, "")
+        return super().__call__(argv, cwd, stdin)
+
+
+def copy_safe(text: str) -> bool:
+    return all(line == line.rstrip() and line.isprintable() for line in text.splitlines())
+
+
+def test_a_p1_and_every_line_to_check_are_never_folded(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys, tuicr=False)
+    entries = [{"where": f"src/queue.py:{n}", "why": f"reason {n}"} for n in (12, 13, 14)]
+    summarize(store, tmp_path, repo, summary() | {"to_check": entries}, THREE_HUNK)
+    shell = Blank()
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+    p3s = (raw(severity="P3", summary=f"Minor {n}.", line=n) for n in range(1, 8))
+    branch_round(store, *p3s, raw(severity="P1", summary="Orders vanish.", line=9), n=2)
+    text = asked_text(store, shell, repo, capsys, "tuicr")
+    assert "Orders vanish." in text
+    assert all(f"src/queue.py:{n}: reason {n}" in text for n in (12, 13, 14))
+
+
+def test_a_to_check_entry_beside_a_blank_line_is_copy_safe_and_round_trips(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys, tuicr=False)
+    shell = Blank()
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+    assert copy_safe(asked_text(store, shell, repo, capsys, "tuicr"))
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert signoff.done_in_tuicr(store.records("s1"), "s1", tuicr_held(store).data["sha"])
+
+
+def test_a_failed_check_tail_is_copy_safe_and_the_sign_off_round_trips(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    tail = "FAILED test_orders\r\n\x1b[31mAssertionError\x1b[0m:\tboom  \n\n"
+    failed = {"head": "c2", "passed": False, "command": "uv run pytest", "tail": tail}
+    store.put_record("s1", Record("checks", "s1", "c2", "agent:checks", failed))
+    text = asked_text(store, Shell(), repo, capsys, "sign-off")
+    assert copy_safe(text) and "AssertionError" in text
+    sign(store, repo, state, capsys, signoff.NOT_YET)
+    assert [r for r in store.records("s1") if r.kind == signoff.KIND]

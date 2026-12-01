@@ -5,8 +5,7 @@ import shlex
 from dataclasses import replace
 from pathlib import Path
 
-from deckhand import answers, gh, git, implplan, inputs, ops, review, signoff, tuicr, versions, wakes
-from deckhand.checks import KIND as CHECKS
+from deckhand import answers, gh, git, implplan, inputs, ops, review, screens, signoff, tuicr, versions, wakes
 from deckhand.checks import passing
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
@@ -59,10 +58,6 @@ def _declined(records: list[Record]) -> list[dict]:
         if record.kind == review.KIND:
             found |= {item["id"]: item for item in record.data.get("findings", []) if item["id"] in ids}
     return list(found.values())
-
-
-def _finding(item: dict) -> str:
-    return f"- {item['severity']} {item['id']} {item['lens']} {item['path']}:{item['line']} {item['summary']}"
 
 
 @register("signoff")
@@ -120,20 +115,56 @@ class Signoff(StoryStep):
         if n == 5:
             comments = self._comments(at)
             return {"screen": n, "comments": comments, "lines": lines + _tuicr(at, comments)}
-        lines += {1: _what_changed, 2: _evidence, 3: self._findings, 4: self._to_check}[n](at)
+        held = {1: screens.what_changed, 2: screens.evidence}.get(n)
+        lines += held(at.records, at.story["id"], at.head) if held else {3: self._findings, 4: self._to_check}[n](at)
         return {"screen": n, "lines": lines}
+
+    def screens(self, at: Located, kind: str) -> str:
+        built = _built(at)
+        sha = built.get("sha") if built else None
+        if built is None or (kind == signoff.KIND and sha):
+            return ""
+        sid, head = at.story["id"], at.head
+        changed, evidence = screens.what_changed(at.records, sid, head), screens.evidence(at.records, sid, head)
+        parts = [([], changed), ([], evidence), self._finding_parts(at), self._check_parts(at)]
+        if sha:
+            first, command, *reasons = _tuicr_lines(at.path, built)
+            parts.append(([first, command], reasons))
+        return screens.block(SCREENS, parts)
+
+    def _finding_parts(self, at: Located) -> screens.Part:
+        last = _last_branch(at.records, at.story["id"])
+        heading = [f"branch round {last['n']}"] if last else ["the branch review has not run"]
+        moved = bool(last.get("head")) and last.get("head") != at.head
+        heading += [f"reviewed at {last['head']}, not this head"] if moved else []
+        unreviewed = _unreviewed(at, last["head"], self._runner) if moved else []
+        must, rest = screens.ranked(last.get("findings", []))
+        notes, found = _plan_open(at.records, at.story)
+        plan_must, plan_rest = screens.ranked(found, "plan ")
+        declined = [screens.finding(f, "declined ") for f in _declined(at.records)]
+        return [*heading, *must, *notes, *plan_must], [*rest, *plan_rest, *declined, *unreviewed]
+
+    def _check_parts(self, at: Located) -> screens.Part:
+        summary = signoff.held_summary(at.records, at.story["id"], at.head)
+        if summary is None or at.head is None:
+            return ["no change summary is saved at this head"], []
+        entries = [f"{e.where}: {e.why}" for e in summary.to_check]
+        named = self._named(at) + ([] if entries else ["nothing in the diff shows a new line to check"])
+        return named + entries[: screens.FOLD], entries[screens.FOLD :]
+
+    def _named(self, at: Located) -> list[str]:
+        try:
+            changed = git.changed_files(at.path or at.clone, DEFAULT_BASE, self._runner, head=at.head)
+        except git.GitError:
+            return [f"the changed files cannot be read at {at.head}"]
+        lines = [f"instruction file changed: {path}" for path in instruction_files(changed)]
+        return lines + [f"policy file changed: {path}" for path in policy_files(changed)]
 
     def _to_check(self, at: Located) -> list[str]:
         summary = signoff.held_summary(at.records, at.story["id"], at.head)
         if summary is None or at.head is None:
             return ["no change summary is saved at this head"]
-        try:
-            changed = git.changed_files(at.path or at.clone, DEFAULT_BASE, self._runner, head=at.head)
-            lines = [f"instruction file changed: {path}" for path in instruction_files(changed)]
-            lines += [f"policy file changed: {path}" for path in policy_files(changed)]
-        except git.GitError:
-            lines = [f"the changed files cannot be read at {at.head}"]
-        lines += [] if summary.to_check else ["nothing in the diff shows a new line to check"]
+        lines = self._named(at) + ([] if summary.to_check else ["nothing in the diff shows a new line to check"])
         for entry in summary.to_check:
             path, line = location(entry.where)
             try:
@@ -150,10 +181,10 @@ class Signoff(StoryStep):
         lines = [f"branch round {last['n']}"]
         if last.get("head") and last["head"] != at.head:
             lines += [f"reviewed at {last['head']}, not this head", *_unreviewed(at, last["head"], self._runner)]
-        lines += _folded(last.get("findings", []))
+        lines += screens.folded(last.get("findings", []))
         lines += _open_plan(at.records, at.story)
         declined = _declined(at.records)
-        lines += ["declined by the person:", *(_finding(f) for f in declined)] if declined else []
+        lines += ["declined by the person:", *(screens.finding(f) for f in declined)] if declined else []
         return lines
 
     def _pr_diff(self, at: Located) -> str:
@@ -251,30 +282,28 @@ def _last_branch(records: list[Record], story: str) -> dict:
 
 
 def _open_plan(records: list[Record], story: dict) -> list[str]:
+    notes, found = _plan_open(records, story)
+    return notes + screens.folded(found) if found else []
+
+
+def _plan_open(records: list[Record], story: dict) -> tuple[list[str], list[dict]]:
     latest = review.last(review.counted(records, f"{story['id']}:plan")[0])
     fixed = review.accepted(records)
     found = (
         [f for f in review.open_findings(latest, review.declined(records)) if f["id"] not in fixed] if latest else []
     )
-    if not found:
-        return []
+    if latest is None or not found:
+        return [], []
     lines = [f"plan round {latest.subject.rsplit(':', 1)[1]}, open:"]
     plan = implplan.held(records, story)
     if plan is None or review.reviewed(latest) != plan.version:
         lines.append(f"reviewed plan version {review.reviewed(latest)[:12]}, not the current one")
-    return lines + _folded([_manifest_path(f) for f in found])
+    return lines, [_manifest_path(f) for f in found]
 
 
 def _manifest_path(item: dict) -> dict:
     local = str(answers.state_dir() / review.TEXTS)
     return item | {"path": PLAN_FILE} if str(item["path"]).startswith(local) else item
-
-
-def _folded(found: list[dict]) -> list[str]:
-    sure = [f for f in found if f["confidence"] >= review.DOUBTFUL]
-    doubtful = [f for f in found if f["confidence"] < review.DOUBTFUL]
-    lines = [_finding(f) for f in sure] or (["Nothing found."] if not doubtful else [])
-    return lines + (["doubtful:", *(_finding(f) for f in doubtful)] if doubtful else [])
 
 
 def _shown_command(worktree: Path | None, base: str, sha: str) -> str:
@@ -328,36 +357,6 @@ def _tuicr(at: Located, comments: list[dict]) -> list[str]:
     lines += ["your comments:", *(f"- {c.get('location')}: {c.get('content')}" for c in comments)] if comments else []
     done = signoff.done_in_tuicr(at.records, at.story["id"], data["sha"])
     return lines + ([] if done else ["waiting for the person to say Done in tuicr"])
-
-
-def _what_changed(at: Located) -> list[str]:
-    summary = signoff.held_summary(at.records, at.story["id"], at.head)
-    if summary is None:
-        return ["no change summary is saved at this head"]
-    lines: list[str] = []
-    for intent in summary.intents:
-        lines += [intent.title, *(f"  {line}" for line in intent.lines)]
-    lines += [f"new here: {n.text} ({n.path})" for n in summary.new_here]
-    return lines or ["the change summary names no intent"]
-
-
-def _evidence(at: Located) -> list[str]:
-    held = versions.held(at.records, CHECKS, at.story["id"])
-    if held is None:
-        lines = ["checks: not run"]
-    elif held.version != at.head:
-        lines = [f"checks: last run at {held.version}, not this head"]
-    elif held.data.get("passed"):
-        commands = held.data.get("commands") or []
-        lines = ["checks: passed at this head", *(f"ran: {c}" for c in commands)]
-        lines += [] if commands else ["no checks are configured"]
-    else:
-        lines = [f"checks: {held.data.get('command')} failed", str(held.data.get("tail") or "")]
-    summary = signoff.held_summary(at.records, at.story["id"], at.head)
-    if summary is not None:
-        lines += [f"screenshot: {shot}" for shot in summary.screenshots]
-        lines += [f"state diagram: {summary.state_diagram}"] if summary.state_diagram else []
-    return lines
 
 
 def _left_out(every: list[tuicr.Hunk], selected: list[tuicr.Hunk]) -> list[str]:
