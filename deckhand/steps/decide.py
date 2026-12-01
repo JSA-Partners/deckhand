@@ -201,11 +201,11 @@ class Decide(StoryStep):
         by, name = self._viewer()
         if pending.kind == queue.PROMPT:
             found = _prompted(pending, state)
-            _timed(store, pending, found, found.answer == signoff.DONE, by)
+            _timed(store, pending, found, found.answer == signoff.DONE, by, _team_or_none(parsed))
             return
         made = partial(_made, store, pending, team_key(parsed), by, self._now())
         recorded = decisions.decide(store, pending, state, by, name, made=made)
-        _timed(store, pending, decisions.check(pending, state), recorded, by)
+        _timed(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))
         if recorded:
             decisions.pending_path(nonce, state).unlink(missing_ok=True)
             if pending.kind == features.APPROVAL:
@@ -278,8 +278,26 @@ def _prompted(pending: decisions.Pending, state: Path) -> Answer:
     return found
 
 
-def _timed(store: Store, pending: decisions.Pending, found: Answer, recorded: bool, by: str) -> None:
+def _team_or_none(parsed: dict) -> str:
+    try:
+        return team_key(parsed)
+    except Refusal:
+        return ""
+
+
+def _project(store: Store, team: str, pending: decisions.Pending) -> str:
+    if pending.kind in PROJECT_KINDS:
+        return pending.subject
+    story = store.issue(pending.stories[0]) if pending.stories else None
+    if story is not None:
+        return story["project"] or ""
+    open_feature = features.open_feature(store, team, claims.local_me()) if team else None
+    return open_feature.project["id"] if open_feature is not None else ""
+
+
+def _timed(store: Store, pending: decisions.Pending, found: Answer, recorded: bool, by: str, team: str) -> None:
     data = {
+        "project": _project(store, team, pending),
         "kind": pending.kind,
         "subject": pending.subject,
         "shown": pending.shown_at,

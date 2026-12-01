@@ -831,6 +831,9 @@ def test_the_budget_answer_sets_two_weeks_and_the_target_date(state: Path, capsy
     [held] = [r for r in store.records(settled) if r.kind == "budget"]
     assert (held.version, held.data["answer"], held.data["weeks"]) == ("2026-11-30T11:15:00Z", "Two weeks", 2)
     assert clock.of(store, "ACME", store.project(P1), at).weeks == 2
+    [timed] = [r for r in store.records(settled) if r.kind == learning.QUEUE_TIME]
+    assert timed.data["project"] == P1
+    assert learning.queue_times(store, "ACME", features.of_project(store, "ACME", P1)) == [timed]
 
 
 def test_an_answer_off_the_budget_options_is_refused(state: Path, capsys):
@@ -1155,7 +1158,9 @@ def test_every_apply_leaves_a_queue_time_record(state: Path, capsys, answer: str
     Decide(store).apply([shown["nonce"], *TEAM])
     [held] = [r for r in store.records("s2") if r.kind == learning.QUEUE_TIME]
     assert held.subject == shown["nonce"]
+    assert learning.queue_times(store, "ACME", features.open_feature(store, "ACME")) == [held]
     assert held.data == {
+        "project": P1,
         "kind": "lean",
         "subject": "s2",
         "shown": "2026-11-30T09:00:30.000Z",
@@ -1187,3 +1192,14 @@ def test_a_later_answer_on_a_hands_prompt_is_timed_without_a_story(state: Path, 
         "Later",
         False,
     )
+
+
+def test_a_prompt_answer_is_timed_under_the_open_feature(state: Path, capsys):
+    prompting_spike()
+    shown = ask_prompt(capsys)
+    record_answer(state, shown["tool_input"]["questions"][0], "Later")
+    store = feature_store()
+    Decide(store).apply([shown["nonce"], *TEAM])
+    [held] = store.records(learning.QUEUE_TIME)
+    assert held.data["project"] == P1
+    assert learning.queue_times(store, "ACME", features.open_feature(store, "ACME")) == [held]

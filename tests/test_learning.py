@@ -74,9 +74,17 @@ def test_a_second_operator_sees_the_plannable_mark():
 
 def test_queue_times_read_the_stories_and_the_settings_issue():
     store = building()
-    kept = {"kind": "finding", "subject": "f1", "shown": "a", "answered": "b", "answer": "Decline", "recorded": True}
+    kept = {
+        "project": features.open_feature(store, "ACME").project["id"],
+        "kind": "finding",
+        "subject": "f1",
+        "shown": "a",
+        "answered": "b",
+        "answer": "Decline",
+        "recorded": True,
+    }
     store.put_record("s2", Record(learning.QUEUE_TIME, "n1", "v", "person:s", kept | {"by": "viewer-1"}))
-    budget = kept | {"kind": "budget", "subject": features.open_feature(store, "ACME").project["id"]}
+    budget = kept | {"kind": "budget", "project": features.open_feature(store, "ACME").project["id"]}
     store.put_record(SETTINGS, Record(learning.QUEUE_TIME, "n2", "v", "person:s", budget | {"by": "viewer-1"}))
     feature = features.open_feature(store, "ACME")
     assert [r.subject for r in learning.queue_times(store, "ACME", feature)] == ["n1", "n2"]
