@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import shutil
@@ -9,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, config, engine, linker, status, tui
+from deckhand import answers, config, engine, linker, process, status, tui
 from deckhand.linker import Linked
+from deckhand.poller import Poller
 from deckhand.step import Refusal
 from deckhand.steps.engine import Engine, command, invocation
 from deckhand.store.local import default_path
@@ -92,6 +94,20 @@ def run(monkeypatch: pytest.MonkeyPatch, watch, shell: Shell | None = None) -> S
     return shell
 
 
+def test_the_engine_reads_the_fleet_every_five_seconds_and_linear_every_minute(monkeypatch: pytest.MonkeyPatch):
+    intervals: list[float] = []
+
+    class Recording(Poller):
+        def __init__(self, read, every, *rest):
+            intervals.append(every)
+            super().__init__(read, every, *rest)
+
+    monkeypatch.setattr("deckhand.steps.engine.Poller", Recording)
+    with pytest.raises(RuntimeError):
+        run(monkeypatch, lambda *args: (_ for _ in ()).throw(RuntimeError("screen")))
+    assert intervals == [5.0, 60.0]
+
+
 def test_run_refuses_without_a_terminal(monkeypatch: pytest.MonkeyPatch):
     tty(monkeypatch, terminal=False)
     with pytest.raises(Refusal, match="^the engine needs its own terminal tab$"):
@@ -143,6 +159,27 @@ def test_run_holds_the_lock_while_the_screen_runs_and_drops_the_heartbeat_after(
     with LocalState(default_path()) as rows:
         assert rows.heartbeat() is None
     assert capsys.readouterr().out == ""
+
+
+def screen(*args) -> None:
+    raise RuntimeError("screen")
+
+
+def test_an_engine_start_records_its_agent_socket_owner_only(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+    with pytest.raises(RuntimeError):
+        run(monkeypatch, screen)
+    recorded = answers.state_dir() / process.AGENT_FILE
+    assert recorded.read_text() == "/tmp/agent.sock"
+    assert recorded.stat().st_mode & 0o777 == 0o600
+
+
+def test_an_engine_without_an_agent_leaves_no_stale_socket(monkeypatch: pytest.MonkeyPatch):
+    process.record_agent(answers.state_dir(), {"SSH_AUTH_SOCK": "/tmp/old.sock"})
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    with pytest.raises(RuntimeError):
+        run(monkeypatch, screen)
+    assert not (answers.state_dir() / process.AGENT_FILE).exists()
 
 
 def test_run_drops_the_snapshot_an_earlier_engine_left(monkeypatch: pytest.MonkeyPatch):
@@ -219,3 +256,14 @@ def test_without_a_launcher_the_start_command_names_this_deckhand(monkeypatch: p
     program.write_text("#!/bin/sh\n")
     monkeypatch.setattr(sys, "argv", [str(program.parent / ".." / "bin" / "deckhand"), "engine", "apply"])
     assert command().endswith(f" {shlex.quote(str(program.resolve()))} engine apply run")
+
+
+def test_context_json_prints_the_same_facts(capsys):
+    with LocalState(default_path()) as rows:
+        rows.beat(4242, NOW - 10)
+    Engine(Shell(), clock=lambda: NOW).context(["--json"])
+    assert json.loads(capsys.readouterr().out) == {"running": True, "pid": 4242, "start": command()}
+    with LocalState(default_path()) as rows:
+        rows.beat(4242, NOW - 31)
+    Engine(Shell(), clock=lambda: NOW).context(["--json"])
+    assert json.loads(capsys.readouterr().out) == {"running": False, "pid": None, "start": command()}

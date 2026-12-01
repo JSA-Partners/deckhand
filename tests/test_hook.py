@@ -389,6 +389,9 @@ def test_hooks_json_uses_the_full_path_form():
     assert pre["Bash"] == [
         '[ "$DECKHAND_ROLE" = captain ] || exit 0; "${CLAUDE_PLUGIN_ROOT}/bin/deckhand" hook apply bash || exit 2'
     ]
+    assert pre["WebFetch"] == [
+        '[ "$DECKHAND_ROLE" = hand ] || exit 0; "${CLAUDE_PLUGIN_ROOT}/bin/deckhand" hook apply fetch || exit 2'
+    ]
 
 
 def test_a_turn_that_ends_on_an_api_error_marks_its_end_as_a_stop_does():
@@ -472,11 +475,12 @@ def test_hook_stop_outside_a_hand_writes_nothing(monkeypatch, tmp_path: Path, ca
     assert (out.out, out.err) == ("", "")
 
 
-def test_a_hand_may_apply_the_stop_hook(monkeypatch):
+@pytest.mark.parametrize("action", ["stop", "fetch"])
+def test_a_hand_may_apply_the_stop_and_fetch_hooks(monkeypatch, action):
     from deckhand.step import hand_may_apply
 
     monkeypatch.setenv("DECKHAND_ROLE", "hand")
-    assert hand_may_apply("hook", ["stop"])
+    assert hand_may_apply("hook", [action])
 
 
 @pytest.mark.parametrize("role", ["captain", None])
@@ -773,3 +777,90 @@ def test_the_bash_hook_command_exits_0_in_the_captain_role_when_deckhand_passes(
 
 def test_the_bash_hook_command_exits_2_in_the_captain_role_when_deckhand_refuses(tmp_path: Path):
     assert run_bash_hook(tmp_path, "captain", "#!/bin/sh\nexit 1\n") == 2
+
+
+def fetch(url: object) -> dict:
+    return {"hook_event_name": "PreToolUse", "tool_name": "WebFetch", "tool_input": {"url": url, "prompt": "p"}}
+
+
+def fetch_denial(domains: str) -> dict:
+    reason = f"a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {domains}"
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "url,domains,allowed",
+    [
+        ("https://API.GitHub.com./x", ["api.github.com"], True),
+        ("https://evil.com@api.github.com/", ["api.github.com"], True),
+        ("https://api.github.com.evil.com/", ["api.github.com"], False),
+        ("https://a.b.npmjs.org/", ["*.npmjs.org"], True),
+        ("https://npmjs.org/", ["*.npmjs.org"], False),
+        ("https://evilnpmjs.org/", ["*.npmjs.org"], False),
+        ("https://api.github.com:8443/", ["api.github.com"], True),
+        ("https://api.github.com:99999/", ["api.github.com"], True),
+        ("not a url", ["x"], False),
+        ("api.github.com/x", ["api.github.com"], False),
+        ("https://1.2.3.4/", ["x"], False),
+        ("https://[::1/", ["::1"], False),
+        ("https://./", [""], False),
+        ("https://evil.com\\@api.github.com/", ["api.github.com"], False),
+        ("https://api.github.com\\@evil.com/", ["api.github.com"], False),
+        ("https://api.github.com/a\\b", ["api.github.com"], False),
+        ("https://api.github.com/", [], False),
+    ],
+)
+def test_allowed_host(url, domains, allowed):
+    from deckhand.steps.hook import allowed_host
+
+    assert allowed_host(url, domains) is allowed
+
+
+def test_the_fetch_hook_denies_an_unlisted_host(monkeypatch, capsys):
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_WEB", "github.com *.npmjs.org")
+    assert run(monkeypatch, ["fetch"], fetch("https://evil.com/")) == 0
+    assert json.loads(capsys.readouterr().out) == fetch_denial("github.com, *.npmjs.org")
+
+
+@pytest.mark.parametrize("url", ["https://github.com/acme/widgets", "https://registry.npmjs.org/x"])
+def test_the_fetch_hook_lets_a_listed_host_through(monkeypatch, capsys, url):
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_WEB", "github.com *.npmjs.org")
+    assert run(monkeypatch, ["fetch"], fetch(url)) == 0
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    "payload",
+    ["not json", [], "", {"tool_name": "WebFetch"}, {"tool_input": "x"}, fetch(None), fetch(["https://github.com/"])],
+)
+def test_a_fetch_that_cannot_be_read_is_denied(monkeypatch, capsys, payload):
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_WEB", "github.com")
+    assert run(monkeypatch, ["fetch"], payload) == 0
+    assert json.loads(capsys.readouterr().out) == fetch_denial("github.com")
+
+
+def test_a_fetch_without_the_domain_list_is_denied(monkeypatch, capsys):
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.delenv("DECKHAND_WEB", raising=False)
+    assert run(monkeypatch, ["fetch"], fetch("https://github.com/")) == 0
+    assert json.loads(capsys.readouterr().out) == fetch_denial("none")
+
+
+@pytest.mark.parametrize("role", ["captain", None])
+def test_the_fetch_hook_command_starts_nothing_outside_a_hand(tmp_path: Path, role):
+    marker = tmp_path / "started"
+    assert run_hook(tmp_path, "PreToolUse", "WebFetch", role, f"#!/bin/sh\ntouch '{marker}'\n") == 0
+    assert not marker.exists()
+
+
+def test_the_fetch_hook_command_exits_2_in_a_hand_when_deckhand_cannot_start(tmp_path: Path):
+    assert run_hook(tmp_path, "PreToolUse", "WebFetch", "hand", None) == 2

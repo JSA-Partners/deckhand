@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
 
@@ -221,3 +222,30 @@ def test_the_draft_context_shows_each_decision_item_in_the_persons_own_words(cap
     lines = capsys.readouterr().out.splitlines()
     assert "decisions: Send receipts by email: Only when the buyer asks for one." in lines
     assert f"decisions: Send receipts by email: {ITEM_DRAFT}" not in lines
+
+
+def test_draft_context_json_prints_the_same_facts(capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    expect(store, "s1", "orders", "Send receipts by email")
+    stub = [r for r in store.records("s1") if r.kind == "stub"][0]
+    data = {**stub.data, "unknowns": ["which carrier"], "new_here": ["the queue"]}
+    store.put_record("s1", Record("stub", "orders", "1", "agent:stories", data))
+    decided(store, "decision-item", "Send receipts by email", "Only when the buyer asks for one.", ["s1"])
+    step = Draft(store, me=lambda: "viewer-1")
+    step.context(["ACME-1", *TEAM])
+    lines = capsys.readouterr().out.splitlines()
+    step.context(["ACME-1", "--json", *TEAM])
+    found = json.loads(capsys.readouterr().out)
+    assert found["story"] == "ACME-1 Orders" and f"story: {found['story']}" in lines
+    assert found["decisions"] == ["Send receipts by email: Only when the buyer asks for one."]
+    assert [f"decisions: {d}" for d in found["decisions"]] == [x for x in lines if x.startswith("decisions: ")]
+    assert found["unknowns"] == ["which carrier"] and "unknowns: which carrier" in lines
+    assert found["new_here"] == ["the queue"] and "new_here: the queue" in lines
+    assert found["description"] == "Outcome: an order is placed." and found["description"] in lines
+    text = "\n".join(lines)
+    contract = "# Contract\n\nWritten by the person.\n\nThe Contract of Alpha.\n"
+    assert found["contract"] == contract
+    assert text.startswith(f"story: {found['story']}\n{contract}")
+    assert found["planning"] in text and "# Frame" in found["planning"] and "# Examples" in found["planning"]
+    assert found["draft_holds"] == [x[2:] for x in lines if x.startswith("- ")]
+    assert found["draft_holds"][0].startswith("Outcome:") and all(part in text for part in found["draft_holds"])

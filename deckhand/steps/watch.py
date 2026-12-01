@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 
@@ -81,7 +82,7 @@ class Watch:
         self._clock = clock
 
     def context(self, args: list[str]) -> None:
-        print(USAGE)
+        print(json.dumps({"usage": USAGE}, indent=2) if "--json" in args else USAGE)
 
     def apply(self, args: list[str]) -> None:
         if args == ["captain"]:

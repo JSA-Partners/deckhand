@@ -111,6 +111,52 @@ def test_sandbox_write_must_be_strings(tmp_path):
         LocalConfig.load(path)
 
 
+@pytest.mark.parametrize("entry", ["~nobody/x", "~nosuchuserzz/x", "~nobody/../../.zshrc", "x/~/y", "cache"])
+@pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
+def test_an_entry_not_under_slash_or_tilde_slash_refuses(key, entry):
+    with pytest.raises(Refusal) as refused:
+        config.check_entries(LocalConfig(**{key: [entry]}))
+    assert refused.value.rule == f"{key} entry {entry!r} is not an absolute path"
+
+
+@pytest.mark.parametrize("entry", ["/opt/../opt/cache", "/tmp/../Users/acme/.ssh", "~/..", "~/x/../.ssh/*"])
+@pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
+def test_an_entry_with_a_parent_segment_refuses(key, entry):
+    with pytest.raises(Refusal) as refused:
+        config.check_entries(LocalConfig(**{key: [entry]}))
+    assert refused.value.rule == f"{key} entry {entry!r} has a .. segment"
+
+
+CONTROLLED = ["/tmp/x\x00y", "/opt/a\nb", "~/\tcache", "/opt/cache\x1f", "/opt/\x7f", "~\n", "a\x00/../b"]
+
+
+@pytest.mark.parametrize("entry", CONTROLLED)
+@pytest.mark.parametrize("key", ["sandbox_read", "sandbox_write"])
+def test_an_entry_with_a_control_character_refuses(key, entry):
+    with pytest.raises(Refusal) as refused:
+        config.check_entries(LocalConfig(**{key: [entry]}))
+    assert refused.value.rule == f"{key} entry {entry!r} holds a control character"
+
+
+@pytest.mark.parametrize("entry", ["/opt/cache", "~", "~/", "~/.cache/uv", "/opt/..cache", "/opt/cache.."])
+def test_an_entry_under_slash_or_tilde_slash_passes(entry):
+    config.check_entries(LocalConfig(sandbox_read=[entry], sandbox_write=[entry]))
+
+
+def test_sandbox_read_stays_as_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", "/home/acme")
+    path = write_config(tmp_path, 'sandbox_read = ["~/.cargo", "/opt/sdk"]\n')
+
+    assert LocalConfig.load(path).sandbox_read == ["~/.cargo", "/opt/sdk"]
+
+
+def test_sandbox_read_must_be_strings(tmp_path):
+    path = write_config(tmp_path, 'sandbox_read = "~/.cargo"\n')
+
+    with pytest.raises(Refusal, match="sandbox_read must be a list of strings"):
+        LocalConfig.load(path)
+
+
 def test_local_reads_the_config_dir_from_the_environment(tmp_path, monkeypatch):
     write_config(tmp_path, 'team_key = "ACME"\n')
     monkeypatch.setenv("DECKHAND_CONFIG_DIR", str(tmp_path))

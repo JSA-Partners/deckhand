@@ -199,6 +199,29 @@ def test_one_chore_candidate_adds_at_most_two_requests(linear: Serve):
     assert len(queries(served)) <= before + 2, Counter(queries(served))
 
 
+def _with_chore(store: FakeStore, story: str) -> None:
+    plan = manifest(after_merge=["rotate the webhook secret"])
+    store.put_record(story, Record(implplan.PURPOSE, story, "p1", "agent:implplan", plan))
+    store.put_record(story, Record(signoff.KIND, story, "c1:digest", "person:sess", {"answer": "Sign off"}))
+
+
+def test_each_further_chore_feature_adds_one_request(linear: Serve):
+    store = alpha(2)
+    served = linear(store)
+    engine_read()
+    none = len(queries(served))
+    _with_chore(store, "beta0")
+    served = linear(store)
+    engine_read()
+    first = len(queries(served))
+    _with_chore(store, "gamma0")
+    served = linear(store)
+    found = engine_read()
+    assert sorted(f.project["name"] for f in found.chores) == ["Beta", "Gamma"]
+    assert first <= none + 2
+    assert len(queries(served)) == first + 1, Counter(queries(served))
+
+
 def test_request_count_is_constant_in_story_count(linear: Serve):
     counts = []
     for stories in (2, 6):

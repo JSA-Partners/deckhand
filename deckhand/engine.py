@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import IO, Protocol
 
 from deckhand import (
+    __version__,
     acts,
     answers,
     budget,
@@ -23,6 +24,7 @@ from deckhand import (
     shown,
     spikes,
     status,
+    upgrade,
     watch,
 )
 from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Resume, Stop
@@ -105,11 +107,13 @@ class Engine:
         self._state, self._fleets, self._linear, self._worker = state, fleets, linear, worker
         self._clock, self._pid = clock, pid if pid is not None else os.getpid()
         self._runner = runner
+        self._first, self._legacy = upgrade.start(state, self._iso(clock()), runner)
         self._woke = clock()
         self._slept: float | None = None
         self._ticked: float | None = None
         self._beat = self._reconciled = float("-inf")
         self._newest: Linked | None = None
+        self._newer: str | None = None
         self._good: Linked | None = None
         self._reading: reading.Reading | None = None
         self._lines = Lines()
@@ -184,7 +188,7 @@ class Engine:
         newest = self._linear.latest()
         if newest is None or newest is self._newest:
             return False
-        self._newest = newest
+        self._newest, self._newer = newest, upgrade.newer(upgrade.ROOT, __version__)
         if not newest.error:
             self._good, self._reading = newest, self._held(newest.reading, newest)
             return True
@@ -285,14 +289,15 @@ class Engine:
         assert good.stores is not None
         store = good.stores("app")
         try:
-            found = reconcile(facts, store)
+            self._reading = upgrade.settle(store, self._reading, self._first)
+            found = reconcile(replace(facts, reading=self._reading), store)
         except (LinearError, Refusal) as error:
             self._lines.say("reconcile", f"cannot reconcile: {problem(error)}")
             return
         self._lines.clear("reconcile")
         self._lines.settle(facts.read, _stories(facts))
         for action in found:
-            if self._lines.backing_off(action, facts.now):
+            if self._lines.backing_off(action, facts.now) or (self._newer and isinstance(action, Launch | Resume)):
                 continue
             if isinstance(action, HOLDS):
                 self._holding.add(action.name)
@@ -304,6 +309,10 @@ class Engine:
         self._linear.poke()
 
     def note(self) -> str:
+        restart = upgrade.RESTART.format(new=self._newer, old=__version__) if self._newer else ""
+        return "; ".join(line for line in (restart, self._note(), *self._legacy) if line)
+
+    def _note(self) -> str:
         newest = self._newest
         paused = budget.phrase(self._budget, self._clock())
         if paused:

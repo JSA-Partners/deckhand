@@ -126,6 +126,24 @@ def test_policy_sandbox_domains():
             parse(f'repository_label = "acme/widgets"\n{bad}')
 
 
+@pytest.mark.parametrize("entry", ["localhost", "pypi.org", "a-1.b2.example", "*.npmjs.org", "*.a.b.example"])
+def test_sandbox_domains_takes_a_hostname_or_a_wildcard_one(entry: str) -> None:
+    assert parse(f'repository_label = "w"\nsandbox.domains = ["{entry}"]\n').sandbox_domains == [entry]
+
+
+BAD_DOMAINS = ["", "GitHub.com", "github.com:443", "https://github.com", "github.com/x", ".github.com", "github.com."]
+BAD_DOMAINS += ["-github.com", "github.com-", "a..b", "*", "*.com", "*github.com", "a.*.b", "git hub.com", "*.*.com"]
+
+
+@pytest.mark.parametrize("entry", BAD_DOMAINS)
+def test_sandbox_domains_refuses_an_entry_that_is_not_a_hostname(entry: str) -> None:
+    with pytest.raises(Refusal) as refused:
+        Policy.parse(f'repository_label = "w"\nsandbox.domains = ["{entry}"]\n', "here")
+    assert refused.value.rule == (
+        f"here: sandbox.domains entry {entry!r} must be a hostname, or *. and a hostname of two labels or more"
+    )
+
+
 @pytest.mark.parametrize(
     ("text", "said"),
     [

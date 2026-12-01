@@ -237,16 +237,51 @@ def test_worktree_add_twice_is_one_worktree(tmp_path: Path) -> None:
     assert listing.count("worktree ") == 2
 
 
-def test_worktree_add_reuses_an_existing_branch() -> None:
-    fake = Fake((0, "", ""), (0, "", ""))
-    git.worktree_add(Path("/nowhere"), "b", "main", fake)
-    assert fake.argvs[1] == ["git", "worktree", "add", "/nowhere/.worktrees/b", "b"]
+def init_clone(tmp_path: Path) -> Path:
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    for argv in (
+        ["git", "init", "-q", "-b", "main"],
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"],
+    ):
+        subprocess.run(argv, cwd=clone, check=True)
+    return clone
 
 
-def test_worktree_add_creates_a_new_branch() -> None:
-    fake = Fake((1, "", ""), (0, "", ""))
-    git.worktree_add(Path("/nowhere"), "b", "main", fake)
-    assert fake.argvs[1] == ["git", "worktree", "add", "-b", "b", "/nowhere/.worktrees/b", "main"]
+def test_a_first_worktree_leaves_the_clone_status_clean(tmp_path: Path) -> None:
+    clone = init_clone(tmp_path)
+    git.worktree_add(clone, "story", "main")
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=clone, capture_output=True, text=True)
+    assert status.stdout == ""
+
+
+def test_the_exclude_line_is_written_once(tmp_path: Path) -> None:
+    clone = init_clone(tmp_path)
+    git.worktree_add(clone, "one", "main")
+    git.worktree_detached(clone, "two", "main")
+    git.exclude_worktrees(clone)
+    lines = (clone / ".git" / "info" / "exclude").read_text().splitlines()
+    assert lines.count("/.worktrees/") == 1
+
+
+def test_a_linked_worktree_writes_the_exclude_into_the_common_dir(tmp_path: Path) -> None:
+    clone = init_clone(tmp_path)
+    linked = git.worktree_add(clone, "story", "main")
+    git.exclude_worktrees(linked)
+    assert (clone / ".git" / "info" / "exclude").read_text().splitlines().count("/.worktrees/") == 1
+    assert not (clone / ".git" / "worktrees" / "story" / "info" / "exclude").exists()
+
+
+def test_worktree_add_reuses_an_existing_branch(tmp_path: Path) -> None:
+    fake = Fake((0, ".git\n", ""), (0, "", ""), (0, "", ""))
+    git.worktree_add(tmp_path, "b", "main", fake)
+    assert fake.argvs[2] == ["git", "worktree", "add", f"{tmp_path}/.worktrees/b", "b"]
+
+
+def test_worktree_add_creates_a_new_branch(tmp_path: Path) -> None:
+    fake = Fake((0, ".git\n", ""), (1, "", ""), (0, "", ""))
+    git.worktree_add(tmp_path, "b", "main", fake)
+    assert fake.argvs[2] == ["git", "worktree", "add", "-b", "b", f"{tmp_path}/.worktrees/b", "main"]
 
 
 def test_merge_base_reads_the_common_ancestor() -> None:
@@ -279,10 +314,10 @@ def test_worktree_detached_adds_a_headless_worktree_once(tmp_path: Path) -> None
     assert "detached" in listing
 
 
-def test_worktree_detached_never_makes_a_branch() -> None:
-    fake = Fake((0, "", ""))
-    git.worktree_detached(Path("/nowhere"), "spike-abc", "origin/HEAD", fake)
-    assert fake.argvs == [["git", "worktree", "add", "--detach", "/nowhere/.worktrees/spike-abc", "origin/HEAD"]]
+def test_worktree_detached_never_makes_a_branch(tmp_path: Path) -> None:
+    fake = Fake((0, ".git\n", ""), (0, "", ""))
+    git.worktree_detached(tmp_path, "spike-abc", "origin/HEAD", fake)
+    assert fake.argvs[1:] == [["git", "worktree", "add", "--detach", f"{tmp_path}/.worktrees/spike-abc", "origin/HEAD"]]
 
 
 def test_two_commits_in_one_worktree_take_turns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

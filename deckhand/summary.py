@@ -5,6 +5,8 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath
 
+from deckhand.lenses import PROJECT
+from deckhand.policy import FILE
 from deckhand.records import content_hash
 from deckhand.step import Refusal
 
@@ -146,3 +148,7 @@ def _instruction(path: str) -> bool:
 
 def instruction_files(paths: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(path for path in paths if path and _instruction(path)))
+
+
+def policy_files(paths: Iterable[str]) -> list[str]:
+    return list(dict.fromkeys(path for path in paths if path == FILE or path.startswith(f"{PROJECT}/")))

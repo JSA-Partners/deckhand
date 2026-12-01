@@ -9,16 +9,18 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, launch, policyfile
+from deckhand import answers, launch, policyfile, process, sandbox
 from deckhand.cli import main
 from deckhand.config import LocalConfig
 from deckhand.linear import client
 from deckhand.linear.client import LinearError
 from deckhand.linear.workspace import Workspace
+from deckhand.process import GitError
 from deckhand.statusline import Places
 from deckhand.step import Refusal
 from deckhand.steps import setup as setup_step
 from deckhand.steps.setup import Setup
+from tests.test_upgrade import named
 
 
 class FakeLinear:
@@ -131,17 +133,25 @@ def isolated_places(monkeypatch: pytest.MonkeyPatch, places: Places) -> None:
 
 
 class Shell:
-    def __init__(self, names: dict[Path, str] | None = None, on_origin: set[Path] = frozenset(), pr: str = "") -> None:
+    def __init__(
+        self, names: dict[Path, str] | None = None, on_origin: set[Path] = frozenset(), pr: str = "", **kinds: set
+    ) -> None:
         self.names, self.on_origin, self.pr = names or {}, on_origin, pr
+        self.policy = "repository_label = 'widgets'\n"
+        self.unset, self.no_gh = kinds.get("unset", set()), kinds.get("no_gh", False)
         self.argvs: list[list[str]] = []
 
     def __call__(self, argv, cwd=None, stdin=None):
         self.argvs.append(argv)
         out, code = "", 0
-        if argv[:3] == ["gh", "repo", "view"]:
+        if argv[0] == "gh" and self.no_gh:
+            raise GitError("gh", -1, process.UNTRUSTED.format("gh"))
+        if argv[:2] == ["git", "rev-parse"] and "origin/HEAD" in argv:
+            code = 128 if cwd in self.unset else 0
+        elif argv[:3] == ["gh", "repo", "view"]:
             out = json.dumps({"nameWithOwner": self.names.get(cwd, "acme/widgets")})
         elif argv[:2] == ["git", "show"]:
-            code = 0 if cwd in self.on_origin else 128
+            code, out = (0, self.policy) if cwd in self.on_origin else (128, "")
         elif argv[:3] == ["gh", "pr", "list"]:
             out = json.dumps([{"number": 3, "url": self.pr}] if self.pr else [])
         return subprocess.CompletedProcess(argv, code, out, "")
@@ -429,6 +439,50 @@ def test_apply_refuses_json():
     assert linear.writes == []
 
 
+def test_a_setup_rerun_keeps_sandbox_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(sandbox, "TEMP", ())
+    (Path.home() / "cache").mkdir(parents=True)
+    config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
+    config_dir.mkdir(parents=True)
+    (config_dir / "config.toml").write_text('sandbox_read = ["/opt/sdk"]\nsandbox_write = ["~/cache"]\n')
+    clone = tmp_path / "widgets"
+    clone.mkdir()
+    make(FakeLinear("ACME")).apply([*ARGS, "--clone", f"widgets={clone}"])
+    written = LocalConfig.load(config_dir / "config.toml")
+    assert (written.sandbox_read, written.sandbox_write) == (["/opt/sdk"], ["~/cache"])
+
+
+def test_setup_refuses_a_sandbox_read_entry_holding_a_clone(tmp_path: Path):
+    config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
+    config_dir.mkdir(parents=True)
+    before = f'sandbox_read = ["{tmp_path / "widgets"}"]\n'
+    (config_dir / "config.toml").write_text(before)
+    clone = tmp_path / "widgets"
+    clone.mkdir()
+    linear = FakeLinear("ACME")
+    with pytest.raises(Refusal) as refused:
+        make(linear).apply([*ARGS, "--clone", f"widgets={clone}"])
+    assert refused.value.rule == f"sandbox_read entry {clone} would make {clone} unwritable to a hand"
+    assert (config_dir / "config.toml").read_text() == before and linear.writes == []
+    assert not (config_dir / "captain-settings.json").exists()
+
+
+def test_setup_refuses_a_sandbox_write_entry_opening_a_credential_folder(tmp_path: Path):
+    config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
+    config_dir.mkdir(parents=True)
+    before = 'sandbox_write = ["~/.ssh"]\n'
+    (config_dir / "config.toml").write_text(before)
+    clone = tmp_path / "widgets"
+    clone.mkdir()
+    linear = FakeLinear("ACME")
+    with pytest.raises(Refusal) as refused:
+        make(linear).apply([*ARGS, "--clone", f"widgets={clone}"])
+    ssh = Path.home() / ".ssh"
+    assert refused.value.rule == f"sandbox_write entry ~/.ssh would open {ssh}, which a hand must never write"
+    assert (config_dir / "config.toml").read_text() == before and linear.writes == []
+    assert not (config_dir / "captain-settings.json").exists()
+
+
 def local_files(config_dir: Path) -> dict[str, tuple[int, str]]:
     return {
         name: ((config_dir / name).stat().st_mtime_ns, (config_dir / name).read_text())
@@ -436,7 +490,9 @@ def local_files(config_dir: Path) -> dict[str, tuple[int, str]]:
     }
 
 
-def test_setup_writes_config_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+def test_setup_writes_config_once(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(sandbox, "TEMP", ())
+    (Path.home() / ".cache" / "uv").mkdir(parents=True)
     config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
     config_dir.mkdir(parents=True)
     (config_dir / "config.toml").write_text('sandbox_write = ["~/.cache/uv"]\n\n[clones]\ngadgets = "/elsewhere"\n')
@@ -681,7 +737,7 @@ def clone_at(tmp_path: Path, label: str) -> Path:
 
 
 def written(shell: Shell) -> list[list[str]]:
-    return [argv for argv in shell.argvs if argv[:2] in (["git", "push"], ["git", "commit"], ["gh", "pr"])]
+    return [argv for argv in shell.argvs if argv[:2] in (["git", "push"], ["git", "commit"], ["git", "worktree"])]
 
 
 def test_setup_refuses_a_clone_whose_origin_is_another_repository(tmp_path: Path):
@@ -732,7 +788,7 @@ def test_setup_apply_proposes_each_policy_once_everything_is_written(
     shell = Shell()
     make(FakeLinear("ACME"), shell).apply([*ARGS, "--clone", f"widgets={clone}", "--policy", f"widgets={facts}"])
     text = policyfile.render("widgets", policyfile.parse(json.dumps(FACTS)))
-    assert proposed == [(clone, "widgets", text, "acme/widgets", shell)]
+    assert proposed == [(clone, text, "acme/widgets", shell)]
     assert "policy widgets: pull request open https://example.test/pull/3" in capsys.readouterr().out
 
 
@@ -760,3 +816,94 @@ def test_setup_refuses_a_policy_it_cannot_propose_before_any_write(
     assert linear.writes == []
     assert written(shell) == []
     assert not Path(os.environ["DECKHAND_CONFIG_DIR"]).exists()
+
+
+def test_setup_refuses_a_policy_clone_whose_origin_head_is_unset_before_any_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    clone = clone_at(tmp_path, "widgets")
+    facts = tmp_path / "widgets.json"
+    facts.write_text(json.dumps(FACTS))
+    monkeypatch.setattr(policyfile, "propose", lambda *args: pytest.fail("proposed"))
+    linear = FakeLinear("ACME")
+    shell = Shell(unset={clone})
+    with pytest.raises(Refusal, match="origin/HEAD is not set in clone widgets"):
+        make(linear, shell).apply([*ARGS, "--clone", f"widgets={clone}", "--policy", f"widgets={facts}"])
+    assert ["git", "fetch", "origin", "--prune"] in shell.argvs
+    assert linear.writes == []
+    assert written(shell) == []
+    assert not Path(os.environ["DECKHAND_CONFIG_DIR"]).exists()
+
+
+def test_setup_context_names_a_missing_gh_without_failing(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    clone = clone_at(tmp_path, "widgets")
+    make(FakeLinear("ACME"), Shell(no_gh=True)).context([*ARGS, "--clone", f"widgets={clone}"])
+    assert "policy widgets: gh failed with exit code -1: gh is on no trusted PATH directory" in capsys.readouterr().out
+
+
+class FiveX(Shell):
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:2] == ["git", "for-each-ref"]:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "abc commit\trefs/deckhand/reviewed/1\n", "")
+        if argv[:4] == ["git", "worktree", "list", "--porcelain"]:
+            self.argvs.append(argv)
+            out = f"worktree {cwd}\n\nworktree {cwd / '.claude' / 'worktrees' / 'acme-7'}\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_setup_context_names_5x_work(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    clone = clone_at(tmp_path, "widgets")
+    make(FakeLinear("ACME"), FiveX(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}"])
+    out = capsys.readouterr().out.splitlines()
+    assert named("widgets", "acme-7") in out
+    make(FakeLinear("ACME"), Shell(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}"])
+    assert not [line for line in capsys.readouterr().out.splitlines() if "5.x" in line]
+
+
+def test_setup_context_suggests_the_folder_a_toolchain_links_into(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    clone = clone_at(tmp_path, "widgets")
+    make(FakeLinear("ACME"), Shell(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}"])
+    assert not [line for line in capsys.readouterr().out.splitlines() if "sandbox_read suggestion" in line]
+    tools, target = Path.home() / ".local" / "bin", Path.home() / ".local" / "share" / "tool" / "1.0" / "bin" / "tool"
+    tools.mkdir(parents=True)
+    target.parent.mkdir(parents=True)
+    target.write_text("#!/bin/sh\n")
+    target.chmod(0o755)
+    (tools / "tool").symlink_to(target)
+    monkeypatch.setattr(process, "_untrusted_roots", lambda extra=(): [])
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tools), "/usr/bin"]))
+    make(FakeLinear("ACME"), Shell(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}"])
+    out = capsys.readouterr().out.splitlines()
+    assert [line for line in out if "sandbox_read suggestion" in line] == [
+        f"sandbox_read suggestion: {target.resolve().parent}"
+    ]
+    make(FakeLinear("ACME"), Shell(on_origin={clone})).context([*ARGS, "--clone", f"widgets={clone}", "--json"])
+    assert json.loads(capsys.readouterr().out)["sandbox_read_suggestions"] == [str(target.resolve().parent)]
+
+
+def test_setup_context_names_a_policy_on_origin_that_does_not_parse(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    clone = clone_at(tmp_path, "widgets")
+    shell = Shell(on_origin={clone})
+    shell.policy = "repository_label = 'widgets'\nfront_end = true\n"
+    make(FakeLinear("ACME"), shell).context([*ARGS, "--clone", f"widgets={clone}"])
+    out = capsys.readouterr().out.splitlines()
+    assert "policy widgets: unknown key front_end in .claude/deckhand.toml of clone widgets" in out
+
+
+class Garbled(Shell):
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:3] == ["gh", "repo", "view"]:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "<html>", "")
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_setup_context_names_a_malformed_gh_answer_without_failing(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    clone = clone_at(tmp_path, "widgets")
+    make(FakeLinear("ACME"), Garbled()).context([*ARGS, "--clone", f"widgets={clone}"])
+    line = "policy widgets: gh repo view failed with exit code 0: its answer holds no nameWithOwner"
+    assert line in capsys.readouterr().out.splitlines()

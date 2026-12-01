@@ -11,6 +11,7 @@ from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
 from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
+from deckhand.policy import Policy
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.after import After
@@ -175,3 +176,23 @@ def test_one_git_show_per_clone_per_recompute(tmp_path: Path, text: str):
     assert found == [text.endswith("true\n")] * 3
     assert [argv[:2] for argv in calls].count(["git", "show"]) == 1
     assert len(notes) == (0 if found[0] else 1)
+
+
+def test_a_policy_missing_on_origin_is_read_once_per_recompute(tmp_path: Path):
+    clone = tmp_path / "widgets"
+    publish(clone, {"README.md": "widgets\n"})
+    calls: list[list[str]] = []
+
+    def runner(argv, cwd=None, stdin=None):
+        calls.append(argv)
+        return git.run(argv, cwd, stdin)
+
+    notes: list[str] = []
+    policy = reading.policy_for(notes, {"widgets": clone}, runner)
+    assert [policy({"labels": ["widgets"]}) for _ in range(3)] == [Policy("")] * 3
+    assert calls == [
+        ["git", "show", "origin/HEAD:.claude/deckhand.toml"],
+        ["git", "rev-parse", "--git-dir"],
+        ["git", "rev-parse", "--verify", "--quiet", "origin/HEAD"],
+    ]
+    assert notes == [f"{clone / '.claude/deckhand.toml'}: not on origin's default branch"]

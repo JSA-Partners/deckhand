@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, stalls
+from deckhand import acts as acts_module
+from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, sandbox, stalls
 from deckhand.actions import Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
@@ -103,6 +104,57 @@ def test_a_failed_fetch_starts_nothing_and_returns_a_line(clone: Path, rows: Loc
     assert shell.launches() == [] and kinds(db) == [] and store.writes == before
 
 
+@pytest.mark.parametrize("spiked", [False, True])
+def test_a_missing_sandbox_write_folder_refuses_before_any_write(clone: Path, rows: LocalState, db: Path, spiked: bool):
+    path = config.config_dir() / config.FILE
+    path.write_text('sandbox_write = ["~/missing"]\n' + path.read_text())
+    store, shell = building(), Shell()
+    before = list(store.writes)
+    line = acts(rows, db, shell, store).run(spike(clone) if spiked else a_launch(store, clone))
+    assert line is not None
+    assert line.endswith(": sandbox_write entry ~/missing does not exist, so a hand could plant a link there")
+    assert not any(argv[:2] == ["git", "worktree"] for argv in argvs(shell))
+    assert rows.hands() == {} and shell.launches() == [] and kinds(db) == [] and store.writes == before
+
+
+@pytest.mark.parametrize("spiked", [False, True])
+def test_a_sandbox_write_over_a_clone_refuses_before_any_write(
+    clone: Path, rows: LocalState, db: Path, monkeypatch: pytest.MonkeyPatch, spiked: bool
+):
+    # The test folder sits under the system temp folders, where a sandbox_write entry may never be.
+    monkeypatch.setattr(sandbox, "TEMP", ())
+    gadgets = Path.home() / "code" / "gadgets"
+    gadgets.mkdir(parents=True)
+    path = config.config_dir() / config.FILE
+    path.write_text(f'sandbox_write = ["~/code"]\n{path.read_text()}gadgets = "{gadgets}"\n')
+    store, shell = building(), Shell()
+    before = list(store.writes)
+    line = acts(rows, db, shell, store).run(spike(clone) if spiked else a_launch(store, clone))
+    assert line is not None
+    assert line.endswith(f": sandbox_write entry ~/code would open {gadgets}, which a hand must never write")
+    assert not any(argv[:2] == ["git", "worktree"] for argv in argvs(shell))
+    assert rows.hands() == {} and shell.launches() == [] and kinds(db) == [] and store.writes == before
+
+
+def test_a_live_hand_is_adopted_though_a_sandbox_write_folder_is_missing(clone: Path, rows: LocalState, db: Path):
+    path = config.config_dir() / config.FILE
+    path.write_text('sandbox_write = ["~/missing"]\n' + path.read_text())
+    store, shell = building(), Shell(row("ACME-1", "working", "busy"))
+    assert acts(rows, db, shell, store).run(a_launch(store, clone)) is None
+    held = rows.hands()[NAME]
+    assert (held.short, held.session) == ("id-ACME-1", "sid-ACME-1")
+    assert shell.launches() == [] and FETCH not in argvs(shell)
+
+
+def test_a_dead_hand_of_the_same_name_is_not_adopted_past_a_missing_folder(clone: Path, rows: LocalState, db: Path):
+    path = config.config_dir() / config.FILE
+    path.write_text('sandbox_write = ["~/missing"]\n' + path.read_text())
+    store, shell = building(), Shell(row("ACME-1", "working"))
+    line = acts(rows, db, shell, store).run(a_launch(store, clone))
+    assert line == "ACME-1: sandbox_write entry ~/missing does not exist, so a hand could plant a link there"
+    assert rows.hands() == {} and shell.launches() == []
+
+
 class Unreachable(FakeStore):
     def assign(self, issue: str, user: str) -> None:
         raise LinearError("unreachable", "Linear did not answer")
@@ -142,48 +194,117 @@ def test_a_spike_launch_claims_nothing_and_writes_no_hand_start(clone: Path, row
     assert (held.kind, held.issue, held.short) == (launch.SPIKE, "", "1444880d")
 
 
-def a_resume(record: Record | None = None, restart: bool = False, cwd: str = "/w/acme-1") -> Resume:
-    return Resume(NAME, "sid-ACME-1", cwd, "Mail for you.", (1,), record, restart)
+@pytest.fixture
+def held(clone: Path) -> Path:
+    return clone.joinpath(*WORKTREE[1:])
 
 
-def wanted(rows: LocalState, short: str = "old1") -> None:
-    rows.want(NAME, "ACME-1", "s1", queue.STORY_HAND, "/w/acme-1")
+def a_resume(held: Path, record: Record | None = None, restart: bool = False) -> Resume:
+    return Resume(NAME, "sid-ACME-1", str(held), "Mail for you.", (1,), record, restart)
+
+
+def wanted(rows: LocalState, held: Path, short: str = "old1") -> None:
+    rows.want(NAME, "ACME-1", "s1", queue.STORY_HAND, str(held))
     rows.launched(NAME, short)
     rows.post("wake:s1:n1", NAME, asks.ANSWER, "body")
 
 
-def test_a_resume_runs_by_full_id_in_the_saved_folder_and_marks_delivered(rows: LocalState, db: Path):
-    wanted(rows)
+def test_a_resume_runs_by_full_id_in_the_saved_folder_and_marks_delivered(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
     shell = Shell(row("ACME-1", "stopped"))
-    assert acts(rows, db, shell).run(a_resume()) is None
+    assert acts(rows, db, shell).run(a_resume(held)) is None
     [(argv, cwd)] = shell.launches()
-    assert (argv, cwd) == (launch.resume_argv("sid-ACME-1", "Mail for you."), Path("/w/acme-1"))
+    assert argv[:4] == ["claude", "--bg", "--resume", "sid-ACME-1"] and argv[-1] == "Mail for you."
+    assert cwd == held
     [message] = rows.pending()
     assert message.delivered is not None
     assert rows.hands()[NAME].short == "1444880d"
 
 
-def test_a_resume_with_a_start_record_writes_it_and_raises_the_count(rows: LocalState, db: Path):
-    wanted(rows)
+def test_a_resume_keeps_the_hands_settings_mode_and_plugin(
+    tmp_path: Path, clone: Path, rows: LocalState, db: Path, held: Path, monkeypatch: pytest.MonkeyPatch
+):
+    plugin = tmp_path / "plugin"
+    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(plugin))
+    wanted(rows, held)
+    shell = Shell(row("ACME-1", "stopped"))
+    assert acts(rows, db, shell).run(a_resume(held)) is None
+    [(argv, _)] = shell.launches()
+    rebuilt = acts_module.settings("ACME-1", clone, held, queue.STORY_HAND, Shell())
+    assert argv == [
+        "claude", "--bg", "--resume", "sid-ACME-1", "--permission-mode", "auto",
+        "--settings", json.dumps(rebuilt), "--plugin-dir", str(plugin), "Mail for you.",
+    ]  # fmt: skip
+    assert (rebuilt["env"]["DECKHAND_ROLE"], rebuilt["env"]["DECKHAND_STORY"]) == ("hand", "ACME-1")
+    assert rebuilt["permissions"]["blockReadsOutsideWorkingDirectories"] is True
+
+
+def test_a_resume_with_no_hand_row_runs_nothing(rows: LocalState, db: Path, held: Path):
+    shell = Shell(row("ACME-1", "stopped"))
+    line = acts(rows, db, shell).run(a_resume(held))
+    assert line == "ACME-1: hand-ACME-1 has no hand row, so its settings cannot be rebuilt for a resume"
+    assert shell.launches() == [] and rows.hands() == {}
+
+
+def test_a_resume_outside_every_clone_runs_nothing(tmp_path: Path, rows: LocalState, db: Path, clone: Path):
+    elsewhere = tmp_path / "elsewhere" / ".worktrees" / "acme-1-orders"
+    wanted(rows, elsewhere)
+    shell = Shell(row("ACME-1", "stopped"))
+    line = acts(rows, db, shell).run(a_resume(elsewhere))
+    assert line == f"ACME-1: {elsewhere} is in no clone of {config.config_dir() / config.FILE}; it cannot resume"
+    assert shell.launches() == [] and rows.pending()[0].delivered is None
+
+
+OLD_CLAUDE = "Claude Code {} is older than 2.1.257, which a hand needs to keep your home unreadable; update Claude Code"
+
+
+@pytest.mark.parametrize(("version", "shown"), [("2.1.200 (Claude Code)", "2.1.200"), ("", "unknown")])
+def test_an_old_claude_launches_no_hand(clone: Path, rows: LocalState, db: Path, version: str, shown: str):
+    store, shell = building(), Shell(version=version)
+    before = list(store.writes)
+    line = acts(rows, db, shell, store).run(a_launch(store, clone))
+    assert line == f"ACME-1: {OLD_CLAUDE.format(shown)}"
+    assert argvs(shell) == [["claude", "--version"]]
+    assert rows.hands() == {} and kinds(db) == [] and store.writes == before
+
+
+def test_an_unreadable_claude_version_launches_no_hand(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
+    shell = Shell(row("ACME-1", "stopped"), version="claude: bad output\n")
+    line = acts(rows, db, shell).run(a_resume(held))
+    assert line == f"ACME-1: {OLD_CLAUDE.format('claude: bad output')}"
+    assert argvs(shell) == [["claude", "--version"]] and rows.pending()[0].delivered is None
+
+
+def test_the_claude_version_is_read_once_per_instance(clone: Path, rows: LocalState, db: Path):
+    store, shell = building(), Shell()
+    executor = acts(rows, db, shell, store)
+    assert executor.run(a_launch(store, clone)) is None and executor.run(spike(clone)) is None
+    assert argvs(shell).count(["claude", "--version"]) == 1
+    assert argvs(shell).index(["claude", "--version"]) < argvs(shell).index(FETCH)
+
+
+def test_a_resume_with_a_start_record_writes_it_and_raises_the_count(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
     start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
-    assert acts(rows, db, Shell(row("ACME-1", "stopped"))).run(a_resume(start, restart=True)) is None
+    assert acts(rows, db, Shell(row("ACME-1", "stopped"))).run(a_resume(held, start, restart=True)) is None
     assert kinds(db) == [asks.HAND_START]
     assert rows.hands()[NAME].restarts == 1
 
 
-def test_a_resume_of_a_live_session_runs_nothing(rows: LocalState, db: Path):
-    wanted(rows)
+def test_a_resume_of_a_live_session_runs_nothing(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
     shell = Shell(row("ACME-1", "working", "busy"))
-    assert acts(rows, db, shell).run(a_resume(restart=True)) is None
+    assert acts(rows, db, shell).run(a_resume(held, restart=True)) is None
     assert shell.launches() == []
     assert rows.pending()[0].delivered is None and rows.hands()[NAME].restarts == 0
 
 
-def test_a_resume_that_made_a_copy_stops_and_removes_the_copy(rows: LocalState, db: Path):
-    wanted(rows)
+def test_a_resume_that_made_a_copy_stops_and_removes_the_copy(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
     shell = Shell(row("ACME-1", "stopped"), copy="4a65b4bd")
     start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
-    line = acts(rows, db, shell).run(a_resume(start, restart=True))
+    line = acts(rows, db, shell).run(a_resume(held, start, restart=True))
     assert line == "ACME-1: the session was already running; its copy 4a65b4bd is removed"
     assert argvs(shell)[-2:] == [["claude", "stop", "4a65b4bd"], ["claude", "rm", "4a65b4bd"]]
     assert rows.pending()[0].delivered is None
@@ -219,8 +340,8 @@ def test_a_restart_post_raises_the_count_once(rows: LocalState, db: Path):
     assert rows.hands()[NAME].restarts == 1
 
 
-def test_an_unheard_stop_records_its_seqs_only_once_the_stop_succeeds(rows: LocalState, db: Path):
-    wanted(rows)
+def test_an_unheard_stop_records_its_seqs_only_once_the_stop_succeeds(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
     failing = Shell(fail=(("claude", "stop"),))
     assert acts(rows, db, failing).run(Stop(NAME, "old1", "unheard", (1,))) is not None
     assert unheard(rows) == frozenset()
@@ -230,8 +351,8 @@ def test_an_unheard_stop_records_its_seqs_only_once_the_stop_succeeds(rows: Loca
     assert unheard(rows) == frozenset({1})
 
 
-def test_an_unheard_seq_is_dropped_once_acknowledged(rows: LocalState, db: Path):
-    wanted(rows)
+def test_an_unheard_seq_is_dropped_once_acknowledged(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
     executor = acts(rows, db, Shell())
     executor.run(Stop(NAME, "old1", "unheard", (1,)))
     rows.ack(NAME, 1)
@@ -240,8 +361,8 @@ def test_an_unheard_seq_is_dropped_once_acknowledged(rows: LocalState, db: Path)
     assert unheard(rows) == frozenset({2})
 
 
-def test_a_remove_stops_then_removes_and_an_adopt_records_the_session(rows: LocalState, db: Path):
-    wanted(rows)
+def test_a_remove_stops_then_removes_and_an_adopt_records_the_session(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
     shell = Shell()
     executor = acts(rows, db, shell)
     assert executor.run(Remove(NAME, "c0py")) is None
@@ -363,19 +484,19 @@ def test_a_silent_relaunch_whose_fleet_read_failed_is_adopted_on_the_next_tick(c
     assert loop.world.launches() == launched and loop.restarts() == restarts
 
 
-def test_a_silent_resume_reads_its_short_id_from_the_fleet(rows: LocalState, db: Path):
-    wanted(rows)
+def test_a_silent_resume_reads_its_short_id_from_the_fleet(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
     world = World()
     world.rows.append({"id": "old1", "name": NAME, "sessionId": "sid-ACME-1", "cwd": "/w", "state": "stopped"})
     world.silent = True
-    assert Acts(rows, LocalRecords(db), building, world).run(a_resume()) is None
+    assert Acts(rows, LocalRecords(db), building, world).run(a_resume(held)) is None
     assert rows.hands()[NAME].short == world.rows[-1]["id"] != "old1"
 
 
-def test_a_failed_resume_delivers_nothing_writes_nothing_and_counts_nothing(rows: LocalState, db: Path):
-    wanted(rows)
+def test_a_failed_resume_delivers_nothing_writes_nothing_and_counts_nothing(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
     start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
-    line = acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(a_resume(start, restart=True))
+    line = acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(a_resume(held, start, restart=True))
     assert line == "ACME-1: claude --bg failed: fatal: unable to access origin"
     assert rows.pending()[0].delivered is None and kinds(db) == [] and rows.hands()[NAME].restarts == 0
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -453,3 +454,30 @@ def test_an_ignored_pending_check_does_not_hold_the_merge(
     gh, clock = Gh(buckets=[["pass", "pending"]]), Clock()
     merge(store, repo, gh, clock)
     assert len(gh.ran("gh", "pr", "merge")) == 1 and clock.slept == []
+
+
+def test_merge_context_json_prints_the_same_facts(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    from tests.test_step_signoff import UNFIXED, as_hand, with_unfixed
+
+    store = with_unfixed(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    as_hand(tmp_path, repo, monkeypatch)
+    capsys.readouterr()
+    Merge(store, Shell(), repo).context(["s1", *TEAM])
+    lines = capsys.readouterr().out.splitlines()
+    Merge(store, Shell(), repo).context(["s1", "--json", *TEAM])
+    found = json.loads(capsys.readouterr().out)
+    assert found == {"standing": lines[0], "unfixed": lines[1:]} and found["unfixed"] == [UNFIXED]
+
+
+def test_merge_context_json_of_a_merged_story_names_its_after_merge_work(capsys: pytest.CaptureFixture[str]):
+    from tests.test_step_decide import feature_store, released
+
+    store = released(feature_store())
+    capsys.readouterr()
+    Merge(store).context(["ACME-1", "--json", *TEAM])
+    assert json.loads(capsys.readouterr().out) == {
+        "merged": "ACME-1 has merged; do its after-merge items from deckhand after context ACME-1"
+    }

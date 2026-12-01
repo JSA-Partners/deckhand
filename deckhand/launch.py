@@ -5,13 +5,23 @@ import os
 import re
 import tempfile
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from deckhand import git, process
 from deckhand.config import LocalConfig
 from deckhand.policy import Policy
+from deckhand.sandbox import (
+    CREDENTIALS,
+    Protected,
+    check_sandbox_read,
+    forms,
+    plugin_root,
+    readable,
+    refuse_path_writes,
+    refuse_plugin_in_reach,
+    writable_in_home,
+)
 from deckhand.step import Refusal
 
 HAND_EXEMPT = ["deckhand *", "gh pr view *", "gh pr diff *", "gh pr checks *"]
@@ -22,7 +32,6 @@ CAPTAIN_ALLOW += ["Skill(deckhand:feature)", "Skill(deckhand:signoff)", "Skill(s
 CAPTAIN_DENY = ["SendMessage", "PushNotification", "NotebookEdit", "mcp__*"]
 INPUT = "deckhand-input"
 CAPTAIN_SETTINGS = "captain-settings.json"
-CREDENTIALS = (".ssh", ".git-credentials", ".netrc", ".config/git/credentials", ".gnupg", ".aws", ".config/gcloud")
 CLAUDE_CONFIG = (
     ".claude/settings.json",
     ".claude/settings.local.json",
@@ -42,38 +51,17 @@ BACKGROUNDED = re.compile(r"^backgrounded \u00b7 (\w+)", re.MULTILINE)
 COPY = re.compile(r"started a copy as (\w+)")
 
 
-WILDCARDS = frozenset("*?[")
-
-
-@dataclass(frozen=True)
-class Protected:
-    secrets: tuple[Path, ...]
-    state: tuple[Path, ...]
-
-
-def _forms(*paths: Path) -> list[Path]:
-    found: list[Path] = []
-    for path in paths:
-        given = path.expanduser().absolute()
-        if WILDCARDS & set(str(given)):
-            raise Refusal(f"{given}: a path holding *, ? or [ reads as a wildcard in the sandbox; move it")
-        for form in (given, given.resolve()):
-            if form not in found:
-                found.append(form)
-    return found
-
-
 # A sandboxed shell's $TMPDIR points here, so a hand writes its input files under it.
 def sandbox_tmp() -> list[Path]:
-    return _forms(Path(f"/tmp/claude-{os.getuid()}"))
+    return forms(Path(f"/tmp/claude-{os.getuid()}"))
 
 
 def input_roots(temp: Path | None = None) -> list[Path]:
-    return _forms(temp or Path(tempfile.gettempdir()), *sandbox_tmp())
+    return forms(temp or Path(tempfile.gettempdir()), *sandbox_tmp())
 
 
 def captain_inputs(temp: Path | None = None) -> list[Path]:
-    return _forms(*(root / INPUT for root in input_roots(temp)))
+    return forms(*(root / INPUT for root in input_roots(temp)))
 
 
 def input_folder() -> Path:
@@ -84,7 +72,7 @@ def input_folder() -> Path:
 
 def protected(config: Path, state: Path) -> Protected:
     home = Path.home() / ".config"
-    return Protected(tuple(_forms(config, home / "deckhand", home / "gh")), tuple(_forms(state)))
+    return Protected(tuple(forms(config, home / "deckhand", home / "gh")), tuple(forms(state)))
 
 
 # Permission rules need a double slash for an absolute path; one slash anchors at the settings source.
@@ -96,7 +84,7 @@ def _guarded(
     protected: Protected, deny: list[str], deny_write: list[str], env: Iterable[str] = SECRET_ENV
 ) -> dict[str, Any]:
     secrets = [str(path) for path in protected.secrets]
-    credentials = _forms(*(Path.home() / name for name in CREDENTIALS))
+    credentials = forms(*(Path.home() / name for name in CREDENTIALS))
     permissions_deny = [*deny]
     permissions_deny += [_rule("Read", path, suffix) for path in credentials for suffix in ("", "/**")]
     for path in protected.secrets:
@@ -124,12 +112,28 @@ def _sandbox(exempt: list[str], filesystem: dict, credentials: dict, auto_allow:
     }
 
 
+CLAUDE_FLOOR = (2, 1, 257)
+VERSION = re.compile(r"\s*(\d+)\.(\d+)\.(\d+)")
+
+
+def require_claude(version_output: str) -> None:
+    found = VERSION.match(version_output)
+    version = tuple(int(part) for part in found.groups()) if found else None
+    if version is None or version < CLAUDE_FLOOR:
+        shown = ".".join(map(str, version)) if version else next(iter(version_output.strip().splitlines()), "unknown")
+        floor = ".".join(map(str, CLAUDE_FLOOR))
+        raise Refusal(
+            f"Claude Code {shown} is older than {floor}, which a hand needs to keep your home unreadable; "
+            "update Claude Code"
+        )
+
+
 # The claude process needs its model credential; a hand's Bash never does.
 def denied_env(environ: Mapping[str, str]) -> list[str]:
-    return sorted({*SECRET_ENV, *(name for name in environ if process.passed(name) and process.secret(name))})
+    return sorted({*SECRET_ENV, *filter(process.secret, environ)})
 
 
-def _hand_env(ref: str, roots: list[Path], kind: str) -> dict[str, str]:
+def _hand_env(ref: str, roots: list[Path], kind: str, web: list[str]) -> dict[str, str]:
     env = {
         "UV_NO_CACHE": "1",
         "DECKHAND_ROLE": "hand",
@@ -137,24 +141,20 @@ def _hand_env(ref: str, roots: list[Path], kind: str) -> dict[str, str]:
         ("DECKHAND_SPIKE" if kind == SPIKE else "DECKHAND_STORY"): ref,
     }
     env.update({name: os.environ[name] for name in PASSED_DIRS if os.environ.get(name)})
-    plugin_dir = os.environ.get("DECKHAND_PLUGIN_DIR")
-    plugin_bin = Path(plugin_dir) / "bin" if plugin_dir else Path(__file__).resolve().parent.parent / "bin"
-    env["PATH"] = os.pathsep.join([str(plugin_bin), *filter(None, git.trusted_path(roots).split(os.pathsep))])
+    env["DECKHAND_WEB"] = " ".join(web)
+    env["PATH"] = _hand_path(roots)
     return env
 
 
-# Exempt commands resolve through PATH, so a writable PATH directory would run planted code unsandboxed.
-def _refuse_path_writes(sandbox_write: list[str], search_path: str) -> None:
-    dirs = [Path(entry).resolve() for entry in search_path.split(os.pathsep) if entry]
-    for entry in sandbox_write:
-        cut = min((entry.index(c) for c in WILDCARDS if c in entry), default=len(entry))
-        base = Path(entry[:cut] if cut == len(entry) or entry[cut - 1] == "/" else os.path.dirname(entry[:cut]))
-        root = base.expanduser().resolve()
-        for found in dirs:
-            if found.is_relative_to(root):
-                raise Refusal(
-                    f"sandbox_write entry {entry} holds {found}, a PATH directory a hand could plant a command in"
-                )
+def _hand_path(roots: list[Path]) -> str:
+    return os.pathsep.join([str(plugin_root() / "bin"), *filter(None, git.trusted_path(roots).split(os.pathsep))])
+
+
+# Every refusal a hand's settings apply, run before a launch writes anything.
+def check_hand(clone: Path, worktree: Path, local: LocalConfig, protected: Protected) -> None:
+    refuse_plugin_in_reach(clone, worktree, local)
+    check_sandbox_read(local, protected, [worktree])
+    refuse_path_writes(local.sandbox_write, _hand_path(forms(clone) + forms(worktree)))
 
 
 def hand_settings(
@@ -167,29 +167,35 @@ def hand_settings(
     kind: str = STORY,
     environ: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    clones = _forms(clone)
-    worktrees = _forms(worktree)
-    env = _hand_env(ref, clones + worktrees, kind)
-    _refuse_path_writes(local.sandbox_write, env["PATH"])
-    deny = list(NO_DIALOG)
+    check_hand(clone, worktree, local, protected)
+    clones = forms(clone)
+    worktrees = forms(worktree)
+    env = _hand_env(ref, clones + worktrees, kind, policy.sandbox_domains)
+    deny = [*NO_DIALOG, "WebSearch", *([] if policy.sandbox_domains else ["WebFetch"])]
     deny += [_rule("Edit", path / ".git", "/**") for path in clones]
     deny += [_rule("Edit", path / ".git") for path in worktrees]
     deny += [_rule("Edit", path / name) for path in worktrees for name in CLAUDE_CONFIG]
     inputs = captain_inputs()
-    deny += [_rule("Edit", path, "/**") for path in inputs]
-    unwritable = [str(path / ".git") for path in clones + worktrees] + [str(path) for path in inputs]
+    reopened = readable(local, env, protected, [worktree])
+    writable = [path for path in writable_in_home(local, protected) if path not in reopened]
+    # additionalDirectories opens the file tools for writes too, so each reopened path is denied them.
+    fresh = [path for path in reopened if path not in protected.state]
+    deny += [_rule("Edit", path, "/**") for path in [*inputs, *fresh]]
+    unwritable = [str(path / ".git") for path in clones + worktrees] + [str(path) for path in [*inputs, *fresh]]
     denied = denied_env(os.environ if environ is None else environ)
     guarded = _guarded(protected, deny, unwritable, denied)
-    filesystem = {"allowWrite": list(local.sandbox_write), **guarded["filesystem"]}
+    filesystem = {"allowWrite": list(local.sandbox_write), "allowRead": [str(path) for path in [*reopened, *writable]]}
+    filesystem.update(guarded["filesystem"])
     sandbox = _sandbox(HAND_EXEMPT, filesystem, guarded["credentials"])
-    sandbox["network"] = {"allowedDomains": list(policy.sandbox_domains)}
+    sandbox["network"] = {"allowedDomains": list(policy.sandbox_domains), "allowAllUnixSockets": False}
     return {
         "env": env,
         "permissions": {
-            "allow": ["Bash(deckhand *)"],
+            "allow": ["Bash(deckhand *)", *(f"WebFetch(domain:{domain})" for domain in policy.sandbox_domains)],
             "deny": guarded["deny"],
             "blockWritesOutsideWorkingDirectories": True,
-            "additionalDirectories": [str(path) for path in input_roots()],
+            "blockReadsOutsideWorkingDirectories": True,
+            "additionalDirectories": [str(path) for path in [*input_roots(), *reopened, *writable]],
         },
         "crossSessionInbound": "refuse",
         "disableClaudeAiConnectors": True,
@@ -225,15 +231,17 @@ def captain_current(installed: object, protected: Protected, clones: Iterable[Pa
     return any(installed == captain_settings(protected, temp, clones) for temp in temps)
 
 
+def _hand_run(settings: dict[str, Any], prompt: str, plugin_dir: Path | None) -> list[str]:
+    plugin = ["--plugin-dir", str(plugin_dir)] if plugin_dir is not None else []
+    return ["--permission-mode", "auto", "--settings", json.dumps(settings), *plugin, prompt]
+
+
 def hand_argv(name: str, settings: dict[str, Any], prompt: str, plugin_dir: Path | None) -> list[str]:
-    argv = ["claude", "--bg", "--name", name, "--permission-mode", "auto", "--settings", json.dumps(settings)]
-    if plugin_dir is not None:
-        argv += ["--plugin-dir", str(plugin_dir)]
-    return [*argv, prompt]
+    return ["claude", "--bg", "--name", name, *_hand_run(settings, prompt, plugin_dir)]
 
 
-def resume_argv(session: str, prompt: str) -> list[str]:
-    return ["claude", "--bg", "--resume", session, prompt]
+def resume_argv(session: str, prompt: str, settings: dict[str, Any], plugin_dir: Path | None) -> list[str]:
+    return ["claude", "--bg", "--resume", session, *_hand_run(settings, prompt, plugin_dir)]
 
 
 def backgrounded(output: str) -> tuple[str | None, str | None]:

@@ -4,10 +4,11 @@ import json
 import re
 import shlex
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from deckhand import answers, config, gh, git, inputs, launch, policy, policyfile, statusline
+from deckhand import answers, config, gh, git, inputs, launch, policy, policyfile, sandbox, statusline, upgrade
 from deckhand.credentials import Credentials
 from deckhand.linear.connect import connect
 from deckhand.linear.workspace import AUTOMATION, STATES, Workspace
@@ -100,11 +101,18 @@ def _table(name: str, rows: dict[str, str]) -> list[str]:
 
 
 def _config_text(
-    team_key: str, slot_cap: int, sandbox_write: list[str], clones: dict[str, Path], teams: dict[str, str]
+    team_key: str,
+    slot_cap: int,
+    sandbox_write: list[str],
+    sandbox_read: list[str],
+    clones: dict[str, Path],
+    teams: dict[str, str],
 ) -> str:
     lines = [f"team_key = {json.dumps(team_key)}", f"slot_cap = {slot_cap}"]
     if sandbox_write:
         lines.append(f"sandbox_write = {json.dumps(sandbox_write)}")
+    if sandbox_read:
+        lines.append(f"sandbox_read = {json.dumps(sandbox_read)}")
     if clones:
         lines += _table("clones", {label: str(path) for label, path in clones.items()})
     return "\n".join([*lines, *_table("teams", teams)]) + "\n"
@@ -116,7 +124,7 @@ def _local_files(parsed: dict[str, Any], team_id: str) -> dict[Path, str]:
     clones = {**current.clones, **parsed["clones"]}
     teams = {**current.teams, parsed["team_key"]: team_id}
     slot_cap = parsed["slot_cap"] or current.slot_cap
-    text = _config_text(parsed["team_key"], slot_cap, current.sandbox_write, clones, teams)
+    text = _config_text(parsed["team_key"], slot_cap, current.sandbox_write, current.sandbox_read, clones, teams)
     captain = launch.captain_settings(launch.protected(directory, answers.state_dir()), clones=clones.values())
     return {directory / config.FILE: text, directory / launch.CAPTAIN_SETTINGS: json.dumps(captain, indent=2) + "\n"}
 
@@ -171,6 +179,17 @@ def _statusline_lines(report: Report) -> list[str]:
     return lines + [f"status line note: {note}" for note in report.notes]
 
 
+def _suggestions(parsed: dict[str, Any]) -> list[str]:
+    try:
+        current = config.local()
+        local = replace(current, clones={**current.clones, **parsed["clones"]})
+        env = {"PATH": git.trusted_path(list(local.clones.values()))}
+        protected = launch.protected(config.config_dir(), answers.state_dir())
+        return [str(path) for path in sandbox.suggested_reads(env, local, protected)]
+    except (Refusal, OSError):
+        return []
+
+
 @register("setup")
 class Setup:
     def __init__(self, workspace: Workspace | None = None, runner: git.Runner = git.run) -> None:
@@ -218,7 +237,7 @@ class Setup:
                 lines.append(f"policy {label}: {policy.described(str(error), clone, label)}")
             except git.GitError as error:
                 lines.append(f"policy {label}: {error}")
-        return lines
+        return lines + upgrade.legacy(clones, Path.home(), self._runner)
 
     def _proposals(self, parsed: dict[str, Any]) -> list[tuple[str, Path, str, str]]:
         clones = {**config.local().clones, **parsed["clones"]}
@@ -239,6 +258,11 @@ class Setup:
             actual = gh.repo_name(clones[label], self._runner)
             if actual.lower() != repositories[label].lower():
                 raise Refusal(_elsewhere(label, clones[label], actual, repositories[label]))
+        for label, clone, repository, _ in found:
+            try:
+                policyfile.state(clone, label, repository, self._runner)
+            except Refusal as error:
+                raise Refusal(policy.described(str(error), clone, label)) from None
         return found
 
     def context(self, args: list[str]) -> None:
@@ -266,6 +290,7 @@ class Setup:
             local = _local_files(parsed, team_id)
             facts["local_changes"] = [str(path) for path, text in local.items() if _differs(path, text)]
             facts["policies"] = self._policy_lines(parsed)
+            facts["sandbox_read_suggestions"] = _suggestions(parsed)
         report = _report()
         if as_json:
             print(json.dumps({**facts, "statusline": _statusline_facts(report)}, indent=2))
@@ -293,6 +318,8 @@ class Setup:
             print(f"would write {path}")
         for line in facts["policies"]:
             print(line)
+        for path in facts["sandbox_read_suggestions"]:
+            print(f"sandbox_read suggestion: {path}")
         print("\n".join(_statusline_lines(report)))
         print(f"then launch: {_launch_line()}")
 
@@ -304,6 +331,9 @@ class Setup:
             print("\n".join(run(places)))
             return
         key = parsed["team_key"]
+        current = config.local()
+        reach = replace(current, clones={**current.clones, **parsed["clones"]})
+        sandbox.check_sandbox_read(reach, launch.protected(config.config_dir(), answers.state_dir()))
         workspace = self._workspace_for_run()
         team = workspace.team(key)
         if team is None:
@@ -322,7 +352,7 @@ class Setup:
                 path.write_text(text, encoding="utf-8")
                 print(f"wrote {path}")
         for label, clone, repo, text in proposals:
-            url = policyfile.propose(clone, label, text, repo, self._runner)
+            url = policyfile.propose(clone, text, repo, self._runner)
             print(f"policy {label}: pull request open {url}" if url else f"policy {label}: on origin")
         for line in statusline.launch(Places.here()):
             print(line)

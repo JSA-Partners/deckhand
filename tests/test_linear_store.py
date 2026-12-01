@@ -11,8 +11,10 @@ from deckhand.ops import ensure_relation
 from deckhand.records import Record
 from deckhand.ref import Ref
 from deckhand.step import Refusal
+from deckhand.store.fake import FakeStore
 from deckhand.store.linear import LinearStore
 from deckhand.store.local import LocalRecords
+from tests.fake_graphql import FakeGraphQL, team_id
 
 UUID = "3f2b8c9e-7a41-4d55-9c1e-0a1b2c3d4e5f"
 TEAM_ID = "team-1"
@@ -977,3 +979,10 @@ def test_delete_project_sends_the_mutation(records: LocalRecords) -> None:
     client = FakeClient(ProjectDelete={"projectDelete": {"success": True}})
     LinearStore(client, records).delete_project("proj-1")
     assert client.calls == [("ProjectDelete", {"id": "proj-1"})]
+
+
+@pytest.mark.parametrize("document", [queries.ISSUE_CREATE, queries.ISSUE_UPDATE])
+def test_a_status_write_trips_the_fake_linear(document: str) -> None:
+    fields = {"id": UUID, "teamId": team_id("ACME"), "title": "t", "description": "d", "stateId": "done"}
+    with pytest.raises(AssertionError, match="deckhand writes no issue status"):
+        FakeGraphQL(FakeStore()).query(document, {"id": UUID, "input": fields})

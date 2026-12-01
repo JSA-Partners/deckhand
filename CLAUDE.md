@@ -9,8 +9,9 @@
   `step.py` the registry, `Refusal`, and the shared TOML read
 - `steps/` one module per command, each registered by name: setup, the feature and its planning
   (`feature`, `plan`, `stories`, `decide`, `hook`), and the build (`build`, `implplan`,
-  `review` and `feature-review`, `checks`, `signoff`, `merge` and `after`), a hand's
-  planning work (`spike`, `draft`), its questions (`ask`) and its messages (`mail`), and the
+  `review` and `feature-review`, `checks`, `signoff`, `merge` and `after`), `upgrade`, which
+  prints the move from 5.x and the 5.x work a clone still holds for the `next` skill to explain, a
+  hand's planning work (`spike`, `draft`), its questions (`ask`) and its messages (`mail`), and the
   person's fleet (`hand` lists the fleet and asks the engine for a spike, `captain` prints the
   brief, the top item and whether the engine runs from the snapshot alone, the status line segment
   and the board, `engine` says whether the engine runs and how to start it, and runs it with its
@@ -56,9 +57,14 @@
   file, `state.py` its message, hand and engine rows; `ops.py` the idempotent ensure operations over
   any store, with deterministic ids
 - `git.py` every git call, `process.py` the environment each program runs with and which PATH
-  entries are trusted, and `gh.py` every `gh` call, each behind an injected runner; `policy.py`
-  a repository's `.claude/deckhand.toml`; `config.py` and `credentials.py` what stays on one
-  person's machine; `launch.py` the sandboxed settings a hand or the captain runs under
+  entries are trusted, which environment names are secret and where the SSH agent's socket is kept,
+  and `gh.py` every `gh` call, each behind an injected runner; `policy.py` a repository's
+  `.claude/deckhand.toml` and `policyfile.py` the file setup renders and proposes in a pull request;
+  `config.py` and `credentials.py` what stays on one person's machine; `launch.py` the sandboxed
+  settings a hand or the captain runs under, and `sandbox.py` the paths in them a hand may read or
+  write; `upgrade.py` the 5.x work a clone still holds, the first run of this machine and the newer
+  version an engine is told of; `skills/next/SKILL.md` is the one 5.x people still type, and it only
+  explains
 - Skills: `skills/<name>/SKILL.md` with YAML frontmatter: a hand's (story, spike, draft) and the
   person's (setup, captain, feature, signoff, commit, document); review lenses in
   `skills/story/lenses/`, a project's own in its `.claude/deckhand/lenses/`; agents
@@ -140,7 +146,13 @@ install reaches them when the next fix or feature does.
   decides from it
 - A hand does the after-merge chores it can; only the rest reach the person's queue
 - `.claude/` is Claude Code's: a hand may edit `.claude/deckhand.toml` and
-  `.claude/deckhand/lenses/`, and any other change becomes a queue item through `ask apply --edit`
+  `.claude/deckhand/lenses/`, and the instruction files in its branch (CLAUDE.md, CLAUDE.local.md,
+  AGENTS.md, `.claude/rules/`, `.claude/output-styles/`), each of which sign-off names on its
+  what-to-check screen; every other `.claude/` change becomes a queue item through
+  `ask apply --edit`
+- A hand reads nothing in home but what `launch.py` reopens, a credential never reaches its
+  environment, and only deckhand's own push uses the SSH agent; a decision's `via` in a plain
+  session is what the session reported, never proof
 - `checks apply` runs a hand's tests and check commands with deckhand's access, a gap the README
   names
 - Records live in deckhand's local SQLite file; Linear holds only what a teammate reads, and

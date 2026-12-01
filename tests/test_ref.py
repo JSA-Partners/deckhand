@@ -12,7 +12,7 @@ def test_parse_round_trips():
 
 
 def test_any_team_key():
-    assert Ref.parse("FOG-3").team == "FOG"
+    assert Ref.parse("ACME-3").team == "ACME"
     assert Ref.parse("X9-1").team == "X9"
 
 

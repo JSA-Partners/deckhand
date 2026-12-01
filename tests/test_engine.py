@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from deckhand import (
+    __version__,
     acts,
     answers,
     asks,
@@ -24,6 +25,7 @@ from deckhand import (
     spikes,
     stalls,
     status,
+    upgrade,
     watch,
 )
 from deckhand.actions import Action, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
@@ -49,6 +51,8 @@ from tests.test_queue import asked, started
 from tests.test_step_after import CHORES
 from tests.test_step_hand import building, clone, configure, state
 from tests.test_step_stories import setup as empty_feature
+from tests.test_upgrade import five_x_clone, installed
+from tests.test_upgrade import named as upgrade_named
 
 __all__ = ["clone", "state"]
 
@@ -1103,3 +1107,85 @@ def test_a_story_canceled_after_merge_gets_no_chore_hand_while_its_mirror_waits(
     rig.wait(30)
     assert [a for a in rig.worker.submitted if isinstance(a, PutDocument)]
     assert not [a for a in rig.worker.submitted if isinstance(a, Launch)]
+
+
+def ticking(start: float) -> Callable[[], str]:
+    ms = iter(range(int(start * 1000), int(start * 1000) + 10**9))
+    return lambda: iso(next(ms))
+
+
+def test_the_engine_names_5x_work_only_on_its_first_run(clone: Path):
+    five_x_clone(clone, worktrees=("acme-7",))
+    rig = Rig(building())
+    line = upgrade_named("widgets", "acme-7")
+    assert rig.engine.note() == line
+    again = Engine("ACME", rig.state, rig.fleets, rig.linear, rig.worker, rig.clock, lambda: DAY, 42)
+    assert line not in again.note()
+
+
+def test_a_story_merged_before_the_first_run_starts_no_chore_hand(clone: Path):
+    store = released(CHORES[:1], FakeStore(now=ticking(T - 86400)))
+    rig = Rig(store)
+    rig.ready()
+    rig.step()
+    assert not [a for a in rig.worker.submitted if isinstance(a, Launch)]
+    [(n, text, why)] = chores.after_merge_for_person(store.records("s1"), "s1")
+    assert (n, text, why) == (1, CHORES[0], upgrade.MERGED_BEFORE)
+    assert chores.after_status(store.records("s1"), "s1", 1, CHORES[0])[0] == chores.FOR_PERSON
+
+
+def test_a_story_merged_after_the_first_run_still_gets_its_chore_hand(clone: Path):
+    store = released(CHORES[:1], FakeStore(now=ticking(T + 60)))
+    rig = Rig(store)
+    rig.ready()
+    rig.step()
+    assert [a.name for a in rig.worker.submitted if isinstance(a, Launch)] == [NAME]
+    assert chores.after_merge_for_person(store.records("s1"), "s1") == []
+
+
+def test_a_first_run_note_keeps_the_linear_failure_and_adds_the_5x_work(clone: Path):
+    five_x_clone(clone, worktrees=("acme-7",))
+    rig = Rig(building())
+    rig.linear.value = Linked(stores=None, reading=None, at=rig.clock(), error="network: Linear is unreachable")
+    rig.step()
+    line = upgrade_named("widgets", "acme-7")
+    assert rig.engine.note() == f"cannot read Linear: network: Linear is unreachable; {line}"
+
+
+def newer_installed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    versions = tmp_path / "cache" / "acme" / "deckhand"
+    monkeypatch.setattr(upgrade, "ROOT", installed(versions, __version__))
+    installed(versions, "99.0.0")
+    return f"deckhand 99.0.0 is installed and this engine runs {__version__}: press q, then start the engine again"
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_an_outdated_engine_launches_and_resumes_nothing_and_says_so(
+    clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: bool
+):
+    line = newer_installed(tmp_path, monkeypatch)
+    configure(clone, 1)
+    rig = Rig(building(), *([row("ACME-1", "stopped")] if held else []))
+    if held:
+        held_hand(rig)
+        rig.state.post("wake:s1:n1", NAME, asks.ANSWER, "Redis")
+        started(rig.store, "s1")
+    rig.ready()
+    rig.step()
+    assert not [a for a in rig.worker.submitted if isinstance(a, Launch | Resume)]
+    assert rig.engine.note() == line
+
+
+def test_an_outdated_engine_still_stops_a_hand(clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    line = newer_installed(tmp_path, monkeypatch)
+    configure(clone, 1)
+    rig = Rig(building(), row("ACME-1", "idle", "idle"))
+    held_hand(rig)
+    started(rig.store, "s1")
+    rig.store.set_issue_state("s1", "Done")
+    rig.ready()
+    [stop] = [a for a in rig.worker.submitted if a.name == NAME]
+    assert isinstance(stop, Stop) and stop.why == "finished"
+    rig.worker.finish(stop, "ACME-1: claude stop failed")
+    rig.step()
+    assert rig.engine.note() == f"{line}; ACME-1: claude stop failed"

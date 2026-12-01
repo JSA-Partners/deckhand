@@ -103,7 +103,7 @@ def test_yellow_is_only_for_warnings_and_queued_is_plain():
 
 
 def test_at_sixty_columns_a_long_ref_and_state_keep_the_age():
-    for ref, kind in (("SBX-140000000", "a" * 28), ("SBX-1400000000", "a" * 27), ("SBX-1400000000", "a" * 28)):
+    for ref, kind in (("ACME-14000000", "a" * 28), ("ACME-140000000", "a" * 27), ("ACME-140000000", "a" * 28)):
         status = sample(items=[item("k1", kind, ref, "Print every greeting", 14, "next")], stories=[], hands=[])
         row = section(shown(status, sessions=[], cols=60), "needs you")[0]
         assert row.split()[-2:] == [kind, "14m"] and frame.cells(row) <= 60

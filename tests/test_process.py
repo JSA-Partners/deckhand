@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import process
+from deckhand import answers, process
 
 WT = Path("/clone/.worktrees/b")
 
@@ -125,6 +125,7 @@ def test_program_on_no_trusted_entry_refuses(tmp_path: Path, monkeypatch: pytest
 
 
 SECRETS = ("GH_TOKEN", "LINEAR_API_KEY", "OPENROUTER_API_KEY", "CLOCKIFY_API_KEY", "AWS_SECRET_ACCESS_KEY", "DB_URL")
+SECRETS += ("SSH_AUTH_SOCK",)
 SESSION = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_TOKEN")
 KEPT = (
     "HOME",
@@ -136,7 +137,6 @@ KEPT = (
     "LC_CTYPE",
     "TERM",
     "TMPDIR",
-    "SSH_AUTH_SOCK",
     "HTTPS_PROXY",
     "http_proxy",
     "no_proxy",
@@ -271,3 +271,30 @@ def test_a_secret_is_a_model_variable_or_a_credential_suffix(name: str, found: b
 def test_the_claude_process_still_carries_the_model_credential(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "a")
     assert process.environment("claude", "/usr/bin")["ANTHROPIC_API_KEY"] == "a"
+
+
+def test_a_claude_process_never_carries_the_agent_socket(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+    process.record_agent(answers.state_dir(), {"SSH_AUTH_SOCK": "/tmp/agent.sock"})
+    assert "SSH_AUTH_SOCK" not in process.environment("claude", "/usr/bin")
+
+
+def test_deckhands_git_takes_the_socket_the_engine_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    process.record_agent(answers.state_dir(), {"SSH_AUTH_SOCK": "/tmp/agent.sock"})
+    assert process.environment("git", "/usr/bin")["SSH_AUTH_SOCK"] == "/tmp/agent.sock"
+
+
+def test_a_socket_already_in_the_environment_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/run/own.sock")
+    process.record_agent(answers.state_dir(), {"SSH_AUTH_SOCK": "/tmp/agent.sock"})
+    assert process.environment("git", "/usr/bin")["SSH_AUTH_SOCK"] == "/run/own.sock"
+
+
+def test_git_runs_without_a_socket_when_the_state_holds_none(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path / "missing"))
+    assert "SSH_AUTH_SOCK" not in process.environment("git", "/usr/bin")
+    (tmp_path / "missing").mkdir()
+    (tmp_path / "missing" / process.AGENT_FILE).mkdir()
+    assert "SSH_AUTH_SOCK" not in process.environment("git", "/usr/bin")

@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from deckhand import launch, process, sandbox
 from deckhand.linear.client import URL, default_transport
 from deckhand.store.fake import FakeStore
 
@@ -34,6 +35,13 @@ def isolated_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clean_env: N
 
 
 @pytest.fixture(autouse=True)
+def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "isolated-home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "isolated-home"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def isolated_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     for name in list(os.environ):
@@ -41,6 +49,30 @@ def isolated_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = (tmp_path / "home").resolve()
+    path.mkdir()
+    monkeypatch.setenv("HOME", str(path))
+    # The test folder sits under the system temp folders, where a sandbox_write entry may never be.
+    monkeypatch.setattr(sandbox, "TEMP", ())
+    return path
+
+
+@pytest.fixture
+def reach(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    tools, plugin = home / ".local" / "bin", home / "plugin"
+    tools.mkdir(parents=True)
+    (home / ".cache" / "uv").mkdir(parents=True)
+    plugin.mkdir()
+    # The test folder sits under the temporary directory, which deckhand never trusts on PATH.
+    monkeypatch.setattr(process, "_untrusted_roots", lambda extra=(): [])
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tools), str(home / ".config" / "deckhand"), "/usr/bin"]))
+    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(plugin))
+    protected = launch.protected(tmp_path / "config", tmp_path / "state")
+    return {"tools": tools, "plugin": plugin, "protected": protected}
 
 
 class CountingStore:

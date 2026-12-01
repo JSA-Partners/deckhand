@@ -152,8 +152,8 @@ def hand(state: str, ref: str = "ACME-1") -> dict:
 
 
 def test_line_when_two_wait():
-    waiting = [item("SBX-14", "sign-off", 14), item("ACME-2", "finding", 30)]
-    assert brief.line(held(waiting), NOW, brief.UNICODE) == "● 2 need you · sign-off SBX-14 14m"
+    waiting = [item("ACME-14", "sign-off", 14), item("ACME-2", "finding", 30)]
+    assert brief.line(held(waiting), NOW, brief.UNICODE) == "● 2 need you · sign-off ACME-14 14m"
 
 
 def test_line_when_one_waits_with_no_time():
