@@ -717,7 +717,7 @@ def test_a_non_crew_operator_cannot_approve(state: Path, tmp_path: Path, capsys)
     outsider.writes.clear()
     with pytest.raises(Refusal, match="^only the crew of Alpha approves it$"):
         Decide(outsider).apply([nonce, *TEAM])
-    assert without_times(outsider.writes) == []
+    assert outsider.writes == []
     assert features.of_project(store, "ACME", P1).reapproval_due
 
 
@@ -762,7 +762,7 @@ def test_join_is_recorded_once_on_the_anchor_for_the_viewer(state: Path, capsys)
     store.writes.clear()
     with pytest.raises(Refusal, match=f"^this answer joins Alpha for {BEA}; only {BEA} records it$"):
         Decide(store).apply([shown["nonce"], *TEAM])
-    assert without_times(store.writes) == []
+    assert store.writes == []
     other.writes.clear()
     Decide(other).apply([shown["nonce"], *TEAM])
     assert without_times(other.writes) == [("put_record", "s1", "crew-join", f"{P1}:{BEA}")]
@@ -844,7 +844,7 @@ def test_an_answer_off_the_budget_options_is_refused(state: Path, capsys):
     store.writes.clear()
     with pytest.raises(Refusal, match="not one of One week, Two weeks"):
         Decide(store).apply([shown["nonce"], *TEAM])
-    assert without_times(store.writes) == []
+    assert store.writes == []
 
 
 def test_a_budget_answered_after_approval_is_refused(state: Path, capsys):
@@ -860,7 +860,7 @@ def test_a_budget_answered_after_approval_is_refused(state: Path, capsys):
     store.writes.clear()
     with pytest.raises(Refusal, match="its budget is set only in planning"):
         Decide(store).apply([shown["nonce"], *TEAM])
-    assert without_times(store.writes) == []
+    assert store.writes == []
 
 
 @pytest.mark.parametrize(
@@ -873,7 +873,7 @@ def test_the_budget_refuses_flags_it_does_not_take(state: Path, extra: list[str]
     store.writes.clear()
     with pytest.raises(Refusal, match=f"{named} does not apply to budget"):
         Decide(store, now=lambda: STARTED).context(["budget", P1, *extra, *TEAM])
-    assert without_times(store.writes) == []
+    assert store.writes == []
 
 
 OVER = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
@@ -948,7 +948,7 @@ def test_a_second_answer_after_the_first_lands_refuses(state: Path, capsys):
     store.writes.clear()
     with pytest.raises(Refusal, match="^already answered by viewer-1$"):
         Decide(other, now=lambda: OVER).apply([second, *TEAM])
-    assert without_times(store.writes) == [] and without_times(other.writes) == []
+    assert store.writes == [] and other.writes == []
 
 
 def outboxed(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> list[Record]:
@@ -979,7 +979,7 @@ def test_a_second_answer_while_the_first_waits_in_the_outbox_refuses(state: Path
     other.writes.clear()
     with pytest.raises(Refusal, match="^no open story is left in Alpha; it was already cut or reshaped$"):
         Decide(other, now=lambda: OVER).apply([second, *TEAM])
-    assert without_times(other.writes) == []
+    assert other.writes == []
     assert [p["name"] for p in features.parked(store, "ACME")] == []
 
 
@@ -1014,7 +1014,7 @@ def test_only_the_crew_cuts_a_feature(state: Path, capsys):
     other.writes.clear()
     with pytest.raises(Refusal, match="^only the crew of Alpha cuts or reshapes it$"):
         Decide(other, now=lambda: OVER).apply([nonce, *TEAM])
-    assert without_times(other.writes) == []
+    assert other.writes == []
 
 
 def drafted_again(store: FakeStore) -> None:

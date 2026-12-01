@@ -48,9 +48,7 @@ def classes(feature: Feature, cut: list[Record]) -> dict[str, int]:
 
 
 def queue_times(store: Store, team: str, feature: Feature) -> list[Record]:
-    ids = [s["id"] for s in feature.stories]
-    held = [r for id in ids for r in feature.records.get(id, []) if r.kind == QUEUE_TIME]
-    held += [r for r in store.records(QUEUE_TIME) if r.kind == QUEUE_TIME and r.data.get("subject") in ids]
+    held = [r for s in feature.stories for r in feature.records.get(s["id"], []) if r.kind == QUEUE_TIME]
     team_held = store.records(settings.issue_id(team))
     held += [r for r in team_held if r.kind == QUEUE_TIME and r.data.get("subject") == feature.project["id"]]
     return sorted(held, key=lambda r: (str(r.data.get("answered", "")), r.subject))

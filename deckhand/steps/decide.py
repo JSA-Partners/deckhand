@@ -26,7 +26,6 @@ from deckhand import (
     queue,
     review,
     signoff,
-    stalls,
     wakes,
     watch,
 )
@@ -289,7 +288,6 @@ def _timed(store: Store, pending: decisions.Pending, found: Answer, recorded: bo
         "recorded": recorded,
         "by": by,
     }
-    # A record on the story itself would read as new work to the stall check.
-    home = pending.stories[0] if pending.stories and pending.kind != stalls.STALLED else learning.QUEUE_TIME
+    home = pending.stories[0] if pending.stories else learning.QUEUE_TIME
     author = f"person:{found.session_id}"
     ops.ensure_record(store, home, Record(learning.QUEUE_TIME, pending.nonce, pending.version, author, data))

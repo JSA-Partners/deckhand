@@ -80,11 +80,3 @@ def test_queue_times_read_the_stories_and_the_settings_issue():
     store.put_record(SETTINGS, Record(learning.QUEUE_TIME, "n2", "v", "person:s", budget | {"by": "viewer-1"}))
     feature = features.open_feature(store, "ACME")
     assert [r.subject for r in learning.queue_times(store, "ACME", feature)] == ["n1", "n2"]
-
-
-def test_queue_times_include_a_stalled_answer_kept_off_its_story():
-    store = building()
-    feature = features.open_feature(store, "ACME")
-    data = {"kind": "stalled", "subject": "s2", "answered": "b", "answer": "Restart", "recorded": True}
-    store.put_record(learning.QUEUE_TIME, Record(learning.QUEUE_TIME, "n3", "v", "person:s", data))
-    assert [r.subject for r in learning.queue_times(store, "ACME", feature)] == ["n3"]
