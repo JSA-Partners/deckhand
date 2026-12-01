@@ -327,9 +327,10 @@ def test_a_resume_while_the_hand_runs_under_a_title_of_its_own_runs_nothing(
     assert rows.pending()[0].delivered is None and rows.hands()[NAME].restarts == 0
 
 
-def test_a_resume_that_made_a_copy_stops_and_removes_the_copy(rows: LocalState, db: Path, held: Path):
+@pytest.mark.parametrize("noted", ["stderr", "stdout"])
+def test_a_resume_that_made_a_copy_stops_and_removes_the_copy(rows: LocalState, db: Path, held: Path, noted: str):
     wanted(rows, held)
-    shell = Shell(row("ACME-1", "stopped"), copy="4a65b4bd")
+    shell = Shell(row("ACME-1", "stopped"), copy="4a65b4bd", noted=noted)
     start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
     line = acts(rows, db, shell).run(a_resume(held, start, restart=True))
     assert line == "ACME-1: the session was already running; its copy 4a65b4bd is removed"

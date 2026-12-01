@@ -11,9 +11,9 @@ CLAUDE = "2.1.332 (Claude Code)\n"
 LAUNCHED = (
     "Starting background service\u2026\nbackgrounded {dot} {short} {dot} {name}\n  claude agents    list sessions\n"
 )
-COPIED = (
+COPY_NOTE = (
     "note: session {short} is already running in the background, so this started a copy as {copy}."
-    " `claude attach {short}` opens the original.\nbackgrounded {dot} {copy}\n  claude agents    list sessions\n"
+    " `claude attach {short}` opens the original.\n"
 )
 
 
@@ -29,6 +29,7 @@ class Shell:
         fleet_fails: bool = False,
         short: str = "1444880d",
         copy: str | None = None,
+        noted: str = "stderr",
         fail: tuple[tuple[str, ...], ...] = (),
         version: str = CLAUDE,
     ) -> None:
@@ -37,6 +38,7 @@ class Shell:
         self.fleet_fails = fleet_fails
         self.short = short
         self.copy = copy
+        self.noted = noted
         self.fail = fail
         self.calls: list[tuple[list[str], Path | None]] = []
 
@@ -53,16 +55,20 @@ class Shell:
         elif argv[:2] == ["claude", "agents"]:
             out, code = json.dumps(self.rows), 1 if self.fleet_fails else 0
         elif argv[:2] == ["claude", "--bg"]:
-            out = self._backgrounded(argv)
+            out, err = self._backgrounded(argv)
         elif argv[:2] == ["git", "show-ref"]:
             code = 1
         return subprocess.CompletedProcess(argv, code, out, err)
 
-    def _backgrounded(self, argv: list[str]) -> str:
-        if self.copy is not None:
-            return COPIED.format(dot=DOT, short=self.short, copy=self.copy)
+    def _backgrounded(self, argv: list[str]) -> tuple[str, str]:
         name = argv[argv.index("--name") + 1] if "--name" in argv else "probe-c"
-        return LAUNCHED.format(dot=DOT, short=self.short, name=name)
+        if self.copy is not None:
+            note, out = (
+                COPY_NOTE.format(short=self.short, copy=self.copy),
+                LAUNCHED.format(dot=DOT, short=self.copy, name=name),
+            )
+            return (out, note) if self.noted == "stderr" else (note + out, "")
+        return LAUNCHED.format(dot=DOT, short=self.short, name=name), ""
 
     def launches(self) -> list[tuple[list[str], Path | None]]:
         return [(argv, cwd) for argv, cwd in self.calls if argv[:2] == ["claude", "--bg"]]
@@ -87,14 +93,14 @@ class World:
             return shown
         if any(tuple(argv[: len(prefix)]) == prefix for prefix in self.fail):
             return subprocess.CompletedProcess(argv, 1, "", "error: one\nfatal: two\n")
-        out, code = "", 0
+        out, err, code = "", "", 0
         if argv[:2] == ["claude", "--version"]:
             out = CLAUDE
         elif argv[:2] == ["claude", "agents"]:
             reads, limit = sum(call[:2] == ["claude", "agents"] for call in self.calls), self.reads_before_failing
             out, code = json.dumps(self.rows), int(limit is not None and reads > limit)
         elif argv[:2] == ["claude", "--bg"]:
-            out = self._background(argv, cwd)
+            out, err = self._background(argv, cwd)
             out = "" if self.silent else out
         elif argv[:2] == ["claude", "stop"]:
             self._stop(lambda found: found["id"] == argv[2])
@@ -102,7 +108,7 @@ class World:
             self.rows = [found for found in self.rows if found["id"] != argv[2]]
         elif argv[:2] == ["git", "show-ref"]:
             code = 1
-        return subprocess.CompletedProcess(argv, code, out, "")
+        return subprocess.CompletedProcess(argv, code, out, err)
 
     def _new(self, name: str, cwd: Path | None, session: str | None = None) -> dict:
         short = f"sh{len(self.calls):02d}"
@@ -110,10 +116,10 @@ class World:
         self.rows.append(found | {"startedAt": 1795000000000 + len(self.calls), "state": "working", "status": "busy"})
         return found
 
-    def _background(self, argv: list[str], cwd: Path | None) -> str:
+    def _background(self, argv: list[str], cwd: Path | None) -> tuple[str, str]:
         if "--resume" not in argv:
             name = argv[argv.index("--name") + 1]
-            return LAUNCHED.format(dot=DOT, short=self._new(name, cwd)["id"], name=name)
+            return LAUNCHED.format(dot=DOT, short=self._new(name, cwd)["id"], name=name), ""
         session = argv[argv.index("--resume") + 1]
         original = next(found for found in self.rows if found["sessionId"] == session)
         # Claude Code resumes into a new id and session under a title of its own, a live original kept running.
@@ -121,13 +127,14 @@ class World:
             if "status" not in original:
                 self.rows.remove(original)
             fresh = self._new(f"{original['name'].removeprefix('hand-').lower()} plan", cwd)
-            return LAUNCHED.format(dot=DOT, short=fresh["id"], name=fresh["name"])
+            return LAUNCHED.format(dot=DOT, short=fresh["id"], name=fresh["name"]), ""
         if "status" in original:
             copy = self._new(original["name"], cwd)["id"]
-            return COPIED.format(dot=DOT, short=original["id"], copy=copy)
+            note = COPY_NOTE.format(short=original["id"], copy=copy)
+            return LAUNCHED.format(dot=DOT, short=copy, name=original["name"]), note
         self.rows.remove(original)
         fresh = self._new(original["name"], cwd, session)
-        return LAUNCHED.format(dot=DOT, short=fresh["id"], name=fresh["name"])
+        return LAUNCHED.format(dot=DOT, short=fresh["id"], name=fresh["name"]), ""
 
     def _stop(self, chosen) -> None:
         for found in self.rows:

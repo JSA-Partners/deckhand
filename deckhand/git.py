@@ -29,10 +29,14 @@ def stderr_tail(stderr: str, count: int = TAIL_LINES) -> str:
 
 
 def call(argv: list[str], cwd: Path | None, runner: Runner, stdin: str | None = None) -> str:
+    return streams(argv, cwd, runner, stdin)[0]
+
+
+def streams(argv: list[str], cwd: Path | None, runner: Runner, stdin: str | None = None) -> tuple[str, str]:
     done = runner(argv, cwd, stdin)
     if done.returncode != 0:
         raise GitError(" ".join(argv[:2]), done.returncode, stderr_tail(done.stderr))
-    return done.stdout
+    return done.stdout, done.stderr
 
 
 def working_directory(runner: Runner = run) -> Path:

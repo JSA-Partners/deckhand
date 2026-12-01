@@ -198,8 +198,8 @@ class Acts:
         cwd = Path(action.cwd) if action.cwd else None
         plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
         argv = launch.resume_argv(action.name, action.session, action.text, hand, Path(plugin) if plugin else None)
-        output = git.call(argv, cwd, self._runner)
-        copy = launch.backgrounded(output)[1]
+        output, note = git.streams(argv, cwd, self._runner)
+        copy = launch.backgrounded(note)[1] or launch.backgrounded(output)[1]
         if copy is not None:
             self._claude("stop", copy)
             self._claude("rm", copy)
