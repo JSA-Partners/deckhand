@@ -88,6 +88,8 @@ def test_a_feature_kind_is_recorded_once_on_the_first_story(tmp_path: Path):
         "nonce": question.nonce,
         "by": "viewer-1",
         "via": "plain",
+        "owner": "viewer-1",
+        "owner_name": "",
     }
 
 

@@ -78,7 +78,7 @@ def needs_draft(feature: Feature, story: dict) -> bool:
 
     records = feature.records.get(story["id"], [])
     unstarted = not drafts.built(records) and not drafts.drafted(records)
-    return feature.reapproval_due and story["state"] not in FINISHED and unstarted
+    return feature.reapproval_due and story["state"] not in (*FINISHED, *drafts.PUSHED) and unstarted
 
 
 def _map_gaps(feature: Feature, story: dict) -> list[str]:
@@ -292,8 +292,10 @@ def open_feature(store: Store, team: str, me: str | None = None) -> Feature | No
 def owner(feature: Feature) -> tuple[str | None, str | None]:
     if feature.project.get("lead"):
         return feature.project["lead"], feature.project.get("lead_name")
-    if feature.approval is not None and feature.approval.data.get("by"):
-        return str(feature.approval.data["by"]), feature.approval.data.get("name")
+    held = feature.approval.data if feature.approval is not None else {}
+    for key, named in (("owner", "owner_name"), ("by", "name")):
+        if held.get(key):
+            return str(held[key]), held.get(named) or None
     return None, None
 
 

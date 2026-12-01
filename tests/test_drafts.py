@@ -52,3 +52,11 @@ def test_a_story_built_on_any_machine_needs_no_draft(builder: str):
     started(held, "s3")
     assert [needs(load(s)) for s in (store, other)] == [False, False]
     assert plain(store) == plain(other) == []
+
+
+def test_a_story_a_hand_has_pushed_needs_no_draft_on_any_machine():
+    store = owned()
+    other = added(store)
+    store.set_issue_state("s3", "In Progress")
+    assert [needs(load(s)) for s in (store, other)] == [False, False]
+    assert plain(store) == plain(other) == []

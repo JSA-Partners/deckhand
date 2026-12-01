@@ -647,6 +647,28 @@ def test_reapproval_by_a_crew_member_on_another_machine(state: Path, tmp_path: P
     approved_by_bea(store, other, state, capsys)
 
 
+def test_a_crew_reapproval_keeps_the_owner_of_a_leadless_feature(state: Path, tmp_path: Path, capsys):
+    from tests.test_crew import joined
+
+    store = approved_ready()
+    approve_everything(store)
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed_on_the_owners_machine(store, tmp_path)
+    capsys.readouterr()
+    nonce = asked_as(store, capsys, state, ["feature-approval", P1], "Approve")
+    Decide(store).apply([nonce, *TEAM])
+    assert features.owner(features.of_project(store, "ACME", P1))[0] == "viewer-1"
+    joined(store, BEA)
+    other = store.operator(BEA, "Bea")
+    store.set_issue_text("s1", "Orders by email", "Outcome: an order is placed.")
+    reviewed_on_the_owners_machine(store, tmp_path)
+    approved_by_bea(store, other, state, capsys)
+    for held in (store, other):
+        feature = features.of_project(held, "ACME", P1)
+        assert features.owner(feature) == ("viewer-1", "viewer-1")
+        assert (crew.role(feature, "viewer-1"), crew.role(feature, BEA)) == (crew.PLANS, crew.CREWS)
+
+
 def test_a_non_crew_operator_cannot_approve(state: Path, tmp_path: Path, capsys):
     from tests.test_feature_items import lines
 

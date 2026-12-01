@@ -328,6 +328,14 @@ def crew_approves(feature: features.Feature, by: str) -> None:
         raise Refusal(f"only the crew of {feature.project['name']} approves it")
 
 
+# A feature with no lead keeps the owner it had, so a crew member's approval leaves its planning where it was.
+def _owner_kept(feature: features.Feature, by: str, name: str) -> dict:
+    if feature.project.get("lead"):
+        return {}
+    lead, named = features.owner(feature)
+    return {"owner": lead or by, "owner_name": (named if lead else name) or ""}
+
+
 # made runs once the answer is valid and before the record, and returns data the record carries.
 def decide(
     store: Store, pending: Pending, state: Path, by: str, name: str = "", made: Callable[[str], dict] | None = None
@@ -345,11 +353,14 @@ def decide(
         _another_signs(store, pending, by)
     if pending.kind == crew.JOIN:
         _joiner_joins(pending, by)
+    kept: dict = {}
     if pending.kind == features.APPROVAL:
         project = store.project(pending.subject)
         if project is None:
             raise Refusal(f"no feature {pending.subject} is left to approve")
-        crew_approves(features.load(store, project), by)
+        feature = features.load(store, project)
+        crew_approves(feature, by)
+        kept = _owner_kept(feature, by, name)
     record = Record(
         pending.kind,
         pending.subject,
@@ -360,7 +371,8 @@ def decide(
         | ({"item": pending.detail} if pending.kind == ITEM else {})
         | ({"name": name} if name and pending.kind in _MIRRORED else {})
         | ({"repo": pending.repo} if pending.repo and pending.kind == signoff.KIND else {})
-        | (made(answer) if made is not None else {}),
+        | (made(answer) if made is not None else {})
+        | kept,
     )
     homes = pending.stories[:1] if pending.kind in shared.FEATURE_KINDS else pending.stories
     for story in homes:

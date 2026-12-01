@@ -4,6 +4,9 @@ from deckhand import asks, claims, ops, queue, stalls
 from deckhand.records import Record
 from deckhand.store import Store
 
+# Linear moves a story here from its pull request, which only a story hand opens.
+PUSHED = ("In Progress", "In Review")
+
 
 def drafted(records: list[Record]) -> bool:
     return any(r.kind in (queue.DRAFT, *queue.TAKEN_KINDS) for r in records)
