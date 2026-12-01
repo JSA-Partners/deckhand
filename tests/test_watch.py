@@ -233,3 +233,14 @@ def test_a_draft_saved_before_the_hold_does_not_ring_on_hold():
     assert lines == []
     _, lines = watch.captain(seen, "k1", True, T + 1, T + 2, drafts=SAVED)
     assert lines == []
+
+
+def test_a_note_rings_once_even_while_held():
+    note = (("half:p1", watch.HALF.format(feature="Alpha")),)
+    seen, lines = watch.captain(Seen("k1", True, 0, T), "k1", True, T, T + 1, notes=note)
+    assert lines == [watch.HALF.format(feature="Alpha")]
+    assert seen.notes == ("half:p1",)
+    seen, lines = watch.captain(seen, "k1", True, T + 1, T + 2, notes=note)
+    assert lines == []
+    _, lines = watch.captain(seen, "k1", False, T + 2, T + 3, notes=note + (("half:p2", "later"),))
+    assert lines == ["later"]

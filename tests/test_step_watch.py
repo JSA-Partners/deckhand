@@ -341,3 +341,25 @@ def test_the_watch_monitor_runs_watch_for_a_hand(tmp_path: Path) -> None:
     finally:
         process.kill()
         process.wait()
+
+
+def planning(phase: str = "planning", half: bool = True) -> dict:
+    budget = {"feature": "Alpha", "project": "p1", "days_used": 4, "budget_days": 7}
+    budget |= {"half": half, "over": False, "recorded": True}
+    row = {"name": "Alpha", "owner": None, "phase": phase, "mine": True, "waiting_on": None, "budget": budget}
+    return snapshot([question("q1")]) | {"features": [row]}
+
+
+def test_the_half_week_note_rings_once_across_watcher_restarts(db: Path, capsys):
+    write(db.parent, planning())
+    for _ in range(2):
+        with pytest.raises(StopIteration):
+            Watch(sleep=passes({}, 3)).apply(["captain"])
+    assert capsys.readouterr().out == watch.HALF.format(feature="Alpha") + "\n"
+
+
+def test_no_note_once_the_feature_is_building(db: Path, capsys):
+    write(db.parent, planning("building"))
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({}, 3)).apply(["captain"])
+    assert capsys.readouterr().out == ""

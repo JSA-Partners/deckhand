@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
+from dataclasses import replace
 
 from deckhand import answers, fleet, queue, stage, status, watch
 from deckhand.step import Refusal, own_ref, register
@@ -14,7 +15,7 @@ POLL = 1.0
 
 
 Rings = tuple[tuple[str, str], ...]
-Facts = tuple[str | None, bool, float | None, bool, Rings, Rings]
+Facts = tuple[str | None, bool, float | None, bool, Rings, Rings, Rings]
 
 
 def _ring(item: dict, stuck: str) -> tuple[str, str]:
@@ -46,15 +47,31 @@ def _drafts(read: dict) -> Rings:
     return tuple(found)
 
 
+# A feature's half-week note rings under its project, once, while the feature is still in planning.
+def _notes(read: dict) -> Rings:
+    found = []
+    for feature in read.get("features") or []:
+        budget = feature.get("budget") if isinstance(feature, dict) else None
+        if feature.get("phase") == "planning" and isinstance(budget, dict) and budget.get("half"):
+            found.append((f"half:{budget['project']}", watch.HALF.format(feature=budget["feature"])))
+    return tuple(found)
+
+
+def _said(rows: LocalState) -> tuple[str, ...]:
+    body = rows.get(watch.SAID)
+    keys = body.get("keys") if isinstance(body, dict) else None
+    return tuple(key for key in keys if isinstance(key, str)) if isinstance(keys, list) else ()
+
+
 def _captain_facts(rows: LocalState) -> Facts:
-    read, top, spikes, drafts = status.read(answers.state_dir()), None, (), ()
+    read, top, spikes, drafts, notes = status.read(answers.state_dir()), None, (), (), ()
     if read is not None:
         items = read.get("items") or []
         top = items[0]["key"] if items else ""
-        spikes, drafts = _spikes(read), _drafts(read)
+        spikes, drafts, notes = _spikes(read), _drafts(read), _notes(read)
     beat = rows.heartbeat()
     stale = read is not None and bool(read.get("stale_since"))
-    return top, rows.get(watch.HOLD) is not None, beat[1] if beat else None, stale, spikes, drafts
+    return top, rows.get(watch.HOLD) is not None, beat[1] if beat else None, stale, spikes, drafts, notes
 
 
 def _newest(rows: LocalState, hand: str) -> int:
@@ -95,17 +112,21 @@ class Watch:
     def _captain(self) -> None:
         with LocalState(default_path()) as rows:
             rows.changed()
-            top, held, beat, stale, spikes, drafts = _captain_facts(rows)
+            top, held, beat, stale, spikes, drafts, notes = _captain_facts(rows)
             keys = tuple(key for key, _ in spikes), tuple(key for key, _ in drafts)
             seen = watch.Seen(top or "", None, 0, self._clock(), stale, spikes=keys[0], drafts=keys[1])
+            seen = replace(seen, notes=_said(rows))
             beaten = _beat(rows, self._clock())
             while True:
                 self._sleep(POLL)
                 if self._clock() - beaten >= watch.BEAT_EVERY:
                     beaten = _beat(rows, self._clock())
                 if rows.changed():
-                    top, held, beat, stale, spikes, drafts = _captain_facts(rows)
-                seen, lines = watch.captain(seen, top, held, beat, self._clock(), stale, spikes, drafts)
+                    top, held, beat, stale, spikes, drafts, notes = _captain_facts(rows)
+                before = seen.notes
+                seen, lines = watch.captain(seen, top, held, beat, self._clock(), stale, spikes, drafts, notes)
+                if seen.notes != before:
+                    rows.put(watch.SAID, {"keys": list(seen.notes)})
                 _say(lines)
 
     def _hand(self, ref: str) -> None:
