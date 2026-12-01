@@ -437,6 +437,23 @@ def test_the_captain_cannot_read_a_key_or_cat_netrc(tmp_path: Path, home: Path) 
     assert any(covers(pattern, str(home / ".netrc")) for pattern in captain["sandbox"]["filesystem"]["denyRead"])
 
 
+TOOL_CONFIGS = (".npmrc", ".docker/config.json", ".kube/config", ".config/doctl/config.yaml")
+TOOL_CONFIGS += ("Library/Application Support/doctl/config.yaml", ".claude.json", ".claude/.credentials.json")
+
+
+def test_tool_configs_and_the_claude_login_are_unreadable_but_plugin_skills_stay_readable(
+    tmp_path: Path, home: Path
+) -> None:
+    skill = home / ".claude" / "plugins" / "cache" / "acme" / "widgets" / "skills" / "story" / "SKILL.md"
+    for settings in both_roles(tmp_path):
+        reads = [r[len("Read(/") : -1] for r in settings["permissions"]["deny"] if r.startswith("Read(")]
+        deny_read = settings["sandbox"]["filesystem"]["denyRead"]
+        for name in TOOL_CONFIGS:
+            assert any(covers(pattern, str(home / name)) for pattern in reads), name
+            assert any(covers(pattern, str(home / name)) for pattern in deny_read), name
+        assert not any(covers(pattern, str(skill)) for pattern in [*reads, *deny_read])
+
+
 def test_the_captain_opens_in_focus_view_and_a_hand_does_not(layout: dict) -> None:
     assert layout["captain"]["viewMode"] == "focus"
     assert "viewMode" not in layout["settings"]

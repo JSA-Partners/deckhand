@@ -12,7 +12,7 @@ from deckhand import git, process
 from deckhand.config import LocalConfig
 from deckhand.policy import Policy
 from deckhand.sandbox import (
-    CREDENTIALS,
+    DENIED_READS,
     Protected,
     check_sandbox_read,
     forms,
@@ -84,7 +84,7 @@ def _guarded(
     protected: Protected, deny: list[str], deny_write: list[str], env: Iterable[str] = SECRET_ENV
 ) -> dict[str, Any]:
     secrets = [str(path) for path in protected.secrets]
-    credentials = forms(*(Path.home() / name for name in CREDENTIALS))
+    credentials = forms(*(Path.home() / name for name in DENIED_READS))
     permissions_deny = [*deny]
     permissions_deny += [_rule("Read", path, suffix) for path in credentials for suffix in ("", "/**")]
     for path in protected.secrets:
