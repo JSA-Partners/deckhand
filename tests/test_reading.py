@@ -18,6 +18,7 @@ from deckhand.steps.after import After
 from deckhand.store.fake import FakeStore
 from tests.origin import publish
 from tests.test_chores import opened_next, released
+from tests.test_crew import joined
 from tests.test_feature_approval import TEAM, approve_everything, setup
 from tests.test_implplan import manifest
 from tests.test_queue import ME, Clock, alpha, hand, started
@@ -63,6 +64,7 @@ def test_read_returns_the_building_facts():
         "top": None,
         "slots": {"used": 0, "cap": 1},
         "feature": "Alpha",
+        "features": [{"name": "Alpha", "owner": None, "phase": "building", "mine": True, "waiting_on": None}],
         "budget": {"feature": "Alpha", "days_used": 1, "budget_days": 7, "planning_note": False},
         "order": [
             story("ACME-1", "Orders", "2026-11-18T11:06:57.000Z"),
@@ -252,3 +254,25 @@ def test_mapped_changes_each_feature_once_and_keeps_the_primary_first():
     assert [f.project["name"] for f in kept.crewed] == [f.project["name"] for f in found.crewed]
     assert len(kept.crewed) == 2
     assert kept.crewed[0] is kept.feature and kept.feature is not found.feature
+
+
+def test_the_facts_name_each_open_feature_with_its_owner_and_who_it_waits_on():
+    store = building()
+    settings.put(store, "ACME", settings.Settings(features_in_progress=2))
+    beta = opened_next(store)
+    store.set_project_lead(create_id("ACME:Alpha", "feature"), ME)
+    store.set_project_lead(beta, "viewer-2")
+    found = read(store)
+    assert found.facts["features"] == [
+        {"name": "Alpha", "owner": ME, "phase": "building", "mine": True, "waiting_on": None},
+        {"name": "Beta", "owner": "viewer-2", "phase": "planning", "mine": False, "waiting_on": "viewer-2"},
+    ]
+
+
+def test_a_crew_member_who_is_not_the_owner_waits_on_the_owner_for_an_approval_due():
+    store = building()
+    store.set_project_lead(create_id("ACME:Alpha", "feature"), "viewer-2")
+    joined(store, ME)
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    found = read(store)
+    assert [f["waiting_on"] for f in found.facts["features"]] == ["viewer-2"]

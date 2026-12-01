@@ -128,6 +128,16 @@ def _top(items: list[dict], stories: list[dict], now: float, g: Glyphs) -> str:
     return line
 
 
+def feature_lines(status: dict, g: Glyphs) -> list[str]:
+    lines, shown = [], False
+    for found in standing.dicts(status, "features"):
+        name, owner, waiting = (clean(standing.text(found, key)) for key in ("name", "owner", "waiting_on"))
+        shown = shown or bool(owner or waiting)
+        parts = [f"{name}, owned by {owner}" if owner else name]
+        lines.append(g.sep.join(parts + ([f"waiting on {waiting}"] if waiting else [])))
+    return lines if shown else []
+
+
 def _quiet(status: dict, now: float, g: Glyphs) -> str:
     tally = standing.counts(standing.classify(status, standing.filed(status)))
     stopped = tally[standing.STOPPED]
@@ -156,6 +166,7 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
         if items:
             blocks += [_heading(items, now, g), _top(items, status["stories"], now, g)]
         blocks.append(_quiet(status, now, g))
+        blocks += feature_lines(status, g)
     blocks += [clean(note) for note in notes]
     return "\n\n".join("\\" + block if block[:1] in MARKERS and block[1:2] == " " else block for block in blocks)
 

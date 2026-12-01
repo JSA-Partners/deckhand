@@ -69,6 +69,7 @@ def read(
     me = _me(person, notes)
     found = _open(store, team, notes)
     crewed = crew.ordered(found, me)
+    opened = [*crewed, *[f for f in found if f not in crewed]]
     others = [f for f in found if not any(f is held for held in crewed)]
     feature = _primary(store, team, crewed, found, me, notes)
     crewed = crewed or ([feature] if feature is not None and not found else [])
@@ -79,7 +80,7 @@ def read(
     counts = (restarts, failures)
     worked = ([*crewed, *assigned], others, elsewhere)
     waiting = _waiting(store, team, worked, me, fleet_read, local, notes, quiet, counts, idle, held)
-    facts = _facts(store, feature, elsewhere, waiting, fleet_read, me, local, today, notes)
+    facts = _facts(store, feature, opened, elsewhere, waiting, fleet_read, me, local, today, notes)
     groups = {"crewed": crewed, "others": others, "assigned": assigned}
     return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=held, **groups)
 
@@ -244,9 +245,21 @@ def _waiting(
     return queue.ranked([*found, *crew.join_items(store, others, me)])
 
 
+def _listed(feature: Feature, me: str | None) -> dict:
+    lead, named = features.owner(feature)
+    return {
+        "name": feature.project["name"],
+        "owner": named or lead,
+        "phase": features.phase(feature).value,
+        "mine": crew.crews(feature, me),
+        "waiting_on": crew.waiting_on(feature, me),
+    }
+
+
 def _facts(
     store: Store,
     feature: Feature | None,
+    opened: list[Feature],
     elsewhere: list[Feature],
     waiting: list[queue.Item],
     read: fleet.Fleet,
@@ -263,6 +276,7 @@ def _facts(
         "release": released and not any(chores.open_in(f) for f in [feature, *elsewhere]),
         "chores": sum(chores.unsettled(f) for f in elsewhere),
         "me": me,
+        "features": [_listed(f, me) for f in opened],
     }
     if feature is not None:
         facts["budget"] = _budget(feature, today)
@@ -282,4 +296,5 @@ def empty(notes: list[str], read: fleet.Fleet, local: config.LocalConfig) -> dic
         "cycle": [],
         "release": False,
         "chores": 0,
+        "features": [],
     }

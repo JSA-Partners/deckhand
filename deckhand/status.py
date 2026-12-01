@@ -55,6 +55,7 @@ def snapshot(
         "written_at": written_at,
         "team": team,
         "feature": facts["feature"],
+        "features": facts.get("features", []),
         "budget": facts["budget"],
         "slots": facts["slots"] if used is None else {**facts["slots"], "used": used},
         "items": [_item(item) for item in waiting],
@@ -119,6 +120,14 @@ def _budget_ok(found: object) -> bool:
     return shaped and _count(found.get("days_used")) and _count(found.get("budget_days"))
 
 
+def _feature_ok(found: object) -> bool:
+    if not isinstance(found, dict) or not all(isinstance(found.get(key), str) for key in ("name", "phase")):
+        return False
+    return (
+        _maybe(found.get("owner"), str) and _maybe(found.get("waiting_on"), str) and isinstance(found.get("mine"), bool)
+    )
+
+
 def _valid(found: dict) -> bool:
     slots, items, stories = found.get("slots"), found.get("items"), found.get("stories")
     return (
@@ -137,6 +146,8 @@ def _valid(found: dict) -> bool:
         and isinstance(items, list)
         and all(_item_ok(entry) for entry in items)
         and _strings(found.get("cycle", []))
+        and isinstance(found.get("features", []), list)
+        and all(_feature_ok(entry) for entry in found.get("features", []))
         and isinstance(stories, list)
         and all(_story_ok(entry) for entry in stories)
     )

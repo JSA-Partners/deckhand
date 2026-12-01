@@ -247,3 +247,23 @@ def test_a_rejected_key_reads_as_unauthorized_not_unreachable():
     assert brief.text(stale, NOW, brief.UNICODE).splitlines()[0] == "Linear refused the key; run setup"
     other = held([], written_at=at(14), stale_since=at(10), stale_why="unreachable")
     assert brief.text(other, NOW, brief.UNICODE).splitlines()[0].startswith("Linear unreachable")
+
+
+def feature(name: str, owner: str | None, waiting_on: str | None = None) -> dict:
+    return {"name": name, "owner": owner, "phase": "building", "mine": waiting_on is None, "waiting_on": waiting_on}
+
+
+def test_brief_names_each_open_feature_with_its_owner():
+    found = lines(brief.text(held([], features=[feature("Alpha", "Pat"), feature("Beta", "Sam")]), NOW, brief.UNICODE))
+    assert found[-2:] == ["Alpha, owned by Pat", "Beta, owned by Sam"]
+
+
+def test_a_feature_level_item_for_another_operator_reads_waiting_on_name():
+    waiting = [feature("Alpha", "Pat"), feature("Beta", "Sam", waiting_on="Sam")]
+    found = lines(brief.text(held([], features=waiting), NOW, brief.UNICODE))
+    assert found[-2:] == ["Alpha, owned by Pat", "Beta, owned by Sam · waiting on Sam"]
+
+
+def test_a_lone_unowned_feature_adds_no_line():
+    found = brief.text(held([], features=[feature("Alpha", None)]), NOW, brief.UNICODE)
+    assert "Alpha, " not in found and lines(found) == lines(brief.text(held([]), NOW, brief.UNICODE))
