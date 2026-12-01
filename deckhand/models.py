@@ -5,12 +5,16 @@ import re
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from deckhand import commands
+from deckhand import commands, order, versions
 from deckhand.policy import ModelTools
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal
+
+if TYPE_CHECKING:
+    from deckhand.features import Feature
+    from deckhand.store import Store
 
 KIND = "model"
 AUTHOR = "agent:model"
@@ -269,3 +273,54 @@ def shown(records: list[Record], story: str) -> list[str]:
         return lines
     lines += ["states:", *(f"- {state}" for state in model.states)]
     return lines + ["invariants:", *(f"- {i.name}: {i.says}" for i in model.invariants)]
+
+
+def _skeletons(store: Store, feature: Feature) -> tuple[dict[str, dict], list[tuple[str, str]]]:
+    found = order.edges(store, feature)
+    first: dict[tuple[str, ...], dict] = {}
+    by_id: dict[str, dict] = {}
+    for story in order.build_order(feature.live, found)[0]:
+        by_id[story["id"]] = first.setdefault(tuple(versions.repositories(store, story)), story)
+    return by_id, found
+
+
+def _tier_three(feature: Feature, story: dict) -> bool:
+    found = versions.tier(feature.records.get(story["id"], []), story["id"])
+    return found is not None and found.level == LEVEL
+
+
+def skeleton(store: Store, feature: Feature, story: dict) -> dict:
+    return _skeletons(store, feature)[0].get(story["id"], story)
+
+
+def carried(store: Store, feature: Feature, story: dict) -> dict[str, Model]:
+    by_id, _ = _skeletons(store, feature)
+    found: dict[str, Model] = {}
+    for other in feature.live:
+        if by_id[other["id"]]["id"] != story["id"] or not _tier_three(feature, other):
+            continue
+        held_model = checked(feature.records.get(other["id"], []), other["id"])
+        if held_model is not None:
+            found[other["identifier"]] = held_model
+    return found
+
+
+def _reaches(start: str, goal: str, found: list[tuple[str, str]]) -> bool:
+    seen, stack = {start}, [start]
+    while stack:
+        here = stack.pop()
+        for blocker, blocked in found:
+            if blocker == here and blocked not in seen:
+                seen.add(blocked)
+                stack.append(blocked)
+    return goal in seen
+
+
+def skeleton_gap(store: Store, feature: Feature, story: dict) -> str | None:
+    if not _tier_three(feature, story):
+        return None
+    by_id, found = _skeletons(store, feature)
+    first = by_id.get(story["id"], story)
+    if first["id"] == story["id"] or _reaches(first["id"], story["id"], found):
+        return None
+    return f"{story['identifier']} at tier 3 must depend on {first['identifier']}, which commits its model"

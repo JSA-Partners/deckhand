@@ -10,10 +10,12 @@ from hypothesis import strategies as st
 
 from deckhand import commands, models
 from deckhand.commands import Command, Outcome
+from deckhand.features import Feature
 from deckhand.models import Invariant, Model
 from deckhand.policy import ModelTools
 from deckhand.records import Record
 from deckhand.step import Refusal
+from deckhand.store.fake import FakeStore
 
 TOOLS = ModelTools("check the model", (12,))
 GOOD = "VARIABLE holder\n"
@@ -409,3 +411,90 @@ def test_a_real_shell_reads_every_name_from_its_variables(tmp_path: Path):
 def test_text_that_is_not_utf8_is_refused():
     with pytest.raises(Refusal, match="^the model must be valid UTF-8$"):
         models.parse(json.dumps(shape(files=shape()["files"] | {"spec/Pad": "\ud800"})))
+
+
+def member(id: str, number: int, label: str = "widgets", state: str = "Backlog") -> dict:
+    return {
+        "id": id, "identifier": f"ACME-{number}", "number": number, "state": state,
+        "team": "ACME", "labels": [label],
+    }  # fmt: skip
+
+
+def tiered(level: int, story: str) -> Record:
+    fact = {3: "concurrency", 2: "multi_step"}[level]
+    return Record("tier", story, "v1", "agent:stories", {"answer": "x", "fact": fact, "level": level})
+
+
+def layout(
+    stories: list[dict], levels: dict[str, int], blocks: list[tuple[str, str]] = ()
+) -> tuple[FakeStore, Feature]:
+    store = FakeStore()
+    store.add_repository_label("ACME", "widgets")
+    store.add_repository_label("ACME", "gadgets")
+    for blocker, blocked in blocks:
+        store.relate(blocker, blocked)
+    records: dict[str, list[Record]] = {}
+    for id, level in levels.items():
+        records[id] = [tiered(level, id)]
+    project = {"id": "p", "name": "Feature", "description": "", "start_date": None, "target_date": None}
+    return store, Feature(project, stories, records)
+
+
+def with_model(feature: Feature, story: str, found: Model) -> None:
+    feature.records.setdefault(story, []).append(recorded(found, PASS, story))
+
+
+def test_the_skeleton_is_the_first_live_story_of_the_repository_in_build_order():
+    stories = [member("a", 1, "gadgets"), member("b", 2), member("c", 3), member("d", 4)]
+    store, feature = layout(stories, {}, [("d", "b"), ("d", "c")])
+    assert models.skeleton(store, feature, stories[2])["id"] == "d"
+    assert models.skeleton(store, feature, stories[3])["id"] == "d"
+    assert models.skeleton(store, feature, stories[0])["id"] == "a"
+
+
+def test_a_dropped_story_is_never_the_skeleton():
+    stories = [member("a", 1, state="Canceled"), member("b", 2)]
+    store, feature = layout(stories, {})
+    assert models.skeleton(store, feature, stories[1])["id"] == "b"
+
+
+def test_a_skeleton_carries_every_model_of_its_repository():
+    stories = [member("a", 1, "gadgets"), member("b", 2), member("c", 3), member("d", 4, "gadgets")]
+    store, feature = layout(stories, {"a": 3, "b": 2, "c": 3, "d": 3})
+    for id in ("a", "c", "d"):
+        with_model(feature, id, model())
+    with_model(feature, "b", model())
+    assert set(models.carried(store, feature, stories[0])) == {"ACME-1", "ACME-4"}
+    assert set(models.carried(store, feature, stories[1])) == {"ACME-3"}
+    assert models.carried(store, feature, stories[2]) == {}
+    assert models.carried(store, feature, stories[3]) == {}
+
+
+def test_a_skeleton_carries_only_checked_models():
+    stories = [member("a", 1), member("b", 2)]
+    store, feature = layout(stories, {"a": 3, "b": 3})
+    with_model(feature, "a", model())
+    feature.records["b"].append(recorded(model(), FAIL, "b"))
+    assert set(models.carried(store, feature, stories[0])) == {"ACME-1"}
+    assert models.carried(store, feature, stories[0])["ACME-1"] == model()
+
+
+def test_a_tier_three_story_must_depend_on_its_skeleton():
+    stories = [member("a", 1), member("b", 2), member("c", 3), member("g", 4, "gadgets")]
+    levels = {"a": 3, "b": 3, "c": 3, "g": 3}
+    store, feature = layout(stories, levels, [("a", "b"), ("b", "c")])
+    assert models.skeleton_gap(store, feature, stories[0]) is None
+    assert models.skeleton_gap(store, feature, stories[1]) is None
+    assert models.skeleton_gap(store, feature, stories[2]) is None
+    assert models.skeleton_gap(store, feature, stories[3]) is None
+    store, feature = layout(stories, levels, [("a", "b")])
+    assert models.skeleton_gap(store, feature, stories[2]) == (
+        "ACME-3 at tier 3 must depend on ACME-1, which commits its model"
+    )
+    assert models.skeleton_gap(store, feature, stories[1]) is None
+
+
+def test_only_tier_three_stories_need_to_depend_on_the_skeleton():
+    stories = [member("a", 1), member("b", 2)]
+    store, feature = layout(stories, {"a": 3, "b": 2})
+    assert models.skeleton_gap(store, feature, stories[1]) is None
