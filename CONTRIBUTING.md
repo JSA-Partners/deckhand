@@ -17,6 +17,13 @@ claude --plugin-dir .        # try the skills in a repository; /reload-plugins a
 Python under `deckhand/`; every step has a test module of its own under `tests/`, driven through the
 fake `gh` in `tests/fakes/`.
 
+## Watching deckhand
+
+`.claude/skills/lookout/` is a skill for contributors, not part of the plugin. It reads the sessions
+and the board to find where a person did by hand what deckhand should have done, and times how long
+the person waits on the queue. Open Claude Code in this repository and ask what deckhand's sessions
+are doing, or run `uv run .claude/skills/lookout/scripts/time_study.py` directly.
+
 ## Pull requests
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), with no
