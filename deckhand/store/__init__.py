@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Protocol
 
 from deckhand.records import Record
@@ -54,6 +55,10 @@ class Store(Protocol):
     def recorded(self, kind: str) -> list[str]: ...
 
     def flush(self) -> list[str]: ...
+
+    def waiting(self) -> int: ...
+
+    def lead_missing(self, projects: Iterable[tuple[str, str]]) -> list[str]: ...
 
     def relate(self, blocker: str, blocked: str) -> None: ...
 

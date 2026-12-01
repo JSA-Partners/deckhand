@@ -30,7 +30,7 @@ from deckhand import (
     wakes,
     watch,
 )
-from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
+from deckhand.actions import Action, Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.engine import Engine
 from deckhand.linear.client import LinearError, Unauthorized
 from deckhand.linker import Linked
@@ -127,7 +127,7 @@ class Down:
         method = getattr(self.inner, name)
 
         def called(*args: Any, **kwargs: Any) -> Any:
-            if name not in ("records", "put_record", "recorded"):
+            if name not in ("records", "put_record", "recorded", "waiting"):
                 self.calls += 1
                 if self.down:
                     raise self.error
@@ -1266,3 +1266,36 @@ def test_the_persons_done_on_a_prompt_wakes_the_hand_once_the_prompt_clears(
     rig.landed()
     rig.step(2)
     assert [a for a in rig.worker.submitted if isinstance(a, Post)] == [nudge]
+
+
+def test_the_engine_flushes_only_while_the_store_holds_waiting_records(rig: Rig):
+    rig.ready()
+    assert not any(isinstance(a, Flush) for a in rig.worker.submitted)
+    rig.store.queued = 3
+    calls = rig.down.calls
+    rig.step()
+    [flush] = [a for a in rig.worker.submitted if isinstance(a, Flush)]
+    assert flush.name == "outbox" and rig.down.calls == calls
+    rig.store.queued = 0
+    rig.worker.finish(flush)
+    rig.landed()
+    rig.step()
+    rig.step()
+    assert len([a for a in rig.worker.submitted if isinstance(a, Flush)]) == 1
+
+
+def test_a_flush_line_clears_a_while_after_nothing_waits(rig: Rig):
+    rig.ready()
+    rig.store.queued = 1
+    rig.step()
+    [flush] = [a for a in rig.worker.submitted if isinstance(a, Flush)]
+    rig.store.queued = 0
+    line = "the decision-item records of an issue Linear no longer has are dropped"
+    rig.worker.finish(flush, line)
+    rig.landed()
+    rig.step()
+    rig.landed()
+    rig.step()
+    assert rig.engine.note() == line
+    rig.wait(RETRY_AFTER + 5)
+    assert rig.engine.note() != line

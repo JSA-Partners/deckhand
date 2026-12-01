@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from deckhand import ops
+from deckhand import features, ops
 from deckhand.linear.client import DuplicateUrl, LinearError
 from deckhand.records import Record
 from deckhand.store import require_flat, shared
+from deckhand.store.cache import SharedCache
 from deckhand.store.fake import ISSUE_URL, FakeStore
 from deckhand.store.linear import LinearStore
 from deckhand.store.local import LocalRecords
@@ -340,7 +342,7 @@ def test_a_failed_delete_stays_queued_and_the_next_flush_retries_it(tmp_path: Pa
     client.undeletable = [down(), down()]
     store.put_record(STORY, item("s1:q2"))
     problem = "network: Linear is unreachable"
-    assert store.flush() == [f"Linear did not delete the replaced records {old['id']} yet: {problem}"]
+    assert store.flush() == [f"Linear did not delete a replaced records snapshot yet: {problem}"]
     assert len(fake.attachments_of(STORY)) == 2
     assert store.flush() == []
     assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2")]]
@@ -392,3 +394,160 @@ def test_a_lagging_read_keeps_a_snapshot_from_this_machine_that_another_did_not_
     here.project_issues(PROJECT)
     assert here.records(STORY) == [item("s1:q1"), item("s1:q2"), item("s1:q3")]
     assert len(fake.attachments_of(STORY)) == 1
+
+
+WRITTEN = "2026-11-01T10:00:00.000Z"
+
+
+def approval(version: str = "fv1") -> Record:
+    return Record(features.APPROVAL, PROJECT, version, "person:sess", {"by": A})
+
+
+def legacy(path: Path, issue: str, record: Record, written: str = WRITTEN) -> None:
+    db = sqlite3.connect(path)
+    with db:
+        db.execute(
+            "INSERT INTO records (issue, kind, subject, body, written) VALUES (?, ?, ?, ?, ?)",
+            (issue, record.kind, record.subject, record.to_json(), written),
+        )
+    db.close()
+
+
+def marks(path: Path) -> list[tuple[str, str, bool]]:
+    db = sqlite3.connect(path)
+    found = db.execute("SELECT issue, kind, outbox IS NOT NULL FROM records ORDER BY issue, kind").fetchall()
+    db.close()
+    return found
+
+
+def two_stories() -> FakeStore:
+    fake = team()
+    fake.create_issue("s2", "ACME", "Two", "Outcome.", PROJECT, [])
+    fake.set_project_dates(PROJECT, "2026-11-01", None)
+    return fake
+
+
+def test_legacy_rows_are_queued_once_through_the_person_role(tmp_path: Path) -> None:
+    fake = team()
+    person, client = opened(tmp_path, fake)
+    app = LinearStore(client, LocalRecords(tmp_path / "a.db"), role="app", person=lambda: person)
+    legacy(tmp_path / "a.db", STORY, item())
+    cache = SharedCache(tmp_path / "a.db")
+    assert cache.legacy() == [(STORY, item())] and app.waiting() == 1
+    assert cache.migrate() == 1 and cache.migrate() == 0
+    assert cache.legacy() == [] and app.waiting() == 1
+    assert app.flush() == [] and app.flush() == []
+    assert entries(fake) == [[("decision-item", "s1:q1")]] and len(creates(client)) == 1
+    assert app.waiting() == 0 and marks(tmp_path / "a.db") == []
+    assert app.records(STORY) == [item()] and app.records(STORY)[0].at == WRITTEN
+
+
+def test_legacy_approval_on_every_story_becomes_one_record(tmp_path: Path) -> None:
+    fake = two_stories()
+    store, client = opened(tmp_path, fake)
+    legacy(tmp_path / "a.db", "s2", approval("fv2"), "2026-11-02T10:00:00.000Z")
+    legacy(tmp_path / "a.db", STORY, approval("fv1"))
+    assert store.waiting() == 2
+    assert store.flush() == []
+    [sent] = creates(client)
+    assert sent["issueId"] == STORY
+    assert [(e["kind"], e["subject"], e["content"]) for e in json.loads(sent["metadata"]["records"])] == [
+        (features.APPROVAL, PROJECT, "fv2")
+    ]
+    assert fake.attachments_of("s2") == [] and marks(tmp_path / "a.db") == []
+    assert store.records(STORY) == [approval("fv2")] and store.records("s2") == []
+    assert store.waiting() == 0
+
+
+def test_legacy_rows_of_one_issue_become_one_snapshot(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    lean = Record("lean", STORY, "l1", "person:sess", {"lean": "small"})
+    for record in (item("s1:q1"), item("s1:q2"), lean):
+        legacy(tmp_path / "a.db", STORY, record)
+    assert store.flush() == []
+    assert len(creates(client)) == 1
+    assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2"), ("lean", STORY)]]
+    assert store.records(STORY) == [item("s1:q1"), item("s1:q2"), lean]
+
+
+def test_a_legacy_row_a_newer_shared_write_covers_is_dropped_not_sent(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item(answer="No"))
+    legacy(tmp_path / "a.db", STORY, item(answer="Yes"))
+    assert store.records(STORY) == [item(answer="No")]
+    assert store.flush() == []
+    assert len(creates(client)) == 1 and store.waiting() == 0 and marks(tmp_path / "a.db") == []
+    assert store.records(STORY) == [item(answer="No")]
+
+
+def phase(store: LinearStore) -> features.Phase:
+    project = store.project(PROJECT)
+    assert project is not None
+    stories = store.project_issues(PROJECT)
+    return features.phase(features.Feature(project, stories, {s["id"]: store.records(s["id"]) for s in stories}))
+
+
+def test_legacy_approval_keeps_the_feature_building_until_and_after_it_lands(tmp_path: Path) -> None:
+    fake = two_stories()
+    store, client = opened(tmp_path, fake)
+    for story in (STORY, "s2"):
+        legacy(tmp_path / "a.db", story, approval())
+    assert phase(store) is features.Phase.BUILDING
+    client.fail = [down()]
+    assert store.flush() == ["Linear did not take the records for ACME-1 yet: network: Linear is unreachable"]
+    assert phase(store) is features.Phase.BUILDING
+    assert store.flush() == []
+    assert fake.attachments_of(STORY) != [] and marks(tmp_path / "a.db") == []
+    assert phase(store) is features.Phase.BUILDING
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_a_crash_after_the_write_resends_the_same_token(tmp_path: Path, duplicate: bool) -> None:
+    fake = two_stories()
+    store, client = opened(tmp_path, fake)
+    for story in (STORY, "s2"):
+        legacy(tmp_path / "a.db", story, approval())
+    client.lost = [True]
+    assert store.flush() == ["Linear did not take the records for ACME-1 yet: network: Linear is unreachable"]
+    assert marks(tmp_path / "a.db") == [(STORY, features.APPROVAL, True), ("s2", features.APPROVAL, True)]
+    assert store.waiting() == 1 and SharedCache(tmp_path / "a.db").legacy() == []
+    if duplicate:
+        client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
+    assert store.flush() == []
+    first, resend = (c["url"] for c in creates(client))
+    assert resend == first
+    assert marks(tmp_path / "a.db") == (
+        [(STORY, features.APPROVAL, True), ("s2", features.APPROVAL, True)] if duplicate else []
+    )
+    assert store.records(STORY) == [approval()] and store.records("s2") == ([approval()] if duplicate else [])
+    assert phase(store) is features.Phase.BUILDING
+    store.project_issues(PROJECT)
+    assert marks(tmp_path / "a.db") == [] and store.waiting() == 0
+    assert store.records(STORY) == [approval()]
+    assert phase(store) is features.Phase.BUILDING
+
+
+def test_a_legacy_row_of_a_deleted_issue_is_dropped_with_a_line(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    legacy(tmp_path / "a.db", "s0", item("s0:q1"))
+    legacy(tmp_path / "a.db", "s0", approval())
+    legacy(tmp_path / "a.db", STORY, approval())
+    line = "the decision-item, feature-approval records of an issue Linear no longer has are dropped"
+    assert store.flush() == [line]
+    assert creates(client) == [] and marks(tmp_path / "a.db") == [(STORY, features.APPROVAL, False)]
+    assert store.waiting() == 1
+    assert store.flush() == []
+    assert [c["issueId"] for c in creates(client)] == [STORY]
+    assert store.records(STORY) == [approval()] and store.waiting() == 0
+
+
+def test_an_issue_that_refuses_the_write_keeps_its_row_and_shows_the_error(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    legacy(tmp_path / "a.db", STORY, item())
+    client.fail = [LinearError("INVALID_INPUT", "Issue is archived")]
+    assert store.flush() == ["Linear did not take the records for ACME-1 yet: INVALID_INPUT: Issue is archived"]
+    assert store.waiting() == 1 and store.records(STORY) == [item()]

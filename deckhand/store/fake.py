@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -46,6 +46,7 @@ class FakeStore(Store):
         self._numbers: dict[str, int] = {}
         self._repositories: dict[str, list[str]] = {}
         self.writes: list[tuple] = []
+        self.queued = 0
         self._fail_at: int | None = None
 
     def operator(self, viewer: str, name: str) -> FakeStore:
@@ -204,6 +205,12 @@ class FakeStore(Store):
         return sorted(issue for issue, found in held if any(r.kind == kind for r in found))
 
     def flush(self) -> list[str]:
+        return []
+
+    def waiting(self) -> int:
+        return self.queued
+
+    def lead_missing(self, projects: Iterable[tuple[str, str]]) -> list[str]:
         return []
 
     def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict:

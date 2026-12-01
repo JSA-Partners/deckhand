@@ -3,13 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from deckhand import fleet
-from deckhand.actions import Action, Attach, Launch, PutDocument, Remove, Resume, Stop
+from deckhand.actions import Action, Attach, Flush, Launch, PutDocument, Remove, Resume, Stop
 from deckhand.reconcile import RETRY_AFTER, RETRY_CAP
 
 START, STOP, REMOVE, FINISHED_STOP = "start", "Stop", "Remove", "Stop:finished"
 LAUNCH = f"{START}:Launch"
-# Only a write that lands clears a failed mirror.
+# Only a write that lands clears a failed mirror or flush.
 MIRRORS = (Attach.__name__, PutDocument.__name__)
+FLUSH = Flush.__name__
 
 
 @dataclass(frozen=True)
@@ -65,13 +66,17 @@ class Lines:
         return found
 
     def backing_off(self, action: Action, now: float) -> bool:
-        if not isinstance(action, Stop | Remove | Attach | PutDocument):
+        if not isinstance(action, Stop | Remove | Attach | PutDocument | Flush):
             return False
         tries, last = self._tries.get(_key(action), (0, now))
         return bool(tries) and now - last < min(RETRY_AFTER * 2 ** (tries - 1), RETRY_CAP)
 
     # Only a good fleet read, or a good Linear read, that shows the cause gone clears a failure.
-    def settle(self, read: fleet.Fleet, stories: Stories | None) -> None:
+    def settle(self, read: fleet.Fleet, stories: Stories | None, outbox: int = 0, now: float = 0.0) -> None:
+        # Once nothing waits, a flush's last line stays a while, so a dropped record is seen before it clears.
+        tried = self._tries.get(_key(Flush()))
+        if not outbox and tried is not None and now - tried[1] >= RETRY_AFTER:
+            self._forget(_key(Flush()))
         if read.note:
             return
         alive = {s.name for s in read.sessions if fleet.alive(s)}
@@ -101,6 +106,6 @@ def _settled(kind: str, name: str, stories: Stories) -> bool:
         return name in stories.finished
     if kind == FINISHED_STOP:
         return name not in stories.finished
-    if kind.startswith(STOP) or kind in (REMOVE, *MIRRORS):
+    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, *MIRRORS):
         return False
     return name in stories.finished or name not in stories.wanted

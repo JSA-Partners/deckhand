@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from deckhand import answers, asks, claims, config, fleet, git, launch, ops, queue, wakes
-from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
+from deckhand.actions import Action, Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.policy import Policy
 from deckhand.step import Refusal
@@ -70,6 +70,8 @@ class Acts:
 
     def run(self, action: Action) -> str | None:
         try:
+            if isinstance(action, Flush):
+                return self._flush(action)
             self._run(action)
         except Refusal as refusal:
             problem = refusal.rule
@@ -109,6 +111,12 @@ class Acts:
         elif isinstance(action, PutDocument):
             self._app().put_document(action.id, action.parent, action.title, action.body, project=True)
             self._state.put(action.key, {"digest": action.digest})
+
+    # The lead goes first, since a landed flush deletes the legacy approvals it is read from.
+    def _flush(self, action: Flush) -> str | None:
+        store = self._person()
+        lines = store.lead_missing(action.projects) + store.flush()
+        return "; ".join(lines) or None
 
     def _require_claude(self) -> None:
         if not self._claude_checked:

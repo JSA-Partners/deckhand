@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import asks, chores, config, features, fleet, implplan, mirror, planning, queue, spikes, stalls, wakes
-from deckhand.actions import Action, Adopt, Launch, Leave, Post, Remove, Resume, Stop
+from deckhand.actions import Action, Adopt, Flush, Launch, Leave, Post, Remove, Resume, Stop
 from deckhand.idle import IDLE_AFTER
 from deckhand.policy import Policy
 from deckhand.reading import Reading
@@ -1273,3 +1273,20 @@ def test_a_hand_stopped_this_tick_gets_no_prompt_nudge(clone: Path):
     ended = held(turn_started=at(T - 60), turn_ended=at(T - 30))
     found = reconcile(facts(store, working, hands=(ended,), prompted=prompted(ended)), store)
     assert found == [Stop("hand-ACME-1", "id-ACME-1", "finished")]
+
+
+def flushes(found: list[Action]) -> list[Action]:
+    return [action for action in found if isinstance(action, Flush)]
+
+
+def test_reconcile_emits_flush_only_when_something_waits(clone: Path):
+    store = building()
+    feature = features.current(store, "ACME")
+    assert feature is not None
+    assert flushes(reconcile(facts(store, cap=0), store)) == []
+    leadless = Flush(projects=((feature.project["id"], feature.project["name"]),))
+    assert flushes(reconcile(facts(store, cap=0, outbox=2), store)) == [leadless]
+    assert flushes(reconcile(facts(store, cap=0, outbox=2, readable=False), store)) == []
+    assert flushes(reconcile(facts(store, cap=0, outbox=2, busy=frozenset({"outbox"})), store)) == []
+    store.set_project_lead(feature.project["id"], ME)
+    assert flushes(reconcile(facts(store, cap=0, outbox=2), store)) == [Flush()]

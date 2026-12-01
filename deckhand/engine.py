@@ -251,6 +251,7 @@ class Engine:
             mirrored=self._mirrored(),
             asked=_asked(self._reading),
             prompted=self._state.keyed(wakes.PROMPTED),
+            outbox=good.stores("app").waiting() if good is not None and good.stores is not None else 0,
         )
 
     def _mirrored(self) -> dict[str, str]:
@@ -298,7 +299,7 @@ class Engine:
             self._lines.say("reconcile", f"cannot reconcile: {problem(error)}")
             return
         self._lines.clear("reconcile")
-        self._lines.settle(facts.read, _stories(facts))
+        self._lines.settle(facts.read, _stories(facts), facts.outbox, facts.now)
         for action in found:
             if self._lines.backing_off(action, facts.now) or (self._newer and isinstance(action, Launch | Resume)):
                 continue

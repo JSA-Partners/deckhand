@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from typing import Protocol
 
+from deckhand.features import APPROVAL
 from deckhand.linear.client import DuplicateUrl, LinearError
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -21,6 +22,11 @@ class Linear(Protocol):
     def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict: ...
 
     def delete_attachment(self, id: str) -> None: ...
+
+    def set_project_lead(self, project: str, user: str) -> None: ...
+
+
+GONE = "no Linear issue has that id"
 
 
 def _problem(error: LinearError) -> str:
@@ -72,15 +78,33 @@ class Snapshots:
     def flush(self) -> list[str]:
         if self._role != "person":
             return self._person().flush() if self._person is not None else []
+        self._cache.migrate()
         lines = []
-        for issue in self._cache.waiting():
+        for issue in self._cache.queued():
             failed = self._send(issue)
-            if failed is not None:
+            if failed is not None and failed[1] == GONE:
+                kinds = ", ".join(self._cache.drop(issue))
+                lines.append(f"the {kinds} records of an issue Linear no longer has are dropped")
+            elif failed is not None:
                 lines.append(f"Linear did not take the records for {failed[0]} yet: {failed[1]}")
         for id in self._cache.doomed():
             problem = self._delete(id)
             if problem is not None:
-                lines.append(f"Linear did not delete the replaced records {id} yet: {problem}")
+                lines.append(f"Linear did not delete a replaced records snapshot yet: {problem}")
+        return lines
+
+    def lead_missing(self, projects: Iterable[tuple[str, str]]) -> list[str]:
+        if self._role != "person":
+            return self._person().lead_missing(projects) if self._person is not None else []
+        approved = {record.subject for _, record in self._cache.legacy(marked=True) if record.kind == APPROVAL}
+        due = [(id, name) for id, name in projects if id in approved]
+        lines = []
+        for id, name in due:
+            try:
+                self._me = self._me or self._linear.viewer()
+                self._linear.set_project_lead(id, self._me["id"])
+            except LinearError as error:
+                lines.append(f"Linear did not set the lead of {name} yet: {_problem(error)}")
         return lines
 
     def _send(self, issue: str) -> tuple[str, str] | None:
@@ -88,9 +112,9 @@ class Snapshots:
             if issue not in self._places:
                 self._linear.issue(issue)
         except LinearError as error:
-            return issue, _problem(error)
+            return "an issue", _problem(error)
         if issue not in self._places:
-            return issue, "no Linear issue has that id"
+            return "an issue", GONE
         ref, link = self._places[issue]
         try:
             if self._me is None:

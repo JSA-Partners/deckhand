@@ -91,5 +91,11 @@ class PutDocument:
     body: str
 
 
+@dataclass(frozen=True)
+class Flush:
+    name: str = "outbox"
+    projects: tuple[tuple[str, str], ...] = ()
+
+
 Mirror = Attach | PutDocument
-Action = Launch | Resume | Post | Stop | Remove | Adopt | Leave | Attach | PutDocument
+Action = Launch | Resume | Post | Stop | Remove | Adopt | Leave | Attach | PutDocument | Flush

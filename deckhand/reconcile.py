@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from deckhand import asks, chores, delivery, fleet, mirror, order, queue, spikes, stalls, startable, turns, wakes
-from deckhand.actions import Action, Adopt, Launch, Leave, Post, Remove, Resume, Stop
-from deckhand.features import Feature
+from deckhand.actions import Action, Adopt, Flush, Launch, Leave, Post, Remove, Resume, Stop
+from deckhand.features import Feature, Phase, phase
 from deckhand.launch import SPIKE
 from deckhand.policy import Policy
 from deckhand.reading import Reading
@@ -42,6 +42,7 @@ class Facts:
     prompted: Mapping[str, dict] = field(default_factory=dict)
     contract: str = ""
     configured: bool = True
+    outbox: int = 0
 
 
 @dataclass
@@ -95,7 +96,7 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
     if facts.read.note:
         return []
     removed, sessions = _copies(facts)
-    found: list[Action] = [*removed, *_adopt(facts, sessions)]
+    found: list[Action] = [*removed, *_adopt(facts, sessions), *_flush(facts)]
     reading = facts.reading
     if reading is not None and reading.me is not None:
         tick = _Tick(facts, sessions, reading.me, used(facts), set(facts.busy), set(reserved(facts)))
@@ -115,6 +116,15 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         found += _mirrors(facts, reading) if facts.readable else []
         found += _spikes(tick) + _stalled_spikes(tick, store, feature)
     return [action for action in found if action.name not in facts.busy]
+
+
+def _flush(facts: Facts) -> list[Flush]:
+    if not facts.outbox or not facts.readable:
+        return []
+    feature = facts.reading.feature if facts.reading is not None else None
+    if feature is None or feature.project["lead"] or phase(feature) is Phase.RELEASED:
+        return [Flush()]
+    return [Flush(projects=((feature.project["id"], feature.project["name"]),))]
 
 
 # The link reads only the current feature's Contract, so an older feature's approvals are not resent.

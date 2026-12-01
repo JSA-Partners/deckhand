@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from deckhand.features import FINISHED
@@ -240,6 +240,12 @@ class LinearStore(Store):
 
     def flush(self) -> list[str]:
         return self._snapshots.flush()
+
+    def waiting(self) -> int:
+        return self._cache.waiting()
+
+    def lead_missing(self, projects: Iterable[tuple[str, str]]) -> list[str]:
+        return self._snapshots.lead_missing(projects)
 
     def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict:
         require_flat(metadata)

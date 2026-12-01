@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, sandbox, stalls, wakes
-from deckhand.actions import Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
+from deckhand.actions import Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
 from deckhand.policy import Policy
@@ -16,11 +16,13 @@ from deckhand.reading import Reading
 from deckhand.reconcile import Facts, reconcile
 from deckhand.records import HAND, Record
 from deckhand.store.fake import FakeStore
+from deckhand.store.linear import LinearStore
 from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
 from tests.shell import Shell, World, row
 from tests.test_mirror import CONTRACT, named
 from tests.test_reconcile import story
+from tests.test_shared import PROJECT, STORY, A, Flaky, approval, creates, legacy, team
 from tests.test_step_hand import ME, building, clone, state
 
 __all__ = ["clone", "state"]
@@ -668,3 +670,43 @@ def test_a_prompt_nudge_drops_the_answer_it_carries_and_keeps_a_newer_one(rows: 
     rows.put(key, {"short": "id-ACME-1", "at": newer})
     executor.run(Post(NAME, f"{key}:{answered}", wakes.NUDGE, wakes.nudge_body(), "s1", None))
     assert rows.get(key) == {"short": "id-ACME-1", "at": newer}
+
+
+def test_flush_sets_the_lead_on_a_leadless_feature_it_migrated(rows: LocalState, db: Path):
+    fake = team()
+    fake.create_project("p2", "ACME", "Beta", "", [])
+    client = Flaky(fake)
+    store = LinearStore(client, LocalRecords(db))
+    legacy(db, STORY, approval())
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell())
+    assert executor.run(Flush(projects=((PROJECT, "Alpha"), ("p2", "Beta")))) is None
+    assert [w for w in fake.writes if w[0] == "set_project_lead"] == [("set_project_lead", PROJECT, A)]
+    assert len(creates(client)) == 1 and store.waiting() == 0
+    assert executor.run(Flush(projects=((PROJECT, "Alpha"),))) is None
+    assert len([w for w in fake.writes if w[0] == "set_project_lead"]) == 1
+
+
+def test_a_failed_lead_is_retried_while_its_approval_waits(rows: LocalState, db: Path):
+    fake = team()
+    client = Flaky(fake)
+    store = LinearStore(client, LocalRecords(db))
+    legacy(db, STORY, approval())
+    client.blind = [LinearError("network", "Linear is unreachable")]
+    client.fail = [LinearError("network", "Linear is unreachable")]
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell())
+    found = executor.run(Flush(projects=((PROJECT, "Alpha"),)))
+    assert found is not None and found.startswith("Linear did not set the lead of Alpha yet: network:")
+    assert executor.run(Flush(projects=((PROJECT, "Alpha"),))) is None
+    assert [w for w in fake.writes if w[0] == "set_project_lead"] == [("set_project_lead", PROJECT, A)]
+
+
+def test_a_failed_flush_returns_its_lines_as_the_engine_line(rows: LocalState, db: Path):
+    fake = team()
+    client = Flaky(fake)
+    store = LinearStore(client, LocalRecords(db))
+    legacy(db, STORY, approval())
+    client.fail = [LinearError("network", "Linear is unreachable")]
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell())
+    line = "Linear did not take the records for ACME-1 yet: network: Linear is unreachable"
+    assert executor.run(Flush()) == line
+    assert executor.run(Flush()) is None and store.waiting() == 0

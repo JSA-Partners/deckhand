@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from deckhand.records import Record
@@ -39,11 +39,12 @@ WRITES = frozenset(
         "delete_attachment",
         "set_project_lead",
         "cancel_issue",
+        "lead_missing",
     }
 )
 
 
-PASSES = frozenset({"assignee", "attachments_of", "archived_issues"})
+PASSES = frozenset({"assignee", "attachments_of", "archived_issues", "waiting"})
 
 
 class CachedStore(Store):
@@ -121,6 +122,12 @@ class CachedStore(Store):
 
     def flush(self) -> list[str]:
         return self._inner.flush()
+
+    def waiting(self) -> int:
+        return self._inner.waiting()
+
+    def lead_missing(self, projects: Iterable[tuple[str, str]]) -> list[str]:
+        return self._write("lead_missing", projects)
 
     def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict:
         return self._write("attach", issue, url, title, subtitle, metadata)
