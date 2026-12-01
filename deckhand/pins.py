@@ -47,7 +47,8 @@ def _finding_pin(store: Store, feature: features.Feature, ref: str, finding: str
     detail = "; ".join(queue.finding_lines(feature.records.get(story["id"], []), finding))
     if round.subject.startswith(f"{project}:feature:"):
         return _feature_pin(feature, finding, round.version, detail)
-    return Pin(finding, round.version, [story["id"]], detail, _label(story), [_label(story)])
+    options = dialogs.FINDING_OPTIONS if review.cap_prefix(round.subject).rpartition(":")[2] == "branch" else []
+    return Pin(finding, round.version, [story["id"]], detail, _label(story), [_label(story)], options)
 
 
 def _capped(records: list[Record], prefix: str, what: str) -> tuple[str, str, str]:

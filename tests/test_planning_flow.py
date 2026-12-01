@@ -230,7 +230,7 @@ def test_planning_flow_from_new_to_approval(tmp_path: Path, monkeypatch: pytest.
     assert features.phase(features.open_feature(store, "ACME")) is Phase.BUILDING
     [story] = store.project_issues(alpha)
     decided = sorted(r.kind for r in store.records(story["id"]) if r.author.startswith("person:"))
-    assert decided == ["decision-item", "feature-approval"]
+    assert decided == ["decision-item", "feature-approval", "queue-time", "queue-time"]
     with LocalState(default_path()) as rows:
         assert rows.get(watch.HOLD) is None
 

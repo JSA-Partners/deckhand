@@ -20,6 +20,7 @@ from deckhand.store.fake import FakeStore
 from tests import origin
 from tests.test_feature_approval import P1, approve_everything, decided, load, mapped, reapprove, setup
 from tests.test_implplan import BASE, Git, manifest, repo
+from tests.times import without_times
 
 __all__ = ["repo"]
 
@@ -500,7 +501,7 @@ def test_a_feature_proposal_and_the_cap_answer_reach_every_machine(
     assert (held.capped, [(p.id, p.proposed) for p in held.p1]) == (True, [(found, True)])
     store.writes.clear()
     answer(state, Decide(store), capsys, ["review-cap", P1, "--stage", "feature"], "Proceed")
-    assert store.writes == [
+    assert without_times(store.writes) == [
         ("put_record", "s1", review.CAP_DECISION, f"{P1}:feature:3"),
         ("put_record", "s2", review.CAP_DECISION, f"{P1}:feature:3"),
         ("put_record", "s1", review_gaps.KIND, P1),

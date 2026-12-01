@@ -19,6 +19,8 @@ from deckhand import (
     features,
     gh,
     git,
+    learning,
+    ops,
     pins,
     planning,
     queue,
@@ -27,9 +29,10 @@ from deckhand import (
     wakes,
     watch,
 )
+from deckhand.answers import Answer
 from deckhand.linear.client import LinearError
 from deckhand.questions import as_tool_input
-from deckhand.records import iso
+from deckhand.records import Record, iso
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import Located, StoryStep
 from deckhand.steps.signoff import Signoff
@@ -161,7 +164,8 @@ class Decide(StoryStep):
 
     def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
         question = decisions.make_question(kind, pin)
-        decisions.save_pending(question, pin, answers.state_dir(), repo)
+        shown = iso(int(self._now().timestamp() * 1000))
+        decisions.save_pending(question, pin, answers.state_dir(), repo, shown)
         tool_input = as_tool_input(question)
         if as_json:
             print(json.dumps({"nonce": question.nonce, "tool_input": tool_input}, indent=2))
@@ -193,13 +197,16 @@ class Decide(StoryStep):
         nonce = parsed["words"][0]
         state = answers.state_dir()
         pending = decisions.load_pending(nonce, state)
-        if pending.kind == queue.PROMPT:
-            _prompted(pending, state)
-            return
         store = self._store_for_run()
         by, name = self._viewer()
+        if pending.kind == queue.PROMPT:
+            found = _prompted(pending, state)
+            _timed(store, pending, found, found.answer == signoff.DONE, by, _team_or_none(parsed))
+            return
         made = partial(_made, store, pending, team_key(parsed), by, self._now())
-        if decisions.decide(store, pending, state, by, name, made=made):
+        recorded = decisions.decide(store, pending, state, by, name, made=made)
+        _timed(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))
+        if recorded:
             decisions.pending_path(nonce, state).unlink(missing_ok=True)
             if pending.kind == features.APPROVAL:
                 with LocalState(default_path()) as rows:
@@ -261,10 +268,47 @@ def _prompt_pin(short: str) -> decisions.Pin:
 
 
 # The engine posts the hand its nudge from this row once the prompt clears, since an interrupted turn runs no Stop hook.
-def _prompted(pending: decisions.Pending, state: Path) -> None:
+def _prompted(pending: decisions.Pending, state: Path) -> Answer:
     found = decisions.check(pending, state)
     if found.answer == signoff.DONE:
         with LocalState(default_path()) as rows:
             rows.put(f"{wakes.PROMPTED}{pending.subject}", {"short": pending.version, "at": iso(int(found.at * 1000))})
     decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
     print(f"done: answered {found.answer} for {pending.label}")
+    return found
+
+
+def _team_or_none(parsed: dict) -> str:
+    try:
+        return team_key(parsed)
+    except Refusal:
+        return ""
+
+
+def _project(store: Store, team: str, pending: decisions.Pending) -> str:
+    if pending.kind in PROJECT_KINDS:
+        return pending.subject
+    try:
+        story = store.issue(pending.stories[0]) if pending.stories else None
+        if story is not None:
+            return story["project"] or ""
+        held = features.open_feature(store, team, claims.local_me()) if team else None
+    except (Refusal, LinearError):
+        return ""
+    return held.project["id"] if held is not None else ""
+
+
+def _timed(store: Store, pending: decisions.Pending, found: Answer, recorded: bool, by: str, team: str) -> None:
+    data = {
+        "project": _project(store, team, pending),
+        "kind": pending.kind,
+        "subject": pending.subject,
+        "shown": pending.shown_at,
+        "answered": iso(int(found.at * 1000)),
+        "answer": found.answer if found.answer in pending.options else learning.OWN_WORDS,
+        "recorded": recorded,
+        "by": by,
+    }
+    home = pending.stories[0] if pending.stories else learning.QUEUE_TIME
+    author = f"person:{found.session_id}"
+    ops.ensure_record(store, home, Record(learning.QUEUE_TIME, pending.nonce, pending.version, author, data))

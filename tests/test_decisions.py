@@ -531,3 +531,20 @@ def test_an_approval_of_a_feature_that_is_gone_is_refused(tmp_path: Path):
     with pytest.raises(Refusal, match="^no feature Checkout is left to approve$"):
         decisions.decide(store, pending, tmp_path, "viewer-1")
     assert store.writes == []
+
+
+def test_a_plannable_finding_answer_records_its_base_answer(tmp_path: Path):
+    item = {"lens": "correctness", "severity": "P2", "path": "a.py", "line": 1, "summary": "A hole."}
+    found = review.parse_findings(json.dumps([item | {"fix": "Fill it.", "evidence": "a.py:1", "confidence": 0.9}]))
+    store = store_with("s1")
+    store.put_record("s1", review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", found, "c1"))
+    finding = review.finding_id(found[0], "branch")
+    shown = decisions.Pin(finding, "v1", ["s1"], "", "ACME-1", ["ACME-1"], dialogs.FINDING_OPTIONS)
+    question = decisions.make_question("finding", shown)
+    decisions.save_pending(question, shown, tmp_path)
+    answered(tmp_path, question, "decline, plannable")
+    pending = decisions.load_pending(question.nonce, tmp_path)
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    assert review.declined(store.records("s1")) == {finding}
+    [mark] = [r for r in store.records("s1") if r.kind == "plannable"]
+    assert (mark.subject, mark.data["plannable"], mark.data["lens"]) == (finding, True, "correctness")

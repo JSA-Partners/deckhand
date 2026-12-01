@@ -23,11 +23,19 @@ KINDS = (
     deadline.KIND,
 )
 
-PIN_OPTIONS = (ITEM, asks.ANSWER, signoff.KIND, deadline.KIND)
+PIN_OPTIONS = (ITEM, "finding", asks.ANSWER, signoff.KIND, deadline.KIND)
 CUSTOMER_OPTIONS = ["Discuss first", "Later"]
 CUSTOMER_DESCRIPTIONS = [
     "nothing is recorded; talk it through, then answer in your own words",
     "nothing is recorded; you are asked again",
+]
+
+FINDING_OPTIONS = ["Accept, plannable", "Accept, not plannable", "Decline, plannable", "Decline, not plannable"]
+FINDING_DESCRIPTIONS = [
+    "the hand fixes it; planning could have caught it",
+    "the hand fixes it; planning could not have caught it",
+    "it stays unfixed; planning could have caught it",
+    "it stays unfixed; planning could not have caught it",
 ]
 
 OPTIONS = {
