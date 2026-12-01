@@ -482,6 +482,16 @@ def test_a_legacy_row_a_newer_shared_write_covers_is_dropped_not_sent(tmp_path: 
     assert store.records(STORY) == [item(answer="No")]
 
 
+def test_a_legacy_row_newer_than_the_cached_winner_is_sent(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item(answer="No"))
+    legacy(tmp_path / "a.db", STORY, item(answer="Yes"), "2999-01-01T00:00:00.000Z")
+    assert store.flush() == []
+    assert len(creates(client)) == 2 and store.waiting() == 0 and marks(tmp_path / "a.db") == []
+    assert store.records(STORY) == [item(answer="Yes")]
+
+
 def phase(store: LinearStore) -> features.Phase:
     project = store.project(PROJECT)
     assert project is not None
@@ -533,15 +543,17 @@ def test_a_legacy_row_of_a_deleted_issue_is_dropped_with_a_line(tmp_path: Path) 
     fake = team()
     store, client = opened(tmp_path, fake)
     legacy(tmp_path / "a.db", "s0", item("s0:q1"))
-    legacy(tmp_path / "a.db", "s0", approval())
-    legacy(tmp_path / "a.db", STORY, approval())
-    line = "the decision-item, feature-approval records of an issue Linear no longer has are dropped"
+    legacy(tmp_path / "a.db", "s0", approval("fv2"), "2026-11-02T10:00:00.000Z")
+    legacy(tmp_path / "a.db", STORY, approval("fv1"))
+    line = "the decision-item records of an issue Linear no longer has are dropped"
     assert store.flush() == [line]
-    assert creates(client) == [] and marks(tmp_path / "a.db") == [(STORY, features.APPROVAL, False)]
+    assert creates(client) == [] and marks(tmp_path / "a.db") == [(STORY, features.APPROVAL, True)]
     assert store.waiting() == 1
     assert store.flush() == []
-    assert [c["issueId"] for c in creates(client)] == [STORY]
-    assert store.records(STORY) == [approval()] and store.waiting() == 0
+    [sent] = creates(client)
+    assert sent["issueId"] == STORY
+    assert [e["content"] for e in json.loads(sent["metadata"]["records"])] == ["fv2"]
+    assert store.records(STORY) == [approval("fv2")] and store.waiting() == 0
 
 
 def test_an_issue_that_refuses_the_write_keeps_its_row_and_shows_the_error(tmp_path: Path) -> None:

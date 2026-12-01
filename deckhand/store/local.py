@@ -92,8 +92,7 @@ _TABLES = (
         subject TEXT NOT NULL,
         version INTEGER NOT NULL,
         body TEXT NOT NULL,
-        token TEXT,
-        legacy TEXT
+        token TEXT
     )
     """,
     """

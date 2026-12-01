@@ -84,7 +84,8 @@ class Snapshots:
             failed = self._send(issue)
             if failed is not None and failed[1] == GONE:
                 kinds = ", ".join(self._cache.drop(issue))
-                lines.append(f"the {kinds} records of an issue Linear no longer has are dropped")
+                if kinds:
+                    lines.append(f"the {kinds} records of an issue Linear no longer has are dropped")
             elif failed is not None:
                 lines.append(f"Linear did not take the records for {failed[0]} yet: {failed[1]}")
         for id in self._cache.doomed():

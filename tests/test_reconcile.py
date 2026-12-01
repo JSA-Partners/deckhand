@@ -1290,3 +1290,14 @@ def test_reconcile_emits_flush_only_when_something_waits(clone: Path):
     assert flushes(reconcile(facts(store, cap=0, outbox=2, busy=frozenset({"outbox"})), store)) == []
     store.set_project_lead(feature.project["id"], ME)
     assert flushes(reconcile(facts(store, cap=0, outbox=2), store)) == [Flush()]
+
+
+def test_flush_names_every_held_leadless_feature(clone: Path):
+    store = building()
+    found = facts(store, cap=0, outbox=1)
+    assert found.reading is not None and found.reading.feature is not None
+    first = found.reading.feature
+    second = replace(first, project=first.project | {"id": "p2", "name": "Beta"})
+    reading = replace(found.reading, chores=[second])
+    [flush] = flushes(reconcile(replace(found, reading=reading), store))
+    assert flush.projects == ((first.project["id"], "Alpha"), ("p2", "Beta"))

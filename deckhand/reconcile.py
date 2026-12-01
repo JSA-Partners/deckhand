@@ -121,10 +121,9 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
 def _flush(facts: Facts) -> list[Flush]:
     if not facts.outbox or not facts.readable:
         return []
-    feature = facts.reading.feature if facts.reading is not None else None
-    if feature is None or feature.project["lead"] or phase(feature) is Phase.RELEASED:
-        return [Flush()]
-    return [Flush(projects=((feature.project["id"], feature.project["name"]),))]
+    held = facts.reading.held if facts.reading is not None else []
+    leadless = [f for f in held if not f.project["lead"] and phase(f) is not Phase.RELEASED]
+    return [Flush(projects=tuple((f.project["id"], f.project["name"]) for f in leadless))]
 
 
 # The link reads only the current feature's Contract, so an older feature's approvals are not resent.

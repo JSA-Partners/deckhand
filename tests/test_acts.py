@@ -686,6 +686,20 @@ def test_flush_sets_the_lead_on_a_leadless_feature_it_migrated(rows: LocalState,
     assert len([w for w in fake.writes if w[0] == "set_project_lead"]) == 1
 
 
+def test_flush_sets_the_lead_on_every_leadless_feature_it_migrated(rows: LocalState, db: Path):
+    fake = team()
+    fake.create_project("p2", "ACME", "Beta", "", [])
+    fake.create_issue("s2", "ACME", "Two", "Outcome.", "p2", [])
+    store = LinearStore(Flaky(fake), LocalRecords(db))
+    legacy(db, STORY, approval())
+    legacy(db, "s2", Record(features.APPROVAL, "p2", "fv1", "person:sess", {"by": A}))
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell())
+    assert executor.run(Flush(projects=((PROJECT, "Alpha"), ("p2", "Beta")))) is None
+    leads = [w for w in fake.writes if w[0] == "set_project_lead"]
+    assert leads == [("set_project_lead", PROJECT, A), ("set_project_lead", "p2", A)]
+    assert store.waiting() == 0
+
+
 def test_a_failed_lead_is_retried_while_its_approval_waits(rows: LocalState, db: Path):
     fake = team()
     client = Flaky(fake)

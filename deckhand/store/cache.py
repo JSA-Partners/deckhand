@@ -47,6 +47,10 @@ def _forget_row(db: sqlite3.Connection, issue: str, record: Record) -> None:
     db.execute("DELETE FROM records WHERE issue = ? AND kind = ? AND subject = ?", (issue, record.kind, record.subject))
 
 
+def _newer(held: Shared, record: Record) -> bool:
+    return epoch(held.record.at) >= epoch(record.at)
+
+
 def _settle(db: sqlite3.Connection, attachments: list[dict]) -> None:
     for attachment in attachments:
         token = attachment["metadata"].get("token")
@@ -204,9 +208,10 @@ class SharedCache:
             chosen: dict[tuple[str, str, str], tuple[str, Record]] = {}
             for issue, record in rows:
                 key = _scope(issue, record.kind, record.subject)
-                if key in queued or any(_scope(s.issue, s.record.kind, s.record.subject) == key for s in held):
-                    if key not in queued:
-                        _forget_row(db, issue, record)
+                if key in queued:
+                    continue
+                if any(_scope(s.issue, s.record.kind, s.record.subject) == key and _newer(s, record) for s in held):
+                    _forget_row(db, issue, record)
                     continue
                 home, kept = chosen.get(key, (issue, record))
                 newest = record if epoch(record.at) > epoch(kept.at) else kept
@@ -228,17 +233,34 @@ class SharedCache:
     def waiting(self) -> int:
         with opened(self._path) as db:
             (queued,) = db.execute("SELECT count(*) FROM outbox").fetchone()
-            return queued + len(_legacy(db))
+            (legacy,) = db.execute(
+                f"SELECT count(*) FROM records WHERE outbox IS NULL AND kind IN ({_KINDS})", _SHARED
+            ).fetchone()
+            return queued + legacy
 
-    # A deleted issue takes its rows along; a feature row it was home to goes back to legacy for the next issue.
+    # A deleted issue takes its own rows along; a feature record it was home to moves to the lowest sibling holding it.
     def drop(self, issue: str) -> list[str]:
+        dropped: set[str] = set()
         with self._locked() as db:
-            found = db.execute("SELECT DISTINCT kind, token FROM outbox WHERE issue = ?", (issue,)).fetchall()
-            db.execute("DELETE FROM outbox WHERE issue = ?", (issue,))
+            rows = db.execute("SELECT seq, kind, subject, token FROM outbox WHERE issue = ?", (issue,)).fetchall()
+            tokens: dict[str, str] = {}
+            for seq, kind, subject, token in rows:
+                siblings = db.execute(
+                    "SELECT min(issue) FROM records WHERE outbox = ? AND kind = ? AND subject = ? AND issue != ?",
+                    (token, kind, subject, issue),
+                ).fetchone()[0]
+                if kind not in shared.FEATURE_KINDS or token is None or siblings is None:
+                    dropped.add(kind)
+                    db.execute("DELETE FROM outbox WHERE seq = ?", (seq,))
+                    continue
+                moved = tokens.setdefault(siblings, uuid.uuid4().hex)
+                db.execute("UPDATE outbox SET issue = ?, token = ? WHERE seq = ?", (siblings, moved, seq))
+                db.execute(
+                    "UPDATE records SET outbox = ? WHERE outbox = ? AND kind = ? AND subject = ?",
+                    (moved, token, kind, subject),
+                )
             db.execute(f"DELETE FROM records WHERE issue = ? AND kind IN ({_KINDS})", (issue, *_SHARED))
-            for _, token in found:
-                db.execute("UPDATE records SET outbox = NULL WHERE outbox = ?", (token,))
-        return sorted({kind for kind, _ in found})
+        return sorted(dropped)
 
     def doomed(self) -> list[str]:
         with opened(self._path) as db:
