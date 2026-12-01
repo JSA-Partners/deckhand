@@ -236,6 +236,20 @@ def test_second_signoff_shown_only_to_others(
     assert kinds(waiting(store, me=OTHER)) == []
 
 
+def test_a_second_signoff_reaches_only_crew_members_other_than_the_owner(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_crew import joined
+
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    store.set_project_lead(P1, ME)
+    assert kinds(waiting(store, me=OTHER, second=True)) == []
+    joined(store, OTHER)
+    assert kinds(waiting(store, me=OTHER, second=True)) == [("second-sign-off", 0, "ACME-1")]
+    assert kinds(waiting(store, second=True)) == []
+
+
 def test_a_bare_second_not_yet_asks_the_second_signer_for_words(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):

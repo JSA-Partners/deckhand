@@ -293,7 +293,7 @@ def _feature_items(
                 if ref not in quiet:
                     turn = (restarts.get(ref), ref in idle, failures.get(ref, 0))
                     found += stalls.items(story, records, session, rank, launch, second, *turn)
-        elif story["assignee"] is not None:
+        elif story["assignee"] is not None and crew.crews(feature, me):
             found += _second(story, records, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found]
     return found + feature_items.items(store, feature, read, counts, idle, quiet, crew.role(feature, me))
