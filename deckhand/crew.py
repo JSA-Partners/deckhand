@@ -46,12 +46,16 @@ def plans(feature: Feature, me: str | None) -> bool:
     return me is not None and lead in (None, me)
 
 
+def only_planner(feature: Feature, me: str | None) -> None:
+    if not plans(feature, me):
+        raise Refusal(f"only {features.owner_name(feature)}, who owns {feature.project['name']}, plans it")
+
+
 def planned(store: Store, team: str, me: str) -> Feature:
     feature = features.open_feature(store, team, me)
     if feature is None:
         raise Refusal("no feature is open")
-    if not plans(feature, me):
-        raise Refusal(f"only {features.owner_name(feature)}, who owns {feature.project['name']}, plans it")
+    only_planner(feature, me)
     return feature
 
 
