@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, features, fleet, git, inputs, ops, planning, spikes, tiers, versions
+from deckhand import answers, claims, features, fleet, git, inputs, ops, planning, spikes, tiers, versions
 from deckhand.linear.client import LinearError
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal, register, team_key
@@ -217,7 +217,7 @@ class Stories:
     def context(self, args: list[str]) -> None:
         parsed = _parse(args)
         store = self._store_for_run()
-        feature = features.open_feature(store, team_key(parsed))
+        feature = features.open_feature(store, team_key(parsed), claims.local_me())
         if feature is None:
             raise Refusal("no feature is open")
         facts = {
@@ -247,7 +247,7 @@ class Stories:
         _check_graph(entries)
         store = self._store_for_run()
         team = team_key(parsed)
-        feature = features.open_feature(store, team)
+        feature = features.open_feature(store, team, claims.local_me())
         if feature is None:
             raise Refusal("no feature is open")
         self._refuse_running_spike(store, feature)

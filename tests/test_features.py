@@ -105,15 +105,16 @@ def named(found: Feature | None) -> str | None:
     return found.project["name"] if found is not None else None
 
 
-def test_open_feature_takes_the_only_one_then_the_owned_then_refuses():
+def test_open_feature_takes_the_only_one_then_the_owned_then_the_crewed_then_refuses():
     store = FakeStore()
     assert open_feature(store, "ACME", "viewer-1") is None
     alpha = opened_feature(store, "Alpha")
     assert named(open_feature(store, "ACME", "viewer-2")) == "Alpha"
     beta = opened_feature(store, "Beta")
     store.set_project_lead(alpha, "viewer-1")
-    store.set_project_lead(beta, "viewer-2")
     assert named(open_feature(store, "ACME", "viewer-1")) == "Alpha"
+    assert named(open_feature(store, "ACME", "viewer-3")) == "Beta"
+    store.set_project_lead(beta, "viewer-2")
     assert named(open_feature(store, "ACME", "viewer-2")) == "Beta"
     for me in ("viewer-3", None):
         with pytest.raises(Refusal, match=r"(?=.*Alpha)(?=.*Beta)"):

@@ -136,8 +136,8 @@ def test_refuses_before_feature_approval(tmp_path: Path, repo: Path):
     assert [r for r in store.records("s1") if r.kind == "implplan"] == []
 
 
-def test_refuses_when_no_feature_is_open(tmp_path: Path, repo: Path):
-    with pytest.raises(Refusal, match="no feature is open"):
+def test_refuses_a_story_of_no_feature(tmp_path: Path, repo: Path):
+    with pytest.raises(Refusal, match="^s1 is not a story of any feature of ACME$"):
         step(FakeStore(), repo).apply(files(tmp_path, manifest()))
 
 

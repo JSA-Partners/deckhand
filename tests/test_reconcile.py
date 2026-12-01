@@ -2,11 +2,27 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import pytest
 
-from deckhand import asks, chores, config, features, fleet, implplan, mirror, planning, queue, spikes, stalls, wakes
+from deckhand import (
+    asks,
+    chores,
+    config,
+    crew,
+    features,
+    fleet,
+    implplan,
+    mirror,
+    planning,
+    queue,
+    reading,
+    spikes,
+    stalls,
+    wakes,
+)
 from deckhand.actions import Action, Adopt, Flush, Launch, Leave, Post, Remove, Resume, Stop
 from deckhand.idle import IDLE_AFTER
 from deckhand.policy import Policy
@@ -24,6 +40,7 @@ from deckhand.store.fake import FakeStore
 from deckhand.store.state import HandRow, Message
 from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
+from tests.test_crew import joined
 from tests.test_feature_approval import P1, TEAM, approve_everything, mapped, reapprove, setup
 from tests.test_feature_approval import approved_while_drafting as drafting_approved
 from tests.test_implplan import manifest, repo
@@ -95,7 +112,9 @@ def facts(
     current = features.current(store, "ACME")
     seen = {s["id"] for s in current.stories} if current is not None else set()
     alive = frozenset(s.name for s in read.sessions if fleet.alive(s))
-    reading = Reading("ACME", current, me, [], {}, [], chores.elsewhere(store, "ACME", seen, alive))
+    elsewhere = chores.elsewhere(store, "ACME", seen, alive)
+    crewed = [current] if current is not None else []
+    reading = Reading("ACME", current, me, [], {}, [], elsewhere, crewed=crewed)
     rest.setdefault("asked", frozenset(h.ref for h in hands if h.kind == "spike"))
     if "labels" not in rest:
         rest["labels"] = {"ACME": store.repository_labels("ACME")}
@@ -1302,3 +1321,55 @@ def test_flush_names_every_held_leadless_feature(clone: Path):
     reading = replace(found.reading, chores=[second])
     [flush] = flushes(reconcile(replace(found, reading=reading), store))
     assert flush.projects == ((first.project["id"], "Alpha"), ("p2", "Beta"))
+
+
+BEA = "viewer-2"
+
+
+def seen_by(store: FakeStore, who: str, *sessions: dict, cap: int = 1) -> tuple[FakeStore, Facts]:
+    other = store.operator(who, who)
+    found = reading.read(
+        other, lambda: other, "ACME", fleet.sessions(Shell(*sessions)), config.local(), date(2026, 11, 17)
+    )
+    return other, replace(facts(other, *sessions, cap=cap, me=who), reading=found)
+
+
+def launched(store: FakeStore, clone: Path, who: str, *refs: str) -> list[Launch]:
+    return [Launch(fleet.hand_name(ref), ref, queue.STORY_HAND, clone, story(store, ref), who, False) for ref in refs]
+
+
+def test_a_second_operator_starts_nothing_on_a_feature_it_does_not_crew(clone: Path):
+    store = building()
+    store.set_project_lead(P1, ME)
+    other, seen = seen_by(store, BEA, cap=2)
+    assert seen.reading is not None and seen.reading.crewed == []
+    assert [f.project["name"] for f in seen.reading.others] == ["Alpha"]
+    assert [i.kind for i in seen.reading.waiting] == [crew.JOIN]
+    other.writes.clear()
+    assert [a for a in reconcile(seen, other) if isinstance(a, Launch)] == []
+    assert other.writes == []
+
+
+def three_stories(blocked: bool) -> FakeStore:
+    store = setup()
+    store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
+    if blocked:
+        store.relate("s1", "s3")
+    mapped(store, "s3")
+    approve_everything(store)
+    store.set_project_lead(P1, ME)
+    store.assign("s1", ME)
+    store.set_issue_state("s1", "In Progress")
+    joined(store, BEA)
+    return store
+
+
+def test_a_joined_operator_starts_unassigned_unblocked_stories_in_build_order_within_its_slots(clone: Path):
+    store = three_stories(blocked=False)
+    other, seen = seen_by(store, BEA)
+    assert reconcile(seen, other) == launched(other, clone, BEA, "ACME-2")
+    other, seen = seen_by(store, BEA, cap=2)
+    assert reconcile(seen, other) == launched(other, clone, BEA, "ACME-2", "ACME-3")
+    store = three_stories(blocked=True)
+    other, seen = seen_by(store, BEA, cap=2)
+    assert reconcile(seen, other) == launched(other, clone, BEA, "ACME-2")

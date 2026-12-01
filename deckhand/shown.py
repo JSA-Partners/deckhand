@@ -81,7 +81,9 @@ class Shown:
         self._fleet, self._quiet, self._idle, self._used = read, quiet, idle, slots[0]
         self._lines.clear("read")
         previous = status.get(self._state)
-        waiting = queue.ranked([*queue.policy_items(found.feature, good.local.clones, good.broken), *found.waiting])
+        held = found.crewed or [found.feature]
+        broken = {i.ref: i for f in held for i in queue.policy_items(f, good.local.clones, good.broken)}
+        waiting = queue.ranked([*broken.values(), *found.waiting])
         at = iso(int(good.at * 1000))
         shown = status.snapshot(at, self._team, found.facts, waiting, read.sessions, found.me is None, idle, *slots)
         shown["limited_until"] = self._limit = limit

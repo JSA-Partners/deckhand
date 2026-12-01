@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from deckhand import asks, chores, delivery, fleet, mirror, order, queue, spikes, stalls, startable, turns, wakes
+from deckhand import asks, chores, crew, delivery, fleet, mirror, order, queue, spikes, stalls, startable, turns, wakes
 from deckhand.actions import Action, Adopt, Flush, Launch, Leave, Post, Remove, Resume, Stop
 from deckhand.features import Feature, Phase, phase
 from deckhand.launch import SPIKE
@@ -103,21 +103,21 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         stopped = [s for held in reading.held for s in stops(held, tick.me, fleet.hands(sessions))]
         tick.acted.update(stop.name for stop in stopped)
         found += stopped
-        feature = reading.feature
-        if feature is not None:
+        for feature in reading.crewed:
             found += turns.finished(tick, feature) + turns.answers(tick, feature)
             found += turns.nudges(tick, feature) + turns.sync(tick, feature)
         for chore in reading.chores:
             found += turns.finished(tick, chore) + turns.answers(tick, chore) + turns.nudges(tick, chore)
         found += turns.prompted(tick) + delivery.deliver(tick, reading.held)
-        if feature is not None:
-            found += _start(tick, feature, startable.startable(store, feature, tick.me, facts.clones))
+        for feature in reading.crewed:
+            works = startable.startable(store, feature, tick.me, facts.clones)
+            found += _start(tick, feature, crew.reach(feature, tick.me, works))
         for chore in reading.chores:
             found += _start(tick, chore, startable.after_merge(chore, tick.me, facts.clones))
         for held in reading.held if facts.configured else []:
             found += _cloneless(tick, held)
         found += _mirrors(facts, reading) if facts.readable else []
-        found += _spikes(tick) + _stalled_spikes(tick, store, feature)
+        found += _spikes(tick) + _stalled_spikes(tick, store, reading.feature)
     return [action for action in found if action.name not in facts.busy]
 
 

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from deckhand import answers, asks, chores, ops, queue, review, signoff, stalls
+from deckhand import answers, asks, chores, crew, ops, queue, review, signoff, stalls
 from deckhand.answers import Answer
 from deckhand.questions import Question, as_tool_input, build
 from deckhand.records import Record, content_hash
@@ -29,6 +29,7 @@ KINDS = (
     asks.EDIT,
     stalls.STALLED,
     queue.PROMPT,
+    crew.JOIN,
 )
 
 _PIN_OPTIONS = (asks.ANSWER, signoff.KIND)
@@ -46,6 +47,7 @@ _OPTIONS = {
     asks.EDIT: asks.EDIT_OPTIONS,
     stalls.STALLED: [stalls.RESTART, stalls.LEAVE],
     queue.PROMPT: [signoff.DONE, signoff.LATER],
+    crew.JOIN: crew.OPTIONS,
 }
 
 _SIGN_OFF = {
@@ -75,6 +77,7 @@ _DESCRIPTIONS = {
     asks.EDIT: ["you made the change", "the hand carries on without it"],
     stalls.STALLED: ["the hand is woken, or started again if it stopped", "the hand is stopped"],
     queue.PROMPT: ["you answered its prompt; the hand is woken once it clears", "you are asked again later"],
+    crew.JOIN: crew.DESCRIPTIONS,
 }
 _FEATURE_DESCRIPTIONS = {
     "finding": ["the finding stays unfixed", "the captain fixes the finding"],
@@ -97,6 +100,7 @@ _ASKS = {
     asks.EDIT: "Make this change to Claude Code's own config for",
     stalls.STALLED: "",
     queue.PROMPT: "Done at the prompt of",
+    crew.JOIN: "Join",
 }
 _STAGE_CAP = {
     "branch": "Three review rounds left a P1 open. Proceed to sign-off or rework the branch for",
@@ -111,6 +115,7 @@ _RECORDED = (
     asks.ANSWER,
     asks.EDIT,
     stalls.STALLED,
+    crew.JOIN,
 )
 _CHOSEN = (
     "finding",
@@ -121,6 +126,7 @@ _CHOSEN = (
     asks.EDIT,
     stalls.STALLED,
     queue.PROMPT,
+    crew.JOIN,
 )
 
 _OWN_WORDS = {signoff.KIND: signoff.NOT_YET, signoff.SECOND: signoff.NOT_YET, chores.AFTER: chores.DROP}
@@ -326,6 +332,9 @@ def decide(
         _owner_signs(store, pending, by)
     if pending.kind == signoff.SECOND:
         _another_signs(store, pending, by)
+    joiner = pending.subject.rpartition(":")[2]
+    if pending.kind == crew.JOIN and joiner != by:
+        raise Refusal(f"this answer joins {pending.label} for {joiner}; only {joiner} records it")
     record = Record(
         pending.kind,
         pending.subject,

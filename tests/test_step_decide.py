@@ -9,6 +9,7 @@ from deckhand import (
     answers,
     asks,
     chores,
+    crew,
     decisions,
     features,
     implplan,
@@ -31,7 +32,7 @@ from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
-from tests.test_feature_approval import approve_everything, mapped, reviewed, setup
+from tests.test_feature_approval import approve_everything, mapped, reviewed, setup, taken
 from tests.test_implplan import manifest
 from tests.test_queue import alpha, started
 
@@ -557,3 +558,60 @@ def test_a_prompt_for_a_session_no_hand_runs_refuses_and_asks_nothing(state: Pat
     with pytest.raises(Refusal, match="no hand runs as session 0000aaaa"):
         Decide(FakeStore()).context(["prompt", "0000aaaa", "--json"])
     assert not (state / decisions.PENDING).exists()
+
+
+BEA = "viewer-2"
+
+
+def asked_as(store: FakeStore, capsys, state: Path, args: list[str], answer: str) -> str:
+    Decide(store).context([*args, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], answer)
+    return shown["nonce"]
+
+
+def test_any_crew_member_may_approve_and_the_record_names_who(state: Path, capsys):
+    from tests.test_crew import joined
+
+    store = approved_ready()
+    approve_everything(store)
+    store.set_project_lead(P1, "viewer-1")
+    joined(store, BEA)
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    other = store.operator(BEA, "Bea")
+    reviewed(other)
+    for story in ("s1", "s2"):
+        taken(other, story)
+    nonce = asked_as(other, capsys, state, ["feature-approval", P1], "Approve")
+    other.writes.clear()
+    Decide(other).apply([nonce, *TEAM])
+    assert other.writes == [("put_record", "s1", "feature-approval", P1)]
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None and feature.approval is not None and not feature.reapproval_due
+    assert (feature.approval.data["by"], feature.approval.data["name"]) == (BEA, "Bea")
+
+
+def test_join_is_recorded_once_on_the_anchor_for_the_viewer(state: Path, capsys):
+    store = approved_ready()
+    approve_everything(store)
+    store.set_project_lead(P1, "viewer-1")
+    other = store.operator(BEA, "Bea")
+    Decide(other).context(["crew-join", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    asked = shown["tool_input"]["questions"][0]
+    assert [(o["label"], o["description"]) for o in asked["options"]] == [
+        ("Join", "you start its unassigned stories in build order"),
+        ("Not now", "ask again when the plan changes"),
+    ]
+    assert asked["question"].startswith("Join Alpha")
+    record_answer(state, asked, "Join")
+    store.writes.clear()
+    with pytest.raises(Refusal, match=f"for {BEA}"):
+        Decide(store).apply([shown["nonce"], *TEAM])
+    assert store.writes == []
+    Decide(other).apply([shown["nonce"], *TEAM])
+    assert other.writes[-1:] == [("put_record", "s1", "crew-join", f"{P1}:{BEA}")]
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None and crew.members(feature) == frozenset({"viewer-1", BEA})
+    with pytest.raises(Refusal, match="already crews"):
+        Decide(other).context(["crew-join", P1, *TEAM])

@@ -250,15 +250,11 @@ def open_features(store: Store, team: str) -> list[Feature]:
     return [f for f in _started(store, team, finished=False) if phase(f) in (Phase.PLANNING, Phase.BUILDING)]
 
 
-def _owned(found: list[Feature], me: str | None) -> Feature | None:
-    if len(found) == 1:
-        return found[0]
-    return next((f for f in found if me is not None and owner(f)[0] == me), None)
-
-
 def open_feature(store: Store, team: str, me: str | None = None) -> Feature | None:
+    from deckhand import crew
+
     found = open_features(store, team)
-    held = _owned(found, me)
+    held = crew.pick(found, me)
     if held is None and found:
         raise Refusal("more than one feature is open: " + ", ".join(describe(f.project) for f in found))
     return held
@@ -282,9 +278,15 @@ def anchor(store: Store, feature: Feature) -> dict:
 
 
 def current(store: Store, team: str, me: str | None = None) -> Feature | None:
+    from deckhand import crew
+
     found = open_features(store, team)
     if found:
-        return _owned(found, me) or found[0]
+        return (crew.ordered(found, me) or found)[0]
+    return released(store, team)
+
+
+def released(store: Store, team: str) -> Feature | None:
     held = [p for p in team_features(store, team) if p["start_date"] and p["finished"]]
     latest = max((_dates(p) for p in held), default=None)
     # Features released on the same dates are told apart by their last merge, so only those are loaded.

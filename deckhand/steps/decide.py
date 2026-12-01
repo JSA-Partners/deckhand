@@ -4,7 +4,22 @@ import json
 from functools import partial
 from pathlib import Path
 
-from deckhand import answers, asks, chores, decisions, features, gh, pins, queue, signoff, stalls, wakes, watch
+from deckhand import (
+    answers,
+    asks,
+    chores,
+    claims,
+    crew,
+    decisions,
+    features,
+    gh,
+    pins,
+    queue,
+    signoff,
+    stalls,
+    wakes,
+    watch,
+)
 from deckhand.questions import as_tool_input
 from deckhand.records import iso
 from deckhand.step import Refusal, hand_role, register, team_key
@@ -20,7 +35,8 @@ USAGE = (
     " after-merge takes a story and --item N, question takes its id and one --story,"
     " config-edit takes a story and --item ID, stalled takes a story,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
-    " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as;"
+    " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as,"
+    " crew-join takes the feature id;"
     " apply NONCE"
 )
 
@@ -73,12 +89,15 @@ class Decide(StoryStep):
             self._ask(kind, _prompt_pin(subject), parsed["json"])
             return
         store = self._store_for_run()
+        if kind == crew.JOIN:
+            self._ask(kind, pins.join_pin(store, team_key(parsed), subject, self.viewer()), parsed["json"])
+            return
         if kind in (chores.AFTER, asks.EDIT, stalls.STALLED):
             feature = features.owning(store, team_key(parsed), subject)
         elif kind == asks.ANSWER and len(parsed["stories"]) == 1:
             feature = features.owning(store, team_key(parsed), parsed["stories"][0])
         else:
-            feature = features.open_feature(store, team_key(parsed))
+            feature = features.open_feature(store, team_key(parsed), claims.local_me())
         if feature is None:
             raise Refusal("no feature is open")
         at_head = kind in (signoff.KIND, signoff.IN_TUICR)

@@ -83,9 +83,9 @@ class Works(Protocol):
 
 def _stories(facts: Facts) -> Stories | None:
     found = facts.reading
-    if found is None or found.feature is None or found.me is None:
+    if found is None or not found.crewed or found.me is None:
         return None
-    live = found.feature.live
+    live = [s for feature in found.crewed for s in feature.live]
     names = {s["id"]: fleet.hand_name(s["identifier"]) for s in live}
     finished = frozenset(names[s["id"]] for s in live if s["state"] in features.FINISHED)
     mine = frozenset(names[s["id"]] for s in live if s["assignee"] in (None, found.me))
@@ -286,8 +286,7 @@ class Engine:
         held = self._reading
         if held is None:
             return
-        feature = features.refreshed(held.feature, fresh) if held.feature is not None else None
-        self._reading = replace(held, feature=feature, chores=[features.refreshed(f, fresh) for f in held.chores])
+        self._reading = held.mapped(lambda feature: features.refreshed(feature, fresh))
 
     def _reconcile(self, good: Linked, facts: Facts) -> None:
         assert good.stores is not None

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, config, features, fleet, git, inputs, launch, spikes
+from deckhand import answers, claims, config, features, fleet, git, inputs, launch, spikes
 from deckhand.policy import Policy
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import require_base
@@ -49,7 +49,7 @@ class Hand:
         if parsed["words"]:
             raise Refusal(f"context takes no REF; {USAGE}")
         read = fleet.read(self._runner)
-        feature = features.current(self._app(), team_key(parsed))
+        feature = features.current(self._app(), team_key(parsed), claims.local_me())
         held = [*sorted(fleet.hands(read.sessions).items()), *sorted(fleet.spikes(read.sessions).items())]
         facts = {
             "notes": [read.note] if read.note else [],
@@ -70,7 +70,7 @@ class Hand:
     def _spike(self, team: str, label: str, path: str) -> None:
         question = spikes.question_of(inputs.read(path, "--file", USAGE))
         store = self._app()
-        feature = features.open_feature(store, team)
+        feature = features.open_feature(store, team, claims.local_me())
         if feature is None:
             raise Refusal("no feature is open")
         if feature.stories:

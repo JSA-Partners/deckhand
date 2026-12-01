@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
 from pathlib import Path
 
 from deckhand import chores, config, features, git, ops, order
@@ -112,8 +111,7 @@ def settle(store: Store, found: Reading | None, since: str) -> Reading | None:
         ids = {s["id"] for s in feature.stories}
         return features.refreshed(feature, {**feature.records, **{k: v for k, v in fresh.items() if k in ids}})
 
-    feature = kept(found.feature) if found.feature is not None else None
-    return replace(found, feature=feature, chores=[kept(f) for f in found.chores])
+    return found.mapped(kept)
 
 
 def _semver(name: str) -> tuple[int, ...]:

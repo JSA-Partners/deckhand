@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from deckhand import answers, asks, features, git, implplan, inputs, lenses, ops, review, spec, versions
+from deckhand import answers, asks, claims, features, git, implplan, inputs, lenses, ops, review, spec, versions
 from deckhand.checks import passing
 from deckhand.policy import ORIGIN, STAGES, Policy
 from deckhand.records import Record, content_hash
@@ -91,7 +91,7 @@ class Review(StoryStep):
     def _subject(self, parsed: dict) -> Subject:
         if self.stage_fixed != FEATURE:
             return self._story_subject(parsed)
-        feature = features.open_feature(self._store_for_run(), team_key(parsed))
+        feature = features.open_feature(self._store_for_run(), team_key(parsed), claims.local_me())
         if feature is None:
             raise Refusal("no feature is open")
         current = features.phase(feature)

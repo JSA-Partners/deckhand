@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
-from deckhand import chores, claims, config, features, fleet, git, order, queue, settings, stage
+from deckhand import chores, claims, config, crew, features, fleet, git, order, queue, settings, stage
 from deckhand.features import Feature, Phase
 from deckhand.policy import Policy
 from deckhand.records import Record
@@ -25,10 +25,20 @@ class Reading:
     chores: list[Feature] = field(default_factory=list)
     leaving: list[Feature] = field(default_factory=list)
     settings: Settings = field(default_factory=Settings)
+    crewed: list[Feature] = field(default_factory=list)
+    others: list[Feature] = field(default_factory=list)
 
     @property
     def held(self) -> list[Feature]:
-        return [*([self.feature] if self.feature is not None else []), *self.chores]
+        return [*self.crewed, *self.chores]
+
+    def mapped(self, change: Callable[[Feature], Feature]) -> Reading:
+        primary = [self.feature] if self.feature is not None else []
+        held = {f.project["id"]: f for f in [*primary, *self.crewed, *self.chores]}
+        kept = {id: change(f) for id, f in held.items()}
+        feature = kept[self.feature.project["id"]] if self.feature is not None else None
+        crewed = [kept[f.project["id"]] for f in self.crewed]
+        return replace(self, feature=feature, crewed=crewed, chores=[kept[f.project["id"]] for f in self.chores])
 
 
 def read(
@@ -46,19 +56,41 @@ def read(
 ) -> Reading:
     if notes is None:
         notes = [fleet_read.note] if fleet_read.note else []
-    feature = _current(store, team, notes)
-    held = _settings(store, team, notes)
-    elsewhere = _elsewhere(store, team, feature, fleet_read, notes)
     me = _me(person, notes)
+    found = _open(store, team, notes)
+    crewed = crew.ordered(found, me)
+    others = [f for f in found if not any(f is held for held in crewed)]
+    feature = _primary(store, team, crewed, found, me, notes)
+    crewed = crewed or ([feature] if feature is not None and not found else [])
+    held = _settings(store, team, notes)
+    elsewhere = _elsewhere(store, team, [*found, *crewed], fleet_read, notes)
     counts = (restarts, failures)
-    waiting = _waiting(store, team, feature, elsewhere, me, fleet_read, local, notes, quiet, counts, idle, held)
+    groups = (crewed, others, elsewhere)
+    waiting = _waiting(store, team, groups, me, fleet_read, local, notes, quiet, counts, idle, held)
     facts = _facts(store, feature, elsewhere, waiting, fleet_read, me, local, today, notes)
-    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=held)
+    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=held, crewed=crewed, others=others)
 
 
-def _current(store: Store, team: str, notes: list[str]) -> Feature | None:
+def _open(store: Store, team: str, notes: list[str]) -> list[Feature]:
     try:
-        return features.current(store, team)
+        return features.open_features(store, team)
+    except Refusal as error:
+        notes.append(str(error))
+    return []
+
+
+# With no person to read, the first open feature is shown, though nothing is crewed or started.
+def _primary(
+    store: Store, team: str, crewed: list[Feature], found: list[Feature], me: str | None, notes: list[str]
+) -> Feature | None:
+    if not found:
+        return _released(store, team, notes)
+    return crewed[0] if crewed else found[0] if me is None else None
+
+
+def _released(store: Store, team: str, notes: list[str]) -> Feature | None:
+    try:
+        return features.released(store, team)
     except Refusal as error:
         notes.append(str(error))
     return None
@@ -71,11 +103,10 @@ def _settings(store: Store, team: str, notes: list[str]) -> Settings:
     return held
 
 
-def _elsewhere(store: Store, team: str, feature: Feature | None, read: fleet.Fleet, notes: list[str]) -> list[Feature]:
+def _elsewhere(store: Store, team: str, seen: list[Feature], read: fleet.Fleet, notes: list[str]) -> list[Feature]:
     alive = frozenset(s.name for s in read.sessions if fleet.alive(s))
     try:
-        held = features.open_features(store, team) or ([feature] if feature is not None else [])
-        return chores.elsewhere(store, team, {s["id"] for f in held for s in f.stories}, alive)
+        return chores.elsewhere(store, team, {s["id"] for f in seen for s in f.stories}, alive)
     except Refusal as error:
         notes.append(str(error))
     return []
@@ -167,8 +198,7 @@ def policy_for(
 def _waiting(
     store: Store,
     team: str,
-    feature: Feature | None,
-    elsewhere: list[Feature],
+    held: tuple[list[Feature], list[Feature], list[Feature]],
     me: str | None,
     read: fleet.Fleet,
     local: config.LocalConfig,
@@ -176,25 +206,29 @@ def _waiting(
     quiet: frozenset[str],
     counts: tuple[Mapping[str, int] | None, Mapping[str, int] | None],
     idle: frozenset[str],
-    held: Settings,
+    kept: Settings,
 ) -> list[queue.Item]:
     if me is None:
         return []
-    policy = policy_for(notes, local.clones, held=held)
+    policy = policy_for(notes, local.clones, held=kept)
     restarts, failures = counts
-    return queue.items(
-        store,
-        team,
-        feature,
-        me,
-        read,
-        policy,
-        quiet=quiet,
-        restarts=restarts,
-        failures=failures,
-        idle=idle,
-        elsewhere=elsewhere,
-    )
+    crewed, others, elsewhere = held
+    found: list[queue.Item] = []
+    for n, feature in enumerate(crewed or [None]):
+        found += queue.items(
+            store,
+            team,
+            feature,
+            me,
+            read,
+            policy,
+            quiet=quiet,
+            restarts=restarts,
+            failures=failures,
+            idle=idle,
+            elsewhere=elsewhere if n == 0 else (),
+        )
+    return queue.ranked([*found, *crew.join_items(store, others, me)])
 
 
 def _facts(

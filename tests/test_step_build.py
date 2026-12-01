@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from deckhand import git, implplan, launch, ops, review, spec, step
+from deckhand.features import FEATURE_LABEL
+from deckhand.ops import create_id
 from deckhand.step import Refusal
 from deckhand.steps.build import Build
 from deckhand.steps.commit import Commit
@@ -825,3 +827,14 @@ def test_a_branch_named_planning_is_refused(tmp_path: Path, repo: Path):
         Build(store, shell, repo).apply(["s1", "worktree", *TEAM])
     assert not shell.ran("git", "worktree", "add")
     assert [r for r in store.records("s1") if r.kind == "worktree"] == []
+
+
+def test_a_story_resolves_its_own_feature_while_another_is_open(tmp_path: Path, repo: Path):
+    store = planned(tmp_path, repo)
+    store.set_labels("s1", ["widgets"])
+    store.assign("s1", "viewer-1")
+    beta = create_id("ACME:Beta", "feature")
+    store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    Build(store, Shell(), repo).apply(["s1", "worktree", *TEAM])
+    assert [r.data["branch"] for r in store.records("s1") if r.kind == "worktree"] == [BRANCH]

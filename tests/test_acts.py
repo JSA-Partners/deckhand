@@ -459,7 +459,8 @@ class Loop:
 
     def tick(self) -> list[str | None]:
         clones = config.local().clones
-        reading = Reading("ACME", features.current(self.store, "ACME"), ME, [], {}, [])
+        current = features.current(self.store, "ACME")
+        reading = Reading("ACME", current, ME, [], {}, [], crewed=[current] if current is not None else [])
         policies = {path: Policy.load(path, self.world) for path in clones.values()}
         read = fleet.sessions(self.world)
         hands, pending = self.rows.hands(), self.rows.pending()

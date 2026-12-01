@@ -27,6 +27,7 @@ ACTIONS = {
     "stalled": "has a stalled hand",
     "after-merge": "has an after-merge chore for you",
     "planning": "needs planning",
+    "crew-join": "is open to join",
     "spike": "has a spike answer to read",
     "policy": "needs its repository policy fixed",
 }

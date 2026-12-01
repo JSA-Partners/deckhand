@@ -29,7 +29,7 @@ from deckhand.store.fake import FakeStore
 from deckhand.store.state import HandRow
 from deckhand.summary import ChangeSummary, ToCheck
 from tests.test_chores import opened_next, released
-from tests.test_feature_approval import approve_everything, approved_while_drafting, reapprove, setup
+from tests.test_feature_approval import P1, approve_everything, approved_while_drafting, reapprove, setup
 from tests.test_implplan import manifest
 from tests.test_step_after import CHORES
 from tests.test_step_build import repo, state
@@ -186,6 +186,25 @@ def test_planning_items_shown_to_everyone():
     assert item.next == ["/deckhand:feature"]
     assert item.lines == ["ACME-1: the story map gives no tier; save the map again"]
     assert item.at == ""
+
+
+def plan_items(store: FakeStore, me: str) -> list[list[str]]:
+    return [i.lines for i in waiting(store, me=me) if i.kind == "planning"]
+
+
+def test_planning_items_reach_only_the_owner():
+    from tests.test_crew import joined
+
+    store = alpha(planning=True)
+    store.set_project_lead(P1, ME)
+    assert (len(plan_items(store, ME)), plan_items(store, OTHER)) == (1, [])
+    store = alpha()
+    store.set_project_lead(P1, ME)
+    joined(store, OTHER)
+    planning.save_section(store, features.open_feature(store, "ACME"), "Invariants", "Totals are positive.", False)
+    assert plan_items(store, OTHER) == plan_items(store, ME) == [[queue.REAPPROVE]]
+    planning.save_section(store, features.open_feature(store, "ACME"), "Contract", "POST /refunds.", False)
+    assert (len(plan_items(store, ME)), plan_items(store, OTHER)) == (1, [])
 
 
 def test_a_voided_approval_with_no_gap_asks_for_the_approval_again():

@@ -138,9 +138,7 @@ class StoryStep:
 
     def _story(self, ref: str, team_key: str) -> tuple[features.Feature, dict, Policy, Path]:
         store = self._store_for_run()
-        feature = features.open_feature(store, team_key)
-        if feature is None:
-            raise Refusal("no feature is open")
+        feature = features.owning(store, team_key, ref)
         current = features.phase(feature)
         if current is not Phase.BUILDING:
             raise Refusal(f"{features.describe(feature.project)} is {current.value}, not building; approve it first")

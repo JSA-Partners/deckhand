@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from deckhand import features, order
+from deckhand.features import Feature, Phase
+from deckhand.store import Store
+
+if TYPE_CHECKING:
+    from deckhand.queue import Item
+    from deckhand.startable import Work
+
+JOIN = "crew-join"
+YES, NOT_NOW = "Join", "Not now"
+OPTIONS = [YES, NOT_NOW]
+DESCRIPTIONS = ["you start its unassigned stories in build order", "ask again when the plan changes"]
+JOIN_RANK = 3
+
+
+def subject(feature: Feature, user: str) -> str:
+    return f"{feature.project['id']}:{user}"
+
+
+def _joined(feature: Feature) -> set[str]:
+    prefix = f"{feature.project['id']}:"
+    held = [(s, r) for (k, s), r in feature.shared.items() if k == JOIN and s.startswith(prefix)]
+    return {s.removeprefix(prefix) for s, r in held if r.data.get("answer") == YES}
+
+
+def members(feature: Feature) -> frozenset[str]:
+    lead, _ = features.owner(feature)
+    joined = set() if features.phase(feature) is Phase.PLANNING else _joined(feature)
+    return frozenset(joined | ({lead} if lead is not None else set()))
+
+
+# A feature with no owner yet belongs to nobody, so every operator crews and plans it.
+def crews(feature: Feature, me: str | None) -> bool:
+    if me is None:
+        return False
+    return features.owner(feature)[0] is None or me in members(feature)
+
+
+def plans(feature: Feature, me: str | None) -> bool:
+    lead = features.owner(feature)[0]
+    return me is not None and lead in (None, me)
+
+
+def reach(feature: Feature, me: str, works: list[Work]) -> list[Work]:
+    from deckhand import startable
+
+    crewed, planned = crews(feature, me), plans(feature, me)
+    return [
+        w
+        for w in works
+        if (w.kind == startable.AFTER and w.story["assignee"] == me)
+        or (crewed and w.kind != startable.AFTER and (planned or w.kind != startable.DRAFT))
+    ]
+
+
+def _owns(feature: Feature, me: str | None) -> bool:
+    return me is not None and features.owner(feature)[0] == me
+
+
+def ordered(found: list[Feature], me: str | None) -> list[Feature]:
+    crewed = [f for f in found if crews(f, me)]
+    return [f for f in crewed if _owns(f, me)] + [f for f in crewed if not _owns(f, me)]
+
+
+def pick(found: list[Feature], me: str | None) -> Feature | None:
+    if len(found) == 1:
+        return found[0]
+    held = ordered(found, me)
+    return held[0] if held and (_owns(held[0], me) or len(held) == 1) else None
+
+
+def _open_story(store: Store, feature: Feature) -> bool:
+    edges = order.edges(store, feature)
+    by_id = {s["id"]: s for s in feature.live}
+    unstarted = [s for s in feature.live if s["state"] not in features.FINISHED and s["assignee"] is None]
+    return any(order.ready(s, edges, by_id) for s in unstarted)
+
+
+def _quiet(feature: Feature, me: str) -> bool:
+    held = feature.shared.get((JOIN, subject(feature, me)))
+    approval = feature.approval
+    return held is not None and approval is not None and held.version == approval.version
+
+
+def join_items(store: Store, others: list[Feature], me: str) -> list[Item]:
+    from deckhand.queue import Item
+
+    found = []
+    for feature in others:
+        if features.phase(feature) is not Phase.BUILDING or crews(feature, me) or _quiet(feature, me):
+            continue
+        if not _open_story(store, feature):
+            continue
+        project, name = feature.project["id"], feature.project["name"]
+        title = f"Join {name}?"
+        lead, named = features.owner(feature)
+        lines = [title, f"owned by {named or lead}"]
+        found.append(Item(JOIN, JOIN_RANK, name, title, "", 0, lines, [f"decide context {JOIN} {project}"]))
+    return found
+
+
+def waiting_on(feature: Feature, me: str | None) -> str | None:
+    if crews(feature, me) or not features.replanning(feature):
+        return None
+    lead, name = features.owner(feature)
+    return name or lead

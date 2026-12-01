@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from deckhand import planning, spikes
+from deckhand import features, planning, spikes, status
 from deckhand.steps.plan import Plan
+from deckhand.store.state import LocalState
+from tests.test_chores import opened_next
+from tests.test_status import AT, FACTS
 from tests.test_step_decide import P1, feature_store
 
 KEY = "ACME"
@@ -41,3 +46,18 @@ def test_plan_context_approval_prints_the_screen(capsys: pytest.CaptureFixture[s
     shown = capsys.readouterr().out
     assert shown.startswith(f"# Contract\n\n{planning.WRITTEN}\n\nPOST /orders.\n\n# Examples\n\nnot written\n")
     assert "# Story map\n\n## ACME-1 One\n" in shown
+
+
+def test_open_feature_uses_the_engines_me_for_a_hand(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    store = feature_store()
+    beta = opened_next(store)
+    store.set_project_lead(P1, "viewer-1")
+    store.set_project_lead(beta, "viewer-2")
+    planning.save_section(store, features.load(store, store.project(beta)), "Contract", "POST /refunds.", False)
+    with LocalState(tmp_path / "deckhand.db") as rows:
+        status.put(rows, status.snapshot(AT, KEY, FACTS | {"me": "viewer-2"}, [], []))
+    Plan(store).context(["Contract", "--team-key", KEY])
+    assert capsys.readouterr().out == f"{planning.WRITTEN}\n\nPOST /refunds.\n"

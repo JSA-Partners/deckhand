@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, features, git, inputs, ops, spikes
+from deckhand import answers, claims, features, git, inputs, ops, spikes
 from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
 from deckhand.store.local import default_path
@@ -78,7 +78,7 @@ class Spike:
         if not text.strip():
             raise Refusal("the answer is empty")
         store = self._store_for_run()
-        feature = features.open_feature(store, team_key(parsed))
+        feature = features.open_feature(store, team_key(parsed), claims.local_me())
         if feature is None:
             raise Refusal("no feature is open")
         project = feature.project["id"]

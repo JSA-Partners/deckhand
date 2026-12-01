@@ -120,7 +120,8 @@ def test_settle_writes_the_hand_over_through_the_person(tmp_path: Path) -> None:
     person_client, app_client = FakeGraphQL(fake), FakeGraphQL(fake)
     person = LinearStore(person_client, LocalRecords(path))
     app = LinearStore(app_client, LocalRecords(path), role="app", person=lambda: person)
-    found = upgrade.settle(app, Reading("ACME", feature, me, [], {}, []), "2999-01-01T00:00:00.000Z")
+    held = Reading("ACME", feature, me, [], {}, [], crewed=[feature])
+    found = upgrade.settle(app, held, "2999-01-01T00:00:00.000Z")
     assert found is not None and found.feature is not None
     assert "AttachmentCreate" in person_client.names and "AttachmentCreate" not in app_client.names
     assert [r.kind for r in LocalRecords(path).records("s1")] == []

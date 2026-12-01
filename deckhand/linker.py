@@ -101,7 +101,8 @@ def link(
     read = fleet_now() or fleet.Fleet([], NO_FLEET)
     try:
         found = reading.read(held("app"), lambda: held("person"), team, read, local, today())
-        teams = sorted({team, *(s["team"] for s in found.feature.stories)} if found.feature else {team})
+        shown = [f for f in [found.feature, *found.crewed] if f is not None]
+        teams = sorted({team, *(s["team"] for f in shown for s in f.stories)})
         for name in teams:
             if name not in kept.labels:
                 kept.labels[name] = held("app").repository_labels(name)

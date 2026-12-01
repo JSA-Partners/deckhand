@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import git, implplan, reading, settings, signoff
+from deckhand import features, git, implplan, reading, settings, signoff
 from deckhand.config import LocalConfig
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
@@ -207,3 +207,48 @@ def test_a_policy_missing_on_origin_is_read_once_per_recompute(tmp_path: Path):
         ["git", "rev-parse", "--verify", "--quiet", "origin/HEAD"],
     ]
     assert notes == [f"{clone / '.claude/deckhand.toml'}: not on origin's default branch"]
+
+
+def test_two_owned_features_each_read_as_primary_for_their_owner():
+    store = building()
+    settings.put(store, "ACME", settings.Settings(features_in_progress=2))
+    beta = opened_next(store)
+    store.set_project_lead(create_id("ACME:Alpha", "feature"), ME)
+    store.set_project_lead(beta, "viewer-2")
+    other = store.operator("viewer-2", "viewer-2")
+    for held, mine, theirs in ((store, "Alpha", "Beta"), (other, "Beta", "Alpha")):
+        found = read(held, person=lambda held=held: held)
+        assert found.feature is not None and found.feature.project["name"] == mine
+        assert [f.project["name"] for f in found.crewed] == [mine]
+        assert [f.project["name"] for f in found.others] == [theirs]
+        assert found.held == found.crewed and found.notes == []
+
+
+def test_an_open_feature_this_operator_does_not_crew_is_never_a_chore_feature():
+    store = setup()
+    plan = manifest(after_merge=["rotate the webhook secret"])
+    store.put_record("s1", Record(implplan.PURPOSE, "s1", "p1", "agent:implplan", plan))
+    store.put_record("s1", Record(signoff.KIND, "s1", "c1:digest", "person:sess", {"answer": "Sign off"}))
+    store.set_project_lead(create_id("ACME:Alpha", "feature"), ME)
+    other = store.operator("viewer-2", "viewer-2")
+    found = read(other, person=lambda: other)
+    assert (found.chores, found.facts["chores"], found.crewed) == ([], 0, [])
+    assert [f.project["name"] for f in found.others] == ["Alpha"]
+
+
+def test_mapped_changes_each_feature_once_and_keeps_the_primary_first():
+    store = building()
+    settings.put(store, "ACME", settings.Settings(features_in_progress=2))
+    opened_next(store)
+    found = read(store)
+    names: list[str] = []
+
+    def change(feature):
+        names.append(feature.project["name"])
+        return features.refreshed(feature, {})
+
+    kept = found.mapped(change)
+    assert sorted(names) == ["Alpha", "Beta"]
+    assert [f.project["name"] for f in kept.crewed] == [f.project["name"] for f in found.crewed]
+    assert len(kept.crewed) == 2
+    assert kept.crewed[0] is kept.feature and kept.feature is not found.feature

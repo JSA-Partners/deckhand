@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import approval, features, inputs, planning, spec, spikes
+from deckhand import approval, claims, features, inputs, planning, spec, spikes
 from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
 from deckhand.store.open import Stores
@@ -37,7 +37,7 @@ class Plan:
         return self._stores("app")
 
     def _feature(self, store: Store, parsed: dict) -> features.Feature:
-        feature = features.open_feature(store, team_key(parsed))
+        feature = features.open_feature(store, team_key(parsed), claims.local_me())
         if feature is None:
             raise Refusal("no feature is open")
         return feature
