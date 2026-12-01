@@ -13,9 +13,11 @@ from deckhand import git, process
 from deckhand.config import LocalConfig
 from deckhand.policy import Policy
 from deckhand.sandbox import (
+    CLAUDE_DENIED,
     DENIED_READS,
     Protected,
     check_sandbox_read,
+    claude_dir,
     forms,
     plugin_root,
     readable,
@@ -111,9 +113,10 @@ def _guarded(
     protected: Protected, deny: list[str], deny_write: list[str], env: Iterable[str] = SECRET_ENV
 ) -> dict[str, Any]:
     secrets = [str(path) for path in protected.secrets]
-    credentials = forms(*(Path.home() / name for name in DENIED_READS))
+    claude = claude_dir()
+    credentials = forms(*(Path.home() / name for name in DENIED_READS), *(claude / name for name in CLAUDE_DENIED))
     # forms refuses a wildcard, so the transcript pattern is joined to each form of the projects folder.
-    projects = forms(Path.home() / ".claude" / "projects")
+    projects = forms(claude / "projects")
     permissions_deny = [*deny]
     permissions_deny += [_rule("Read", path, suffix) for path in credentials for suffix in ("", "/**")]
     permissions_deny += [_rule("Read", path, TRANSCRIPTS) for path in projects]

@@ -13,9 +13,9 @@ from deckhand.step import Refusal
 CREDENTIALS = (".ssh", ".git-credentials", ".netrc", ".config/git/credentials", ".gnupg", ".aws", ".config/gcloud")
 NEVER_READ = (*CREDENTIALS, ".npmrc", ".docker", ".kube", ".config/doctl", "Library/Application Support/doctl")
 NEVER_READ += (".claude.json", ".claude")
-# Sessions read plugin skills and memory under ~/.claude, so only its login, settings and history are denied by name.
-DENIED_READS = (*(name for name in NEVER_READ if name != ".claude"), ".claude/.credentials.json")
-DENIED_READS += (".claude/settings.json", ".claude/settings.local.json", ".claude/history.jsonl")
+DENIED_READS = tuple(name for name in NEVER_READ if name != ".claude")
+# Sessions read plugin skills and memory in Claude's folder, so only its login, settings and history are denied.
+CLAUDE_DENIED = (".credentials.json", "settings.json", "settings.local.json", "history.jsonl", ".claude.json")
 NEVER_WRITE = (".gitconfig", ".config/git", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".config/zsh")
 NEVER_WRITE += (".bashrc", ".bash_profile", ".bash_login", ".profile", ".config/fish")
 NEVER_WRITE += (".local/share/fish/vendor_conf.d", "Library/LaunchAgents")
@@ -71,6 +71,10 @@ def _never_read(protected: Protected, *more: Path) -> Callable[[Path], Path | No
 
 def _clean(paths: Iterable[Path], opened: Callable[[Path], Path | None]) -> list[Path]:
     return forms(*(path for path in paths if not any(opened(form) for form in forms(path))))
+
+
+def claude_dir() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
 
 
 def plugin_root() -> Path:

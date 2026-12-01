@@ -542,6 +542,25 @@ def test_tool_configs_transcripts_and_the_claude_login_are_unreadable_but_skills
             assert not any(matches(pattern, str(home / name)) for pattern in [*reads, *deny_read]), name
 
 
+CLAUDE_FILES = (".credentials.json", "settings.json", "settings.local.json", "history.jsonl", ".claude.json")
+CLAUDE_FILES += ("projects/-Users-acme-widgets/0b1c.jsonl",)
+
+
+def test_a_claude_config_dir_moves_the_claude_denies_with_it(
+    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claude = tmp_path / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
+    for settings in both_roles(tmp_path):
+        reads = [r[len("Read(/") : -1] for r in settings["permissions"]["deny"] if r.startswith("Read(")]
+        deny_read = settings["sandbox"]["filesystem"]["denyRead"]
+        for target in [*(claude / name for name in CLAUDE_FILES), home / ".claude.json"]:
+            assert any(matches(pattern, str(target)) for pattern in reads), target
+            assert any(matches(pattern, str(target)) for pattern in deny_read), target
+        skill = claude / "plugins" / "cache" / "acme" / "widgets" / "skills" / "story" / "SKILL.md"
+        assert not any(matches(pattern, str(skill)) for pattern in [*reads, *deny_read])
+
+
 def test_the_captain_opens_in_focus_view_and_a_hand_does_not(layout: dict) -> None:
     assert layout["captain"]["viewMode"] == "focus"
     assert "viewMode" not in layout["settings"]
