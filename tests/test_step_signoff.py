@@ -26,6 +26,7 @@ from tests.test_implplan import BASE, Git
 from tests.test_step_build import BRANCH, Shell, labeled, repo, state
 from tests.test_step_review import PLAN, TEAM, answer, checked, raw, record_round
 from tests.test_step_review import submit as submit_plan
+from tests.times import without_times
 
 __all__ = ["repo", "state"]
 
@@ -381,7 +382,7 @@ def test_back_on_the_sign_off_question_records_nothing(
     save_summary(store, tmp_path, repo)
     store.writes.clear()
     sign(store, repo, state, capsys, signoff.BACK)
-    assert store.writes == []
+    assert without_times(store.writes) == []
     assert "no sign-off recorded" in capsys.readouterr().out
 
 
@@ -465,7 +466,7 @@ def test_findings_screen_folds_doubtful_and_shows_declines(
         Decide(store),
         capsys,
         ["finding", "ACME-1", "--finding", _id(raw(severity="P1", summary="Declined."))],
-        "Decline",
+        "Decline, not plannable",
     )
     branch_round(store, doubtful, sure, n=2, head="c1")
     capsys.readouterr()
@@ -555,7 +556,7 @@ def test_sign_off_waits_for_the_person_on_a_delivery_finding(
     assert "decide" not in gap.hand
     store.put_record("s1", asks.proposal_record(_id(delivery), "v", "out of scope"))
     assert f"{_id(delivery)} waits for the person's decision" in gaps_at_head(store, repo)
-    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", _id(delivery)], "Decline")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", _id(delivery)], "Decline, not plannable")
     sign(store, repo, state, capsys)
     assert signoff.current(store.records("s1"), "s1", "c2")
 
@@ -852,9 +853,9 @@ def test_every_open_finding_the_hand_left_blocks_sign_off_until_it_is_decided(
         "the person has not signed off",
     ]
     assert not_ready_options(store, repo, capsys) == [signoff.NOT_YET, signoff.BACK]
-    for id in (plan_left, ids[1]):
-        answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", id], "Decline")
-    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[2]], "Accept")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", plan_left], "Decline")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[1]], "Decline, not plannable")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[2]], "Accept, not plannable")
     assert overview(store, repo, capsys)["missing"] == ["the person has not signed off"]
 
 
@@ -1100,7 +1101,7 @@ def test_a_sign_off_record_carries_the_repository_and_the_signers_name(
     store = ready(tmp_path, repo, state, capsys)
     store.writes.clear()
     sign(store, repo, state, capsys)
-    assert store.writes == [("put_record", "s1", signoff.KIND, "s1")]
+    assert without_times(store.writes) == [("put_record", "s1", signoff.KIND, "s1")]
     [held] = [r for r in store.records("s1") if r.kind == signoff.KIND]
     assert (held.data["repo"], held.data["name"], held.data["by"]) == ("acme/widgets", "viewer-1", "viewer-1")
 

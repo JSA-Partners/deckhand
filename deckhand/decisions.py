@@ -6,7 +6,20 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from deckhand import answers, chores, crew, deadline, dialogs, drafts, features, ops, review, signoff, stalls
+from deckhand import (
+    answers,
+    chores,
+    crew,
+    deadline,
+    dialogs,
+    drafts,
+    features,
+    learning,
+    ops,
+    review,
+    signoff,
+    stalls,
+)
 from deckhand.answers import Answer
 from deckhand.questions import Question, as_tool_input, build
 from deckhand.records import Record, content_hash
@@ -33,6 +46,7 @@ class Pending:
     stage: str = ""
     repo: str = ""
     screens: str = ""
+    shown_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -59,6 +73,8 @@ def make_question(kind: str, pin: Pin) -> Question:
     held = featured or dialogs.DESCRIPTIONS.get(kind)
     if kind == dialogs.ITEM and options == dialogs.CUSTOMER_OPTIONS:
         held = dialogs.CUSTOMER_DESCRIPTIONS
+    if kind == "finding" and options == dialogs.FINDING_OPTIONS:
+        held = dialogs.FINDING_DESCRIPTIONS
     by_option = dialogs.BY_OPTION.get(kind)
     descriptions = [by_option.get(o, "") for o in options] if by_option is not None else held
     return build(kind, pin.label or pin.subject, question_text(kind, pin), options, descriptions)
@@ -83,7 +99,7 @@ def question_text(kind: str, pin: Pin) -> str:
     return f"{pin.screens}\n\n{asked}" if pin.screens else asked
 
 
-def save_pending(question: Question, pin: Pin, state: Path, repo: str = "") -> None:
+def save_pending(question: Question, pin: Pin, state: Path, repo: str = "", shown_at: str = "") -> None:
     descriptions = [o["description"] for o in as_tool_input(question)["questions"][0]["options"]]
     pending = Pending(
         question.nonce,
@@ -101,6 +117,7 @@ def save_pending(question: Question, pin: Pin, state: Path, repo: str = "") -> N
         pin.stage,
         repo,
         pin.screens,
+        shown_at,
     )
     folder = state / PENDING
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -232,6 +249,10 @@ def decide(
     found = check(pending, state)
     note = found.answer if in_own_words(pending, found.answer) else None
     answer = dialogs.OWN_WORDS[pending.kind] if note is not None else found.answer
+    marked: tuple[Record, dict, bool] | None = None
+    if pending.kind == "finding" and answer in learning.FINDING_OPTIONS:
+        answer, plannable = learning.base(answer)
+        marked = (*_located(store, pending), plannable)
     if not _creates_record(pending, answer, note):
         return False
     if pending.kind == dialogs.ITEM and answer == "Yes" and pending.draft:
@@ -266,11 +287,21 @@ def decide(
     homes = pending.stories[:1] if pending.kind in shared.FEATURE_KINDS else pending.stories
     for story in homes:
         ops.ensure_record(store, story, record)
+    if marked is not None:
+        round, item, plannable = marked
+        ops.ensure_record(store, pending.stories[0], learning.mark(round, item, plannable, by, record.author))
     if pending.kind == stalls.STALLED and answer == stalls.LEAVE:
         drafts.left(store, pending.stories[0], pending.version)
     if pending.stage == "feature" and pending.kind in (review.DECISION, review.CAP_DECISION):
         _share_review(store, pending)
     return True
+
+
+def _located(store: Store, pending: Pending) -> tuple[Record, dict]:
+    found = review.locate(store.records(pending.stories[0]), pending.subject)
+    if found is None:
+        raise Refusal(f"{pending.subject} is not a finding of any review round on {pending.label}")
+    return found
 
 
 def _share_review(store: Store, pending: Pending) -> None:

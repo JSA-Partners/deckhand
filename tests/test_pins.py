@@ -5,7 +5,8 @@ from dataclasses import replace
 
 import pytest
 
-from deckhand import asks, chores, decisions, features, implplan, pins, review
+from deckhand import asks, chores, decisions, dialogs, features, implplan, pins, review
+from deckhand.questions import as_tool_input
 from deckhand.records import Record
 from deckhand.step import Refusal
 from tests.test_implplan import manifest
@@ -158,6 +159,34 @@ def test_finding_pin_shows_what_the_finding_touches_and_the_proposal():
         "P2 correctness a.py:1 A hole.; touches: Contract: ships the same day;"
         " the hand proposes to accept it: the spec allows it"
     )
+
+
+def test_a_branch_finding_offers_the_plannable_options():
+    store, _ = asked()
+    found = review.parse_findings(json.dumps([P2]))
+    round = review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", found, "c1")
+    store.put_record("s1", round)
+    [finding] = round.data["findings"]
+    feature = features.open_feature(store, "ACME")
+    held = pins.pin(store, "ACME", feature, review.DECISION, "ACME-1", [], finding=finding["id"])
+    assert held.options == dialogs.FINDING_OPTIONS
+    question = decisions.make_question(review.DECISION, held)
+    shown = as_tool_input(question)["questions"][0]["options"]
+    assert [o["label"] for o in shown] == dialogs.FINDING_OPTIONS
+    assert [o["description"] for o in shown] == dialogs.FINDING_DESCRIPTIONS
+
+
+def test_a_plan_finding_keeps_two_options():
+    store, _ = asked()
+    found = review.parse_findings(json.dumps([P2]))
+    round = review.round_record("s1", "plan", review.RoundPlan(1, False, ""), "hash1", found)
+    store.put_record("s1", round)
+    [finding] = round.data["findings"]
+    feature = features.open_feature(store, "ACME")
+    held = pins.pin(store, "ACME", feature, review.DECISION, "ACME-1", [], finding=finding["id"])
+    assert held.options == []
+    question = decisions.make_question(review.DECISION, held)
+    assert [o["label"] for o in as_tool_input(question)["questions"][0]["options"]] == [review.DECLINE, review.ACCEPT]
 
 
 def test_feature_cap_pin_holds_every_live_story_and_takes_only_the_project():
