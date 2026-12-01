@@ -24,6 +24,7 @@ from deckhand.store.state import HandRow, Message
 from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
 from tests.test_feature_approval import P1, TEAM, approve_everything, mapped, reapprove, setup
+from tests.test_feature_approval import approved_while_drafting as drafting_approved
 from tests.test_implplan import manifest, repo
 from tests.test_mirror import CONTRACT, mapped_stub, named, signed
 from tests.test_queue import asked, waiting
@@ -1158,3 +1159,36 @@ def test_two_answers_before_a_wake_name_both_in_one_wake(clone: Path):
     [post] = found
     assert isinstance(post, Post) and post.key == "wake:s1:n2"
     assert post.body.count("The person decided") == 2
+
+
+def approved_while_drafting() -> FakeStore:
+    store = drafting_approved()
+    store.assign("s1", ME)
+    store.assign("s2", "someone-else")
+    return store
+
+
+def test_a_live_draft_hand_of_a_feature_no_longer_replanning_is_stopped_then_the_story_hand_starts(clone: Path):
+    store = approved_while_drafting()
+    decided(store, "s1", "n1")
+    hand = held(kind=queue.DRAFT_HAND)
+    found = reconcile(facts(store, row("ACME-1", "blocked", "busy"), hands=(hand,)), store)
+    assert found == [Stop("hand-ACME-1", "id-ACME-1", "finished")]
+    assert reconcile(facts(store, row("ACME-1", "stopped"), hands=(hand,)), store) == [launch(store, clone)]
+
+
+def test_a_live_draft_hand_is_kept_while_its_feature_waits_for_approval_again(clone: Path):
+    store = approved_while_drafting()
+    store.relate("s1", "s2")
+    feature = features.current(store, "ACME")
+    assert feature is not None and feature.reapproval_due
+    found = reconcile(facts(store, row("ACME-1", "blocked", "busy"), hands=(held(kind=queue.DRAFT_HAND),)), store)
+    assert [a for a in found if isinstance(a, Stop)] == []
+
+
+def test_a_stopped_draft_hand_of_a_building_feature_gives_way_to_the_story_hand(clone: Path):
+    store = approved_while_drafting()
+    decided(store, "s1", "n1")
+    stopped, hand = row("ACME-1", "stopped"), held(kind=queue.DRAFT_HAND)
+    assert reconcile(facts(store, stopped, hands=(hand,)), store) == [launch(store, clone)]
+    assert stalled_items(store, stopped, 1) == []
