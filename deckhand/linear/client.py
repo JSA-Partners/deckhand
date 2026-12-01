@@ -19,6 +19,7 @@ HOST = "api.linear.app"
 URL = f"https://{HOST}/graphql"
 TIMEOUT_SECONDS = 30
 CONFLICT_PREFIX = "conflict on insert of"
+DUPLICATE_URL = "duplicate url"
 USER_AGENT = f"deckhand/{__version__}"
 
 Transport = Callable[[urllib.request.Request], bytes]
@@ -35,6 +36,10 @@ class DuplicateId(LinearError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(code, message)
         self.entity = message.removeprefix(CONFLICT_PREFIX).strip()
+
+
+class DuplicateUrl(LinearError):
+    pass
 
 
 class Unauthorized(Refusal):
@@ -144,6 +149,8 @@ def _error_from(errors: list) -> LinearError:
     message = message if isinstance(message, str) else "request failed"
     if code == "INPUT_ERROR" and message.startswith(CONFLICT_PREFIX):
         return DuplicateId(code, message)
+    if code == "INPUT_ERROR" and DUPLICATE_URL in message.lower():
+        return DuplicateUrl(code, message)
     return LinearError(code, message)
 
 

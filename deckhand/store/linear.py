@@ -6,10 +6,13 @@ from deckhand.features import FINISHED
 from deckhand.linear import queries
 from deckhand.linear.client import DuplicateId, LinearClient, LinearError
 from deckhand.linear.workspace import GROUP
+from deckhand.ops import create_id
 from deckhand.records import Record
 from deckhand.ref import Ref
 from deckhand.step import Refusal
 from deckhand.store import Store, require_flat
+from deckhand.store.attachments import Keep, Kept, parse
+from deckhand.store.canceled import CanceledStates
 from deckhand.store.local import LocalRecords
 
 NOT_FOUND = "Entity not found"
@@ -30,6 +33,8 @@ def _project(node: dict[str, Any]) -> dict[str, Any]:
         "id": node["id"],
         "name": node["name"],
         "description": node["description"],
+        "lead": node["lead"]["id"] if node["lead"] else None,
+        "lead_name": node["lead"]["name"] if node["lead"] else None,
         "start_date": node["startDate"],
         "target_date": node["targetDate"],
         "labels": sorted(
@@ -51,11 +56,16 @@ class LinearStore(Store):
         self._teams = teams if teams is not None else {}
         self._pairs: dict[str, set[tuple[str, str]]] = {}
         self._looked_up: set[str] = set()
+        self._kept = Kept(self._rest)
+        self._archived: dict[str, list[str]] = {}
+        self._canceled = CanceledStates(client)
 
-    def _paged(self, query: str, variables: dict[str, Any], path: tuple[str, str]) -> list[dict[str, Any]]:
+    def _paged(self, query: str, variables: dict[str, Any], path: tuple[str, str], keep: Keep = None) -> list[dict]:
         entity, connection = path
-        first = self._client.query(query, {**variables, "after": None})[entity][connection]
-        return self._rest(first, query, variables, path)
+        found = self._client.query(query, {**variables, "after": None})[entity]
+        if keep:
+            keep(found)
+        return self._rest(found[connection], query, variables, path)
 
     def _rest(
         self, page: dict[str, Any], query: str, variables: dict[str, Any], path: tuple[str, str]
@@ -83,13 +93,16 @@ class LinearStore(Store):
     def _team_id(self, key: str) -> str:
         return self._teams[key] if key in self._teams else self._look_up_team(key, configured=False)
 
-    def _team_paged(self, key: str, query: str, variables: dict[str, Any], connection: str) -> list[dict[str, Any]]:
+    def _team_paged(
+        self, key: str, query: str, variables: dict[str, Any], connection: str, keep: Keep = None
+    ) -> list[dict]:
+        path = ("team", connection)
         try:
-            return self._paged(query, {**variables, "id": self._team_id(key)}, ("team", connection))
+            return self._paged(query, {**variables, "id": self._team_id(key)}, path, keep)
         except LinearError as error:
             if not _missing(error) or key in self._looked_up:
                 raise
-        return self._paged(query, {**variables, "id": self._look_up_team(key, configured=True)}, ("team", connection))
+        return self._paged(query, {**variables, "id": self._look_up_team(key, configured=True)}, path, keep)
 
     def _label_ids(self, team_id: str, names: list[str]) -> list[str]:
         if not names:
@@ -163,6 +176,8 @@ class LinearStore(Store):
             "description": node["description"],
             "project": project,
             "labels": self._labels(node["id"], node["labels"]),
+            "url": node["url"],
+            "archived": node["archivedAt"] is not None,
             **_assignee(node),
         }
 
@@ -180,6 +195,7 @@ class LinearStore(Store):
         for start in range(0, len(ids), queries.ISSUE_PAGE):
             chunk = ids[start : start + queries.ISSUE_PAGE]
             for node in self._client.query(queries.ISSUES, {"ids": chunk})["issues"]["nodes"]:
+                self._kept.keep(node)
                 found[node["id"]] = self._state(node, node["project"]["id"] if node["project"] else None)
         return [found[id] for id in ids if id in found]
 
@@ -238,7 +254,7 @@ class LinearStore(Store):
     def recorded(self, kind: str) -> list[str]:
         return self._records.recorded(kind)
 
-    def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> None:
+    def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict:
         require_flat(metadata)
         attachment = {
             "issueId": self._uuid(issue),
@@ -246,8 +262,16 @@ class LinearStore(Store):
             "title": title,
             "subtitle": subtitle,
             "metadata": metadata,
+            "groupBySource": True,
         }
-        self._client.query(queries.ATTACHMENT_CREATE, {"input": attachment})
+        made = self._client.query(queries.ATTACHMENT_CREATE, {"input": attachment})
+        return parse(made["attachmentCreate"]["attachment"])
+
+    def attachments_of(self, issue: str) -> list[dict]:
+        return self._kept.of(issue)
+
+    def delete_attachment(self, id: str) -> None:
+        self._client.query(queries.ATTACHMENT_DELETE, {"id": id})
 
     def relate(self, blocker: str, blocked: str) -> None:
         pair = (self._uuid(blocker), self._uuid(blocked))
@@ -302,7 +326,8 @@ class LinearStore(Store):
         return _project(node)
 
     def team_projects(self, team: str) -> list[dict]:
-        found = self._team_paged(team, queries.TEAM_PROJECTS, {"finished": list(FINISHED)}, "projects")
+        variables = {"finished": list(FINISHED), "settings": create_id(team, "settings")}
+        found = self._team_paged(team, queries.TEAM_PROJECTS, variables, "projects", self._kept.keep_settings)
         return [_project(n) for n in found]
 
     def set_project_dates(self, project: str, start: str | None, target: str | None) -> None:
@@ -321,7 +346,12 @@ class LinearStore(Store):
             raise
         for node in nodes:
             self._pairs[node["id"]] = set(self._held_pairs(node, {"id": node["id"]}))
-        return [self._state(node, project) for node in nodes]
+            self._kept.keep(node)
+        self._archived[project] = [n["id"] for n in nodes if n["archivedAt"]]
+        return [self._state(node, project) for node in nodes if not node["archivedAt"]]
+
+    def archived_issues(self, project: str) -> list[str]:
+        return list(self._archived.get(project, []))
 
     def project_documents(self, project: str) -> list[dict]:
         try:
@@ -335,8 +365,24 @@ class LinearStore(Store):
             for n in nodes
         ]
 
-    def assign(self, issue: str, user: str) -> None:
-        self._client.query(queries.ISSUE_UPDATE, {"id": self._uuid(issue), "input": {"assigneeId": user}})
+    def assign(self, issue: str, user: str) -> str | None:
+        update = {"id": self._uuid(issue), "input": {"assigneeId": user}}
+        owner = self._client.query(queries.ISSUE_UPDATE, update)["issueUpdate"]["issue"]["assignee"]
+        return owner["id"] if owner else None
+
+    def assignee(self, issue: str) -> str | None:
+        node = self._issue_node(issue)
+        return _assignee(node)["assignee"] if node else None
+
+    def set_project_lead(self, project: str, user: str) -> None:
+        self._client.query(queries.PROJECT_UPDATE, {"id": project, "input": {"leadId": user}})
+
+    def cancel_issue(self, issue: str) -> None:
+        node = self._issue_node(issue)
+        if node is None:
+            raise Refusal(f"no Linear issue {issue}")
+        state = self._canceled.of(self._team_id(node["team"]["key"]))
+        self._client.query(queries.ISSUE_UPDATE, {"id": node["id"], "input": {"stateId": state}})
 
     def viewer(self) -> dict:
         node = self._client.query(queries.VIEWER, {})["viewer"]

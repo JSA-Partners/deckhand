@@ -5,6 +5,7 @@ PAGE = f"(first: {PAGE_SIZE})"
 MORE = "pageInfo { hasNextPage }"
 CURSOR = "pageInfo { hasNextPage endCursor }"
 ISSUE_PAGE = 50
+ATTACHMENT_PAGE = 50
 DOCUMENT_PAGE = 50
 ISSUE_LABEL_PAGE = 20
 NESTED_LABEL_PAGE = 10
@@ -16,7 +17,7 @@ PROJECT_LABEL_LIMIT = 10
 PROJECT_LABEL_PAGE = f"(first: {PROJECT_LABEL_LIMIT})"
 PROJECT_LABELS_FIELD = f"labels{PROJECT_LABEL_PAGE} {{ nodes {{ name }} {MORE} }}"
 PROJECT_FIELDS = (
-    f"id name description startDate targetDate {PROJECT_LABELS_FIELD} "
+    f"id name description startDate targetDate lead {{ id name }} {PROJECT_LABELS_FIELD} "
     "anyIssue: issues(first: 1) { nodes { id } } "
     "unfinished: issues(first: 1, filter: { state: { name: { nin: $finished } } }) { nodes { id } }"
 )
@@ -35,8 +36,14 @@ query LabelIds($names: [String!]!, $teamId: ID!) {
 }
 """
 
+ATTACHMENT_FIELDS = "id url creator { id } createdAt metadata"
+ATTACHMENTS = (
+    f"attachments(first: {ATTACHMENT_PAGE}, includeArchived: true) {{ nodes {{ {ATTACHMENT_FIELDS} }} {CURSOR} }}"
+)
+
 ISSUE_FIELDS = (
-    "id identifier number branchName title description team { key } project { id } assignee { id name } "
+    "id identifier number branchName title description url archivedAt team { key } project { id } "
+    "assignee { id name } "
     f"labels(first: {ISSUE_LABEL_PAGE}) {{ nodes {{ id name }} {CURSOR} }}"
 )
 RELATIONS = f"relations(first: {RELATION_PAGE}) {{ nodes {{ type relatedIssue {{ id }} }} {CURSOR} }}"
@@ -56,7 +63,7 @@ query Issue($id: String!) {{
 ISSUES = f"""
 query Issues($ids: [ID!]!) {{
   issues(first: {ISSUE_PAGE}, includeArchived: true, filter: {{ id: {{ in: $ids }} }}) {{
-    nodes {{ {ISSUE_FIELDS} state {{ name }} completedAt }}
+    nodes {{ {ISSUE_FIELDS} {ATTACHMENTS} state {{ name }} completedAt }}
   }}
 }}
 """
@@ -67,9 +74,22 @@ query IssueLabels($id: String!, $after: String) {{
 }}
 """
 
+ISSUE_ATTACHMENTS = f"""
+query IssueAttachments($id: String!, $after: String) {{
+  issue(id: $id) {{
+    attachments(first: {ATTACHMENT_PAGE}, after: $after, includeArchived: true) {{
+      nodes {{ {ATTACHMENT_FIELDS} }} {CURSOR}
+    }}
+  }}
+}}
+"""
+
 TEAM_PROJECTS = f"""
-query TeamProjects($id: String!, $after: String, $finished: [String!]!) {{
+query TeamProjects($id: String!, $after: String, $finished: [String!]!, $settings: ID!) {{
   team(id: $id) {{
+    settings: issues(filter: {{ id: {{ eq: $settings }} }}, includeArchived: true) {{
+      nodes {{ id {ATTACHMENTS} }}
+    }}
     projects(first: {TEAM_PROJECT_PAGE}, after: $after) {{
       nodes {{ {PROJECT_FIELDS} }}
       {CURSOR}
@@ -105,7 +125,7 @@ mutation ProjectLabelCreate($input: ProjectLabelCreateInput!) {
 PROJECT_ISSUES = f"""
 query ProjectIssues($id: String!, $after: String) {{
   project(id: $id) {{
-    issues(first: {ISSUE_PAGE}, after: $after) {{
+    issues(first: {ISSUE_PAGE}, after: $after, includeArchived: true) {{
       nodes {{
         id
         identifier
@@ -113,6 +133,8 @@ query ProjectIssues($id: String!, $after: String) {{
         branchName
         title
         description
+        url
+        archivedAt
         team {{ key }}
         state {{ name }}
         completedAt
@@ -120,6 +142,7 @@ query ProjectIssues($id: String!, $after: String) {{
         labels(first: {NESTED_LABEL_PAGE}) {{ nodes {{ id name }} {CURSOR} }}
         {NESTED_RELATIONS}
         {NESTED_INVERSE_RELATIONS}
+        {ATTACHMENTS}
       }}
       {CURSOR}
     }}
@@ -189,7 +212,7 @@ mutation IssueCreate($input: IssueCreateInput!) {
 
 ISSUE_UPDATE = """
 mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {
-  issueUpdate(id: $id, input: $input) { success }
+  issueUpdate(id: $id, input: $input) { success issue { assignee { id } } }
 }
 """
 
@@ -213,7 +236,10 @@ mutation DocumentUpdate($id: String!, $input: DocumentUpdateInput!) {
 
 ATTACHMENT_CREATE = """
 mutation AttachmentCreate($input: AttachmentCreateInput!) {
-  attachmentCreate(input: $input) { success }
+  attachmentCreate(input: $input) {
+    success
+    attachment { id url creator { id } createdAt metadata }
+  }
 }
 """
 

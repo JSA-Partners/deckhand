@@ -10,6 +10,7 @@ from typing import Any
 
 from deckhand.features import FINISHED
 from deckhand.linear.client import CONFLICT_PREFIX, DuplicateId
+from deckhand.ops import create_id
 from deckhand.records import Clock, Record
 from deckhand.ref import Ref
 from deckhand.store import Store, require_flat
@@ -22,6 +23,7 @@ def _branch_name(team: str, number: int, title: str) -> str:
 
 
 DOCUMENT_URL = "https://linear.invalid/document/"
+ISSUE_URL = "https://linear.invalid/issue/"
 
 
 class WriteFailed(Exception):
@@ -111,6 +113,8 @@ class FakeStore(Store):
             "labels": list(labels),
             "assignee": None,
             "assignee_name": None,
+            "url": f"{ISSUE_URL}{team}-{number}",
+            "archived": False,
             "state": "Backlog",
             "completed_at": None,
         }
@@ -186,20 +190,59 @@ class FakeStore(Store):
     def recorded(self, kind: str) -> list[str]:
         return sorted(issue for issue, found in self._records.items() if any(r.kind == kind for r in found))
 
-    def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> None:
+    def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict:
         require_id(issue)
         require_flat(metadata)
+        held = self._attachments.setdefault(issue, {})
         entry = {"url": url, "title": title, "subtitle": subtitle, "metadata": dict(metadata)}
-        self._attachments.setdefault(issue, {})[url] = entry
+        entry["id"] = create_id(issue, f"attachment {url}")
+        entry["creator"] = self._viewer
+        entry["created_at"] = self._now()
+        held[url] = entry
         self._wrote("attach", issue, url)
+        return self._raw(entry)
+
+    @staticmethod
+    def _raw(entry: dict[str, Any]) -> dict[str, Any]:
+        return copy.deepcopy({key: entry[key] for key in ("id", "url", "creator", "created_at", "metadata")})
 
     def attachments(self, issue: str) -> dict[str, dict]:
-        return copy.deepcopy(self._attachments.get(issue, {}))
+        legacy = ("url", "title", "subtitle", "metadata")
+        held = self._attachments.get(issue, {})
+        return copy.deepcopy({url: {key: entry[key] for key in legacy} for url, entry in held.items()})
 
-    def assign(self, issue: str, user: str) -> None:
+    def attachments_of(self, issue: str) -> list[dict]:
+        return [self._raw(entry) for entry in self._attachments.get(issue, {}).values()]
+
+    def delete_attachment(self, id: str) -> None:
+        for held in self._attachments.values():
+            for url in [url for url, entry in held.items() if entry["id"] == id]:
+                del held[url]
+        self._wrote("delete_attachment", id)
+
+    def assign(self, issue: str, user: str) -> str | None:
         self._issues[issue]["assignee"] = user
         self._issues[issue]["assignee_name"] = user
         self._wrote("assign", issue, user)
+        return user
+
+    def assignee(self, issue: str) -> str | None:
+        return self._issues[issue]["assignee"]
+
+    def set_project_lead(self, project: str, user: str) -> None:
+        self._projects[project]["lead"] = user
+        self._projects[project]["lead_name"] = user
+        self._wrote("set_project_lead", project, user)
+
+    def cancel_issue(self, issue: str) -> None:
+        self.set_issue_state(issue, "Canceled")
+        self._wrote("cancel_issue", issue)
+
+    def archive_issue(self, id: str) -> None:
+        self._issues[id]["archived"] = True
+
+    def archived_issues(self, project: str) -> list[str]:
+        return [i["id"] for i in self._project_issues(project) if i["archived"]]
 
     def viewer(self) -> dict:
         return {"id": self._viewer, "name": self._viewer}
@@ -219,6 +262,8 @@ class FakeStore(Store):
             "team": team,
             "name": name,
             "description": description,
+            "lead": None,
+            "lead_name": None,
             "start_date": None,
             "target_date": None,
             "labels": sorted(labels or []),
@@ -252,7 +297,10 @@ class FakeStore(Store):
         del self._projects[id]
         self._wrote("delete_project", id)
 
-    def project_issues(self, project: str) -> list[dict]:
+    def _project_issues(self, project: str) -> list[dict]:
         held = [i for i in self._issues.values() if i["project"] == project]
         held.sort(key=lambda i: (i["team"], i["number"]))
         return [copy.deepcopy(i) | {"completed_at": i.get("completed_at")} for i in held]
+
+    def project_issues(self, project: str) -> list[dict]:
+        return [i for i in self._project_issues(project) if not i["archived"]]

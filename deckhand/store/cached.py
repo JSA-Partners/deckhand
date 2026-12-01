@@ -36,8 +36,14 @@ WRITES = frozenset(
         "delete_project",
         "assign",
         "attach",
+        "delete_attachment",
+        "set_project_lead",
+        "cancel_issue",
     }
 )
+
+
+PASSES = frozenset({"assignee", "attachments_of", "archived_issues"})
 
 
 class CachedStore(Store):
@@ -113,8 +119,8 @@ class CachedStore(Store):
     def recorded(self, kind: str) -> list[str]:
         return self._inner.recorded(kind)
 
-    def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> None:
-        self._write("attach", issue, url, title, subtitle, metadata)
+    def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict:
+        return self._write("attach", issue, url, title, subtitle, metadata)
 
     def relate(self, blocker: str, blocked: str) -> None:
         self._write("relate", blocker, blocked)
@@ -146,8 +152,26 @@ class CachedStore(Store):
     def project_documents(self, project: str) -> list[dict]:
         return self._read("project_documents", project)
 
-    def assign(self, issue: str, user: str) -> None:
-        self._write("assign", issue, user)
+    def assign(self, issue: str, user: str) -> str | None:
+        return self._write("assign", issue, user)
 
     def viewer(self) -> dict:
         return self._read("viewer")
+
+    def attachments_of(self, issue: str) -> list[dict]:
+        return self._inner.attachments_of(issue)
+
+    def delete_attachment(self, id: str) -> None:
+        self._write("delete_attachment", id)
+
+    def assignee(self, issue: str) -> str | None:
+        return self._inner.assignee(issue)
+
+    def set_project_lead(self, project: str, user: str) -> None:
+        self._write("set_project_lead", project, user)
+
+    def cancel_issue(self, issue: str) -> None:
+        self._write("cancel_issue", issue)
+
+    def archived_issues(self, project: str) -> list[str]:
+        return self._inner.archived_issues(project)

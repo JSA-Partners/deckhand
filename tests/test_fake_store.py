@@ -13,8 +13,8 @@ from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore, WriteFailed
 
 
-def make_issue(store: FakeStore, id: str = "i1", title: str = "Title") -> str:
-    return store.create_issue(id, "ACME", title, "body", None, ["deckhand"])
+def make_issue(store: FakeStore, id: str = "i1", title: str = "Title", project: str | None = None) -> str:
+    return store.create_issue(id, "ACME", title, "body", project, ["deckhand"])
 
 
 def approval(version: str) -> Record:
@@ -174,6 +174,8 @@ def test_project_round_trip() -> None:
         "id": "p1",
         "name": "Feature",
         "description": "about",
+        "lead": None,
+        "lead_name": None,
         "start_date": None,
         "target_date": None,
         "labels": [],
@@ -420,3 +422,69 @@ def test_a_snapshot_without_a_key_names_it(tmp_path: Path) -> None:
     path.write_text(json.dumps(snapshot))
     with pytest.raises(ValueError, match="snapshot lacks relations"):
         FakeStore.from_snapshot(path)
+
+
+def test_attach_returns_the_attachment_with_the_viewer_as_creator() -> None:
+    store = FakeStore(viewer="user-9")
+    make_issue(store)
+    made = store.attach("i1", "https://linear.app/x", "T", "S", {"v": 1})
+    assert made["url"] == "https://linear.app/x"
+    assert made["creator"] == "user-9"
+    assert made["metadata"] == {"v": 1}
+    assert made["id"] and made["created_at"]
+    assert store.attachments_of("i1") == [made]
+
+
+def test_attachments_of_serves_every_attachment_of_an_issue() -> None:
+    store = FakeStore()
+    make_issue(store)
+    store.attach("i1", "https://linear.app/a", "T", "S", {})
+    store.attach("i1", "https://linear.app/b", "T", "S", {})
+    assert [a["url"] for a in store.attachments_of("i1")] == ["https://linear.app/a", "https://linear.app/b"]
+    assert store.attachments_of("none") == []
+
+
+def test_delete_attachment_removes_it_and_records_the_write() -> None:
+    store = FakeStore()
+    make_issue(store)
+    made = store.attach("i1", "https://linear.app/a", "T", "S", {})
+    store.delete_attachment(made["id"])
+    assert store.attachments_of("i1") == []
+    assert store.writes[-1] == ("delete_attachment", made["id"])
+
+
+def test_assign_returns_the_assignee_and_assignee_reads_it() -> None:
+    store = FakeStore()
+    make_issue(store)
+    assert store.assignee("i1") is None
+    assert store.assign("i1", "user-2") == "user-2"
+    assert store.assignee("i1") == "user-2"
+
+
+def test_set_project_lead_shows_on_the_project() -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "about")
+    assert store.project("p1")["lead"] is None
+    store.set_project_lead("p1", "user-2")
+    found = store.project("p1")
+    assert (found["lead"], found["lead_name"]) == ("user-2", "user-2")
+    assert store.writes[-1] == ("set_project_lead", "p1", "user-2")
+
+
+def test_cancel_issue_marks_it_canceled() -> None:
+    store = FakeStore()
+    make_issue(store)
+    store.cancel_issue("i1")
+    assert store.issues(["i1"])[0]["state"] == "Canceled"
+    assert store.writes[-1] == ("cancel_issue", "i1")
+
+
+def test_an_archived_issue_leaves_project_issues_and_is_listed_apart() -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "about")
+    make_issue(store, "i1", project="p1")
+    make_issue(store, "i2", project="p1")
+    store.archive_issue("i2")
+    assert [i["id"] for i in store.project_issues("p1")] == ["i1"]
+    assert store.archived_issues("p1") == ["i2"]
+    assert store.issue("i2")["archived"] is True
