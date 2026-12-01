@@ -138,7 +138,7 @@ def test_no_stalled_item_while_a_resumed_hand_runs_under_a_title_of_its_own():
     started(store, "s2")
     titled = Session("07fc8010", "acme-2 plan", "07fc-uuid", "/w", "", "working", "busy", None)
     row = HandRow("hand-ACME-2", "ACME-2", "s2", "story", "/w", "", "07fc8010", "07fc-uuid", None, 2)
-    read = fleet.claimed(Fleet([titled]), {row.name: row})
+    read = fleet.claimed(Fleet([titled]), {row.name: row}, "")
     found = queue.items(store, "ACME", features.open_feature(store, "ACME"), ME, read, lambda story: Policy("widgets"))
     assert [i for i in found if i.kind == "stalled"] == []
 

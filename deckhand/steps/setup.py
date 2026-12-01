@@ -11,6 +11,7 @@ from typing import Any
 from deckhand import (
     answers,
     config,
+    fleet,
     gh,
     git,
     inputs,
@@ -125,16 +126,17 @@ def _table(name: str, rows: dict[str, str]) -> list[str]:
 def _config_text(
     team_key: str,
     slot_cap: int,
-    sandbox_write: list[str],
-    sandbox_read: list[str],
+    current: config.LocalConfig,
     clones: dict[str, Path],
     teams: dict[str, str],
 ) -> str:
     lines = [f"team_key = {json.dumps(team_key)}", f"slot_cap = {slot_cap}"]
-    if sandbox_write:
-        lines.append(f"sandbox_write = {json.dumps(sandbox_write)}")
-    if sandbox_read:
-        lines.append(f"sandbox_read = {json.dumps(sandbox_read)}")
+    if current.operator:
+        lines.append(f"operator = {json.dumps(current.operator)}")
+    if current.sandbox_write:
+        lines.append(f"sandbox_write = {json.dumps(current.sandbox_write)}")
+    if current.sandbox_read:
+        lines.append(f"sandbox_read = {json.dumps(current.sandbox_read)}")
     if clones:
         lines += _table("clones", {label: str(path) for label, path in clones.items()})
     return "\n".join([*lines, *_table("teams", teams)]) + "\n"
@@ -146,7 +148,7 @@ def _local_files(parsed: dict[str, Any], team_id: str) -> dict[Path, str]:
     clones = {**current.clones, **parsed["clones"]}
     teams = {**current.teams, parsed["team_key"]: team_id}
     slot_cap = parsed["slot_cap"] or current.slot_cap
-    text = _config_text(parsed["team_key"], slot_cap, current.sandbox_write, current.sandbox_read, clones, teams)
+    text = _config_text(parsed["team_key"], slot_cap, current, clones, teams)
     captain = launch.captain_settings(launch.protected(directory, answers.state_dir()), clones=clones.values())
     return {directory / config.FILE: text, directory / launch.CAPTAIN_SETTINGS: json.dumps(captain, indent=2) + "\n"}
 
@@ -168,7 +170,8 @@ def _configured_key() -> str:
 
 def _launch_line() -> str:
     settings = shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS))
-    return f'claude --settings {settings} --name captain "/deckhand:captain"'
+    name = fleet.qualified(fleet.CAPTAIN, config.local().operator)
+    return f'claude --settings {settings} --name {name} "/deckhand:captain"'
 
 
 def _report() -> Report:

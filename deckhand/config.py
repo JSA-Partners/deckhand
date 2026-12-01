@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from deckhand.step import Refusal, read_toml
 
 FILE = "config.toml"
-KEYS = frozenset({"clones", "slot_cap", "team_key", "sandbox_write", "sandbox_read", "teams"})
+KEYS = frozenset({"clones", "slot_cap", "team_key", "sandbox_write", "sandbox_read", "teams", "operator"})
+OPERATOR = re.compile(r"[a-z][a-z0-9-]{0,31}")
 
 
 def config_dir() -> Path:
@@ -39,6 +41,7 @@ class LocalConfig:
     sandbox_write: list[str] = field(default_factory=list)
     sandbox_read: list[str] = field(default_factory=list)
     teams: dict[str, str] = field(default_factory=dict)
+    operator: str = ""
 
     @classmethod
     def load(cls, path: Path) -> LocalConfig:
@@ -74,6 +77,9 @@ class LocalConfig:
         for key, id in teams.items():
             if not isinstance(id, str):
                 raise Refusal(f"{path}: teams.{key} must be a team id string")
+        operator = table.get("operator", "")
+        if not isinstance(operator, str) or (operator and not OPERATOR.fullmatch(operator)):
+            raise Refusal(f"{path}: operator must be a lowercase slug of at most 32 characters")
         return cls(
             clones={label: Path(clone).expanduser() for label, clone in clones.items()},
             slot_cap=slot_cap,
@@ -81,4 +87,5 @@ class LocalConfig:
             sandbox_write=sandbox_write,
             sandbox_read=sandbox_read,
             teams=teams,
+            operator=operator,
         )

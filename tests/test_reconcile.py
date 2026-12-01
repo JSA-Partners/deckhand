@@ -387,7 +387,7 @@ def test_a_hand_resumed_under_a_title_of_its_own_is_neither_resumed_nor_launched
     store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.RESTART}))
     titled = row("ACME-1", "working", "busy") | {"id": "07fc8010", "name": "acme-1 plan", "sessionId": "07fc-uuid"}
     found = facts(store, titled, hands=(held(short="07fc8010", session="07fc-uuid", restarts=2),), pending=(mail(),))
-    assert reconcile(replace(found, read=fleet.claimed(found.read, found.hands)), store) == []
+    assert reconcile(replace(found, read=fleet.claimed(found.read, found.hands, "")), store) == []
 
 
 def test_an_answer_posts_one_keyed_message_with_its_wake_record(clone: Path):
@@ -553,7 +553,7 @@ def test_a_hand_resumed_moments_ago_is_neither_stalled_nor_restarted(clone: Path
     [first] = reconcile(facts(store, stopped, hands=(held(),)), store)
     hand = replace(acted(store, first, held()), short="id-new")
     fresh = row("ACME-1", "working", at=int(time.time() * 1000)) | {"id": "id-new", "sessionId": "sid-new"}
-    read = fleet.claimed(fleet.sessions(Shell(stopped, fresh)), {hand.name: hand})
+    read = fleet.claimed(fleet.sessions(Shell(stopped, fresh)), {hand.name: hand}, "")
     feature = features.current(store, "ACME")
     found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": hand.restarts})
     assert [(item.kind, item.ref) for item in found] == []
@@ -573,7 +573,7 @@ def test_a_continued_session_with_an_old_start_is_neither_stalled_nor_resumed_ag
     now = time.time()
     hand = held(restarts=1, resumed=iso(int((now - 5) * 1000)))
     continued = row("ACME-1", "working", at=int((now - 3600) * 1000)) | {"cwd": hand.cwd}
-    read = fleet.claimed(fleet.sessions(Shell(continued), lambda: now), {hand.name: hand})
+    read = fleet.claimed(fleet.sessions(Shell(continued), lambda: now), {hand.name: hand}, "")
     feature = features.current(store, "ACME")
     found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": hand.restarts})
     assert [(item.kind, item.ref) for item in found] == []
@@ -591,7 +591,7 @@ def test_a_hand_still_with_no_status_past_the_launch_grace_is_stalled(clone: Pat
     hand = held(short="id-new", restarts=1)
     fresh = row("ACME-1", "working", at=int(T * 1000)) | {"id": "id-new", "sessionId": "sid-new"}
     listed = fleet.sessions(Shell(row("ACME-1", "stopped"), fresh), lambda: T + fleet.LAUNCH_GRACE)
-    read = fleet.claimed(listed, {hand.name: hand})
+    read = fleet.claimed(listed, {hand.name: hand}, "")
     feature = features.current(store, "ACME")
     found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": hand.restarts})
     assert [(item.kind, item.ref) for item in found] == [(stalls.STALLED, "ACME-1")]

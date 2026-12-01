@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 
-from deckhand import git
+from deckhand import config, git
 from deckhand.records import epoch, iso
 from deckhand.step import Refusal
 from deckhand.store.local import default_path
@@ -19,6 +20,7 @@ LIVE = (WORKING, "blocked")
 FAILED = ("failed", "stopped")
 PERMISSION = "permission prompt"
 LAUNCH_GRACE = 60.0
+PREFIXED = re.compile(rf"{config.OPERATOR.pattern}\.(?:{HAND}|{SPIKE}|{CAPTAIN})")
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,8 @@ class Fleet:
     sessions: list[Session] = field(default_factory=list)
     note: str = ""
     read_at: float = 0.0
+    # The operator whose names it holds once claimed, so a second claim drops nothing it kept.
+    operator: str | None = None
 
 
 def _text(row: dict, name: str) -> str:
@@ -89,20 +93,48 @@ def _attaching(session: Session, row: HandRow | None, read_at: float) -> bool:
     return session.status is None and session.state == WORKING and 0 <= read_at - epoch(row.resumed) < LAUNCH_GRACE
 
 
+def qualified(name: str, operator: str) -> str:
+    return f"{operator}.{name}" if operator else name
+
+
+# A hand started before the operator was set keeps its unprefixed name, which its row knows.
+def _own(name: str, operator: str, rows: Mapping[str, HandRow]) -> str | None:
+    if operator and name.startswith(f"{operator}."):
+        return name.removeprefix(f"{operator}.")
+    if PREFIXED.match(name) or (operator and name not in rows):
+        return None
+    return name
+
+
 # A session may list under a title of its own, so the hand rows say whose it is.
-def claimed(read: Fleet, rows: Mapping[str, HandRow]) -> Fleet:
+def claimed(read: Fleet, rows: Mapping[str, HandRow], operator: str) -> Fleet:
+    if read.note:
+        return read
     shorts = {row.short: row for row in rows.values() if row.short}
     recorded = {row.session: row for row in rows.values() if row.session}
+    owned = read.operator is not None
     named = []
     for session in read.sessions:
         row = shorts.get(session.id) or recorded.get(session.session_id)
+        name = row.name if row else session.name if owned else _own(session.name, operator, rows)
+        if name is None:
+            continue
         starting = session.starting or _attaching(session, row, read.read_at)
-        named.append(replace(session, name=row.name if row else session.name, starting=starting))
-    return replace(read, sessions=named)
+        named.append(replace(session, name=name, starting=starting))
+    return replace(read, sessions=named, operator=read.operator if owned else operator)
+
+
+def _claimed(found: Fleet, rows: Mapping[str, HandRow]) -> Fleet:
+    try:
+        operator = config.local().operator
+    except Refusal as error:
+        return Fleet([], f"the config could not be read: {error.rule}")
+    return claimed(found, rows, operator)
 
 
 def read_with(runner: git.Runner, rows: Mapping[str, HandRow]) -> Fleet:
-    return claimed(sessions(runner), rows)
+    found = sessions(runner)
+    return found if found.note else _claimed(found, rows)
 
 
 def read(runner: git.Runner = git.run, clock: Callable[[], float] = time.time) -> Fleet:
@@ -111,9 +143,10 @@ def read(runner: git.Runner = git.run, clock: Callable[[], float] = time.time) -
         return found
     try:
         with LocalState(default_path()) as rows:
-            return claimed(found, rows.hands())
+            hands = rows.hands()
     except Refusal as error:
         return Fleet([], f"the hand rows could not be read: {error.rule}")
+    return _claimed(found, hands)
 
 
 def hand_name(ref: str) -> str:

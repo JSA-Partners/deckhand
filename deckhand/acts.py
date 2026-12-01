@@ -29,10 +29,10 @@ def _protected() -> launch.Protected:
 def argv(name: str, ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> list[str]:
     plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
     prompt = launch.PROMPTS[kind].format(ref)
-    policy = Policy.load(clone, runner)
-    hand = launch.hand_settings(ref, clone, worktree, policy, config.local(), _protected(), kind=kind)
+    policy, local = Policy.load(clone, runner), config.local()
+    hand = launch.hand_settings(ref, clone, worktree, policy, local, _protected(), kind=kind)
     launch.make_hand_input(ref, kind, fresh=True)
-    return launch.hand_argv(name, hand, prompt, Path(plugin) if plugin else None)
+    return launch.hand_argv(fleet.qualified(name, local.operator), hand, prompt, Path(plugin) if plugin else None)
 
 
 def _clone_of(worktree: Path) -> Path:

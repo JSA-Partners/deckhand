@@ -189,3 +189,18 @@ def test_team_ids_must_be_strings(tmp_path):
 
     with pytest.raises(Refusal, match="teams.ACME must be a team id string"):
         LocalConfig.load(path)
+
+
+def test_operator_defaults_to_empty_and_reads_a_slug(tmp_path):
+    assert LocalConfig.load(write_config(tmp_path, "slot_cap = 1\n")).operator == ""
+    assert LocalConfig.load(write_config(tmp_path, 'operator = "ana-2"\n')).operator == "ana-2"
+
+
+@pytest.mark.parametrize("value", ['"Ana"', '"2ana"', '"ana.b"', '"ana b"', f'"a{"b" * 32}"', "7"])
+def test_operator_must_be_a_lowercase_slug(tmp_path, value):
+    path = write_config(tmp_path, f"operator = {value}\n")
+
+    with pytest.raises(Refusal) as refused:
+        LocalConfig.load(path)
+
+    assert refused.value.rule == f"{path}: operator must be a lowercase slug of at most 32 characters"

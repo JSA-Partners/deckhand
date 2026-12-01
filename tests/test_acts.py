@@ -96,6 +96,30 @@ def test_a_launch_finding_a_live_session_adopts_it_and_starts_nothing(clone: Pat
     assert kinds(db) == [] and store.writes == before
 
 
+def operate(operator: str) -> None:
+    path = config.config_dir() / config.FILE
+    path.write_text(f'operator = "{operator}"\n' + path.read_text())
+
+
+def test_launch_names_the_hand_with_the_operator(clone: Path, rows: LocalState, db: Path):
+    operate("ana")
+    store, shell = building(), Shell()
+    assert acts(rows, db, shell, store).run(a_launch(store, clone)) is None
+    assert shell.launched() == ["ana.hand-ACME-1"]
+    assert rows.hands()[NAME].short == "1444880d"
+
+
+@pytest.mark.parametrize(("listed", "adopted"), [("ana.hand-ACME-1", True), ("ben.hand-ACME-1", False)])
+def test_alive_finds_its_own_prefixed_hand_so_launch_adopts_it(
+    clone: Path, rows: LocalState, db: Path, listed: str, adopted: bool
+):
+    operate("ana")
+    store, shell = building(), Shell(row("ACME-1", "working", "busy") | {"name": listed})
+    assert acts(rows, db, shell, store).run(a_launch(store, clone)) is None
+    assert shell.launched() == ([] if adopted else ["ana.hand-ACME-1"])
+    assert rows.hands()[NAME].short == ("id-ACME-1" if adopted else "1444880d")
+
+
 def test_a_failed_fetch_starts_nothing_and_returns_a_line(clone: Path, rows: LocalState, db: Path):
     store, shell = building(), Shell(fail=(("git", "fetch"),))
     before = list(store.writes)

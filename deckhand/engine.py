@@ -157,7 +157,7 @@ class Engine:
         read, good = self._fleets.latest(), self._good
         if read is None or good is None or good.stores is None:
             return
-        read = fleet.claimed(read, hands)
+        read = fleet.claimed(read, hands, good.local.operator)
         due = now - self._reconciled >= RECONCILE_EVERY
         self._idle = idle.idle(read, hands, self._state.pending(), now, self._woke)
         fresh = self._fresh_records(good) if due else None

@@ -583,6 +583,20 @@ def test_setup_writes_config_once(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert out.splitlines()[-1] == launch_line
 
 
+def test_setup_names_the_captain_with_the_operator(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
+    config_dir.mkdir(parents=True)
+    (config_dir / "config.toml").write_text('operator = "ana"\n')
+    clone = tmp_path / "widgets"
+    clone.mkdir()
+    make(FakeLinear("ACME")).apply([*ARGS, "--clone", f"widgets={clone}"])
+    settings_file = config_dir / "captain-settings.json"
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        f'claude --settings {settings_file} --name ana.captain "/deckhand:captain"'
+    )
+    assert LocalConfig.load(config_dir / "config.toml").operator == "ana"
+
+
 @pytest.mark.parametrize(
     ("extra", "rule"),
     [
