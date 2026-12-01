@@ -9,7 +9,7 @@ from deckhand.features import APPROVAL
 from deckhand.linear.client import DuplicateUrl, LinearError
 from deckhand.records import Record, epoch
 from deckhand.step import Refusal
-from deckhand.store import Store, nodes, shared
+from deckhand.store import Store, homes, nodes, shared
 from deckhand.store.cache import SharedCache
 from deckhand.store.local import require_id
 
@@ -24,6 +24,12 @@ class Linear(Protocol):
     def delete_attachment(self, id: str) -> None: ...
 
     def set_project_lead(self, project: str, user: str) -> None: ...
+
+    def project(self, id: str) -> dict | None: ...
+
+    def project_issues(self, project: str) -> list[dict]: ...
+
+    def relations(self, issue: str) -> list[tuple[str, str]]: ...
 
 
 @dataclass(frozen=True)
@@ -83,15 +89,7 @@ class Snapshots:
         if self._role != "person":
             return self._person().flush() if self._person is not None else []
         self._cache.migrate()
-        lines = []
-        for issue in self._cache.queued():
-            failed = self._attempt(issue)
-            if failed is not None and failed.gone:
-                kinds = ", ".join(self._cache.drop(issue))
-                if kinds:
-                    lines.append(f"the {kinds} records of an issue Linear no longer has are dropped")
-            elif failed is not None:
-                lines.append(f"Linear did not take the records for {failed.ref} yet: {failed.problem}")
+        lines = [line for line in map(self._flushed, self._cache.queued()) if line]
         try:
             me = self._viewer()
         except LinearError:
@@ -101,6 +99,20 @@ class Snapshots:
             if problem is not None:
                 lines.append(f"Linear did not delete a replaced records snapshot yet: {problem}")
         return lines
+
+    def _flushed(self, issue: str) -> str | None:
+        failed = self._attempt(issue)
+        if failed is None:
+            return None
+        if not failed.gone:
+            return f"Linear did not take the records for {failed.ref} yet: {failed.problem}"
+        try:
+            anchors = homes.anchors(self._linear, self._cache.feature_subjects(issue))
+        except LinearError as error:
+            self._cache.failed(f"issue:{issue}", failed.ref, _problem(error), self._clock())
+            return f"Linear did not take the records for {failed.ref} yet: {_problem(error)}"
+        kinds = ", ".join(self._cache.drop(issue, anchors))
+        return f"the {kinds} records of an issue Linear no longer has are dropped" if kinds else None
 
     def lead_missing(self, projects: Iterable[tuple[str, str]]) -> list[str]:
         if self._role != "person":

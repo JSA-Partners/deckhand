@@ -281,8 +281,19 @@ class SharedCache:
             ).fetchone()
             return queued + legacy + doomed
 
-    # A deleted issue takes its own rows along; a feature record it was home to moves to the lowest sibling holding it.
-    def drop(self, issue: str) -> list[str]:
+    def feature_subjects(self, issue: str) -> list[str]:
+        feature = ",".join("?" * len(shared.FEATURE_KINDS))
+        with opened(self._path) as db:
+            rows = db.execute(
+                f"SELECT subject FROM outbox WHERE issue = ? AND kind IN ({feature})",
+                (issue, *sorted(shared.FEATURE_KINDS)),
+            )
+            return [subject for (subject,) in rows]
+
+    # A deleted issue takes its own rows along. A feature record moves to the lowest sibling holding it,
+    # otherwise to its feature's anchor, with its content and version kept.
+    def drop(self, issue: str, anchors: dict[str, str] | None = None) -> list[str]:
+        anchors = anchors or {}
         dropped: set[str] = set()
         with self._locked() as db:
             rows = db.execute("SELECT seq, kind, subject, token FROM outbox WHERE issue = ?", (issue,)).fetchall()
@@ -292,16 +303,20 @@ class SharedCache:
                     "SELECT min(issue) FROM records WHERE outbox = ? AND kind = ? AND subject = ? AND issue != ?",
                     (token, kind, subject, issue),
                 ).fetchone()[0]
-                if kind not in shared.FEATURE_KINDS or token is None or siblings is None:
+                home = anchors.get(subject.partition(":")[0]) if kind in shared.FEATURE_KINDS else None
+                if kind in shared.FEATURE_KINDS and token is not None and siblings is not None:
+                    moved = tokens.setdefault(siblings, uuid.uuid4().hex)
+                    db.execute("UPDATE outbox SET issue = ?, token = ? WHERE seq = ?", (siblings, moved, seq))
+                    db.execute(
+                        "UPDATE records SET outbox = ? WHERE outbox = ? AND kind = ? AND subject = ?",
+                        (moved, token, kind, subject),
+                    )
+                elif home is not None:
+                    moved = tokens.setdefault(home, uuid.uuid4().hex)
+                    db.execute("UPDATE outbox SET issue = ?, token = ? WHERE seq = ?", (home, moved, seq))
+                else:
                     dropped.add(kind)
                     db.execute("DELETE FROM outbox WHERE seq = ?", (seq,))
-                    continue
-                moved = tokens.setdefault(siblings, uuid.uuid4().hex)
-                db.execute("UPDATE outbox SET issue = ?, token = ? WHERE seq = ?", (siblings, moved, seq))
-                db.execute(
-                    "UPDATE records SET outbox = ? WHERE outbox = ? AND kind = ? AND subject = ?",
-                    (moved, token, kind, subject),
-                )
             db.execute(f"DELETE FROM records WHERE issue = ? AND kind IN ({_KINDS})", (issue, *_SHARED))
             db.execute("DELETE FROM unread WHERE issue = ?", (issue,))
         return sorted(dropped)

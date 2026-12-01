@@ -808,3 +808,35 @@ def test_an_issue_that_refuses_backs_off_alone_while_the_others_are_sent(tmp_pat
     clock.later(60)
     assert store.flush() == [] and attempts(client, STORY) == 4
     assert entries_of(fake, STORY) == [[("decision-item", "s1:q1")]]
+
+
+def test_a_queued_approval_whose_anchor_is_gone_lands_on_the_new_anchor(tmp_path: Path) -> None:
+    fake = two_stories()
+    store, client = opened(tmp_path, fake)
+    client.fail = [down()]
+    store.put_record(STORY, approval("fv3"))
+    assert store.waiting() == 1
+    del fake._issues[STORY]
+    restarted, client = opened(tmp_path, fake)
+    assert restarted.flush() == [] and entries_of(fake, "s2") == []
+    assert restarted.waiting() == 1
+    assert restarted.flush() == []
+    assert entries_of(fake, "s2") == [[(features.APPROVAL, PROJECT)]]
+    [sent] = creates(client)
+    assert sent["issueId"] == "s2"
+    assert [(e["content"], e["version"]) for e in json.loads(sent["metadata"]["records"])] == [("fv3", 1)]
+    assert restarted.waiting() == 0
+    assert phase(restarted) is features.Phase.BUILDING
+    other, _ = opened(tmp_path, fake, "other")
+    assert phase(other) is features.Phase.BUILDING
+
+
+def test_a_queued_approval_is_dropped_with_a_line_when_no_live_story_is_left(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    client.fail = [down()]
+    store.put_record(STORY, approval("fv3"))
+    del fake._issues[STORY]
+    restarted, _ = opened(tmp_path, fake)
+    assert restarted.flush() == ["the feature-approval records of an issue Linear no longer has are dropped"]
+    assert restarted.waiting() == 0
