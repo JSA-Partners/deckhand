@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import io
 import json
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from deckhand import cli, features, planning, startable, watch
+from deckhand import cli, features, planning, settings, startable, watch
 from deckhand.features import Phase
 from deckhand.step import REGISTRY
 from deckhand.steps.decide import Decide
@@ -23,7 +23,7 @@ from tests.test_skills import named_commands, split
 from tests.test_step_feature import Git
 
 TEAM: list[str] = []
-TODAY = date(2026, 11, 20)
+NOW = datetime(2026, 11, 20, 9, 15, tzinfo=UTC)
 ITEM = "Keep orders in one table"
 DECISION = {"item": ITEM, "draft": "Yes"}
 
@@ -31,12 +31,13 @@ DECISION = {"item": ITEM, "draft": "Yes"}
 class Session:
     def __init__(self, store: FakeStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
         self.store, self.tmp, self.monkeypatch, self.capsys = store, tmp_path, monkeypatch, capsys
+        settings.ensure(store, "ACME")
         (tmp_path / "config").mkdir()
         (tmp_path / "config" / "config.toml").write_text(f'team_key = "ACME"\n\n[clones]\napi = "{tmp_path / "api"}"\n')
         monkeypatch.setenv("DECKHAND_CONFIG_DIR", str(tmp_path / "config"))
         cli.main(["hook", "context"])
         for name, step in (
-            ("feature", Feature(store, lambda: TODAY, Git())),
+            ("feature", Feature(store, lambda: NOW, Git())),
             ("plan", Plan(store)),
             ("stories", Stories(store)),
             ("decide", Decide(store)),
@@ -100,8 +101,9 @@ def test_a_feature_is_planned_approved_and_voided_by_a_contract_change(
     store.add_repository_label("ACME", "web")
     session = Session(store, tmp_path, monkeypatch, capsys)
 
-    session.run("feature", "apply", "new", *TEAM, "--name", "Alpha", "--weeks", "1")
+    session.run("feature", "apply", "new", *TEAM, "--name", "Alpha")
     [alpha] = (p["id"] for p in store.team_projects("ACME"))
+    session.decide("budget", alpha, "Two weeks")
 
     for section in planning.SECTIONS:
         session.save(section, f"The {section} of Alpha.")
@@ -149,13 +151,13 @@ def test_a_feature_is_planned_approved_and_voided_by_a_contract_change(
     assert session.facts()["phase"] == "planning"
 
     assert session.facts()["gaps"] == [
-        f"ACME-1: decision item {ITEM} is not decided",
+        f"ACME-2: decision item {ITEM} is not decided",
         "the feature review has not run",
     ]
-    session.decide("decision-item", ITEM, "Yes", "--story", "ACME-1")
+    session.decide("decision-item", ITEM, "Yes", "--story", "ACME-2")
 
     assert session.facts()["gaps"] == ["the feature review has not run"]
-    for ref in ("ACME-1", "ACME-2", "ACME-3"):
+    for ref in ("ACME-2", "ACME-3", "ACME-4"):
         session.run("draft", "apply", ref, *TEAM, "--file", session.write("draft.md", f"Outcome of {ref}."))
         session.run("draft", "apply", ref, "take", *TEAM)
     session.review_feature(session.run)
@@ -174,7 +176,7 @@ def test_a_feature_is_planned_approved_and_voided_by_a_contract_change(
     assert reopened is not None and reopened.reapproval_due
 
     store.writes.clear()
-    refusal = session.refuse("feature", "apply", "new", *TEAM, "--name", "Beta", "--weeks", "1")
+    refusal = session.refuse("feature", "apply", "new", *TEAM, "--name", "Beta")
     assert "1 features are open against the team's limit of 1; finish or park one first" in refusal
     assert store.writes == []
 
@@ -186,8 +188,9 @@ def test_planning_flow_from_new_to_approval(tmp_path: Path, monkeypatch: pytest.
     session = Session(store, tmp_path, monkeypatch, capsys)
     session.run("captain", "apply", "hold")
 
-    session.run("feature", "apply", "new", *TEAM, "--name", "Alpha", "--weeks", "1")
+    session.run("feature", "apply", "new", *TEAM, "--name", "Alpha")
     [alpha] = (p["id"] for p in store.team_projects("ACME"))
+    session.decide("budget", alpha, "Two weeks")
     for section in planning.SECTIONS:
         if section != "Contract":
             session.run("plan", "apply", section, *TEAM, "--drafted", "--file", session.write("s.md", section))
@@ -205,11 +208,11 @@ def test_planning_flow_from_new_to_approval(tmp_path: Path, monkeypatch: pytest.
     contract = session.write("contract.md", "POST /orders returns 201.")
     session.run("plan", "apply", "Contract", *TEAM, "--drafted", "--file", contract)
     assert drafts() == []
-    session.decide("decision-item", ITEM, "Yes", "--story", "ACME-1")
-    assert drafts() == ["ACME-1"]
+    session.decide("decision-item", ITEM, "Yes", "--story", "ACME-2")
+    assert drafts() == ["ACME-2"]
 
-    session.run("draft", "apply", "ACME-1", *TEAM, "--file", session.write("draft.md", "Outcome: queued once, by id."))
-    session.run("draft", "apply", "ACME-1", "take", *TEAM)
+    session.run("draft", "apply", "ACME-2", *TEAM, "--file", session.write("draft.md", "Outcome: queued once, by id."))
+    session.run("draft", "apply", "ACME-2", "take", *TEAM)
     session.review_feature(session.run)
     assert session.facts()["gaps"] == []
 
@@ -280,7 +283,7 @@ def test_the_feature_skill_alone_reaches_building(tmp_path: Path, monkeypatch: p
     store.add_repository_label("ACME", "api")
     session = SkillSession(store, tmp_path, monkeypatch, capsys)
 
-    session.skill("feature", "apply", "new", *TEAM, "--name", "Alpha", "--weeks", "1")
+    session.skill("feature", "apply", "new", *TEAM, "--name", "Alpha")
     [alpha] = (p["id"] for p in store.team_projects("ACME"))
     for section in planning.SECTIONS:
         assert section in session.skill("plan", "context", *TEAM)
@@ -297,11 +300,12 @@ def test_the_feature_skill_alone_reaches_building(tmp_path: Path, monkeypatch: p
     stories[0].update(decisions=[DECISION], tier="multi_step", state_chart="placed -> queued")
     saved = session.skill("stories", "apply", *TEAM, "--file", session.write("map.json", json.dumps(stories)))
     assert [line for line in saved.splitlines() if line.startswith("story: ")] == [
-        "story: ACME-1 queue",
-        "story: ACME-2 owner",
+        "story: ACME-2 queue",
+        "story: ACME-3 owner",
     ]
 
-    session.ask("decision-item", ITEM, "Yes", "--story", "ACME-1")
+    session.ask("budget", alpha, "Two weeks")
+    session.ask("decision-item", ITEM, "Yes", "--story", "ACME-2")
     assert session.gaps() == ["the feature review has not run"]
     session.review_feature(session.skill)
     assert session.gaps() == []

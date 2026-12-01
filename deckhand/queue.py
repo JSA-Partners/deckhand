@@ -239,7 +239,9 @@ def items(
 ) -> list[Item]:
     found = _after_merge([*([feature] if feature is not None else []), *elsewhere], me)
     if feature is not None:
-        found += _feature_items(store, feature, me, read, policy_for, quiet, (restarts or {}, failures or {}), idle)
+        found += _feature_items(
+            store, team, feature, me, read, policy_for, quiet, (restarts or {}, failures or {}), idle
+        )
     for chore in elsewhere:
         found += _chore_items(chore, me, read)
     return ranked(found)
@@ -261,6 +263,7 @@ def ranked(found: list[Item]) -> list[Item]:
 
 def _feature_items(
     store: Store,
+    team: str,
     feature: Feature,
     me: str,
     read: fleet.Fleet,
@@ -296,4 +299,4 @@ def _feature_items(
         elif story["assignee"] is not None and crew.crews(feature, me):
             found += _second(story, records, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found]
-    return found + feature_items.items(store, feature, read, counts, idle, quiet, crew.role(feature, me))
+    return found + feature_items.items(store, team, feature, read, counts, idle, quiet, crew.role(feature, me))

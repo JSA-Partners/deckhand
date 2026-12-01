@@ -12,8 +12,8 @@ allowed-tools: Bash(deckhand *) Read Grep Glob Agent AskUserQuestion Skill(super
 Above: the feature, its phase, next step and input folder.
 Keep the given option order; mark none recommended.
 
-Open a feature with `deckhand feature apply new --name N --weeks 1|2 [--reference REF]`; pick or
-park one with `deckhand feature apply pick --project ID --weeks 1|2` or
+Open a feature with `deckhand feature apply new --name N [--reference REF]`; pick or
+park one with `deckhand feature apply pick --project ID` or
 `deckhand feature apply park --project ID`. Read code only with Read and Grep in the planning
 worktree; refresh it with `deckhand feature apply fetch` on resuming.
 Shape it with superpowers:brainstorming before its Frame; use impeccable:impeccable for any story a

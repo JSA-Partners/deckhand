@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
@@ -9,6 +11,7 @@ from deckhand import (
     answers,
     chores,
     claims,
+    clock,
     crew,
     decisions,
     dialogs,
@@ -38,7 +41,7 @@ USAGE = (
     " config-edit takes a story and --item ID, stalled takes a story,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
     " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as,"
-    " crew-join takes the feature id;"
+    " crew-join and budget take the feature id;"
     " apply NONCE"
 )
 
@@ -62,7 +65,14 @@ def _parse(args: list[str]) -> dict:
     return found
 
 
+PROJECT_KINDS = (clock.BUDGET,)
+
+
 def _made(store: Store, pending: decisions.Pending, team: str, answer: str) -> dict:
+    if pending.kind == clock.BUDGET:
+        feature = features.of_project(store, team, pending.subject)
+        clock.settable(feature)
+        return clock.set_weeks(store, team, feature.project, clock.WEEKS[answer])
     if pending.kind != chores.AFTER:
         return {}
     story = store.issue(pending.stories[0])
@@ -79,6 +89,10 @@ def _made(store: Store, pending: decisions.Pending, team: str, answer: str) -> d
 @register("decide")
 class Decide(StoryStep):
     role = "person"
+
+    def __init__(self, *args, now: Callable[[], datetime] = lambda: datetime.now(UTC), **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._now = now
 
     def context(self, args: list[str]) -> None:
         if hand_role():
@@ -98,12 +112,16 @@ class Decide(StoryStep):
         feature = _feature(store, team_key(parsed), kind, subject, parsed)
         if feature is None:
             raise Refusal("no feature is open")
+        if kind == clock.BUDGET:
+            self._ask(kind, clock.budget_pin(store, team_key(parsed), feature, self._now()), parsed["json"])
+            return
         if kind == features.APPROVAL:
             decisions.crew_approves(feature, self.viewer())
         at_head = kind in (signoff.KIND, signoff.IN_TUICR)
         at, repo = self._head(subject, team_key(parsed), kind == signoff.KIND) if at_head else (None, "")
         pin = pins.pin(
             store,
+            team_key(parsed),
             feature,
             kind,
             subject,
@@ -169,6 +187,8 @@ class Decide(StoryStep):
 
 
 def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> features.Feature | None:
+    if kind in PROJECT_KINDS:
+        return features.of_project(store, team, subject)
     if kind in shared.FEATURE_KINDS or (kind == review.CAP_DECISION and parsed.get("stage") == "feature"):
         return features.of_project(store, team, subject)
     if kind == "finding" and subject in {p["id"] for p in features.team_features(store, team)}:
@@ -182,6 +202,8 @@ def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> 
 
 
 def _where(pending: decisions.Pending) -> str:
+    if pending.kind in shared.TEAM_KINDS:
+        return "the team's settings issue"
     if pending.kind in shared.FEATURE_KINDS:
         return (pending.story_labels or pending.stories)[0]
     return f"{len(pending.stories)} stories"

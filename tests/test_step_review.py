@@ -439,7 +439,7 @@ def test_feature_review_p1_is_an_approval_gap(tmp_path: Path, state: Path, capsy
     record_round(step, tmp_path, p1)
     assert [r.subject for r in rounds(store, "s2", P1)] == [f"{P1}:feature:1"]
     gap = f"the feature review holds an open P1 {finding_id(p1, 'feature')}: Receipts read a field orders never write."
-    assert features.approval_gaps(store, load(store)) == [gap]
+    assert features.approval_gaps(store, "ACME", load(store)) == [gap]
     with pytest.raises(Refusal, match="not ready for approval"):
         Decide(store).context(["feature-approval", P1, *TEAM])
     answer(state, Decide(store), capsys, ["finding", "ACME-2", "--finding", finding_id(p1, "feature")], "Decline")
@@ -453,7 +453,7 @@ LATE_GAP = f"the feature review holds an open P1 {finding_id(LATE_P1, 'feature')
 
 def both_gaps(store: FakeStore) -> list[list[str]]:
     other = store.operator(BEA, "Bea")
-    return [features.approval_gaps(held, load(held)) for held in (store, other)]
+    return [features.approval_gaps(held, "ACME", load(held)) for held in (store, other)]
 
 
 def outcomes(store: FakeStore) -> list[tuple[int, list]]:
@@ -523,9 +523,9 @@ def test_a_feature_round_runs_while_reapproval_is_due(tmp_path: Path):
     planning.save_section(store, load(store), "Contract", "POST /orders returns 202.", False)
     assert features.phase(load(store)) is features.Phase.BUILDING
     stale = "the feature review has not reviewed the current contract and stories; a feature review is due"
-    assert features.approval_gaps(store, load(store)) == [stale]
+    assert features.approval_gaps(store, "ACME", load(store)) == [stale]
     record_round(FeatureReview(store), tmp_path)
-    assert features.approval_gaps(store, load(store)) == []
+    assert features.approval_gaps(store, "ACME", load(store)) == []
 
 
 def test_agent_accept_cannot_replace_the_person_decline(
@@ -582,15 +582,15 @@ def test_the_feature_cap_is_the_persons_to_decide(tmp_path: Path, capsys: pytest
 
 def test_feature_review_is_mandatory_until_a_round_runs(tmp_path: Path):
     store = feature_ready()
-    assert features.approval_gaps(store, load(store)) == ["the feature review has not run"]
+    assert features.approval_gaps(store, "ACME", load(store)) == ["the feature review has not run"]
     record_round(FeatureReview(store), tmp_path)
-    assert features.approval_gaps(store, load(store)) == []
+    assert features.approval_gaps(store, "ACME", load(store)) == []
     planning.save_section(store, load(store), "Contract", "POST /orders returns 202.", False)
-    assert features.approval_gaps(store, load(store)) == [
+    assert features.approval_gaps(store, "ACME", load(store)) == [
         "the feature review has not reviewed the current contract and stories; a feature review is due"
     ]
     record_round(FeatureReview(store), tmp_path)
-    assert features.approval_gaps(store, load(store)) == []
+    assert features.approval_gaps(store, "ACME", load(store)) == []
 
 
 def test_feature_resolve_without_live_stories_refuses():

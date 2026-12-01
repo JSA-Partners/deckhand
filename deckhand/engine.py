@@ -5,7 +5,6 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import date
 from pathlib import Path
 from typing import IO, Protocol
 
@@ -101,7 +100,6 @@ class Engine:
         linear: Polled[Linked],
         worker: Works,
         clock: Callable[[], float] = time.time,
-        today: Callable[[], date] = date.today,
         pid: int | None = None,
         runner: git.Runner = git.run,
     ) -> None:
@@ -118,7 +116,7 @@ class Engine:
         self._good: Linked | None = None
         self._reading: reading.Reading | None = None
         self._lines = Lines()
-        self._shown = shown.Shown(team, state, self._lines, today)
+        self._shown = shown.Shown(team, state, self._lines)
         self._settling: dict[str, tuple[float, bool]] = {}
         self._holding: set[str] = set()
         self._poked_for = 0.0

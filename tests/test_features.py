@@ -2,14 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import date
 
 import pytest
 
 from deckhand import chores, features, implplan, ops, signoff
 from deckhand.features import (
     FEATURE_LABEL,
-    Budget,
     Feature,
     Phase,
     current,
@@ -28,7 +26,8 @@ from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from tests.conftest import CountingStore
 from tests.test_chores import released
-from tests.test_feature_approval import P1
+from tests.test_clock import SETTINGS, budgeted
+from tests.test_feature_approval import P1, approve_everything, setup
 from tests.test_shared import legacy, opened, two_stories
 from tests.test_step_after import CHORES
 
@@ -203,17 +202,12 @@ def test_unlabeled_project_is_not_a_feature():
     assert team_features(store, "ACME") == []
 
 
-def test_budget_note_after_half_of_one_week():
-    start = date(2026, 11, 16)
-    assert not Budget(1, start, date(2026, 11, 19)).planning_note
-    assert Budget(1, start, date(2026, 11, 20)).planning_note
-
-
-def test_budget_over_after_target():
-    start = date(2026, 11, 16)
-    assert not Budget(2, start, date(2026, 11, 30)).over
-    assert Budget(2, start, date(2026, 12, 1)).over
-    assert Budget(2, start, start).budget_days == 14
+def test_approval_waits_for_the_budget():
+    store = setup()
+    store.put_record(SETTINGS, Record("budget", P1, "v0", "person:s", {"answer": "nothing", "weeks": 0}))
+    assert "the budget is not set" in features.approval_gaps(store, "ACME", open_feature(store, "ACME"))
+    budgeted(store)
+    approve_everything(store)
 
 
 def test_building_ignores_canceled_and_duplicate_stories():

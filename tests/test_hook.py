@@ -576,7 +576,7 @@ def bash(command: object) -> dict:
     [
         "deckhand captain context",
         "deckhand",
-        'deckhand feature apply new --name "Help files" --weeks 1',
+        'deckhand feature apply new --name "Help files"',
         'deckhand review apply X resolve --reason "a; b & c"',
         "deckhand decide context decision-item 'Search & filter'",
         "deckhand plan apply Facts --file /tmp/x/facts.md --drafted",

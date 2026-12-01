@@ -43,7 +43,7 @@ P2 = P1 | {"severity": "P2"}
 
 def test_question_pin_holds_the_records_options_in_order():
     store, feature = asked()
-    held = pins.pin(store, feature, "question", QID, ["ACME-1"])
+    held = pins.pin(store, "ACME", feature, "question", QID, ["ACME-1"])
     assert (held.subject, held.options, held.stories) == (QID, ["Redis", "SQS"], ["s1"])
     assert "Which queue?" in held.detail
 
@@ -59,32 +59,32 @@ def test_question_pin_holds_the_records_options_in_order():
 def test_question_pin_refuses(stories: list[str], match: str):
     store, feature = asked()
     with pytest.raises(Refusal, match=match.replace("QID", QID)):
-        pins.pin(store, feature, "question", QID, stories)
+        pins.pin(store, "ACME", feature, "question", QID, stories)
 
 
 def test_config_edit_pin_takes_an_item_id_and_names_the_edit():
     store, feature = asked()
     [record] = [r for r in store.records("s1") if r.kind == "config-edit-request"]
     item = record.subject.rpartition(":")[2]
-    held = pins.pin(store, feature, "config-edit", "ACME-1", [], item=item)
+    held = pins.pin(store, "ACME", feature, "config-edit", "ACME-1", [], item=item)
     assert held.subject == item
     assert ".claude/settings.json" in held.detail and "allow gh pr list" in held.detail
     with pytest.raises(Refusal, match="config-edit needs --item ID"):
-        pins.pin(store, feature, "config-edit", "ACME-1", [])
+        pins.pin(store, "ACME", feature, "config-edit", "ACME-1", [])
     with pytest.raises(Refusal, match="no config edit 000000000000"):
-        pins.pin(store, feature, "config-edit", "ACME-1", [], item="000000000000")
+        pins.pin(store, "ACME", feature, "config-edit", "ACME-1", [], item="000000000000")
 
 
 def test_guards_still_hold_for_the_other_kinds():
     store, feature = asked()
     with pytest.raises(Refusal, match="--story applies only to decision-item and question"):
-        pins.pin(store, feature, "feature-approval", "p", ["ACME-1"])
+        pins.pin(store, "ACME", feature, "feature-approval", "p", ["ACME-1"])
     with pytest.raises(Refusal, match="--item applies only to after-merge, config-edit"):
-        pins.pin(store, feature, "feature-approval", "p", [], item="1")
+        pins.pin(store, "ACME", feature, "feature-approval", "p", [], item="1")
     with pytest.raises(Refusal, match="after-merge needs --item N"):
-        pins.pin(store, feature, "after-merge", "ACME-1", [])
+        pins.pin(store, "ACME", feature, "after-merge", "ACME-1", [])
     with pytest.raises(Refusal, match="--item takes an item number from 1"):
-        pins.pin(store, feature, "after-merge", "ACME-1", [], item="x")
+        pins.pin(store, "ACME", feature, "after-merge", "ACME-1", [], item="x")
 
 
 def test_the_approval_pin_puts_the_anchor_first():
@@ -92,7 +92,7 @@ def test_the_approval_pin_puts_the_anchor_first():
     store.relate("s2", "s1")
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    held = pins.pin(store, feature, "feature-approval", ALPHA, [])
+    held = pins.pin(store, "ACME", feature, "feature-approval", ALPHA, [])
     assert (held.stories, held.story_labels) == (["s2", "s1"], ["ACME-2 Receipts", "ACME-1 Orders"])
 
 
@@ -109,7 +109,7 @@ def test_cap_pin_is_pinned_to_the_round_whatever_head_is_passed():
     latest = capped(store, P1)
     feature = features.open_feature(store, "ACME")
     for head in ("", "c3", "c9"):
-        held = pins.pin(store, feature, review.CAP_DECISION, "ACME-1", [], stage="branch", head=head)
+        held = pins.pin(store, "ACME", feature, review.CAP_DECISION, "ACME-1", [], stage="branch", head=head)
         assert (held.subject, held.version) == (latest.subject, review.cap_version(latest))
     assert "3 rounds left a P1 open, 1 P1 open at c3" in held.detail
 
@@ -119,7 +119,7 @@ def test_cap_pin_refuses_off_the_cap_and_after_proceed():
     capped(store, P2)
     feature = features.open_feature(store, "ACME")
     with pytest.raises(Refusal, match="has not reached its cap"):
-        pins.pin(store, feature, review.CAP_DECISION, "ACME-1", [], stage="branch")
+        pins.pin(store, "ACME", feature, review.CAP_DECISION, "ACME-1", [], stage="branch")
     store, _ = asked()
     latest = capped(store, P1)
     proceed = Record(
@@ -128,7 +128,7 @@ def test_cap_pin_refuses_off_the_cap_and_after_proceed():
     store.put_record("s1", proceed)
     feature = features.open_feature(store, "ACME")
     with pytest.raises(Refusal, match="has not reached its cap"):
-        pins.pin(store, feature, review.CAP_DECISION, "ACME-1", [], stage="branch")
+        pins.pin(store, "ACME", feature, review.CAP_DECISION, "ACME-1", [], stage="branch")
 
 
 def test_finding_pin_shows_what_the_finding_touches_and_the_proposal():
@@ -140,7 +140,7 @@ def test_finding_pin_shows_what_the_finding_touches_and_the_proposal():
     [finding] = round.data["findings"]
     store.put_record("s1", asks.proposal_record(finding["id"], round.version, "the spec allows it", review.ACCEPT))
     feature = features.open_feature(store, "ACME")
-    held = pins.pin(store, feature, review.DECISION, "ACME-1", [], finding=finding["id"])
+    held = pins.pin(store, "ACME", feature, review.DECISION, "ACME-1", [], finding=finding["id"])
     assert held.detail == (
         "P2 correctness a.py:1 A hole.; touches: Contract: ships the same day;"
         " the hand proposes to accept it: the spec allows it"
@@ -157,12 +157,12 @@ def test_feature_cap_pin_holds_every_live_story_and_takes_only_the_project():
         for story in feature.live:
             store.put_record(story["id"], review.round_record(project, "feature", plan, f"hash{n}", found))
     feature = features.open_feature(store, "ACME")
-    held = pins.pin(store, feature, review.CAP_DECISION, project, [], stage="feature")
+    held = pins.pin(store, "ACME", feature, review.CAP_DECISION, project, [], stage="feature")
     latest = review.last(review.rounds_of(store.records("s1"), f"{project}:feature"))
     assert (held.subject, held.version) == (latest.subject, review.cap_version(latest))
     assert held.stories == [s["id"] for s in feature.live] and held.label == "Alpha"
     with pytest.raises(Refusal, match="not the open feature"):
-        pins.pin(store, feature, review.CAP_DECISION, "ACME-1", [], stage="feature")
+        pins.pin(store, "ACME", feature, review.CAP_DECISION, "ACME-1", [], stage="feature")
 
 
 def test_finding_pin_takes_the_project_for_a_feature_finding():
@@ -175,7 +175,7 @@ def test_finding_pin_takes_the_project_for_a_feature_finding():
         store.put_record(story["id"], round)
     [finding] = round.data["findings"]
     feature = features.open_feature(store, "ACME")
-    held = pins.pin(store, feature, review.DECISION, project, [], finding=finding["id"])
+    held = pins.pin(store, "ACME", feature, review.DECISION, project, [], finding=finding["id"])
     assert (held.subject, held.stories, held.label) == (finding["id"], [s["id"] for s in feature.live], "Alpha")
     assert held.stage == "feature"
 
@@ -191,7 +191,7 @@ def test_a_feature_finding_proposal_is_the_captains():
         store.put_record(story["id"], round)
         store.put_record(story["id"], asks.proposal_record(finding["id"], round.version, "noise"))
     feature = features.open_feature(store, "ACME")
-    held = pins.pin(store, feature, review.DECISION, project, [], finding=finding["id"])
+    held = pins.pin(store, "ACME", feature, review.DECISION, project, [], finding=finding["id"])
     assert held.detail.endswith("; the captain proposes to decline it: noise")
 
 
@@ -204,7 +204,7 @@ def test_an_item_the_engine_handed_over_is_asked_with_three_choices():
     left = chores.after_record(chores.AFTER_PERSON, "s1", 1, "rotate the key", why)
     store.put_record("s1", replace(left, author="agent:engine"))
     feature = features.owning(store, "ACME", "ACME-1")
-    shown = pins.pin(store, feature, chores.AFTER, "ACME-1", [], item="1")
+    shown = pins.pin(store, "ACME", feature, chores.AFTER, "ACME-1", [], item="1")
     assert shown.detail == "item 1, rotate the key (its hand stopped after the merge)"
     question = decisions.make_question(chores.AFTER, shown)
     assert question.text.startswith("What happens to this after-merge item of ACME-1 One: item 1, rotate the key")
@@ -216,15 +216,15 @@ def test_tuicr_pin_holds_the_review_commit_the_person_was_shown():
     feature = features.open_feature(store, "ACME")
     assert feature is not None
     with pytest.raises(Refusal, match="no tuicr review is built at c2"):
-        pins.pin(store, feature, "tuicr", "ACME-1", [], head="c2")
+        pins.pin(store, "ACME", feature, "tuicr", "ACME-1", [], head="c2")
     data = {"head": "c2", "base": "c1", "sha": "r1", "hunks": [], "summary": None}
     store.put_record("s1", Record("tuicr-review", "s1", "c2", "agent:signoff", data))
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    held = pins.pin(store, feature, "tuicr", "ACME-1", [], head="c2")
+    held = pins.pin(store, "ACME", feature, "tuicr", "ACME-1", [], head="c2")
     assert (held.subject, held.version, held.stories) == ("s1", "r1", ["s1"])
     with pytest.raises(Refusal, match="no tuicr review is built at c3"):
-        pins.pin(store, feature, "tuicr", "ACME-1", [], head="c3")
+        pins.pin(store, "ACME", feature, "tuicr", "ACME-1", [], head="c3")
 
 
 def test_tuicr_pin_with_no_hunk_selected_says_so():
@@ -234,4 +234,4 @@ def test_tuicr_pin_with_no_hunk_selected_says_so():
     feature = features.open_feature(store, "ACME")
     assert feature is not None
     with pytest.raises(Refusal, match="^no hunk of ACME-1 is selected for review at c2, so tuicr has nothing to show$"):
-        pins.pin(store, feature, "tuicr", "ACME-1", [], head="c2")
+        pins.pin(store, "ACME", feature, "tuicr", "ACME-1", [], head="c2")

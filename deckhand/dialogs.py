@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, crew, queue, review, signoff, stalls
+from deckhand import asks, chores, clock, crew, queue, review, signoff, stalls
 
 ITEM = "decision-item"
 
@@ -19,6 +19,7 @@ KINDS = (
     stalls.STALLED,
     queue.PROMPT,
     crew.JOIN,
+    clock.BUDGET,
 )
 
 PIN_OPTIONS = (asks.ANSWER, signoff.KIND)
@@ -37,6 +38,7 @@ OPTIONS = {
     stalls.STALLED: [stalls.RESTART, stalls.LEAVE],
     queue.PROMPT: [signoff.DONE, signoff.LATER],
     crew.JOIN: crew.OPTIONS,
+    clock.BUDGET: clock.OPTIONS,
 }
 
 SIGN_OFF = {
@@ -67,6 +69,7 @@ DESCRIPTIONS = {
     stalls.STALLED: ["the hand is woken, or started again if it stopped", "the hand is stopped"],
     queue.PROMPT: ["you answered its prompt; the hand is woken once it clears", "you are asked again later"],
     crew.JOIN: crew.DESCRIPTIONS,
+    clock.BUDGET: clock.DESCRIPTIONS,
 }
 FEATURE_DESCRIPTIONS = {
     "finding": ["the finding stays unfixed", "the captain fixes the finding"],
@@ -90,6 +93,7 @@ ASKS = {
     stalls.STALLED: "",
     queue.PROMPT: "Done at the prompt of",
     crew.JOIN: "Join",
+    clock.BUDGET: "Set the budget of",
 }
 STAGE_CAP = {
     "branch": "Three review rounds left a P1 open. Proceed to sign-off or rework the branch for",
@@ -105,6 +109,7 @@ RECORDED = (
     asks.EDIT,
     stalls.STALLED,
     crew.JOIN,
+    clock.BUDGET,
 )
 CHOSEN = (
     "finding",
@@ -116,6 +121,7 @@ CHOSEN = (
     stalls.STALLED,
     queue.PROMPT,
     crew.JOIN,
+    clock.BUDGET,
 )
 
 OWN_WORDS = {signoff.KIND: signoff.NOT_YET, signoff.SECOND: signoff.NOT_YET, chores.AFTER: chores.DROP}

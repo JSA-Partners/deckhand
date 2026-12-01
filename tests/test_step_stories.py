@@ -4,7 +4,7 @@ import json
 import re
 import subprocess
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -222,7 +222,7 @@ def test_map_over_budget_hint_notes_but_does_not_refuse(tmp_path: Path, capsys: 
     run(store, tmp_path, [entry(f"s{n}") for n in range(9)])
     assert len(store.project_issues(P1)) == 9
     capsys.readouterr()
-    Feature(store, lambda: date(2026, 11, 17)).context([*TEAM, "--json"])
+    Feature(store, lambda: datetime(2026, 11, 17, 12, tzinfo=UTC)).context([*TEAM, "--json"])
     held = json.loads(capsys.readouterr().out)["open"][0]
     assert held["story_hint"] == {"stories": 9, "hint": 8, "over": True}
 

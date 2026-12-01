@@ -185,7 +185,7 @@ def test_planning_items_shown_to_everyone():
     [item] = waiting(store, me=OTHER)
     assert item.next == ["/deckhand:feature"]
     assert item.lines == ["ACME-1: the story map gives no tier; save the map again"]
-    assert item.at == ""
+    assert item.at == "2026-11-16T00:00:00Z"
 
 
 def plan_items(store: FakeStore, me: str) -> list[list[str]]:

@@ -5,7 +5,6 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -61,7 +60,6 @@ from tests.test_upgrade import named as upgrade_named
 __all__ = ["clone", "state"]
 
 T = 1795000000.0
-DAY = date(2026, 11, 17)
 NAME = "hand-ACME-1"
 
 
@@ -147,11 +145,11 @@ class Rig:
         self.linear = FakePoller()
         self.worker = FakeWorker()
         self.state = LocalState(default_path(), now=lambda: iso(int(self.clock() * 1000)))
-        self.engine = Engine("ACME", self.state, self.fleets, self.linear, self.worker, self.clock, lambda: DAY, 42)
+        self.engine = Engine("ACME", self.state, self.fleets, self.linear, self.worker, self.clock, 42)
 
     def link(self) -> Linked:
         stores = Stores(app=CachedStore(self.down), person=self.store)
-        found = linker.link("ACME", self.fleets.latest, self.clock, lambda: stores, lambda: DAY)
+        found = linker.link("ACME", self.fleets.latest, self.clock, lambda: stores)
         self.linear.value, self.linear.at = found, self.clock()
         return found
 
@@ -423,7 +421,7 @@ def test_no_reconcile_before_the_first_good_link(rig: Rig):
 
 
 def test_a_missing_personal_key_is_a_note_not_a_failed_link(rig: Rig):
-    found = linker.link("ACME", rig.fleets.latest, rig.clock, lambda: Stores(app=CachedStore(rig.down)), lambda: DAY)
+    found = linker.link("ACME", rig.fleets.latest, rig.clock, lambda: Stores(app=CachedStore(rig.down)))
     assert found.error == "" and found.reading is not None and found.reading.me is None
     assert [note.split(":")[0] for note in found.reading.notes] == ["missing credentials file"]
 
@@ -635,7 +633,7 @@ def test_a_launch_in_flight_past_five_seconds_during_stop_all_ends_stopped(rig: 
     worker.start()
     worker.submit(Launch("hand-ACME-2", "ACME-2", "story", Path("/w"), None, "me"))
     assert began.wait(5)
-    said = Engine("ACME", rig.state, rig.fleets, rig.linear, worker, rig.clock, lambda: DAY, 42, shell).stop_all()
+    said = Engine("ACME", rig.state, rig.fleets, rig.linear, worker, rig.clock, 42, shell).stop_all()
     stops = [argv for argv, _ in shell.calls if argv[1] == "stop"]
     assert stops == [["claude", "stop", "id-ACME-1"], ["claude", "stop", "id-ACME-2"]] and said == []
 
@@ -686,7 +684,7 @@ def test_finishing_is_true_only_while_an_action_runs():
 
 def test_stop_all_runs_through_the_engines_runner_by_default(rig: Rig):
     shell = Shell(row("ACME-1", "idle", "idle"))
-    Engine("ACME", rig.state, rig.fleets, rig.linear, rig.worker, rig.clock, lambda: DAY, 42, shell).stop_all()
+    Engine("ACME", rig.state, rig.fleets, rig.linear, rig.worker, rig.clock, 42, shell).stop_all()
     assert [argv[:2] for argv, _ in shell.calls] == [["claude", "agents"], ["claude", "stop"]]
 
 
@@ -796,7 +794,7 @@ def test_a_link_before_the_first_fleet_read_is_good(rig: Rig):
 def test_the_snapshot_goes_through_the_engine_state(rig: Rig, tmp_path: Path):
     rig.state.close()
     rig.state = LocalState(tmp_path / "elsewhere.db")
-    rig.engine = Engine("ACME", rig.state, rig.fleets, rig.linear, rig.worker, rig.clock, lambda: DAY, 42)
+    rig.engine = Engine("ACME", rig.state, rig.fleets, rig.linear, rig.worker, rig.clock, 42)
     rig.ready()
     found = status.get(rig.state)
     assert found is not None and found["feature"] == "Alpha"
@@ -1168,7 +1166,7 @@ def test_the_engine_names_5x_work_only_on_its_first_run(clone: Path):
     rig = Rig(building())
     line = upgrade_named("widgets", "acme-7")
     assert rig.engine.note() == line
-    again = Engine("ACME", rig.state, rig.fleets, rig.linear, rig.worker, rig.clock, lambda: DAY, 42)
+    again = Engine("ACME", rig.state, rig.fleets, rig.linear, rig.worker, rig.clock, 42)
     assert line not in again.note()
 
 

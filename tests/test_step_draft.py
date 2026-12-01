@@ -106,14 +106,16 @@ def test_drop_keeps_the_map_description_and_clears_the_gap(tmp_path: Path):
     store = setup()
     step = Draft(store, me=lambda: "viewer-1")
     step.apply(["ACME-1", "--file", draft_file(tmp_path), *TEAM])
-    assert "ACME-1: its draft is not taken" in features.approval_gaps(store, features.open_feature(store, "ACME"))
+    assert "ACME-1: its draft is not taken" in features.approval_gaps(
+        store, "ACME", features.open_feature(store, "ACME")
+    )
     before = len(store.writes)
     step.apply(["ACME-1", "drop", *TEAM])
     assert store.writes[before:] == [("put_record", "s1", queue.DROPPED_DRAFT, "s1")]
     [dropped] = [r for r in store.records("s1") if r.kind == queue.DROPPED_DRAFT]
     assert dropped.author == "agent:captain"
     assert store.issue("s1")["description"] == "Outcome: an order is placed."
-    gaps = features.approval_gaps(store, features.open_feature(store, "ACME"))
+    gaps = features.approval_gaps(store, "ACME", features.open_feature(store, "ACME"))
     assert not [gap for gap in gaps if gap.startswith("ACME-1: its draft")]
     written = list(store.writes)
     step.apply(["ACME-1", "drop", *TEAM])
@@ -140,7 +142,7 @@ def test_drop_after_a_take_restores_the_maps_text(tmp_path: Path):
         ("put_record", "s1", queue.DROPPED_DRAFT, "s1"),
     ]
     assert store.issue("s1")["description"] == MAP_TEXT
-    gaps = features.approval_gaps(store, features.open_feature(store, "ACME"))
+    gaps = features.approval_gaps(store, "ACME", features.open_feature(store, "ACME"))
     assert not [gap for gap in gaps if gap.startswith("ACME-1: its draft")]
     written = list(store.writes)
     step.apply(["ACME-1", "drop", *TEAM])

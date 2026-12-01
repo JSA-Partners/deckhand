@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from datetime import date
 from enum import Enum
 
 from deckhand import implplan, ops, planning, review_gaps, signoff, versions
@@ -96,17 +95,19 @@ def _map_gaps(feature: Feature, story: dict) -> list[str]:
     return found + drafts.gaps(records, ref, needs_draft(feature, story))
 
 
-def approval_gaps(store: Store, feature: Feature, captain: bool = False) -> list[str]:
+def approval_gaps(store: Store, team: str, feature: Feature, captain: bool = False) -> list[str]:
     review = [gap.hand if captain else gap.person for gap in review_gap_list(store, feature)]
-    return [*plain_gaps(store, feature), *review]
+    return [*plain_gaps(store, team, feature), *review]
 
 
-def plain_gaps(store: Store, feature: Feature) -> list[str]:
+def plain_gaps(store: Store, team: str, feature: Feature) -> list[str]:
+    from deckhand import clock
+
     gaps = [
         f"the {name} section is not saved"
         for name in planning.SECTIONS
         if planning.section(store, feature, name) is None
-    ]
+    ] + clock.gaps(store, team, feature)
     live = feature.live
     if not live:
         return [*gaps, "the feature has no stories"]
@@ -353,34 +354,3 @@ def parked(store: Store, team: str) -> list[dict]:
 
 def describe(project: dict) -> str:
     return f"{project['name']} ({project['id']})"
-
-
-@dataclass(frozen=True)
-class Budget:
-    weeks: int
-    start: date
-    today: date
-
-    @property
-    def days_used(self) -> int:
-        return (self.today - self.start).days
-
-    @property
-    def budget_days(self) -> int:
-        return 7 * self.weeks
-
-    @property
-    def planning_note(self) -> bool:
-        return self.days_used > 3.5
-
-    @property
-    def over(self) -> bool:
-        return self.days_used > self.budget_days
-
-
-def budget_of(project: dict, today: date) -> Budget | None:
-    if not project["start_date"] or not project["target_date"]:
-        return None
-    start = date.fromisoformat(project["start_date"])
-    days = (date.fromisoformat(project["target_date"]) - start).days
-    return Budget(days // 7, start, today) if days in (7, 14) else None

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -1159,14 +1159,16 @@ def test_a_story_added_mid_build_is_drafted_before_the_approval(clone: Path, tmp
     assert launched == [added]
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert "ACME-3: it has no draft yet" in features.approval_gaps(store, feature)
+    assert "ACME-3: it has no draft yet" in features.approval_gaps(store, "ACME", feature)
     step = Draft(store, me=lambda: ME)
     step.apply(["ACME-3", "--file", draft_file(tmp_path), *TEAM])
-    assert "ACME-3: its draft is not taken" in features.approval_gaps(store, features.open_feature(store, "ACME"))
+    assert "ACME-3: its draft is not taken" in features.approval_gaps(
+        store, "ACME", features.open_feature(store, "ACME")
+    )
     step.apply(["ACME-3", "take", *TEAM])
     feature = features.open_feature(store, "ACME")
     assert feature is not None and feature.reapproval_due
-    assert not [gap for gap in features.approval_gaps(store, feature) if gap.startswith("ACME-3")]
+    assert not [gap for gap in features.approval_gaps(store, "ACME", feature) if gap.startswith("ACME-3")]
     assert [a for a in reconcile(facts(store, working, cap=3), store) if isinstance(a, Launch)] == []
 
 
@@ -1350,7 +1352,12 @@ BEA = "viewer-2"
 def seen_by(store: FakeStore, who: str, *sessions: dict, cap: int = 1) -> tuple[FakeStore, Facts]:
     other = store if store.viewer()["id"] == who else store.operator(who, who)
     found = reading.read(
-        other, lambda: other, "ACME", fleet.sessions(Shell(*sessions)), config.local(), date(2026, 11, 17)
+        other,
+        lambda: other,
+        "ACME",
+        fleet.sessions(Shell(*sessions)),
+        config.local(),
+        datetime(2026, 11, 17, 12, tzinfo=UTC),
     )
     return other, replace(facts(other, *sessions, cap=cap, me=who), reading=found)
 

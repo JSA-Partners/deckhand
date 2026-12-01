@@ -172,6 +172,7 @@ def _stalled_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
 
 def pin(
     store: Store,
+    team: str,
     feature: features.Feature,
     kind: str,
     subject: str,
@@ -236,7 +237,7 @@ def pin(
     if subject != project:
         raise Refusal(f"{subject} is not the open feature; the open feature is {features.describe(feature.project)}")
     if kind == features.APPROVAL:
-        gaps = features.approval_gaps(store, feature)
+        gaps = features.approval_gaps(store, team, feature)
         if gaps:
             raise Refusal("the feature is not ready for approval: " + "; ".join(gaps[:3]))
     live = feature.live

@@ -2,10 +2,25 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 
-from deckhand import chores, claims, config, crew, drafts, features, fleet, git, order, queue, settings, stage, strays
+from deckhand import (
+    chores,
+    claims,
+    clock,
+    config,
+    crew,
+    drafts,
+    features,
+    fleet,
+    git,
+    order,
+    queue,
+    settings,
+    stage,
+    strays,
+)
 from deckhand.features import Feature, Phase
 from deckhand.policy import Policy
 from deckhand.records import Record
@@ -57,7 +72,7 @@ def read(
     team: str,
     fleet_read: fleet.Fleet,
     local: config.LocalConfig,
-    today: date,
+    now: datetime,
     quiet: frozenset[str] = frozenset(),
     notes: list[str] | None = None,
     restarts: Mapping[str, int] | None = None,
@@ -81,7 +96,8 @@ def read(
     counts = (restarts, failures)
     worked = ([*crewed, *assigned], others, elsewhere)
     waiting = _waiting(store, team, worked, me, fleet_read, local, notes, quiet, counts, idle, limits)
-    facts = _facts(store, feature, opened, elsewhere, waiting, fleet_read, me, local, today, notes)
+    held = (team, now)
+    facts = _facts(store, held, feature, opened, elsewhere, waiting, fleet_read, me, local, notes)
     groups = {"crewed": crewed, "others": others, "assigned": assigned}
     return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=limits, **groups)
 
@@ -138,16 +154,19 @@ def _me(person: Callable[[], Store], notes: list[str]) -> str | None:
     return None
 
 
-def _budget(feature: Feature, today: date) -> dict | None:
-    budget = features.budget_of(feature.project, today)
-    if budget is None:
+def _budget(store: Store, held: tuple[str, datetime], feature: Feature) -> dict | None:
+    team, now = held
+    found = clock.of(store, team, feature.project, now)
+    if found is None:
         return None
-    note = features.phase(feature) is Phase.PLANNING and budget.planning_note
     return {
         "feature": feature.project["name"],
-        "days_used": budget.days_used,
-        "budget_days": budget.budget_days,
-        "planning_note": note,
+        "project": feature.project["id"],
+        "days_used": found.days_used,
+        "budget_days": found.budget_days,
+        "half": found.half,
+        "over": found.over,
+        "recorded": found.recorded,
     }
 
 
@@ -249,18 +268,20 @@ def _waiting(
     return queue.ranked([*found, *crew.join_items(store, others, me)])
 
 
-def _listed(feature: Feature, me: str | None) -> dict:
+def _listed(store: Store, held: tuple[str, datetime], feature: Feature, me: str | None) -> dict:
     return {
         "name": feature.project["name"],
         "owner": features.owner_name(feature),
         "phase": features.phase(feature).value,
         "mine": crew.crews(feature, me),
         "waiting_on": crew.waiting_on(feature, me),
+        "budget": _budget(store, held, feature),
     }
 
 
 def _facts(
     store: Store,
+    held: tuple[str, datetime],
     feature: Feature | None,
     opened: list[Feature],
     elsewhere: list[Feature],
@@ -268,7 +289,6 @@ def _facts(
     read: fleet.Fleet,
     me: str | None,
     local: config.LocalConfig,
-    today: date,
     notes: list[str],
 ) -> dict:
     top = waiting[0] if waiting else None
@@ -279,10 +299,10 @@ def _facts(
         "release": released and not any(chores.open_in(f) for f in [feature, *elsewhere]),
         "chores": sum(chores.unsettled(f) for f in elsewhere),
         "me": me,
-        "features": [_listed(f, me) for f in opened],
+        "features": [_listed(store, held, f, me) for f in opened],
     }
     if feature is not None:
-        facts["budget"] = _budget(feature, today)
+        facts["budget"] = _budget(store, held, feature)
         facts["order"], facts["cycle"] = _build_order(store, feature, me)
     return facts
 

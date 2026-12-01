@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -26,7 +26,9 @@ from tests.test_step_build import state
 
 __all__ = ["state"]
 
-DAY = date(2026, 11, 17)
+DAY = datetime(2026, 11, 17, 12, tzinfo=UTC)
+BUDGET = {"feature": "Alpha", "project": create_id("ACME:Alpha", "feature"), "days_used": 1, "budget_days": 7}
+BUDGET |= {"half": False, "over": False, "recorded": True}
 LOCAL = LocalConfig(slot_cap=1)
 MISSING = "missing credentials file: /config/linear-key"
 
@@ -64,11 +66,13 @@ def test_read_returns_the_building_facts():
         "top": None,
         "slots": {"used": 0, "cap": 1},
         "feature": "Alpha",
-        "features": [{"name": "Alpha", "owner": None, "phase": "building", "mine": True, "waiting_on": None}],
-        "budget": {"feature": "Alpha", "days_used": 1, "budget_days": 7, "planning_note": False},
+        "features": [
+            {"name": "Alpha", "owner": None, "phase": "building", "mine": True, "waiting_on": None, "budget": BUDGET}
+        ],
+        "budget": BUDGET,
         "order": [
-            story("ACME-1", "Orders", "2026-11-18T11:06:57.000Z"),
-            story("ACME-2", "Receipts", "2026-11-18T11:06:57.000Z"),
+            story("ACME-1", "Orders", "2026-11-18T11:06:59.000Z"),
+            story("ACME-2", "Receipts", "2026-11-18T11:06:59.000Z"),
         ],
         "cycle": [],
         "release": False,
@@ -273,10 +277,12 @@ def test_the_facts_name_each_open_feature_with_its_owner_and_who_it_waits_on():
     store.set_project_lead(create_id("ACME:Alpha", "feature"), ME)
     store.set_project_lead(beta, "viewer-2")
     found = read(store)
-    assert found.facts["features"] == [
+    rows = [{key: value for key, value in row.items() if key != "budget"} for row in found.facts["features"]]
+    assert rows == [
         {"name": "Alpha", "owner": ME, "phase": "building", "mine": True, "waiting_on": None},
         {"name": "Beta", "owner": "viewer-2", "phase": "planning", "mine": False, "waiting_on": "viewer-2"},
     ]
+    assert [row["budget"]["project"] for row in found.facts["features"]] == [create_id("ACME:Alpha", "feature"), beta]
 
 
 def test_only_an_operator_outside_the_crew_waits_on_the_owner_for_an_approval_due():

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from deckhand import (
     answers,
     asks,
     chores,
+    clock,
     crew,
     decisions,
     features,
@@ -18,6 +20,7 @@ from deckhand import (
     planning,
     queue,
     review,
+    settings,
     spec,
     stalls,
     versions,
@@ -35,6 +38,7 @@ from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
+from tests.test_clock import budgeted
 from tests.test_feature_approval import approve_everything, mapped, reviewed, setup
 from tests.test_implplan import manifest
 from tests.test_queue import alpha, started
@@ -42,6 +46,7 @@ from tests.test_queue import alpha, started
 P1 = create_id("ACME:Alpha", "feature")
 
 TEAM = ["--team-key", "ACME"]
+STARTED = datetime(2026, 11, 30, 9, 15, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -218,8 +223,8 @@ def test_a_bare_change_records_nothing_and_the_item_is_asked_again(state: Path, 
     assert store.writes == []
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert features.approval_gaps(store, feature)[-1:] != []
-    assert "ACME-1: decision item Greeting wording is not decided" in features.approval_gaps(store, feature)
+    assert features.approval_gaps(store, "ACME", feature)[-1:] != []
+    assert "ACME-1: decision item Greeting wording is not decided" in features.approval_gaps(store, "ACME", feature)
 
 
 def test_a_changed_draft_is_asked_again(state: Path, capsys):
@@ -229,11 +234,11 @@ def test_a_changed_draft_is_asked_again(state: Path, capsys):
     gap = "ACME-1: decision item Greeting wording is not decided"
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert gap not in features.approval_gaps(store, feature)
+    assert gap not in features.approval_gaps(store, "ACME", feature)
     mapped_item(store, "'Salut'")
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert gap in features.approval_gaps(store, feature)
+    assert gap in features.approval_gaps(store, "ACME", feature)
 
 
 def test_an_item_outside_the_map_or_with_two_drafts_is_refused(state: Path):
@@ -718,6 +723,7 @@ def test_a_feature_decision_acts_on_the_feature_its_subject_names(state: Path, c
     beta = create_id("ACME:Beta", "feature")
     store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    budgeted(store, beta)
     store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
     beta_feature = features.of_project(store, "ACME", beta)
     for name in planning.SECTIONS:
@@ -794,3 +800,57 @@ def test_a_story_decision_acts_on_the_feature_its_story_belongs_to(
     store.writes.clear()
     Decide(store).apply([nonce, *TEAM])
     assert store.writes == [("put_record", "s3", "decision-item", versions.item_subject("Greeting wording"))]
+
+
+def test_the_budget_answer_sets_two_weeks_and_the_target_date(state: Path, capsys):
+    store = FakeStore()
+    settings.put(store, "ACME", settings.Settings())
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    clock.start(store, "ACME", store.project(P1), STARTED)
+    at = STARTED + timedelta(hours=2)
+    Decide(store, now=lambda: at).context(["budget", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    asked = shown["tool_input"]["questions"][0]
+    assert [o["label"] for o in asked["options"]] == ["One week", "Two weeks"]
+    assert asked["question"].startswith("Set the budget of Alpha? [")
+    record_answer(state, asked, "Two weeks")
+    store.writes.clear()
+    Decide(store).apply([shown["nonce"], *TEAM])
+    settled = settings.issue_id("ACME")
+    assert store.writes == [
+        ("set_project_dates", P1, "2026-11-30", "2026-12-14"),
+        ("put_record", settled, "budget", P1),
+    ]
+    [held] = [r for r in store.records(settled) if r.kind == "budget"]
+    assert (held.version, held.data["answer"], held.data["weeks"]) == ("2026-11-30T11:15:00Z", "Two weeks", 2)
+    assert clock.of(store, "ACME", store.project(P1), at).weeks == 2
+
+
+def test_an_answer_off_the_budget_options_is_refused(state: Path, capsys):
+    store = FakeStore()
+    settings.put(store, "ACME", settings.Settings())
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    clock.start(store, "ACME", store.project(P1), STARTED)
+    Decide(store, now=lambda: STARTED).context(["budget", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], "Three weeks")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="not one of One week, Two weeks"):
+        Decide(store).apply([shown["nonce"], *TEAM])
+    assert store.writes == []
+
+
+def test_a_budget_answered_after_approval_is_refused(state: Path, capsys):
+    store = FakeStore()
+    settings.put(store, "ACME", settings.Settings())
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    clock.start(store, "ACME", store.project(P1), STARTED)
+    store.create_issue("s1", "ACME", "One", "Outcome.", P1, [])
+    Decide(store, now=lambda: STARTED).context(["budget", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], "Two weeks")
+    store.put_record("s1", Record("feature-approval", P1, "1", "person:s", {}))
+    store.writes.clear()
+    with pytest.raises(Refusal, match="its budget is set only in planning"):
+        Decide(store).apply([shown["nonce"], *TEAM])
+    assert store.writes == []
