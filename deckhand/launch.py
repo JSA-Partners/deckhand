@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -71,14 +72,18 @@ def make_hand_input(ref: str, kind: str, fresh: bool = False) -> Path:
     try:
         if not folder.is_symlink():
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Opened without following a link, so a folder swapped after this cannot redirect the clearing.
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError:
-        pass
-    if folder.is_symlink() or not folder.is_dir():
-        raise Refusal(f"{folder} is not a plain folder; remove it so the hand can hand in its files there")
-    # A new run must never hand in a file the last one left.
-    for entry in folder.iterdir() if fresh else ():
-        if entry.is_symlink() or not entry.is_dir():
-            entry.unlink()
+        raise Refusal(f"{folder} is not a plain folder; remove it so the hand can hand in its files there") from None
+    try:
+        # A new run must never hand in a file the last one left.
+        for entry in os.scandir(fd) if fresh else ():
+            if not entry.is_dir(follow_symlinks=False):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(entry.name, dir_fd=fd)
+    finally:
+        os.close(fd)
     return folder
 
 
