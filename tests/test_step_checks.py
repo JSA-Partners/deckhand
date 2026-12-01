@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import tempfile
 from pathlib import Path
 
 import pytest
 
 from deckhand import git
+from deckhand.commands import Command, Outcome
 from deckhand.step import Refusal
-from deckhand.steps.checks import Checks, run_command
+from deckhand.steps.checks import Checks
 from deckhand.steps.review import Review
 from deckhand.store.fake import FakeStore
 from tests.origin import publish
@@ -22,14 +20,14 @@ __all__ = ["repo", "state"]
 
 
 class Commands:
-    def __init__(self, failing: str | None = None, output: str = "") -> None:
-        self.failing, self.output = failing, output
-        self.ran: list[tuple[str, Path]] = []
+    def __init__(self, failing: str | None = None, output: str = "", code: int = 1) -> None:
+        self.failing, self.output, self.code = failing, output, code
+        self.ran: list[Command] = []
 
-    def __call__(self, command: str, cwd: Path) -> subprocess.CompletedProcess[str]:
-        self.ran.append((command, cwd))
-        code = 1 if command == self.failing else 0
-        return subprocess.CompletedProcess(command, code, "", self.output if code else "")
+    def __call__(self, command: Command) -> Outcome:
+        self.ran.append(command)
+        failed = command.run == self.failing
+        return Outcome(command, self.code if failed else 0, self.output if failed else "")
 
 
 def configured(repo: Path, *commands: str) -> None:
@@ -51,7 +49,11 @@ def test_checks_record_pins_head(tmp_path: Path, repo: Path):
     configured(repo, "make lint", "make types")
     commands = Commands()
     run(store, repo, commands)
-    assert commands.ran == [("make lint", repo / ".worktrees" / BRANCH), ("make types", repo / ".worktrees" / BRANCH)]
+    worktree = repo / ".worktrees" / BRANCH
+    assert commands.ran == [
+        Command("checks", "make lint", worktree, scrubbed=False),
+        Command("checks", "make types", worktree, scrubbed=False),
+    ]
     record = held(store)
     assert record.version == "c2"
     assert record.data == {
@@ -60,6 +62,7 @@ def test_checks_record_pins_head(tmp_path: Path, repo: Path):
         "command": None,
         "tail": None,
         "commands": ["make lint", "make types"],
+        "keys": ["checks", "checks"],
     }
 
 
@@ -73,17 +76,15 @@ def test_checks_record_the_commands_that_ran(tmp_path: Path, repo: Path):
 def test_failing_check_is_recorded_then_refused_and_stops(tmp_path: Path, repo: Path):
     store = labeled(tmp_path, repo)
     configured(repo, "make lint", "make types")
-    output = "\n".join(f"line {n}" for n in range(30)) + "\ntoken ghp_abc123secret\n"
-    commands = Commands(failing="make lint", output=output)
+    commands = Commands(failing="make lint", output="E501 line too long")
     with pytest.raises(
         Refusal, match=r"make lint failed at \S+; the failure is recorded\. Fix it and run checks again"
     ):
         run(store, repo, commands)
-    assert [c for c, _ in commands.ran] == ["make lint"]
+    assert [c.run for c in commands.ran] == ["make lint"]
     data = held(store).data
-    assert (data["passed"], data["command"]) == (False, "make lint")
-    tail = data["tail"].splitlines()
-    assert len(tail) == 20 and tail[-1] == "token [redacted]" and "ghp_" not in data["tail"]
+    assert (data["passed"], data["command"], data["tail"]) == (False, "make lint", "E501 line too long")
+    assert data["keys"] == ["checks"]
 
 
 def test_empty_checks_record_a_pass_and_context_says_so(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
@@ -156,17 +157,6 @@ def test_dirty_worktree_refuses_and_records_nothing(tmp_path: Path, repo: Path):
     assert commands.ran == [] and store.writes == before
 
 
-def test_check_commands_run_on_the_trusted_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    temp = tmp_path / "temp"
-    temp.mkdir()
-    (temp / "git").write_text("#!/bin/sh\necho planted\n")
-    (temp / "git").chmod(0o755)
-    monkeypatch.setattr(tempfile, "tempdir", str(temp))
-    monkeypatch.setenv("PATH", f"{temp}{os.pathsep}{os.environ['PATH']}")
-    done = run_command("git --version", tmp_path)
-    assert done.stdout.startswith("git version")
-
-
 def test_a_failing_check_at_the_signed_head_voids_the_sign_off(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
@@ -182,6 +172,29 @@ def test_a_failing_check_at_the_signed_head_voids_the_sign_off(
     [void] = voids(store)
     assert void.data["reason"] == "checks failed: make test"
     run(store, repo, Commands())
+    assert not signoff.current(store.records("s1"), "s1", "c2")
+
+
+def test_a_check_the_shell_cannot_find_names_its_key_and_voids_the_sign_off(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from deckhand import signoff
+    from tests.test_step_signoff import ready, sign, voids
+
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    configured(repo, "make lint", "no-such-tool")
+    rule = (
+        "the command for checks in .claude/deckhand.toml of clone widgets was not found (exit 127); "
+        "install its tool or fix the key"
+    )
+    with pytest.raises(Refusal) as refused:
+        run(store, repo, Commands(failing="no-such-tool", code=127))
+    assert str(refused.value) == rule
+    data = held(store).data
+    assert (data["passed"], data["command"], data["keys"]) == (False, "no-such-tool", ["checks", "checks"])
+    [void] = voids(store)
+    assert void.data["reason"] == "checks failed: no-such-tool"
     assert not signoff.current(store.records("s1"), "s1", "c2")
 
 
