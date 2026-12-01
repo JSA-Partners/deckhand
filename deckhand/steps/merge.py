@@ -104,17 +104,19 @@ class Merge(StoryStep):
         mergeable = pr["mergeable"]
         if mergeable == CONFLICTING:
             self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
+        start = self._clock()
         if pr["isDraft"]:
             gh.mark_ready(pr["number"], repo, self._runner)
-        start = self._clock()
         while True:
             found = gh.checks(pr["number"], repo, self._runner, at.policy.ignored_checks)
             if found.state == "fail":
                 failed = "checks failed: " + ", ".join(found.failing)
                 self._void(at.story, held, failed, signoff.CHECKS_FAILED, pr, repo)
-            if found.state == "pass" and mergeable != UNKNOWN:
-                break
             waited = self._clock() - start
+            # A check the ready event starts registers only after a moment, so an early pass may miss it.
+            settled = not pr["isDraft"] or waited >= INTERVAL
+            if found.state == "pass" and settled and mergeable != UNKNOWN:
+                break
             if waited >= WAIT:
                 pending = "checks" if found.state == "pending" else "mergeability"
                 print(f"{pending} pending, run merge apply {ref} again")

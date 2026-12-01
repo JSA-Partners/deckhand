@@ -420,7 +420,7 @@ def test_a_not_mergeable_refusal_without_a_conflict_does_not_void(
     store = ready(tmp_path, repo, state, capsys)
     sign(store, repo, state, capsys)
     before = list(store.writes)
-    gh = Gh(mergeable=["MERGEABLE", mergeable], refused=BLOCKED)
+    gh = Gh(mergeable=["MERGEABLE", "MERGEABLE", mergeable], refused=BLOCKED)
     with pytest.raises(GhError, match="base branch policy prohibits the merge"):
         merge(store, repo, gh)
     assert voids(store) == [] and store.writes == before
@@ -463,7 +463,7 @@ def test_an_ignored_pending_check_does_not_hold_the_merge(
     ignoring(repo, "check 1")
     store = ready(tmp_path, repo, state, capsys)
     sign(store, repo, state, capsys)
-    gh, clock = Gh(buckets=[["pass", "pending"]]), Clock()
+    gh, clock = Gh(buckets=[["pass", "pending"]], draft=False), Clock()
     merge(store, repo, gh, clock)
     assert len(gh.ran("gh", "pr", "merge")) == 1 and clock.slept == []
 
@@ -493,3 +493,69 @@ def test_merge_context_json_of_a_merged_story_names_its_after_merge_work(capsys:
     assert json.loads(capsys.readouterr().out) == {
         "merged": "ACME-1 has merged; do its after-merge items from deckhand after context ACME-1"
     }
+
+
+class NoChecks(Gh):
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:3] == ["gh", "pr", "checks"]:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 1, "", "no checks reported on the 'deckhand/acme-1' branch")
+        return super().__call__(argv, cwd, stdin)
+
+
+def after_ready(gh: Gh) -> list[list[str]]:
+    calls = [argv for argv in gh.argvs if argv[:2] == ["gh", "pr"]]
+    return calls[calls.index(["gh", "pr", "ready", "7", "--repo", "acme/widgets"]) :]
+
+
+SETTLED = [
+    ["gh", "pr", "ready", "7", "--repo", "acme/widgets"],
+    ["gh", "pr", "checks", "7", "--repo", "acme/widgets", "--json", "name,bucket"],
+    ["gh", "pr", "list", "--repo", "acme/widgets", "--head", "acme-1-orders", "--state", "open",
+     "--json", "number,url,isDraft,headRefOid,mergeable", "--limit", "1"],
+    ["gh", "pr", "checks", "7", "--repo", "acme/widgets", "--json", "name,bucket"],
+    ["gh", "pr", "merge", "7", "--repo", "acme/widgets", "--squash", "--match-head-commit", "c2"],
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("make", [Gh, NoChecks], ids=["pass", "no checks reported"])
+def test_a_pass_read_right_after_ready_waits_for_the_checks_ready_starts(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], make: type[Gh]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh, clock = make(), Clock()
+    merge(store, repo, gh, clock)
+    assert after_ready(gh) == SETTLED and clock.slept == [15] and voids(store) == []
+
+
+def test_a_fail_read_right_after_ready_voids_at_once(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh, clock = Gh(buckets=[["fail"]]), Clock()
+    with pytest.raises(Refusal, match="checks failed: check 0"):
+        merge(store, repo, gh, clock)
+    assert after_ready(gh) == [
+        ["gh", "pr", "ready", "7", "--repo", "acme/widgets"],
+        ["gh", "pr", "checks", "7", "--repo", "acme/widgets", "--json", "name,bucket"],
+        ["gh", "pr", "ready", "7", "--repo", "acme/widgets", "--undo"],
+    ]
+    assert clock.slept == [] and [v.data["cause"] for v in voids(store)] == ["checks-failed"]
+
+
+def test_a_pull_request_already_ready_merges_on_its_first_pass(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh, clock = Gh(buckets=[["pass"]], draft=False), Clock()
+    merge(store, repo, gh, clock)
+    assert gh.ran("gh", "pr", "ready") == [] and clock.slept == []
+    assert [argv[:3] for argv in gh.argvs if argv[:2] == ["gh", "pr"]][-2:] == [
+        ["gh", "pr", "checks"],
+        ["gh", "pr", "merge"],
+    ]
+    [merged] = gh.ran("gh", "pr", "merge")
+    assert merged == ["gh", "pr", "merge", "7", "--repo", "acme/widgets", "--squash", "--match-head-commit", "c2"]
