@@ -6,6 +6,7 @@ from deckhand import features, ops, startable
 from deckhand.actions import Heal
 from deckhand.features import Feature, Phase
 from deckhand.linear.client import LinearError
+from deckhand.records import Record, epoch
 from deckhand.store import Store, shared
 from deckhand.store.shared import Shared
 
@@ -19,9 +20,14 @@ def found(store: Store, feature: Feature) -> list[Shared]:
     return [row for key, row in sorted(won.items()) if row.issue not in feature.issues and not _covered(feature, row)]
 
 
+# A crew member whose cache never held the stray writes at a lower version, yet its record is the newer one.
 def _covered(feature: Feature, row: Shared) -> bool:
     held = feature.shared.get((row.record.kind, row.record.subject))
-    return held is not None and held.seq >= row.version
+    return held is not None and (held.seq >= row.version or _written(held) > _written(row.record))
+
+
+def _written(record: Record) -> float:
+    return epoch(record.at) if record.at else 0.0
 
 
 # A heal waiting in the outbox already outranks the record that left, so it is not written again each tick.
@@ -72,10 +78,20 @@ def heal(store: Store, held: Heal) -> str | None:
     if story is not None and story["project"] == held.project and not story["archived"]:
         return f"{named} is on {held.left_ref}, which is in the feature again; it is not written again"
     ops.ensure_record(store, held.anchor, held.record)
+    key = (held.record.kind, held.record.subject)
     left = f"{named} was on {held.left_ref}, which left the feature"
-    if (held.record.kind, held.record.subject) in store.project_queued(held.project):
+    if store.project_queued(held.project).get(key, 0) > _landed(store, held, key):
         return f"{left}; it is queued for {held.anchor_ref} until Linear takes it"
     return f"{left}; it is written again on {held.anchor_ref}"
+
+
+# A heal takes a version above every cached and queued one, so an older queued row of the key never means it waits.
+def _landed(store: Store, held: Heal, key: tuple[str, str]) -> int:
+    rows = store.project_records(held.project)
+    return max(
+        (row.version for row in rows if row.issue == held.anchor and (row.record.kind, row.record.subject) == key),
+        default=0,
+    )
 
 
 # The snapshot's URL is the story's own Linear URL, so naming the story costs no read.

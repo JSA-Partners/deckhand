@@ -12,14 +12,16 @@ from deckhand.linear.client import LinearError
 from deckhand.reconcile import reconcile
 from deckhand.records import Record
 from deckhand.retry import RETRY_AFTER
+from deckhand.store import Store
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
+from tests.fake_graphql import FakeGraphQL
 from tests.shell import Shell
 from tests.test_crew import joined
 from tests.test_feature_approval import P1
 from tests.test_reconcile import BEA, seen_by
-from tests.test_shared import PROJECT, STORY, A, creates, down, opened, two_stories
+from tests.test_shared import PROJECT, STORY, A, B, creates, down, opened, two_stories
 from tests.test_step_hand import ME, building, clone
 
 __all__ = ["clone"]
@@ -285,3 +287,66 @@ def test_a_feature_over_the_team_limit_heals_nothing(clone: Path):
     assert seen.reading is not None
     assert "more features are open than the team's limit of 1: Beta" in seen.reading.notes
     assert [h for f in flushed(store, ME) for h in f.heals] == []
+
+
+def approved(by: str, content: str) -> Record:
+    return Record(features.APPROVAL, PROJECT, content, "person:sess", {"answer": "Approve", "by": by})
+
+
+def loaded(store: Store) -> features.Feature:
+    project = store.project(PROJECT)
+    assert project is not None
+    return features.load(store, project)
+
+
+def versions(client: FakeGraphQL) -> list[int]:
+    return [e["version"] for sent in creates(client) for e in json.loads(sent["metadata"]["records"])]
+
+
+def test_a_fresh_approval_at_a_lower_version_is_never_overwritten_by_a_heal(tmp_path: Path):
+    fake = two_stories()
+    first, _ = opened(tmp_path, fake, "a")
+    for content in ("fv1", "fv2"):
+        first.put_record(STORY, approved(A, content))
+    fake.move_issue(STORY, None)
+    second, joiner = opened(tmp_path, fake.operator(B, "Bea"), "b")
+    assert loaded(second).approval is None
+    second.put_record("s2", approved(B, str(loaded(second).version)))
+    assert versions(joiner) == [1]
+    feature = loaded(first)
+    assert strays.heals(first, feature, A) == [] and strays.found(first, feature) == []
+    for store in (first, second):
+        feature = loaded(store)
+        assert features.phase(feature) is Phase.BUILDING and not feature.reapproval_due
+        assert feature.approval is not None and feature.approval.data["by"] == B
+
+
+def test_a_stray_newer_than_the_feature_record_still_heals(tmp_path: Path):
+    fake = two_stories()
+    second, _ = opened(tmp_path, fake.operator(B, "Bea"), "b")
+    second.put_record("s2", approved(B, "fv1"))
+    first, client = opened(tmp_path, fake, "a")
+    loaded(first)
+    first.put_record(STORY, approved(A, "fv2"))
+    fake.move_issue(STORY, None)
+    feature = loaded(first)
+    assert feature.approval is not None and feature.approval.data["by"] == B
+    [heal] = strays.heals(first, feature, A)
+    assert (heal.left, heal.anchor, heal.record.version) == (STORY, "s2", "fv2")
+    assert strays.heal(first, heal) == LEFT and versions(client)[-1] == 3
+    feature = loaded(first)
+    assert feature.approval is not None and feature.approval.data["by"] == A
+    assert strays.heals(first, feature, A) == []
+
+
+def test_a_landed_heal_with_an_older_queued_row_does_not_say_queued(tmp_path: Path):
+    fake = two_stories()
+    fake.create_issue("s3", "ACME", "Elsewhere", "Outcome.", None, [])
+    store, client = opened(tmp_path, fake)
+    client.fail = [down()]
+    store.put_record("s3", approved(A, "fv1"))
+    store.put_record(STORY, approved(A, "fv2"))
+    fake.move_issue(STORY, None)
+    [heal] = strays.heals(store, loaded(store), A)
+    assert strays.heal(store, heal) == LEFT
+    assert store.project_queued(PROJECT) == {(features.APPROVAL, PROJECT): 1}
