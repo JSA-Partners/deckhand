@@ -60,7 +60,7 @@ def read_toml(path: Path) -> dict[str, Any]:
     except UnicodeDecodeError:
         raise Refusal(f"{path}: not valid UTF-8") from None
     except OSError as error:
-        raise Refusal(f"{path}: cannot be read: {error.strerror}") from None
+        raise Refusal(f"{path}: cannot be read: {error.strerror or error}") from None
 
 
 def team_key(parsed: dict) -> str:

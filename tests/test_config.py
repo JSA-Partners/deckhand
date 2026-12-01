@@ -64,6 +64,19 @@ def test_a_toml_typo_names_its_line_and_column(tmp_path):
     assert "line 2, column" in refused.value.rule
 
 
+def test_an_unreadable_config_with_no_strerror_still_says_why(tmp_path, monkeypatch):
+    path = write_config(tmp_path, "slot_cap = 2\n")
+
+    def unreadable(*args, **kwargs):
+        raise OSError("the disk went away")
+
+    monkeypatch.setattr(Path, "open", unreadable)
+    with pytest.raises(Refusal) as refused:
+        LocalConfig.load(path)
+
+    assert refused.value.rule == f"{path}: cannot be read: the disk went away"
+
+
 def test_an_empty_clone_path_refuses(tmp_path):
     path = write_config(tmp_path, '[clones]\n"acme/widgets" = ""\n')
 
