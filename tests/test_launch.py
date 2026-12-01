@@ -548,6 +548,13 @@ def test_a_hand_launch_refuses_a_write_over_its_clone(tmp_path: Path, home: Path
     assert refused.value.rule == f"sandbox_write entry {clone} would open {clone}, which a hand must never write"
 
 
+def test_a_hand_launch_refuses_a_read_over_its_worktree(tmp_path: Path, home: Path, reach: dict) -> None:
+    worktree = tmp_path / "clone" / ".worktrees" / "acme-7"
+    with pytest.raises(Refusal) as refused:
+        reach_settings(tmp_path, reach, [str(worktree)])
+    assert refused.value.rule == f"sandbox_read entry {worktree} would make {worktree} unwritable to a hand"
+
+
 def test_a_hand_reads_only_what_it_needs_in_home(tmp_path: Path, home: Path, reach: dict) -> None:
     hand = reach_settings(tmp_path, reach, ["~/.cargo"])
     plugin = reach["plugin"]

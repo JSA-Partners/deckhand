@@ -146,6 +146,15 @@ def test_a_live_hand_is_adopted_though_a_sandbox_write_folder_is_missing(clone: 
     assert shell.launches() == [] and FETCH not in argvs(shell)
 
 
+def test_a_dead_hand_of_the_same_name_is_not_adopted_past_a_missing_folder(clone: Path, rows: LocalState, db: Path):
+    path = config.config_dir() / config.FILE
+    path.write_text('sandbox_write = ["~/missing"]\n' + path.read_text())
+    store, shell = building(), Shell(row("ACME-1", "working"))
+    line = acts(rows, db, shell, store).run(a_launch(store, clone))
+    assert line == "ACME-1: sandbox_write entry ~/missing does not exist, so a hand could plant a link there"
+    assert rows.hands() == {} and shell.launches() == []
+
+
 class Unreachable(FakeStore):
     def assign(self, issue: str, user: str) -> None:
         raise LinearError("unreachable", "Linear did not answer")
