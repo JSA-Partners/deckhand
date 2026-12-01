@@ -59,7 +59,9 @@ def test_a_config_with_no_clones_marks_the_link_not_configured(monkeypatch: pyte
 def test_links_share_one_memo_of_team_ids_until_it_is_refreshed(monkeypatch: pytest.MonkeyPatch) -> None:
     given: list[dict] = []
 
-    def open_store(role: str, teams: dict[str, str] | None = None, person: object = None) -> CachedStore:
+    def open_store(
+        role: str, teams: dict[str, str] | None = None, person: object = None, places: object = None
+    ) -> CachedStore:
         given.append(teams)
         return CachedStore(FakeStore())
 

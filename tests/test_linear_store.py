@@ -1237,7 +1237,7 @@ def test_an_app_store_writes_a_shared_record_as_the_person(tmp_path: Path) -> No
     app = LinearStore(app_client, LocalRecords(path), role="app", person=lambda: person)
     app.put_record("s1", shared_item())
     assert app_client.calls == []
-    assert person_client.names == ["Viewer", "Issue", "AttachmentCreate"]
+    assert person_client.names == ["Issue", "Viewer", "AttachmentCreate"]
     assert app.records("s1") == [shared_item()] and LocalRecords(path).records("s1") == []
     assert app.flush() == []
 

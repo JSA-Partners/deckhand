@@ -35,6 +35,7 @@ class Snapshots:
         now: Callable[[], str],
         role: str = "person",
         person: Callable[[], Store] | None = None,
+        places: dict[str, tuple[str, str]] | None = None,
     ) -> None:
         self._cache = cache
         self._linear = linear
@@ -42,7 +43,7 @@ class Snapshots:
         self._role = role
         self._person = person
         self._me: dict | None = None
-        self._places: dict[str, tuple[str, str]] = {}
+        self._places = places if places is not None else {}
 
     def saw(self, issue: str, ref: str, url: str) -> None:
         self._places[issue] = (ref, url)
@@ -84,8 +85,6 @@ class Snapshots:
 
     def _send(self, issue: str) -> tuple[str, str] | None:
         try:
-            if self._me is None:
-                self._me = self._linear.viewer()
             if issue not in self._places:
                 self._linear.issue(issue)
         except LinearError as error:
@@ -93,6 +92,11 @@ class Snapshots:
         if issue not in self._places:
             return issue, "no Linear issue has that id"
         ref, link = self._places[issue]
+        try:
+            if self._me is None:
+                self._me = self._linear.viewer()
+        except LinearError as error:
+            return ref, _problem(error)
         while True:
             built = self._cache.build(issue, self._me["id"])
             if not built[2]:
@@ -122,10 +126,12 @@ class Snapshots:
             return None
         except LinearError as error:
             return _problem(error)
-        # A snapshot readers would drop never replaces the ones they keep.
-        kept = replaced if made["creator"] == me else []
-        self._cache.landed(issue, made, seqs, kept)
-        for id in kept:
+        # Readers drop a snapshot whose creator is not its writer, so it has not landed.
+        if made["creator"] != me:
+            self._me = None
+            return f"Linear recorded the snapshot under {made['creator']}, not {me}"
+        self._cache.landed(issue, made, seqs, replaced)
+        for id in replaced:
             if id != made["id"]:
                 self._delete(id)
         return None

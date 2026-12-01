@@ -86,7 +86,9 @@ def opened(
 ) -> dict[str, CountingStore]:
     found = {"app": counting_store(team), "person": counting_store(team)}
 
-    def open_store(role: str, teams: dict[str, str] | None = None, person: object = None) -> CachedStore:
+    def open_store(
+        role: str, teams: dict[str, str] | None = None, person: object = None, places: object = None
+    ) -> CachedStore:
         found[role].opens += 1
         return CachedStore(found[role])
 
@@ -310,14 +312,15 @@ def test_every_measured_command_stays_under_ten_queries(
 
 
 # Exempt from the bound: every write clears the memo, so each story's ensure reads follow its own write.
-def test_stories_apply_reads_a_fixed_seven_plus_four_per_new_story(tmp_path: Path, linear: Serve):
+def test_stories_apply_reads_a_fixed_six_plus_three_per_new_story_and_the_writer_once(tmp_path: Path, linear: Serve):
     keys = (("a", []), ("b", ["a"]), ("c", ["b"]), ("d", ["a"]))
     path = tmp_path / "map.json"
     path.write_text(json.dumps([entry(key, depends_on=deps) for key, deps in keys]))
     store = unmapped()
     served = linear(store)
     Stories(None).apply([*TEAM, "--file", str(path)])
-    assert len(queries(served)) <= 7 + 4 * len(keys)
+    assert queries(served).count("Viewer") == 1
+    assert len([name for name in queries(served) if name != "Viewer"]) <= 6 + 3 * len(keys)
     assert "IssueRelations" not in queries(served)
     served = linear(store)
     Stories(None).apply([*TEAM, "--file", str(path)])

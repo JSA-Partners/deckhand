@@ -57,6 +57,7 @@ class Flaky(FakeGraphQL):
         self.frozen: list[dict[str, Any]] | None = None
         self.undeletable: list[Exception] = []
         self.blind: list[Exception] = []
+        self.stranger: str | None = None
 
     def _Viewer(self, variables: dict[str, Any]) -> dict[str, Any]:
         if self.blind:
@@ -75,6 +76,8 @@ class Flaky(FakeGraphQL):
         made = super()._AttachmentCreate(variables)
         if self.lost and self.lost.pop(0):
             raise LinearError("network", "Linear is unreachable")
+        if self.stranger is not None:
+            made["attachmentCreate"]["attachment"]["creator"] = {"id": self.stranger}
         return made
 
     def _attachments(self, id: str) -> dict[str, Any]:
@@ -182,7 +185,7 @@ def test_the_previous_snapshot_is_deleted_only_after_the_new_one_is_created(tmp_
     store, client = opened(tmp_path, fake)
     store.put_record(STORY, item("s1:q1"))
     [old] = fake.attachments_of(STORY)
-    assert client.names == ["Viewer", "Issue", "AttachmentCreate"]
+    assert client.names == ["Issue", "Viewer", "AttachmentCreate"]
     client.calls.clear()
     store.put_record(STORY, item("s1:q2"))
     assert client.names == ["AttachmentCreate", "AttachmentDelete"]
@@ -348,7 +351,44 @@ def test_a_failed_viewer_read_keeps_the_row_and_returns(tmp_path: Path, capsys: 
     store, client = opened(tmp_path, fake)
     client.blind = [down()]
     store.put_record(STORY, item())
-    line = f"Linear did not take the decision-item record for {STORY} yet; the engine sends it\n"
+    line = "Linear did not take the decision-item record for ACME-1 yet; the engine sends it\n"
     assert capsys.readouterr().err == line
     assert creates(client) == []
     assert store.flush() == [] and store.records(STORY) == [item()]
+
+
+def test_a_snapshot_created_under_another_user_is_a_failed_send(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1"))
+    [old] = fake.attachments_of(STORY)
+    client.stranger = "user-z"
+    store.put_record(STORY, item("s1:q2"))
+    line = "Linear did not take the decision-item record for ACME-1 yet; the engine sends it\n"
+    assert capsys.readouterr().err == line
+    assert deleted(client) == [] and old in fake.attachments_of(STORY)
+    assert store.records(STORY) == [item("s1:q1")]
+    client.stranger = None
+    assert store.flush() == []
+    assert deleted(client) == [old["id"]]
+    assert store.records(STORY) == [item("s1:q1"), item("s1:q2")]
+
+
+def test_a_lagging_read_keeps_a_snapshot_from_this_machine_that_another_did_not_fold(tmp_path: Path) -> None:
+    fake = team()
+    here, client = opened(tmp_path, fake, "here")
+    there, _ = opened(tmp_path, fake, "there")
+    here.put_record(STORY, item("s1:q1"))
+    mine = client._attachments(STORY)["nodes"]
+    there.put_record(STORY, item("s1:q2"))
+    client.frozen = [n for n in client._attachments(STORY)["nodes"] if n not in mine]
+    here.project_issues(PROJECT)
+    assert here.records(STORY) == [item("s1:q1"), item("s1:q2")]
+    client.frozen = None
+    there.project_issues(PROJECT)
+    there.put_record(STORY, item("s1:q3"))
+    here.project_issues(PROJECT)
+    assert here.records(STORY) == [item("s1:q1"), item("s1:q2"), item("s1:q3")]
+    assert len(fake.attachments_of(STORY)) == 1

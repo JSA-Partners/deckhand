@@ -18,8 +18,11 @@ def _at(attachment: dict) -> str:
     return attachment["metadata"]["at"]
 
 
-def _newer(at: str, than: str | None) -> bool:
-    return than is None or epoch(at) > epoch(than)
+def _covered(rows: list[Shared], won: dict[tuple[str, str], Shared]) -> bool:
+    return all(
+        (s.record.kind, s.record.subject) in won and won[s.record.kind, s.record.subject].version >= s.version
+        for s in rows
+    )
 
 
 class SharedCache:
@@ -38,7 +41,8 @@ class SharedCache:
                 raise
             db.execute("COMMIT")
 
-    # A read replaces a writer's snapshots only with a newer one, so a read that lags a write never drops it.
+    # Newest first, a snapshot is kept unless the ones kept already cover its records, so a lagging read drops
+    # nothing it lacks and an old snapshot comes back only when it holds something newer ones do not.
     def absorb(self, issue: str, attachments: list[dict]) -> None:
         found = [a for a in attachments if shared.valid(a)]
         if not found:
@@ -50,12 +54,15 @@ class SharedCache:
                 if attachment["id"] not in doomed:
                     by.setdefault(attachment["creator"], []).append(attachment)
             for writer, read in by.items():
-                held = db.execute("SELECT at FROM shared WHERE issue = ? AND writer = ?", (issue, writer)).fetchall()
-                newest = max((at for (at,) in held), key=epoch, default=None)
-                if not any(_newer(_at(a), newest) for a in read):
-                    continue
+                held = db.execute("SELECT body FROM shared WHERE issue = ? AND writer = ?", (issue, writer))
+                candidates = {a["id"]: a for a in [*(json.loads(body) for (body,) in held), *read]}
+                won: dict[tuple[str, str], Shared] = {}
                 db.execute("DELETE FROM shared WHERE issue = ? AND writer = ?", (issue, writer))
-                for attachment in read:
+                for attachment in sorted(candidates.values(), key=lambda a: (epoch(_at(a)), a["id"]), reverse=True):
+                    rows = shared.decoded(issue, attachment)
+                    if _covered(rows, won):
+                        continue
+                    won = shared.winners([*won.values(), *rows])
                     self._keep(db, issue, attachment)
 
     @staticmethod
