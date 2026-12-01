@@ -44,6 +44,8 @@ def _parse(args: list[str]) -> dict:
 class Draft(StoryStep):
     def context(self, args: list[str]) -> None:
         parsed = _parse(args)
+        if not parsed["json"]:
+            inputs.name_folder()
         store = self._store_for_run()
         feature = features.owning(store, team_key(parsed), parsed["words"][0])
         story = features.story(store, feature, parsed["words"][0])

@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from deckhand import config, hosts
+from deckhand import config, hosts, sandbox
 from deckhand.step import Refusal
 
 SEGMENT = "statusline-segment"
@@ -35,7 +35,7 @@ class Places:
     @classmethod
     def here(cls) -> Places:
         home = Path.home()
-        claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude").expanduser()
+        claude = sandbox.claude_dir()
         ccline = Path(os.environ.get("CCLINE_HOME") or home / ".claude" / "ccline").expanduser()
         darwin = sys.platform == "darwin"
         return cls(

@@ -34,6 +34,14 @@ def isolated_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clean_env: N
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path / "isolated-state"))
 
 
+# A hand's input folder is made under the sandbox temp folder, which a test keeps in its own folder.
+@pytest.fixture(autouse=True)
+def isolated_sandbox_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "claude-tmp"
+    monkeypatch.setattr(launch, "sandbox_tmp", lambda: [folder])
+    return folder
+
+
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "isolated-home").mkdir()
@@ -49,6 +57,17 @@ def isolated_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+
+@pytest.fixture
+def hand_in(monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], str]:
+    def started(ref: str, kind: str) -> str:
+        monkeypatch.setenv("DECKHAND_ROLE", "hand")
+        monkeypatch.setenv("DECKHAND_HAND_KIND", kind)
+        monkeypatch.setenv("DECKHAND_SPIKE" if kind == launch.SPIKE else "DECKHAND_STORY", ref)
+        return f"input folder: {launch.hand_input(ref, kind)}"
+
+    return started
 
 
 @pytest.fixture

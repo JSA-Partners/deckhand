@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -12,9 +13,11 @@ from deckhand import git, process
 from deckhand.config import LocalConfig
 from deckhand.policy import Policy
 from deckhand.sandbox import (
-    CREDENTIALS,
+    CLAUDE_DENIED,
+    DENIED_READS,
     Protected,
     check_sandbox_read,
+    claude_dir,
     forms,
     plugin_root,
     readable,
@@ -31,6 +34,7 @@ CAPTAIN_ALLOW = ["Bash(deckhand *)", "Read", "Grep", "Glob", "Agent", "AskUserQu
 CAPTAIN_ALLOW += ["Skill(deckhand:feature)", "Skill(deckhand:signoff)", "Skill(superpowers:*)", "Skill(impeccable:*)"]
 CAPTAIN_DENY = ["SendMessage", "PushNotification", "NotebookEdit", "mcp__*"]
 INPUT = "deckhand-input"
+TRANSCRIPTS = "/**/*.jsonl"
 CAPTAIN_SETTINGS = "captain-settings.json"
 CLAUDE_CONFIG = (
     ".claude/settings.json",
@@ -49,6 +53,7 @@ STORY, DRAFT, SPIKE = "story", "draft", "spike"
 PROMPTS = {STORY: "/deckhand:story {}", DRAFT: "/deckhand:draft {}", SPIKE: "/deckhand:spike {}"}
 BACKGROUNDED = re.compile(r"^backgrounded \u00b7 (\w+)", re.MULTILINE)
 COPY = re.compile(r"started a copy as (\w+)")
+UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
 
 # A sandboxed shell's $TMPDIR points here, so a hand writes its input files under it.
@@ -58,6 +63,30 @@ def sandbox_tmp() -> list[Path]:
 
 def input_roots(temp: Path | None = None) -> list[Path]:
     return forms(temp or Path(tempfile.gettempdir()), *sandbox_tmp())
+
+
+def hand_input(ref: str, kind: str) -> Path:
+    return sandbox_tmp()[0] / f"deckhand-{kind}-{UNSAFE.sub('-', ref)}"
+
+
+def make_hand_input(ref: str, kind: str, fresh: bool = False) -> Path:
+    folder = hand_input(ref, kind)
+    try:
+        if not folder.is_symlink():
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Opened without following a link, so a folder swapped after this cannot redirect the clearing.
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise Refusal(f"{folder} is not a plain folder; remove it so the hand can hand in its files there") from None
+    try:
+        # A new run must never hand in a file the last one left.
+        for entry in os.scandir(fd) if fresh else ():
+            if not entry.is_dir(follow_symlinks=False):
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(entry.name, dir_fd=fd)
+    finally:
+        os.close(fd)
+    return folder
 
 
 def captain_inputs(temp: Path | None = None) -> list[Path]:
@@ -84,16 +113,23 @@ def _guarded(
     protected: Protected, deny: list[str], deny_write: list[str], env: Iterable[str] = SECRET_ENV
 ) -> dict[str, Any]:
     secrets = [str(path) for path in protected.secrets]
-    credentials = forms(*(Path.home() / name for name in CREDENTIALS))
+    claude = claude_dir()
+    credentials = forms(*(Path.home() / name for name in DENIED_READS), *(claude / name for name in CLAUDE_DENIED))
+    # forms refuses a wildcard, so the transcript pattern is joined to each form of the projects folder.
+    projects = forms(claude / "projects")
     permissions_deny = [*deny]
     permissions_deny += [_rule("Read", path, suffix) for path in credentials for suffix in ("", "/**")]
+    permissions_deny += [_rule("Read", path, TRANSCRIPTS) for path in projects]
     for path in protected.secrets:
         permissions_deny += [_rule("Read", path, "/**"), _rule("Edit", path, "/**")]
     permissions_deny += [_rule("Edit", path, "/**") for path in protected.state]
     state = [str(path) for path in protected.state]
     return {
         "deny": permissions_deny,
-        "filesystem": {"denyWrite": secrets + state + deny_write, "denyRead": secrets + [str(p) for p in credentials]},
+        "filesystem": {
+            "denyWrite": secrets + state + deny_write,
+            "denyRead": secrets + [str(p) for p in credentials] + [f"{p}{TRANSCRIPTS}" for p in projects],
+        },
         "credentials": {
             "files": [{"path": path, "mode": "deny"} for path in secrets],
             "envVars": [{"name": name, "mode": "deny"} for name in env],

@@ -67,6 +67,7 @@ def refreshed(clone: Path, add: bool) -> list[tuple[list[str], Path | None]]:
     return [
         (["git", "fetch", "origin", "--prune"], clone),
         (["git", "rev-parse", "--verify", "--quiet", "origin/HEAD"], clone),
+        (["git", "rev-parse", "--git-common-dir"], clone),
         *(added if add else moved),
         (["git", "rev-parse", "HEAD"], planning),
     ]

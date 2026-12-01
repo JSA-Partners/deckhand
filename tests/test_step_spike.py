@@ -104,6 +104,15 @@ def test_a_spike_answer_without_gaps_is_the_answer_alone(tmp_path: Path):
     assert document["body"] == ANSWER
 
 
+def test_spike_context_names_the_hands_input_folder(hand_in, capsys: pytest.CaptureFixture[str]):
+    key = asked()
+    line = hand_in(key, "spike")
+    Spike(FakeStore()).context([key])
+    assert capsys.readouterr().out.splitlines()[0] == line
+    Spike(FakeStore()).context([key, "--json"])
+    assert json.loads(capsys.readouterr().out)["spike"] == key
+
+
 def test_spike_context_json_prints_the_same_facts(capsys: pytest.CaptureFixture[str]):
     key = asked()
     Spike(FakeStore()).context([key])

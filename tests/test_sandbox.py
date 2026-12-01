@@ -51,6 +51,19 @@ def test_a_sandbox_read_entry_that_opens_a_secret_refuses(tmp_path: Path, home: 
         check(tmp_path, reach, [entry])
 
 
+@pytest.mark.parametrize("name", ["", "projects", ".claude.json"])
+def test_a_sandbox_read_entry_in_a_relocated_claude_folder_refuses(
+    tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    claude = tmp_path / "claude-config"
+    (claude / "projects").mkdir(parents=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
+    with pytest.raises(Refusal, match="which a hand must never read"):
+        check(tmp_path, reach, [str(claude / name)])
+    with pytest.raises(Refusal, match="which a hand must never read"):
+        check(tmp_path, reach, ["~/.claude.json"])
+
+
 def test_a_secret_named_in_another_case_refuses_on_macos(
     tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:

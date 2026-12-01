@@ -26,15 +26,17 @@ def _protected() -> launch.Protected:
     return launch.protected(config.config_dir(), answers.state_dir())
 
 
-def settings(ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> dict:
+def settings(ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner, fresh: bool = False) -> dict:
     policy = Policy.load(clone, runner)
-    return launch.hand_settings(ref, clone, worktree, policy, config.local(), _protected(), kind=kind)
+    hand = launch.hand_settings(ref, clone, worktree, policy, config.local(), _protected(), kind=kind)
+    launch.make_hand_input(ref, kind, fresh)
+    return hand
 
 
 def argv(name: str, ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> list[str]:
     plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
     prompt = launch.PROMPTS[kind].format(ref)
-    hand = settings(ref, clone, worktree, kind, runner)
+    hand = settings(ref, clone, worktree, kind, runner, fresh=True)
     return launch.hand_argv(name, hand, prompt, Path(plugin) if plugin else None)
 
 

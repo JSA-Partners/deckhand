@@ -170,6 +170,13 @@ def test_context_prints_the_stub_the_contract_and_the_shape(capsys: pytest.Captu
     assert out.index("# Examples") < out.index("never settled here")
 
 
+def test_draft_context_names_the_hands_input_folder(hand_in, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    line = hand_in("ACME-1", "draft")
+    Draft(store, me=lambda: "viewer-1").context(["ACME-1", *TEAM])
+    assert capsys.readouterr().out.splitlines()[0] == line
+
+
 def test_draft_refused_once_the_draft_is_taken(tmp_path: Path):
     store = setup()
     step = Draft(store, me=lambda: "viewer-1")

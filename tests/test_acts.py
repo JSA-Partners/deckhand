@@ -228,7 +228,10 @@ def test_a_resume_keeps_the_hands_settings_mode_and_plugin(
     monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(plugin))
     wanted(rows, held)
     shell = Shell(row("ACME-1", "stopped"))
+    written = launch.make_hand_input("ACME-1", queue.STORY_HAND) / "QUESTION.json"
+    written.write_text("{}")
     assert acts(rows, db, shell).run(a_resume(held)) is None
+    assert written.exists()
     [(argv, _)] = shell.launches()
     rebuilt = acts_module.settings("ACME-1", clone, held, queue.STORY_HAND, Shell())
     assert argv == [
@@ -564,7 +567,10 @@ def test_an_engine_launch_carries_the_hands_settings(
 ):
     store, shell = building(), Shell()
     action = a_launch(store, clone) if kind == "story" else spike(clone)
+    stale = launch.make_hand_input(ref, kind) / "ANSWER.md"
+    stale.write_text("stale")
     assert acts(rows, db, shell, store).run(action) is None
+    assert not stale.exists()
     settings, worktree = launched_settings(shell)
     env = settings["env"]
     assert (env["DECKHAND_ROLE"], env[variable], env["DECKHAND_HAND_KIND"]) == ("hand", ref, kind)
@@ -574,6 +580,7 @@ def test_an_engine_launch_carries_the_hands_settings(
         assert f"Edit(//{str(form / '.git').lstrip('/')})" in deny
         assert f"Edit(//{str(form / '.claude/settings.json').lstrip('/')})" in deny
     assert str(worktree / ".git") in settings["sandbox"]["filesystem"]["denyWrite"]
+    assert launch.hand_input(ref, kind).is_dir()
 
 
 class Refusing(FakeStore):

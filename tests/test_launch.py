@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -279,7 +280,7 @@ def test_the_captain_writes_only_in_the_deckhand_input_folders(layout: dict) -> 
     assert not {"Write", "Edit"} & set(permissions["allow"])
     assert permissions["additionalDirectories"] == [str(root) for root in roots]
     assert str(Path(tempfile.gettempdir()).resolve() / launch.INPUT) in permissions["additionalDirectories"]
-    assert f"/tmp/claude-{os.getuid()}/{launch.INPUT}" in permissions["additionalDirectories"]
+    assert str(launch.sandbox_tmp()[0] / launch.INPUT) in permissions["additionalDirectories"]
     for path in layout["secrets"]:
         assert rule("Edit", path, "/**") in permissions["deny"]
 
@@ -394,9 +395,7 @@ def test_file_tools_write_only_in_working_directories(
     policy = Policy(repository_label="widgets")
     permissions = launch.hand_settings("ACME-7", tmp_path, tmp_path, policy, LocalConfig(), protected)["permissions"]
     assert permissions["blockWritesOutsideWorkingDirectories"] is True
-    uid = os.getuid()
-    sandbox_tmp = [f"/tmp/claude-{uid}", str(Path(f"/tmp/claude-{uid}").resolve())]
-    inputs = [str(temp), str(temp_real), *dict.fromkeys(sandbox_tmp)]
+    inputs = [str(temp), str(temp_real), *map(str, launch.sandbox_tmp())]
     assert permissions["additionalDirectories"][: len(inputs)] == inputs
     assert "blockWritesOutsideWorkingDirectories" not in layout["captain"]["permissions"]
 
@@ -435,6 +434,116 @@ def test_the_captain_cannot_read_a_key_or_cat_netrc(tmp_path: Path, home: Path) 
     assert sandbox["enabled"] is True and sandbox["allowUnsandboxedCommands"] is False
     assert not [command for command in sandbox["excludedCommands"] if command.startswith("cat")]
     assert any(covers(pattern, str(home / ".netrc")) for pattern in captain["sandbox"]["filesystem"]["denyRead"])
+
+
+def test_a_hand_reads_and_writes_its_own_input_folder_through_the_open_input_root(
+    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+):
+    sandbox_tmp, real = linked(tmp_path, "claude-501")
+    monkeypatch.setattr(launch, "sandbox_tmp", lambda: [sandbox_tmp, real])
+    protected = launch.protected(tmp_path / "config", tmp_path / "state")
+    policy, local = Policy(repository_label="widgets"), LocalConfig()
+    settings = launch.hand_settings("ACME-7", tmp_path / "c", tmp_path / "w", policy, local, protected, kind="draft")
+    folder = launch.hand_input("ACME-7", "draft")
+    assert folder == sandbox_tmp / "deckhand-draft-ACME-7"
+    filesystem, permissions = settings["sandbox"]["filesystem"], settings["permissions"]
+    lists = [entries for entries in [*filesystem.values(), *permissions.values()] if isinstance(entries, list)]
+    named = [entry for entries in lists for entry in entries]
+    assert not [entry for entry in named if folder.name in entry]
+    edits = [entry[len("Edit(/") : -1] for entry in permissions["deny"] if entry.startswith("Edit(")]
+    for form in (sandbox_tmp / folder.name, real / folder.name):
+        assert any(covers(root, str(form)) for root in permissions["additionalDirectories"])
+        assert not any(covers(pattern, f"{form}/DRAFT.md") for pattern in [*edits, *filesystem["denyWrite"]])
+
+
+def test_a_hand_input_folder_is_made_private_and_a_planted_link_refuses(tmp_path: Path) -> None:
+    folder = launch.make_hand_input("owner/name#3", "story")
+    assert folder == launch.sandbox_tmp()[0] / "deckhand-story-owner-name-3"
+    assert folder.is_dir() and (folder.stat().st_mode & 0o777) == 0o700
+    launch.hand_input("ACME-8", "spike").symlink_to(tmp_path)
+    with pytest.raises(Refusal, match="not a plain folder"):
+        launch.make_hand_input("ACME-8", "spike")
+    launch.hand_input("ACME-9", "draft").write_text("")
+    with pytest.raises(Refusal, match="not a plain folder"):
+        launch.make_hand_input("ACME-9", "draft")
+
+
+def test_a_launch_clears_the_files_a_last_run_left_and_a_resume_keeps_them(tmp_path: Path) -> None:
+    folder = launch.make_hand_input("ACME-7", "draft")
+    (folder / "DRAFT.md").write_text("Outcome: stale.")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.md").write_text("mine")
+    (folder / "notes").symlink_to(elsewhere)
+    (folder / "kept").mkdir()
+    assert launch.make_hand_input("ACME-7", "draft") == folder
+    assert sorted(entry.name for entry in folder.iterdir()) == ["DRAFT.md", "kept", "notes"]
+    assert launch.make_hand_input("ACME-7", "draft", fresh=True) == folder
+    assert [entry.name for entry in folder.iterdir()] == ["kept"]
+    assert (elsewhere / "keep.md").read_text() == "mine"
+
+
+def test_a_link_in_the_folders_place_refuses_and_never_clears_its_target(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (target / "keep.md").write_text("mine")
+    launch.hand_input("ACME-8", "draft").parent.mkdir(parents=True, exist_ok=True)
+    launch.hand_input("ACME-8", "draft").symlink_to(target)
+    with pytest.raises(Refusal, match="not a plain folder"):
+        launch.make_hand_input("ACME-8", "draft", fresh=True)
+    assert (target / "keep.md").read_text() == "mine"
+
+
+TOOL_CONFIGS = (".npmrc", ".docker/config.json", ".kube/config", ".config/doctl/config.yaml")
+TOOL_CONFIGS += ("Library/Application Support/doctl/config.yaml", ".claude.json", ".claude/.credentials.json")
+TOOL_CONFIGS += (".claude/settings.json", ".claude/settings.local.json", ".claude/history.jsonl")
+TOOL_CONFIGS += (
+    ".claude/projects/-Users-acme-widgets/0b1c.jsonl",
+    ".claude/projects/-Users-acme/0b1c/subagents/a.jsonl",
+)
+STILL_READABLE = (
+    ".claude/plugins/cache/acme/widgets/skills/story/SKILL.md",
+    ".claude/projects/-Users-acme/memory/MEMORY.md",
+)
+
+
+def matches(pattern: str, target: str) -> bool:
+    if "*" not in pattern:
+        return covers(pattern, target)
+    glob = re.escape(pattern).replace(r"\*\*/", "(?:.*/)?").replace(r"\*", "[^/]*")
+    return re.fullmatch(glob, target) is not None
+
+
+def test_tool_configs_transcripts_and_the_claude_login_are_unreadable_but_skills_and_memory_stay_readable(
+    tmp_path: Path, home: Path
+) -> None:
+    for settings in both_roles(tmp_path):
+        reads = [r[len("Read(/") : -1] for r in settings["permissions"]["deny"] if r.startswith("Read(")]
+        deny_read = settings["sandbox"]["filesystem"]["denyRead"]
+        for name in TOOL_CONFIGS:
+            assert any(matches(pattern, str(home / name)) for pattern in reads), name
+            assert any(matches(pattern, str(home / name)) for pattern in deny_read), name
+        for name in STILL_READABLE:
+            assert not any(matches(pattern, str(home / name)) for pattern in [*reads, *deny_read]), name
+
+
+CLAUDE_FILES = (".credentials.json", "settings.json", "settings.local.json", "history.jsonl", ".claude.json")
+CLAUDE_FILES += ("projects/-Users-acme-widgets/0b1c.jsonl",)
+
+
+def test_a_claude_config_dir_moves_the_claude_denies_with_it(
+    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claude = tmp_path / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
+    for settings in both_roles(tmp_path):
+        reads = [r[len("Read(/") : -1] for r in settings["permissions"]["deny"] if r.startswith("Read(")]
+        deny_read = settings["sandbox"]["filesystem"]["denyRead"]
+        for target in [*(claude / name for name in CLAUDE_FILES), home / ".claude.json"]:
+            assert any(matches(pattern, str(target)) for pattern in reads), target
+            assert any(matches(pattern, str(target)) for pattern in deny_read), target
+        skill = claude / "plugins" / "cache" / "acme" / "widgets" / "skills" / "story" / "SKILL.md"
+        assert not any(matches(pattern, str(skill)) for pattern in [*reads, *deny_read])
 
 
 def test_the_captain_opens_in_focus_view_and_a_hand_does_not(layout: dict) -> None:
