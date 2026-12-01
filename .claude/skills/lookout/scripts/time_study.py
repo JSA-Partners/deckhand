@@ -57,7 +57,7 @@ def summary(rows: list[dict]) -> list[str]:
             continue
         kind = str(row.get("kind") or "unknown")
         waits[kind].append((_moment(row["answered"]) - _moment(row["shown"])).total_seconds())
-        unrecorded[kind] += 0 if row.get("answer") else 1
+        unrecorded[kind] += 0 if row.get("recorded") else 1
     lines = []
     for kind in sorted(waits):
         ordered = sorted(waits[kind])

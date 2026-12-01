@@ -2,12 +2,7 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Scan Claude Code transcripts for evidence that deckhand made someone work by hand.
-
-Only what a Bash tool was asked to run, what came back, and what the person typed count as evidence.
-A file a session read, or plan text, never does, so a line of deckhand's own source is not reported
-as its output.
-"""
+"""Scan Claude Code transcripts for evidence that deckhand made someone work by hand."""
 
 from __future__ import annotations
 
@@ -30,9 +25,7 @@ SHORT = 400
 GATE = re.compile(r"(?:go|go on|go ahead|next|yes|y|yep|ok|okay|continue|proceed|sure|do it)[\s.!]*", re.IGNORECASE)
 SESSION = re.compile(r"(?:[a-z][a-z0-9-]{0,31}\.)?(hand-(?P<hand>\S+)|spike-(?P<spike>\S+)|captain)")
 
-# The order is the weight: past the cap, the heavier signals are the ones kept. "ran" reads the
-# command a Bash tool was given, "said" what came back, "typed" what the person typed, "read" the
-# files a session opened, and "looked" the context commands a session ran twice in one turn.
+# The order is the weight: past the cap, the heavier signals are the ones kept.
 SIGNALS = [
     (
         "worked around it",
@@ -47,7 +40,7 @@ SIGNALS = [
     ("worked around it", re.compile(r"\bsqlite3\b[^\n|;&]*deckhand\.db[^\n|;&]*"), "ran"),
     (
         "worked around it",
-        re.compile(r"\bpython[^\n]*\bimport deckhand\b[^\n|;&]*|python[^\n]*\bdeckhand\.[a-z_]+"),
+        re.compile(r"\bpython[^\n]*(?:\bimport deckhand\b|\bfrom deckhand\b|-m deckhand\b)[^\n|;&]*"),
         "ran",
     ),
     ("typed a gate", GATE, "gate"),

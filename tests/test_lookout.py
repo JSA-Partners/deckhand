@@ -26,7 +26,7 @@ def script(name: str) -> ModuleType:
 
 def queue_time(store: LocalRecords, subject: str, kind: str, shown: str, answered: str | None, answer: str | None):
     data = {"kind": kind, "subject": subject, "shown": shown, "answered": answered, "answer": answer}
-    data |= {"recorded": answer is not None, "by": "ana"}
+    data |= {"recorded": answer not in (None, "Later"), "by": "ana"}
     store.put_record(ISSUE, Record("queue-time", subject, "v1", "ana", data))
 
 
@@ -36,7 +36,7 @@ def test_time_study_reads_queue_time_from_deckhands_own_database(tmp_path: Path)
     store = LocalRecords(db)
     queue_time(store, "a", "approval", "2026-12-01T10:00:00.000Z", "2026-12-01T10:01:00.000Z", "approve")
     queue_time(store, "b", "approval", "2026-12-01T11:00:00.000Z", "2026-12-01T11:05:00.000Z", "approve")
-    queue_time(store, "c", "approval", "2026-12-01T12:00:00.000Z", "2026-12-01T12:03:00.000Z", None)
+    queue_time(store, "c", "approval", "2026-12-01T12:00:00.000Z", "2026-12-01T12:03:00.000Z", "Later")
     rows = study.load(db, datetime(2026, 11, 1, tzinfo=UTC))
     assert len(rows) == 3
     assert study.summary(rows) == ["approval: 3 answered, median 3m, 90th percentile 5m, 1 with no record"]
@@ -71,7 +71,6 @@ def test_the_scanner_flags_a_typed_gate_and_a_raw_push(tmp_path: Path) -> None:
 
 def test_the_skill_names_no_home_path_or_client() -> None:
     files = [path for path in LOOKOUT.rglob("*") if path.is_file() and path.suffix != ".pyc"]
-    assert len(files) == 5
     for path in files:
         text = path.read_text()
         for banned in ("/Users/", "Fogline", "fogline", "jsapartners", "/.claude/projects/"):

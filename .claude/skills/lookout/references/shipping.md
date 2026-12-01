@@ -14,8 +14,7 @@ Read this when the candidates list is ripe. Work happens on a branch; `main` tak
    commit on `main`, and release-please reads it.
 5. The maintainer merges the pull request, then the release pull request release-please keeps open.
 
-A batch of only `fix` titles is a patch. A `chore`, `refactor`, `test` or `ci` title releases
-nothing on its own.
+`CLAUDE.md` says which titles release a version.
 
 ## What bites
 
