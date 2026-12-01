@@ -677,6 +677,7 @@ def test_a_story_decision_acts_on_the_feature_its_story_belongs_to(
     with pytest.raises(Refusal, match="^f1 is not a finding of the feature review of Beta"):
         Decide(store).context(["finding", beta, "--finding", "f1", *TEAM])
     mapped_item(store, stories=("s3",))
-    Decide(store).context(["decision-item", "Greeting wording", "--story", "ACME-3", *TEAM, "--json"])
-    nonce = json.loads(capsys.readouterr().out)["nonce"]
-    assert decisions.load_pending(nonce, answers.state_dir()).stories == ["s3"]
+    nonce = asked_as(store, capsys, state, ["decision-item", "Greeting wording", "--story", "ACME-3"], "Yes")
+    store.writes.clear()
+    Decide(store).apply([nonce, *TEAM])
+    assert store.writes == [("put_record", "s3", "decision-item", versions.item_subject("Greeting wording"))]

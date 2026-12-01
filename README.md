@@ -136,21 +136,21 @@ branch and never from a checkout. The keys:
 - `extra_lenses`: lenses a review adds at the `plan` or `branch` stage, named from
   `.claude/deckhand/lenses/`
 - `design`: whether the repository has design work, which adds the design lens
-- `second_signoff`: retired. Setup's `--second-signoff on|off` sets it for the whole team. The key still loads and changes nothing
+- `second_signoff`: retired. Setup's `--second-signoff on|off` sets it for the whole team. The key
+  still loads and changes nothing
 - `ignored_checks`: GitHub check names merge leaves out, for a check that fails by design
 - `sandbox.domains`: the hosts the tests reach, open to a hand's sandbox
 
 Three keys in `~/.config/deckhand/config.toml` are yours alone. `operator` names you in a shared
 team, and is described under Several operators. `sandbox_read` lists absolute paths a hand may also
-read, and `sandbox_write` lists absolute paths it may also write. Each entry starts
-with `/` or `~/` and holds no `..` and no control character. Deckhand refuses a `sandbox_read` entry
-that opens home itself or a credential folder, or that would make a clone, a worktree or a
-`sandbox_write` path unwritable. It refuses a `sandbox_write` entry that is home itself, that holds
-or sits inside a credential folder, deckhand's config, state or plugin, a clone, `~/.gitconfig`,
-`~/.config/git`, a shell startup file or folder, `~/.local/share/fish/vendor_conf.d` or
-`~/Library/LaunchAgents`, or that holds a directory on a hand's PATH. A `sandbox_write` entry must
-exist, and must not sit inside another, a clone's `.worktrees` folder or a system temp folder, where
-a hand could make it a link.
+read, and `sandbox_write` lists absolute paths it may also write. Each entry starts with `/` or `~/`
+and holds no `..` and no control character. Deckhand refuses a `sandbox_read` entry that opens home
+itself or a credential folder, or that would make a clone, a worktree or a `sandbox_write` path
+unwritable. It refuses a `sandbox_write` entry that is home itself, that holds or sits inside a
+credential folder, deckhand's config, state or plugin, a clone, `~/.gitconfig`, `~/.config/git`, a
+shell startup file or folder, `~/.local/share/fish/vendor_conf.d` or `~/Library/LaunchAgents`, or
+that holds a directory on a hand's PATH. A `sandbox_write` entry must exist, and must not sit inside
+another, a clone's `.worktrees` folder or a system temp folder, where a hand could make it a link.
 
 A PATH program that is a link into another folder under home, such as a toolchain manager's
 versions folder, needs that folder in `sandbox_read`. Setup prints a `sandbox_read suggestion:`
@@ -233,9 +233,9 @@ each file first, and setup can take it out again, removing only what it added.
 Several people can run deckhand on one Linear team. Each runs setup, a captain and an engine on
 their own machine.
 
-- **Owner.** The owner of a feature is its project lead in Linear. `feature create` and
-  `feature pick` set the lead to you. A feature with no lead belongs to whoever recorded its
-  approval, and a feature with neither has no owner, so every operator is offered its planning.
+- **Owner.** The owner of a feature is its project lead in Linear. Opening or picking a feature sets
+  the lead to you. A feature with no lead belongs to whoever recorded its approval, and a feature
+  with neither has no owner, so every operator is offered its planning.
 - **Crew.** The crew is the owner plus every operator who answered `Join FEATURE?`. A building
   feature you do not crew, with an unassigned story ready to start, puts that item in your queue.
   `Not now` quiets it until the feature's approval changes. Only a crew member starts its stories.

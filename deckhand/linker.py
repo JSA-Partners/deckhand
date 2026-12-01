@@ -107,7 +107,7 @@ def link(
             if name not in kept.labels:
                 kept.labels[name] = held("app").repository_labels(name)
         labels = {name: kept.labels[name] for name in teams}
-        policies = {clone: settings.policy(held, found.settings) for clone, held in policies.items()}
+        policies = {clone: settings.policy(policy, found.settings) for clone, policy in policies.items()}
         # Reads the Contract here, so the engine's mirrors never make a Linear read of their own.
         held_contract = None
         if found.feature is not None and found.me is not None and mirror.needs_contract(found.feature, found.me):
