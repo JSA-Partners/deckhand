@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -8,7 +9,8 @@ from deckhand import answers, asks, chores, decisions, features, gh, pins, queue
 from deckhand.questions import as_tool_input
 from deckhand.records import iso
 from deckhand.step import Refusal, hand_role, register, team_key
-from deckhand.steps.build import StoryStep
+from deckhand.steps.build import Located, StoryStep
+from deckhand.steps.signoff import Signoff
 from deckhand.store import Store
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
@@ -82,7 +84,7 @@ class Decide(StoryStep):
         if feature is None:
             raise Refusal("no feature is open")
         at_head = kind in (signoff.KIND, signoff.IN_TUICR)
-        head, repo = self._head(subject, team_key(parsed), kind == signoff.KIND) if at_head else ("", "")
+        at, repo = self._head(subject, team_key(parsed), kind == signoff.KIND) if at_head else (None, "")
         pin = pins.pin(
             store,
             feature,
@@ -92,8 +94,10 @@ class Decide(StoryStep):
             parsed.get("finding", ""),
             parsed.get("item"),
             parsed.get("stage", ""),
-            head,
+            at.head if at is not None and at.head else "",
         )
+        if at is not None:
+            pin = replace(pin, screens=Signoff(runner=self._runner).screens(at, kind))
         self._ask(kind, pin, parsed["json"], repo)
 
     def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
@@ -107,17 +111,17 @@ class Decide(StoryStep):
         print(json.dumps(tool_input, indent=2))
 
     # A repository gh cannot name leaves the sign-off unmirrored rather than unsigned.
-    def _head(self, ref: str, team_key: str, named: bool) -> tuple[str, str]:
+    def _head(self, ref: str, team_key: str, named: bool) -> tuple[Located, str]:
         at = self.locate(ref, team_key)
         if at.head is None:
             raise Refusal(f"{at.story['identifier']} has no worktree on this machine to sign off")
         if not named:
-            return at.head, ""
+            return at, ""
         try:
             repo = gh.repo_name(at.clone, self._runner)
         except (gh.GhError, ValueError, KeyError):
             repo = ""
-        return at.head, repo
+        return at, repo
 
     def _viewer(self) -> tuple[str, str]:
         found = self._stores("person").viewer()

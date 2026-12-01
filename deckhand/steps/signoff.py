@@ -29,6 +29,7 @@ USAGE = (
 SCREENS = ("what changed", "evidence", "findings", "what to check", "tuicr")
 ACTIONS = ("summary", "review")
 PLAN_FILE = "PLAN.md"
+FOLD = 8
 
 
 def _parse(args: list[str], usage: str) -> dict:
@@ -122,6 +123,14 @@ class Signoff(StoryStep):
             return {"screen": n, "comments": comments, "lines": lines + _tuicr(at, comments)}
         lines += {1: _what_changed, 2: _evidence, 3: self._findings, 4: self._to_check}[n](at)
         return {"screen": n, "lines": lines}
+
+    def screens(self, at: Located, kind: str) -> str:
+        built = _built(at)
+        sha = built.get("sha") if built else None
+        if built is None or (kind == signoff.KIND and sha):
+            return ""
+        lines = [line for n in range(1, 5) for line in _capped(self._screen(at, n)["lines"][1:], n)]
+        return "\n".join(lines + (_capped(_tuicr_lines(at.path, built), 5) if sha else []))
 
     def _to_check(self, at: Located) -> list[str]:
         summary = signoff.held_summary(at.records, at.story["id"], at.head)
@@ -275,6 +284,11 @@ def _folded(found: list[dict]) -> list[str]:
     doubtful = [f for f in found if f["confidence"] < review.DOUBTFUL]
     lines = [_finding(f) for f in sure] or (["Nothing found."] if not doubtful else [])
     return lines + (["doubtful:", *(_finding(f) for f in doubtful)] if doubtful else [])
+
+
+def _capped(lines: list[str], n: int) -> list[str]:
+    kept = lines if len(lines) <= FOLD else [*lines[: FOLD - 1], f"and {len(lines) - FOLD + 1} more lines"]
+    return [f"{n} {SCREENS[n - 1]}", *(f"  {line}" for line in kept)]
 
 
 def _shown_command(worktree: Path | None, base: str, sha: str) -> str:

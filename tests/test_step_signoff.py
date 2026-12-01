@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, features, implplan, mirror, review, signoff, versions, wakes
+from deckhand import answers, asks, decisions, features, implplan, mirror, review, signoff, versions, wakes
 from deckhand.actions import Attach
 from deckhand.policy import ORIGIN
 from deckhand.records import Record
@@ -1231,3 +1231,59 @@ def test_no_selected_hunk_needs_no_done_in_tuicr(
     store = ready(tmp_path, repo, state, capsys)
     assert tuicr_held(store).data["sha"] is None
     assert [g for g in signoff.gaps(store.records("s1"), "s1", "c2", "ACME-1") if g.id == "tuicr"] == []
+
+
+def asked_text(store: FakeStore, shell: Shell, repo: Path, capsys: pytest.CaptureFixture[str], kind: str) -> str:
+    capsys.readouterr()
+    Decide(store, runner=shell, repo=repo).context([kind, "ACME-1", *TEAM, "--json"])
+    return json.loads(capsys.readouterr().out)["tool_input"]["questions"][0]["question"]
+
+
+def test_the_tuicr_question_carries_screens_one_to_four_and_the_tuicr_command(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    data = tuicr_held(store).data
+    text = asked_text(store, shell, repo, capsys, "tuicr")
+    assert all(name in text for name in SCREENS[:4])
+    worktree = shlex.quote(str(repo / ".worktrees" / BRANCH))
+    assert f"cd {worktree} && tuicr -r {data['base']}..{data['sha']}" in text
+
+
+def test_a_sign_off_with_no_hunk_to_review_carries_the_four_screens(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    text = asked_text(store, Shell(), repo, capsys, "sign-off")
+    assert all(name in text for name in SCREENS[:4])
+    assert "tuicr -r" not in text
+
+
+def test_a_sign_off_after_tuicr_leaves_the_screens_to_the_tuicr_question(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert SCREENS[0] not in asked_text(store, shell, repo, capsys, "sign-off")
+
+
+def test_the_tuicr_question_before_the_review_commit_is_built_refuses_and_writes_nothing(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys, tuicr=False)
+    before = list(store.writes)
+    with pytest.raises(Refusal, match="no tuicr review is built at c2"):
+        Decide(store, runner=Diffing(), repo=repo).context(["tuicr", "ACME-1", *TEAM, "--json"])
+    assert store.writes == before
+    assert not (answers.state_dir() / decisions.PENDING).exists()
+
+
+def test_a_long_screen_is_folded_in_the_tuicr_question(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    branch_round(store, *(raw(summary=f"Finding {n}.", line=n) for n in range(1, 21)), n=2)
+    text = asked_text(store, shell, repo, capsys, "tuicr")
+    shown = [line for line in text.splitlines() if line.strip().startswith("- P2")]
+    assert 0 < len(shown) < 20
+    assert "tuicr -r" in text
