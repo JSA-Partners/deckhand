@@ -30,8 +30,8 @@ Plan with superpowers:writing-plans and a manifest shaped as
 Review the plan in rounds from `deckhand review context REF --stage plan`: one deckhand:reviewer per
 lens at once, each given its stage, scope, lens, target and spec paths, and carried findings, then
 deckhand:confidence on the joined list, target and spec. Save with
-`deckhand review apply REF round --stage plan --findings FOLDER/FILE --target HASH`. Resolve a round
-in one
+`deckhand review apply REF round --stage plan --findings FOLDER/FILE --target HASH`.
+Resolve a round in one
 `deckhand review apply REF resolve --stage plan --accept ID --propose-accept ID --propose-decline ID --reason TEXT`,
 repeating ID flags under one `--reason`; a delivery-changing finding takes a proposal, never
 `--accept`. Declines, scope changes, caps and open findings are the person's; no docs decision
