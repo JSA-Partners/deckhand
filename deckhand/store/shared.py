@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlencode
 
@@ -137,4 +137,5 @@ def winners(rows: Iterable[Shared]) -> dict[tuple[str, str], Shared]:
 def merged(held: Iterable[Shared], local: list[Record]) -> list[Record]:
     won = winners(held)
     kept = [r for r in local if not (is_shared(r.kind) and (r.kind, r.subject) in won)]
-    return sorted([s.record for s in won.values()] + kept, key=lambda r: f"{r.kind}/{r.subject}")
+    held = [replace(s.record, seq=s.version) for s in won.values()]
+    return sorted(held + kept, key=lambda r: f"{r.kind}/{r.subject}")

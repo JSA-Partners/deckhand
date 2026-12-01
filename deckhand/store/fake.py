@@ -69,7 +69,7 @@ class FakeStore(Store):
         store._documents = data["documents"]
         for issue, found in data["records"].items():
             for held in found:
-                record = replace(Record.from_json(held["record"]), at=held["at"])
+                record = replace(Record.from_json(held["record"]), at=held["at"], seq=held.get("seq", 0))
                 kept = store._shared if is_shared(record.kind) else store._records
                 kept.setdefault(issue, []).append(record)
         store._attachments = data["attachments"]
@@ -84,7 +84,7 @@ class FakeStore(Store):
                 "projects": self._projects,
                 "documents": self._documents,
                 "records": {
-                    issue: [{"record": r.to_json(), "at": r.at} for r in self.records(issue)]
+                    issue: [{"record": r.to_json(), "at": r.at, "seq": r.seq} for r in self.records(issue)]
                     for issue in sorted(set(self._records) | set(self._shared))
                 },
                 "attachments": self._attachments,
@@ -190,9 +190,19 @@ class FakeStore(Store):
 
     def put_record(self, issue: str, record: Record) -> None:
         require_id(issue)
-        held = (self._shared if is_shared(record.kind) else self._records).setdefault(issue, [])
+        shared = is_shared(record.kind)
+        seq = 1 + max(
+            (
+                r.seq
+                for kept in self._shared.values()
+                for r in kept
+                if (r.kind, r.subject) == (record.kind, record.subject)
+            ),
+            default=0,
+        )
+        held = (self._shared if shared else self._records).setdefault(issue, [])
         held[:] = [r for r in held if (r.kind, r.subject) != (record.kind, record.subject)]
-        held.append(replace(record, at=self._now()))
+        held.append(replace(record, at=self._now(), seq=seq if shared else 0))
         held.sort(key=lambda r: (r.kind, r.subject))
         self._wrote("put_record", issue, record.kind, record.subject)
 

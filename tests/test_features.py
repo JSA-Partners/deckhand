@@ -61,13 +61,13 @@ def test_a_plan_changed_after_approval_keeps_building_and_waits_for_reapproval()
         False,
         False,
     )
-    for changed in (Feature(project(), stories, {}, "2", SHARED),):
-        assert (phase(changed), changed.approved_once, changed.reapproval_due, replanning(changed)) == (
-            Phase.BUILDING,
-            True,
-            True,
-            True,
-        )
+    changed = Feature(project(), stories, {}, "2", SHARED)
+    assert (phase(changed), changed.approved_once, changed.reapproval_due, replanning(changed)) == (
+        Phase.BUILDING,
+        True,
+        True,
+        True,
+    )
     never = Feature(project(), stories, {}, "1")
     assert (phase(never), never.approved_once, never.reapproval_due, replanning(never)) == (
         Phase.PLANNING,
@@ -360,3 +360,33 @@ def test_a_migrated_approval_on_a_canceled_lowest_story_reads_building_with_no_r
     assert [a["id"] for a in fake.attachments_of("s1")] != [] and fake.attachments_of("s2") == []
     after = load(store, store.project("p1"))
     assert (phase(after), after.reapproval_due, after.approval.version) == (Phase.BUILDING, False, version)
+
+
+def test_a_reapproval_on_a_moved_anchor_wins_though_its_clock_is_behind():
+    times = iter(["2026-11-20T10:00:00.000Z", "2026-11-20T09:00:00.000Z"])
+    store = FakeStore(now=lambda: next(times))
+    id = alpha(store, "s1", "s2")
+    first = Record(KIND, id, "v1", "person:s", {"by": "viewer-1"})
+    store.put_record("s1", first)
+    again = Record(KIND, id, "v2", "person:s", {"by": "viewer-2"})
+    store.put_record("s2", again)
+    found = load(store, store.project(id))
+    assert (found.approval, found.approval.seq) == (again, 2)
+
+
+def test_a_versioned_approval_beats_a_newer_legacy_row(tmp_path):
+    fake = two_stories()
+    fake.create_issue("s3", "ACME", "Three", "Outcome.", "p1", [])
+    store, _ = opened(tmp_path, fake)
+    project = store.project("p1")
+    first = Record(KIND, "p1", "v1", "person:s", {"by": "user-a"})
+    store.put_record("s1", first)
+    again = Record(KIND, "p1", "v2", "person:s", {"by": "user-a"})
+    store.put_record("s2", again)
+    legacy(tmp_path / "a.db", "s3", Record(KIND, "p1", "v0", "person:s", {"by": "user-a"}), "2999-01-01T00:00:00.000Z")
+    assert [(r.version, r.seq) for i in ("s2", "s3") for r in store.records(i) if r.kind == KIND] == [
+        ("v2", 2),
+        ("v0", 0),
+    ]
+    found = load(store, project)
+    assert (found.approval, found.approval.seq) == (again, 2)

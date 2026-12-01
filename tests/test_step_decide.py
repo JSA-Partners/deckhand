@@ -413,7 +413,7 @@ def test_approval_is_written_once_on_the_anchor(state: Path, capsys):
     Decide(store).apply([shown["nonce"], *TEAM])
     assert store.writes == [("put_record", "s2", "feature-approval", P1)]
     assert [r for r in store.records("s1") if r.kind == "feature-approval"] == []
-    assert capsys.readouterr().out == f"done: recorded feature-approval for {P1} on ACME-2\n"
+    assert capsys.readouterr().out == f"done: recorded feature-approval for {P1} on ACME-2 Receipts\n"
     feature = features.open_feature(store, "ACME")
     assert feature is not None and (features.phase(feature), feature.reapproval_due) == (features.Phase.BUILDING, False)
 

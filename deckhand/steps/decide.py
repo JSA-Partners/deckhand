@@ -140,17 +140,16 @@ class Decide(StoryStep):
             if pending.kind == features.APPROVAL:
                 with LocalState(default_path()) as rows:
                     rows.drop(watch.HOLD)
-            print(f"done: recorded {pending.kind} for {pending.subject} on {_where(store, pending)}")
+            print(f"done: recorded {pending.kind} for {pending.subject} on {_where(pending)}")
             return
         decisions.pending_path(nonce, state).unlink(missing_ok=True)
         found = answers.find(nonce, pending.question, state)
         print(f"done: answered {found.answer if found else ''}, no {pending.kind} recorded")
 
 
-def _where(store: Store, pending: decisions.Pending) -> str:
+def _where(pending: decisions.Pending) -> str:
     if pending.kind in shared.FEATURE_KINDS:
-        found = store.issue(pending.stories[0])
-        return found["identifier"] if found is not None else pending.stories[0]
+        return (pending.story_labels or pending.stories)[0]
     return f"{len(pending.stories)} stories"
 
 

@@ -64,7 +64,7 @@ def _current(store: Store, team: str, notes: list[str]) -> Feature | None:
 def _elsewhere(store: Store, team: str, feature: Feature | None, read: fleet.Fleet, notes: list[str]) -> list[Feature]:
     alive = frozenset(s.name for s in read.sessions if fleet.alive(s))
     try:
-        held = [*([feature] if feature is not None else []), *features.open_features(store, team)]
+        held = features.open_features(store, team) or ([feature] if feature is not None else [])
         return chores.elsewhere(store, team, {s["id"] for f in held for s in f.stories}, alive)
     except Refusal as error:
         notes.append(str(error))

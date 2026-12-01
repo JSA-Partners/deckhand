@@ -178,8 +178,8 @@ class Feature:
         id = ops.ensure_project(
             store, key, features.PURPOSE, team, name, _description(parsed["references"]), [features.FEATURE_LABEL]
         )
-        target = self._open(store, id, parsed)
         _lead(store, id)
+        target = self._open(store, id, parsed)
         print(f"done: opened {name} ({id}), target {target}")
 
     def _open(self, store: Store, id: str, parsed: dict) -> str:
@@ -207,8 +207,8 @@ class Feature:
                 raise Refusal(f"{features.describe(project)} is {current.value}, not parked")
             _none_open(store, team, project["id"])
             self._refresh()
-            target = self._open(store, project["id"], parsed)
             _lead(store, project["id"])
+            target = self._open(store, project["id"], parsed)
             print(f"done: picked {project['name']}, target {target}")
             return
         if feature.approval is not None:

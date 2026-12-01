@@ -46,7 +46,7 @@ class Feature:
 
     @property
     def reapproval_due(self) -> bool:
-        return self.approval is not None and self.approval.version != self.version
+        return self.version is not None and self.approval is not None and self.approval.version != self.version
 
 
 def phase(feature: Feature) -> Phase:
@@ -192,11 +192,10 @@ def crosses_repositories(store: Store, feature: Feature, story: dict) -> bool:
     return any(group & set(other["labels"]) != mine for other in feature.live if other["id"] in edges)
 
 
-def _newest(record: Record) -> tuple[float, str]:
-    return (epoch(record.at) if record.at else 0.0), str(record.data.get("by", ""))
+def _newest(record: Record) -> tuple[int, float, str]:
+    return record.seq, (epoch(record.at) if record.at else 0.0), str(record.data.get("by", ""))
 
 
-# Snapshots on different issues carry no common order but their time, so the newest record wins.
 def feature_records(held: list[list[Record]]) -> dict[tuple[str, str], Record]:
     found: dict[tuple[str, str], Record] = {}
     for record in (r for records in held for r in records if r.kind in shared.FEATURE_KINDS):

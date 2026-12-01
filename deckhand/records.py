@@ -21,6 +21,7 @@ class Record:
     author: str
     data: dict[str, Any]
     at: str = field(default="", compare=False)
+    seq: int = field(default=0, compare=False)
 
     def to_json(self) -> str:
         payload = {"schema": RECORD_SCHEMA, **{name: getattr(self, name) for name in _FIELDS}}
