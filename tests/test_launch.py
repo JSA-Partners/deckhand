@@ -701,20 +701,20 @@ def test_a_path_entry_linked_into_a_secret_is_dropped_whole(
     assert str(home / "aws-tools") not in allow_read and str(home / ".aws" / "bin") not in allow_read
 
 
-@pytest.mark.parametrize("output", ["2.1.257 (Claude Code)", "2.1.332 (Claude Code)\n", "3.0.0"])
+@pytest.mark.parametrize("output", ["2.1.333 (Claude Code)", "2.1.340 (Claude Code)\n", "3.0.0"])
 def test_a_recent_claude_passes(output: str) -> None:
     launch.require_claude(output)
 
 
 @pytest.mark.parametrize(
     ("output", "shown"),
-    [("2.1.200 (Claude Code)", "2.1.200"), ("1.9.999", "1.9.999"), ("", "unknown"), ("oops", "oops")],
+    [("2.1.332 (Claude Code)", "2.1.332"), ("1.9.999", "1.9.999"), ("", "unknown"), ("oops", "oops")],
 )
 def test_an_old_or_unreadable_claude_refuses(output: str, shown: str) -> None:
     with pytest.raises(Refusal) as refused:
         launch.require_claude(output)
     assert refused.value.rule == (
-        f"Claude Code {shown} is older than 2.1.257, which a hand needs to keep your home unreadable; "
+        f"Claude Code {shown} is older than 2.1.333, which a hand needs to keep your home unreadable; "
         "update Claude Code"
     )
 

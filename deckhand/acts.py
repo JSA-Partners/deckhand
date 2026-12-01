@@ -35,6 +35,14 @@ def argv(name: str, ref: str, clone: Path, worktree: Path, kind: str, runner: gi
     return launch.hand_argv(name, hand, prompt, Path(plugin) if plugin else None)
 
 
+def _clone_of(worktree: Path) -> Path:
+    clones = config.local().clones.values()
+    found = next((clone for clone in clones if worktree.is_relative_to(git.worktree_path(clone, ""))), None)
+    if found is None:
+        raise Refusal(f"{worktree} is in no clone of {config.config_dir() / config.FILE}; it cannot resume")
+    return found
+
+
 def _one_line(text: str) -> str:
     return "; ".join(line.strip() for line in text.splitlines() if line.strip())
 
@@ -172,22 +180,31 @@ class Acts:
         row = self._state.hands().get(action.name)
         if row is None:
             raise Refusal(f"{action.name} has no hand row, so it cannot be resumed")
+        worktree = Path(row.cwd)
+        launch.check_hand(_clone_of(worktree), worktree, config.local(), _protected())
         launch.make_hand_input(row.ref, row.kind)
         cwd = Path(action.cwd) if action.cwd else None
         output, note = git.streams(launch.resume_argv(action.session, action.text), cwd, self._runner)
-        copy = launch.backgrounded(note)[1] or launch.backgrounded(output)[1]
-        if copy is not None:
-            self._claude("stop", copy)
-            self._claude("rm", copy)
-            raise Refusal(f"the session was already running; its copy {copy} is removed")
+        short = launch.backgrounded(output)[0]
+        self._refuse_new(row.short, short, launch.backgrounded(note)[1] or launch.backgrounded(output)[1])
         self._state.delivered(action.seqs)
         if action.record is not None:
             ops.ensure_record(self._records, action.record.subject, action.record)
         if action.restart:
             self._state.restarted(action.name)
-        short = launch.backgrounded(output)[0]
+        self._state.resumed(action.name)
         if short is not None:
             self._state.launched(action.name, short)
+
+    # The short a resume prints decides; the copy note decides only when either short is missing.
+    def _refuse_new(self, held: str | None, short: str | None, noted: str | None) -> None:
+        new = (short if short != held else None) if held and short else noted
+        if new is None:
+            return
+        self._claude("stop", new)
+        self._claude("rm", new)
+        continued = held or "the hand's session"
+        raise Refusal(f"the resume started session {new} instead of continuing {continued}, so {new} is removed")
 
     def _post(self, action: Post) -> None:
         if self._state.post(action.key, action.name, action.kind, action.body) and action.restart:

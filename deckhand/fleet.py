@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 
 from deckhand import git
-from deckhand.records import iso
+from deckhand.records import epoch, iso
 from deckhand.step import Refusal
 from deckhand.store.local import default_path
 from deckhand.store.state import HandRow, LocalState
@@ -38,6 +38,7 @@ class Session:
 class Fleet:
     sessions: list[Session] = field(default_factory=list)
     note: str = ""
+    read_at: float = 0.0
 
 
 def _text(row: dict, name: str) -> str:
@@ -78,14 +79,25 @@ def sessions(runner: git.Runner = git.run, clock: Callable[[], float] = time.tim
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         return Fleet([], "the fleet read failed: claude agents printed no list of sessions")
     read_at = clock()
-    return Fleet([_session(row, read_at) for row in rows])
+    return Fleet([_session(row, read_at) for row in rows], read_at=read_at)
 
 
-# A resumed session lists under a new id and a title of its own, so the hand rows say whose it is.
+# A continued session keeps its first start time, so the engine's resume stamp says it is still attaching.
+def _attaching(session: Session, row: HandRow | None, read_at: float) -> bool:
+    if row is None or not row.resumed or session.id != row.short:
+        return False
+    return session.status is None and session.state == WORKING and 0 <= read_at - epoch(row.resumed) < LAUNCH_GRACE
+
+
+# A session may list under a title of its own, so the hand rows say whose it is.
 def claimed(read: Fleet, rows: Mapping[str, HandRow]) -> Fleet:
-    shorts = {row.short: row.name for row in rows.values() if row.short}
-    recorded = {row.session: row.name for row in rows.values() if row.session}
-    named = [replace(s, name=shorts.get(s.id) or recorded.get(s.session_id) or s.name) for s in read.sessions]
+    shorts = {row.short: row for row in rows.values() if row.short}
+    recorded = {row.session: row for row in rows.values() if row.session}
+    named = []
+    for session in read.sessions:
+        row = shorts.get(session.id) or recorded.get(session.session_id)
+        starting = session.starting or _attaching(session, row, read.read_at)
+        named.append(replace(session, name=row.name if row else session.name, starting=starting))
     return replace(read, sessions=named)
 
 

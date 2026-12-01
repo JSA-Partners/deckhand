@@ -62,10 +62,11 @@ def hand_row(
     turn_ended: str | None = None,
     turn_started: str | None = None,
     turn_failures: int = 0,
+    resumed: str | None = None,
 ) -> HandRow:
     cwd = f"/w/{ref.lower()}"
     name = fleet.hand_name(ref)
-    turn = (turn_ended, restarts, turn_started, turn_failures)
+    turn = (turn_ended, restarts, turn_started, turn_failures, resumed)
     return HandRow(name, ref, issue, kind, cwd, wanted, short, session, *turn)
 
 
@@ -539,6 +540,25 @@ def test_a_hand_resumed_moments_ago_is_neither_stalled_nor_restarted(clone: Path
     store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.RESTART}))
     acting = reconcile(facts(store, stopped, fresh, hands=(hand,), pending=(mail(),)), store)
     assert acting == [Adopt("hand-ACME-1", "id-new", "sid-new")]
+
+
+# A continued session keeps its first start, so the engine's own resume stamp says it is attaching.
+def test_a_continued_session_with_an_old_start_is_neither_stalled_nor_resumed_again(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    now = time.time()
+    hand = held(restarts=1, resumed=iso(int((now - 5) * 1000)))
+    continued = row("ACME-1", "working", at=int((now - 3600) * 1000)) | {"cwd": hand.cwd}
+    read = fleet.claimed(fleet.sessions(Shell(continued), lambda: now), {hand.name: hand})
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": hand.restarts})
+    assert [(item.kind, item.ref) for item in found] == []
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.RESTART}))
+    ticked = replace(facts(store, continued, hands=(hand,), pending=(mail(),), now=now + 3600), read=read)
+    assert reconcile(ticked, store) == []
 
 
 def test_a_hand_still_with_no_status_past_the_launch_grace_is_stalled(clone: Path):

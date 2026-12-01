@@ -14,7 +14,7 @@ from deckhand.records import Clock, Record
 from deckhand.ref import Ref
 from deckhand.step import Refusal
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 BUSY_SECONDS = 5
 
 _PROBLEMS = {
@@ -62,7 +62,8 @@ _TABLES = (
         turn_ended TEXT,
         restarts INTEGER NOT NULL DEFAULT 0,
         turn_started TEXT,
-        turn_failures INTEGER NOT NULL DEFAULT 0
+        turn_failures INTEGER NOT NULL DEFAULT 0,
+        resumed TEXT
     )
     """,
     """
@@ -74,7 +75,7 @@ _TABLES = (
     """,
 )
 
-_HAND_COLUMNS = {"turn_started": "TEXT", "turn_failures": "INTEGER NOT NULL DEFAULT 0"}
+_HAND_COLUMNS = {"turn_started": "TEXT", "turn_failures": "INTEGER NOT NULL DEFAULT 0", "resumed": "TEXT"}
 
 _UPSERT = """
 INSERT INTO records (issue, kind, subject, body, written) VALUES (?, ?, ?, ?, ?)

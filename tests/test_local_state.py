@@ -162,6 +162,15 @@ def test_want_for_another_kind_forgets_the_session(tmp_path: Path) -> None:
     assert row.wanted > first
 
 
+def test_resumed_stamps_the_time_and_keeps_the_session(tmp_path: Path) -> None:
+    rows = state(tmp_path)
+    rows.want("hand", "ACME-1", ISSUE, "story", "/work")
+    rows.adopt("hand", "1444880d", "sid-full")
+    rows.resumed("hand")
+    row = rows.hands()["hand"]
+    assert row.resumed is not None and (row.short, row.session) == ("1444880d", "sid-full")
+
+
 def test_restarted_counts_up_from_zero(tmp_path: Path) -> None:
     rows = state(tmp_path)
     rows.want("hand", "ACME-1", ISSUE, "spike", "/work")
@@ -272,7 +281,7 @@ def test_a_version_two_state_file_gains_the_turn_columns_on_open(tmp_path: Path)
         )
         db.execute("PRAGMA user_version=2")
     row = opened(path).hands()["hand"]
-    assert (row.turn_started, row.turn_failures) == (None, 0)
+    assert (row.turn_started, row.turn_failures, row.resumed) == (None, 0, None)
     with closing(sqlite3.connect(path)) as db, db:
         assert db.execute("PRAGMA user_version").fetchone() == (local.SCHEMA_VERSION,)
 

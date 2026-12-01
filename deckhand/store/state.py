@@ -46,12 +46,13 @@ class HandRow:
     restarts: int
     turn_started: str | None = None
     turn_failures: int = 0
+    resumed: str | None = None
 
 
 _MESSAGE = "SELECT seq, key, hand, kind, body, written, delivered, acked FROM messages"
 _HAND = (
-    "SELECT name, ref, issue, kind, cwd, wanted, short, session, turn_ended, restarts, turn_started, turn_failures"
-    " FROM hands"
+    "SELECT name, ref, issue, kind, cwd, wanted, short, session, turn_ended, restarts, turn_started, turn_failures,"
+    " resumed FROM hands"
 )
 
 
@@ -155,6 +156,9 @@ class LocalState:
             "UPDATE hands SET short = ?, turn_ended = NULL, turn_started = NULL, turn_failures = 0 WHERE name = ?",
             (short, name),
         )
+
+    def resumed(self, name: str) -> None:
+        self._update("UPDATE hands SET resumed = ? WHERE name = ?", (self._now(), name))
 
     def restarted(self, name: str) -> None:
         self._update("UPDATE hands SET restarts = restarts + 1 WHERE name = ?", (name,))

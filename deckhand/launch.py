@@ -148,7 +148,7 @@ def _sandbox(exempt: list[str], filesystem: dict, credentials: dict, auto_allow:
     }
 
 
-CLAUDE_FLOOR = (2, 1, 257)
+CLAUDE_FLOOR = (2, 1, 333)
 VERSION = re.compile(r"\s*(\d+)\.(\d+)\.(\d+)")
 
 

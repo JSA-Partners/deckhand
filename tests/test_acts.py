@@ -202,6 +202,9 @@ def a_resume(held: Path, record: Record | None = None, restart: bool = False) ->
     return Resume(NAME, "sid-ACME-1", str(held), "Mail for you.", (1,), record, restart)
 
 
+STOPPED = row("ACME-1", "stopped") | {"id": "old1"}
+
+
 def wanted(rows: LocalState, held: Path, short: str = "old1") -> None:
     rows.want(NAME, "ACME-1", "s1", queue.STORY_HAND, str(held))
     rows.launched(NAME, short)
@@ -210,7 +213,7 @@ def wanted(rows: LocalState, held: Path, short: str = "old1") -> None:
 
 def test_a_resume_runs_by_full_id_in_the_saved_folder_and_marks_delivered(rows: LocalState, db: Path, held: Path):
     wanted(rows, held)
-    shell = Shell(row("ACME-1", "stopped"))
+    shell = Shell(STOPPED)
     assert acts(rows, db, shell).run(a_resume(held)) is None
     assert shell.launches() == [(["claude", "--bg", "--resume", "sid-ACME-1", "Mail for you."], held)]
     [message] = rows.pending()
@@ -226,8 +229,21 @@ def test_a_resume_of_a_stopped_hand_continues_its_session_and_removes_nothing(ro
     assert shell.launches() == [(["claude", "--bg", "--resume", "sid-ACME-1", "Mail for you."], held)]
     assert not [argv for argv in argvs(shell) if argv[:2] in (["claude", "stop"], ["claude", "rm"])]
     found = rows.hands()[NAME]
-    assert (found.short, found.session, found.restarts) == ("7c0cf5f1", "sid-ACME-1", 1)
+    assert (found.short, found.session, found.restarts) == ("7c0cf5f1", "sid-ACME-1", 1) and found.resumed
     assert rows.pending()[0].delivered is not None and kinds(db) == [asks.HAND_START]
+
+
+def test_a_resume_that_starts_a_new_session_removes_it_and_records_nothing(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held, short="7c0cf5f1")
+    rows.adopt(NAME, "7c0cf5f1", "sid-ACME-1")
+    shell = Shell(row("ACME-1", "stopped") | {"id": "7c0cf5f1"}, forgets=True)
+    start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
+    line = acts(rows, db, shell).run(a_resume(held, start, restart=True))
+    assert line == "ACME-1: the resume started session 1444880d instead of continuing 7c0cf5f1, so 1444880d is removed"
+    assert argvs(shell)[-2:] == [["claude", "stop", "1444880d"], ["claude", "rm", "1444880d"]]
+    found = rows.hands()[NAME]
+    assert (found.short, found.session, found.restarts, found.resumed) == ("7c0cf5f1", "sid-ACME-1", 0, None)
+    assert rows.pending()[0].delivered is None and kinds(db) == []
 
 
 def test_a_resume_passes_no_flag_and_keeps_the_hands_input_folder(
@@ -235,7 +251,7 @@ def test_a_resume_passes_no_flag_and_keeps_the_hands_input_folder(
 ):
     monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(tmp_path / "plugin"))
     wanted(rows, held)
-    shell = Shell(row("ACME-1", "stopped"))
+    shell = Shell(STOPPED)
     written = launch.make_hand_input("ACME-1", queue.STORY_HAND) / "QUESTION.json"
     written.write_text("{}")
     assert acts(rows, db, shell).run(a_resume(held)) is None
@@ -244,16 +260,39 @@ def test_a_resume_passes_no_flag_and_keeps_the_hands_input_folder(
 
 
 def test_a_resume_with_no_hand_row_runs_nothing(rows: LocalState, db: Path, held: Path):
-    shell = Shell(row("ACME-1", "stopped"))
+    shell = Shell(STOPPED)
     line = acts(rows, db, shell).run(a_resume(held))
     assert line == "ACME-1: hand-ACME-1 has no hand row, so it cannot be resumed"
     assert shell.launches() == [] and rows.hands() == {}
 
 
-OLD_CLAUDE = "Claude Code {} is older than 2.1.257, which a hand needs to keep your home unreadable; update Claude Code"
+def test_a_resume_outside_every_clone_runs_nothing(tmp_path: Path, rows: LocalState, db: Path, clone: Path):
+    elsewhere = tmp_path / "elsewhere" / ".worktrees" / "acme-1-orders"
+    wanted(rows, elsewhere)
+    shell = Shell(STOPPED)
+    line = acts(rows, db, shell).run(a_resume(elsewhere))
+    assert line == f"ACME-1: {elsewhere} is in no clone of {config.config_dir() / config.FILE}; it cannot resume"
+    assert shell.launches() == [] and rows.pending()[0].delivered is None
 
 
-@pytest.mark.parametrize(("version", "shown"), [("2.1.200 (Claude Code)", "2.1.200"), ("", "unknown")])
+def test_a_resume_whose_reach_is_now_refused_runs_nothing(rows: LocalState, db: Path, held: Path):
+    path = config.config_dir() / config.FILE
+    path.write_text('sandbox_write = ["~/missing"]\n' + path.read_text())
+    wanted(rows, held)
+    before = rows.hands()[NAME]
+    shell = Shell(STOPPED)
+    line = acts(rows, db, shell).run(a_resume(held, restart=True))
+    assert line == "ACME-1: sandbox_write entry ~/missing does not exist, so a hand could plant a link there"
+    assert shell.launches() == [] and rows.pending()[0].delivered is None
+    assert rows.hands()[NAME] == before and kinds(db) == []
+
+
+OLD_CLAUDE = "Claude Code {} is older than 2.1.333, which a hand needs to keep your home unreadable; update Claude Code"
+
+
+@pytest.mark.parametrize(
+    ("version", "shown"), [("2.1.200 (Claude Code)", "2.1.200"), ("2.1.332 (Claude Code)", "2.1.332"), ("", "unknown")]
+)
 def test_an_old_claude_launches_no_hand(clone: Path, rows: LocalState, db: Path, version: str, shown: str):
     store, shell = building(), Shell(version=version)
     before = list(store.writes)
@@ -265,7 +304,7 @@ def test_an_old_claude_launches_no_hand(clone: Path, rows: LocalState, db: Path,
 
 def test_an_unreadable_claude_version_launches_no_hand(rows: LocalState, db: Path, held: Path):
     wanted(rows, held)
-    shell = Shell(row("ACME-1", "stopped"), version="claude: bad output\n")
+    shell = Shell(STOPPED, version="claude: bad output\n")
     line = acts(rows, db, shell).run(a_resume(held))
     assert line == f"ACME-1: {OLD_CLAUDE.format('claude: bad output')}"
     assert argvs(shell) == [["claude", "--version"]] and rows.pending()[0].delivered is None
@@ -282,7 +321,7 @@ def test_the_claude_version_is_read_once_per_instance(clone: Path, rows: LocalSt
 def test_a_resume_with_a_start_record_writes_it_and_raises_the_count(rows: LocalState, db: Path, held: Path):
     wanted(rows, held)
     start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
-    assert acts(rows, db, Shell(row("ACME-1", "stopped"))).run(a_resume(held, start, restart=True)) is None
+    assert acts(rows, db, Shell(STOPPED)).run(a_resume(held, start, restart=True)) is None
     assert kinds(db) == [asks.HAND_START]
     assert rows.hands()[NAME].restarts == 1
 
@@ -322,10 +361,10 @@ def test_a_resume_while_the_hand_runs_under_a_title_of_its_own_runs_nothing(
 @pytest.mark.parametrize("noted", ["stderr", "stdout"])
 def test_a_resume_that_finds_the_session_running_removes_its_copy(rows: LocalState, db: Path, held: Path, noted: str):
     wanted(rows, held)
-    shell = Shell(row("ACME-1", "stopped"), copy="4a65b4bd", noted=noted)
+    shell = Shell(STOPPED, copy="4a65b4bd", noted=noted)
     start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
     line = acts(rows, db, shell).run(a_resume(held, start, restart=True))
-    assert line == "ACME-1: the session was already running; its copy 4a65b4bd is removed"
+    assert line == "ACME-1: the resume started session 4a65b4bd instead of continuing old1, so 4a65b4bd is removed"
     assert argvs(shell)[-2:] == [["claude", "stop", "4a65b4bd"], ["claude", "rm", "4a65b4bd"]]
     assert rows.pending()[0].delivered is None
     assert (rows.hands()[NAME].short, rows.hands()[NAME].restarts) == ("old1", 0) and kinds(db) == []

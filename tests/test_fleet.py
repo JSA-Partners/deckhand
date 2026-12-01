@@ -221,6 +221,21 @@ def test_a_session_is_read_as_its_hand_by_the_recorded_session_alone():
     assert read.sessions[0] == replace(titled, name="hand-SBX-61")
 
 
+def test_a_continued_session_is_attaching_only_within_the_grace_of_its_resume():
+    resumed_at = 1795000000.0
+    row = replace(hand_row("bbbb0001", "bbbb0001-uuid"), resumed=iso(int(resumed_at * 1000)))
+    old_start = attaching(started=1700000000000)
+
+    def read(rows: list[dict], at: float, hand: HandRow = row) -> Session:
+        return fleet.claimed(fleet.sessions(Agents(json.dumps(rows)), lambda: at), {hand.name: hand}).sessions[0]
+
+    assert fleet.alive(read(old_start, resumed_at + fleet.LAUNCH_GRACE - 1))
+    assert not fleet.alive(read(old_start, resumed_at + fleet.LAUNCH_GRACE))
+    assert not fleet.alive(read(attaching("stopped", 1700000000000), resumed_at + 1))
+    assert not fleet.alive(read(old_start, resumed_at + 1, replace(row, short="cccc0002")))
+    assert not fleet.alive(read(old_start, resumed_at + 1, replace(row, resumed=None)))
+
+
 def test_a_failed_read_is_kept_as_it_is():
     failed = fleet.Fleet([], "the fleet read failed: claude agents printed no JSON")
     assert fleet.claimed(failed, {"hand-SBX-61": hand_row("07fc8010", None)}) == failed

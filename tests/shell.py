@@ -7,7 +7,7 @@ from pathlib import Path
 from tests import origin
 
 DOT = "\u00b7"
-CLAUDE = "2.1.332 (Claude Code)\n"
+CLAUDE = "2.1.333 (Claude Code)\n"
 LAUNCHED = (
     "Starting background service\u2026\nbackgrounded {dot} {short} {dot} {name}\n  claude agents    list sessions\n"
 )
@@ -34,6 +34,7 @@ class Shell:
         short: str = "1444880d",
         copy: str | None = None,
         noted: str = "stderr",
+        forgets: bool = False,
         fail: tuple[tuple[str, ...], ...] = (),
         version: str = CLAUDE,
     ) -> None:
@@ -43,6 +44,7 @@ class Shell:
         self.short = short
         self.copy = copy
         self.noted = noted
+        self.forgets = forgets
         self.fail = fail
         self.calls: list[tuple[list[str], Path | None]] = []
 
@@ -79,6 +81,8 @@ class Shell:
             note, copy = COPY_NOTE.format(short=short, copy=self.copy), self.copy
         elif len(argv) != 5:
             note, copy = SAVED_NOTE.format(short=short, copy=self.short), self.short
+        elif self.forgets:
+            return LAUNCHED.format(dot=DOT, short=self.short, name=name), ""
         else:
             return LAUNCHED.format(dot=DOT, short=short, name=name), ""
         out = LAUNCHED.format(dot=DOT, short=copy, name=name)
