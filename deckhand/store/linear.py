@@ -28,11 +28,12 @@ class LinearStore(Store):
         role: str = "person",
         person: Callable[[], Store] | None = None,
         places: dict[str, tuple[str, str]] | None = None,
+        clock: Callable[[], str] | None = None,
     ) -> None:
         self._client = client
         self._records = records
         self._cache = SharedCache(records.path)
-        self._snapshots = Snapshots(self._cache, self, Clock(), role, person, places)
+        self._snapshots = Snapshots(self._cache, self, clock or Clock(), role, person, places)
         self._role = role
         self._kept = Kept(self._rest, self._cache.absorb)
         self._teams = teams if teams is not None else {}

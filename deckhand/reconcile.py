@@ -14,6 +14,7 @@ from deckhand import (
     mirror,
     order,
     queue,
+    retry,
     review_gaps,
     spikes,
     stalls,
@@ -30,8 +31,6 @@ from deckhand.reassign import held_elsewhere, stops
 from deckhand.records import Record, epoch
 from deckhand.store import Store
 from deckhand.store.state import HandRow, Message
-
-RETRY_AFTER, RETRY_CAP = 60.0, 900.0
 
 
 @dataclass(frozen=True)
@@ -87,7 +86,7 @@ class _Tick:
         if failed is None:
             return False
         tries, last = failed
-        return self.facts.now - last < min(RETRY_AFTER * 2 ** (tries - 1), RETRY_CAP)
+        return self.facts.now - last < retry.wait(tries)
 
     def mail(self, name: str) -> list[Message]:
         return [m for m in self.facts.pending if m.hand == name]

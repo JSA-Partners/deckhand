@@ -7,7 +7,7 @@ from typing import Protocol
 
 from deckhand.features import APPROVAL
 from deckhand.linear.client import DuplicateUrl, LinearError
-from deckhand.records import Record
+from deckhand.records import Record, epoch
 from deckhand.step import Refusal
 from deckhand.store import Store, nodes, shared
 from deckhand.store.cache import SharedCache
@@ -74,7 +74,7 @@ class Snapshots:
             return
         version = self._cache.next_version(record.kind, record.subject)
         self._cache.queue(issue, replace(record, at=self._now()), version)
-        failed = self._send(issue)
+        failed = self._attempt(issue, record=False)
         if failed is not None:
             line = f"Linear did not take the {record.kind} record for {failed.ref} yet; the engine sends it"
             print(line, file=sys.stderr)
@@ -85,7 +85,7 @@ class Snapshots:
         self._cache.migrate()
         lines = []
         for issue in self._cache.queued():
-            failed = self._send(issue)
+            failed = self._attempt(issue)
             if failed is not None and failed.gone:
                 kinds = ", ".join(self._cache.drop(issue))
                 if kinds:
@@ -109,17 +109,41 @@ class Snapshots:
         due = [(id, name) for id, name in projects if id in approved]
         lines = []
         for id, name in due:
+            key = f"lead:{id}"
+            held = self._cache.backing(key, self._clock())
             try:
-                me = self._viewer()
-                self._linear.set_project_lead(id, me["id"])
+                if held is None:
+                    me = self._viewer()
+                    self._linear.set_project_lead(id, me["id"])
             except LinearError as error:
+                self._cache.failed(key, name, _problem(error), self._clock())
                 lines.append(f"Linear did not set the lead of {name} yet: {_problem(error)}")
+            else:
+                if held is None:
+                    self._cache.cleared(key)
+                else:
+                    lines.append(f"Linear did not set the lead of {held[0]} yet: {held[1]}")
         return lines
 
     def _viewer(self) -> dict:
         if self._me is None:
             self._me = self._linear.viewer()
         return self._me
+
+    def _clock(self) -> float:
+        return epoch(self._now())
+
+    def _attempt(self, issue: str, record: bool = True) -> Failed | None:
+        key = f"issue:{issue}"
+        held = self._cache.backing(key, self._clock())
+        if held is not None:
+            return Failed(*held)
+        failed = self._send(issue)
+        if failed is None or failed.gone:
+            self._cache.cleared(key)
+        elif record:
+            self._cache.failed(key, failed.ref, failed.problem, self._clock())
+        return failed
 
     def _send(self, issue: str) -> Failed | None:
         try:

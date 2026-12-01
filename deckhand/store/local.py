@@ -15,7 +15,7 @@ from deckhand.ref import Ref
 from deckhand.step import Refusal
 from deckhand.store.shared import is_shared
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 BUSY_SECONDS = 5
 
 _PROBLEMS = {
@@ -108,6 +108,15 @@ _TABLES = (
         kind TEXT NOT NULL,
         subject TEXT NOT NULL,
         version INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS backoff (
+        key TEXT PRIMARY KEY,
+        tries INTEGER NOT NULL,
+        at REAL NOT NULL,
+        ref TEXT NOT NULL,
+        problem TEXT NOT NULL
     )
     """,
 )

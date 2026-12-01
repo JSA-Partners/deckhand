@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
+from deckhand import retry
 from deckhand.records import Record, epoch
 from deckhand.store import shared
 from deckhand.store.local import connect, opened
@@ -309,3 +310,22 @@ class SharedCache:
         with opened(self._path) as db:
             rows = db.execute("SELECT attachment FROM deletes WHERE writer = ? ORDER BY attachment", (writer,))
             return [id for (id,) in rows]
+
+    def failed(self, key: str, ref: str, problem: str, at: float) -> None:
+        with self._locked() as db:
+            db.execute(
+                "INSERT INTO backoff (key, tries, at, ref, problem) VALUES (?, 1, ?, ?, ?) ON CONFLICT (key) DO UPDATE "
+                "SET tries = tries + 1, at = excluded.at, ref = excluded.ref, problem = excluded.problem",
+                (key, at, ref, problem),
+            )
+
+    def cleared(self, key: str) -> None:
+        with self._locked() as db:
+            db.execute("DELETE FROM backoff WHERE key = ?", (key,))
+
+    def backing(self, key: str, now: float) -> tuple[str, str] | None:
+        with opened(self._path) as db:
+            row = db.execute("SELECT tries, at, ref, problem FROM backoff WHERE key = ?", (key,)).fetchone()
+        if row is None or now - row[1] >= retry.wait(row[0]):
+            return None
+        return row[2], row[3]

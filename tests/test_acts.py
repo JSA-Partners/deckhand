@@ -15,6 +15,7 @@ from deckhand.policy import Policy
 from deckhand.reading import Reading
 from deckhand.reconcile import Facts, reconcile
 from deckhand.records import HAND, Record
+from deckhand.retry import RETRY_AFTER
 from deckhand.store.fake import FakeStore
 from deckhand.store.linear import LinearStore
 from deckhand.store.local import LocalRecords
@@ -728,13 +729,14 @@ def test_flush_sets_the_lead_on_every_leadless_feature_it_migrated(rows: LocalSt
 def test_a_failed_lead_is_retried_while_its_approval_waits(rows: LocalState, db: Path):
     fake = team()
     client = Flaky(fake)
-    store = LinearStore(client, LocalRecords(db))
+    store = LinearStore(client, LocalRecords(db), clock=client.clock)
     legacy(db, STORY, approval())
     client.blind = [LinearError("network", "Linear is unreachable")]
     client.fail = [LinearError("network", "Linear is unreachable")]
     executor = Acts(rows, LocalRecords(db), lambda: store, Shell())
     found = executor.run(Flush(projects=((PROJECT, "Alpha"),)))
     assert found is not None and found.startswith("Linear did not set the lead of Alpha yet: network:")
+    client.clock.later(RETRY_AFTER)
     assert executor.run(Flush(projects=((PROJECT, "Alpha"),))) is None
     assert [w for w in fake.writes if w[0] == "set_project_lead"] == [("set_project_lead", PROJECT, A)]
 
@@ -742,12 +744,13 @@ def test_a_failed_lead_is_retried_while_its_approval_waits(rows: LocalState, db:
 def test_a_failed_flush_returns_its_lines_as_the_engine_line(rows: LocalState, db: Path):
     fake = team()
     client = Flaky(fake)
-    store = LinearStore(client, LocalRecords(db))
+    store = LinearStore(client, LocalRecords(db), clock=client.clock)
     legacy(db, STORY, approval())
     client.fail = [LinearError("network", "Linear is unreachable")]
     executor = Acts(rows, LocalRecords(db), lambda: store, Shell())
     line = "Linear did not take the records for ACME-1 yet: network: Linear is unreachable"
     assert executor.run(Flush()) == line
+    client.clock.later(RETRY_AFTER)
     assert executor.run(Flush()) is None and store.waiting() == 0
 
 

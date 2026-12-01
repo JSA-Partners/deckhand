@@ -9,7 +9,8 @@ import pytest
 
 from deckhand import features, ops
 from deckhand.linear.client import DuplicateUrl, LinearError
-from deckhand.records import Record
+from deckhand.records import Record, iso
+from deckhand.retry import RETRY_AFTER
 from deckhand.store import require_flat, shared
 from deckhand.store.cache import SharedCache
 from deckhand.store.fake import ISSUE_URL, FakeStore
@@ -51,6 +52,17 @@ def team(viewer: str = A) -> FakeStore:
     return store
 
 
+class Tick:
+    ms = 1_800_000_000_000
+
+    def __call__(self) -> str:
+        Tick.ms += 1
+        return iso(Tick.ms)
+
+    def later(self, seconds: float) -> None:
+        Tick.ms += int(seconds * 1000)
+
+
 class Flaky(FakeGraphQL):
     def __init__(self, store: FakeStore) -> None:
         super().__init__(store)
@@ -60,6 +72,8 @@ class Flaky(FakeGraphQL):
         self.undeletable: list[Exception] = []
         self.blind: list[Exception] = []
         self.stranger: str | None = None
+        self.refuses: set[str] = set()
+        self.clock = Tick()
 
     def _Viewer(self, variables: dict[str, Any]) -> dict[str, Any]:
         if self.blind:
@@ -75,6 +89,8 @@ class Flaky(FakeGraphQL):
         problem = self.fail.pop(0) if self.fail else None
         if problem is not None:
             raise problem
+        if variables["input"]["issueId"] in self.refuses:
+            raise LinearError("INVALID_INPUT", "Issue is archived")
         made = super()._AttachmentCreate(variables)
         if self.lost and self.lost.pop(0):
             raise LinearError("network", "Linear is unreachable")
@@ -87,9 +103,10 @@ class Flaky(FakeGraphQL):
         return found if self.frozen is None else {"nodes": self.frozen, "pageInfo": found["pageInfo"]}
 
 
-def opened(tmp_path: Path, fake: FakeStore, name: str = "a") -> tuple[LinearStore, Flaky]:
+def opened(tmp_path: Path, fake: FakeStore, name: str = "a", clock: Tick | None = None) -> tuple[LinearStore, Flaky]:
     client = Flaky(fake)
-    return LinearStore(client, LocalRecords(tmp_path / f"{name}.db")), client
+    client.clock = clock or Tick()
+    return LinearStore(client, LocalRecords(tmp_path / f"{name}.db"), clock=client.clock), client
 
 
 def creates(client: FakeGraphQL) -> list[dict[str, Any]]:
@@ -100,10 +117,14 @@ def deleted(client: FakeGraphQL) -> list[str]:
     return [v["id"] for name, v in client.calls if name == "AttachmentDelete"]
 
 
-def entries(fake: FakeStore) -> list[list[tuple[str, str]]]:
+def entries_of(fake: FakeStore, issue: str) -> list[list[tuple[str, str]]]:
     return [
-        [(e["kind"], e["subject"]) for e in json.loads(a["metadata"]["records"])] for a in fake.attachments_of(STORY)
+        [(e["kind"], e["subject"]) for e in json.loads(a["metadata"]["records"])] for a in fake.attachments_of(issue)
     ]
+
+
+def entries(fake: FakeStore) -> list[list[tuple[str, str]]]:
+    return entries_of(fake, STORY)
 
 
 def test_snapshot_metadata_is_flat_and_round_trips() -> None:
@@ -507,6 +528,7 @@ def test_legacy_approval_keeps_the_feature_building_until_and_after_it_lands(tmp
     client.fail = [down()]
     assert store.flush() == ["Linear did not take the records for ACME-1 yet: network: Linear is unreachable"]
     assert phase(store) is features.Phase.BUILDING
+    client.clock.later(RETRY_AFTER)
     assert store.flush() == []
     assert fake.attachments_of(STORY) != [] and marks(tmp_path / "a.db") == []
     assert phase(store) is features.Phase.BUILDING
@@ -524,6 +546,7 @@ def test_a_crash_after_the_write_resends_the_same_token(tmp_path: Path, duplicat
     assert store.waiting() == 1 and SharedCache(tmp_path / "a.db").legacy() == []
     if duplicate:
         client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
+    client.clock.later(RETRY_AFTER)
     assert store.flush() == []
     first, resend = (c["url"] for c in creates(client))
     assert resend == first
@@ -724,6 +747,7 @@ def test_a_write_after_a_duplicate_send_never_falls_below_what_it_carried(tmp_pa
     client.lost = [True]
     store.flush()
     client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
+    client.clock.later(RETRY_AFTER)
     assert store.flush() == []
     store.put_record(STORY, item("s1:q1", "Later"))
     assert answer(opened(tmp_path, fake, "reader")[0]) == [{"answer": "Later"}]
@@ -753,3 +777,34 @@ def test_a_queued_delete_is_sent_only_by_the_writer_who_queued_it(tmp_path: Path
     assert deleted(other_client) == [] and old in fake.attachments_of(STORY)
     assert store.flush() == []
     assert deleted(client)[-1:] == [old["id"]] and old not in fake.attachments_of(STORY)
+
+
+def attempts(client: FakeGraphQL, issue: str) -> int:
+    return sum(1 for sent in creates(client) if sent["issueId"] == issue)
+
+
+def test_an_issue_that_refuses_backs_off_alone_while_the_others_are_sent(tmp_path: Path) -> None:
+    fake = two_stories()
+    clock = Tick()
+    store, client = opened(tmp_path, fake, clock=clock)
+    client.fail = [down(), down()]
+    store.put_record(STORY, item("s1:q1"))
+    store.put_record("s2", item("s2:q1"))
+    client.refuses = {STORY}
+    refused = "Linear did not take the records for ACME-1 yet: INVALID_INPUT: Issue is archived"
+    assert store.flush() == [refused]
+    assert entries_of(fake, "s2") == [[("decision-item", "s2:q1")]]
+    client.fail = [down()]
+    store.put_record("s2", item("s2:q2"))
+    clock.later(5)
+    assert store.flush() == [refused]
+    assert entries_of(fake, "s2") == [[("decision-item", "s2:q1"), ("decision-item", "s2:q2")]]
+    assert attempts(client, STORY) == 2
+    clock.later(60)
+    assert store.flush() == [refused] and attempts(client, STORY) == 3
+    clock.later(60)
+    assert store.flush() == [refused] and attempts(client, STORY) == 3
+    client.refuses = set()
+    clock.later(60)
+    assert store.flush() == [] and attempts(client, STORY) == 4
+    assert entries_of(fake, STORY) == [[("decision-item", "s1:q1")]]

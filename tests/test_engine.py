@@ -34,8 +34,8 @@ from deckhand.actions import Action, Adopt, Attach, Flush, Launch, Leave, Post, 
 from deckhand.engine import Engine
 from deckhand.linear.client import LinearError, Unauthorized
 from deckhand.linker import Linked
-from deckhand.reconcile import RETRY_AFTER
 from deckhand.records import Record, iso
+from deckhand.retry import RETRY_AFTER
 from deckhand.step import Refusal
 from deckhand.steps.after import After
 from deckhand.steps.decide import Decide
