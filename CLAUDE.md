@@ -41,8 +41,11 @@
   read the engine takes from that thread, `lines.py` the failures the engine shows, `shown.py` the
   snapshot the engine writes and the stories, slots and resuming hands it holds, and `engine.py` is
   the loop, its lock and its heartbeat; `delivery.py` which message goes to which hand and when a
-  hand is resumed for it, `mirror.py` what Linear shows of an approval, a sign-off and the story
-  map, written and never read
+  hand is resumed for it, `mirror.py` what Linear shows a person of an approval, a sign-off and the
+  story map, written by its owner's engine from the shared records and never read
+- Several operators: `crew.py` who crews a feature and its join item, `settings.py` the team's
+  settings issue and its flags, `reassign.py` a story that changed hands mid-build and the hand it
+  stops, `feature_items.py` the items of a feature, by whether the reader plans or only crews it
 - `monitors/monitors.json` registers `watch.sh`, the watcher every session runs; in a session that
   is neither captain nor hand it parks rather than exits, since an exit costs a model turn
 - `frame.py` lays the board out to a width and `tui.py` draws it full screen, row by row in plain
@@ -53,9 +56,12 @@
   headers, the app token, every query, what setup reads and plans for a team, and a client for the
   app or the person; `budget.py` the Linear budget each role's meter keeps in the local state
 - `store/` the issue store: the `Store` protocol with Linear UUIDs for ids, the in-memory fake the
-  tests use, and the store backed by Linear; `local.py` the records in deckhand's local SQLite
-  file, `state.py` its message, hand and engine rows; `ops.py` the idempotent ensure operations over
-  any store, with deterministic ids
+  tests use, and the store backed by Linear; `shared.py` which record kinds are shared and the
+  snapshot a record travels in, `snapshots.py` building and sending one, `cache.py` the snapshots
+  read and the outbox of writes Linear has not taken; `local.py` the machine's records in deckhand's
+  local SQLite file, `state.py` its message, hand and engine rows; `nodes.py` the shape of a
+  Linear node, `attachments.py` an issue's attachments in a read, `canceled.py` a team's canceled
+  state; `ops.py` the idempotent ensure operations over any store, with deterministic ids
 - `git.py` every git call, `process.py` the environment each program runs with and which PATH
   entries are trusted, which environment names are secret and where the SSH agent's socket is kept,
   and `gh.py` every `gh` call, each behind an injected runner; `policy.py` a repository's
@@ -155,8 +161,8 @@ install reaches them when the next fix or feature does.
   session is what the session reported, never proof
 - `checks apply` runs a hand's tests and check commands with deckhand's access, a gap the README
   names
-- Records live in deckhand's local SQLite file; Linear holds only what a teammate reads, and
-  documents hold only text a person reads
+- Records a teammate reads live in Linear as typed snapshot attachments, one writer each, and the
+  rest live in deckhand's local SQLite file; documents hold only text a person reads
 - Never parse prose to decide; read typed records, and print prose only for people
 - Every skill calls the bare `deckhand`, its injection line included, which the plugin puts on
   the path, so each call matches the sandbox's exempt `deckhand *` pattern; a chained, piped or

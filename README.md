@@ -140,8 +140,9 @@ branch and never from a checkout. The keys:
 - `ignored_checks`: GitHub check names merge leaves out, for a check that fails by design
 - `sandbox.domains`: the hosts the tests reach, open to a hand's sandbox
 
-Two keys in `~/.config/deckhand/config.toml` are yours alone. `sandbox_read` lists absolute paths a
-hand may also read, and `sandbox_write` lists absolute paths it may also write. Each entry starts
+Three keys in `~/.config/deckhand/config.toml` are yours alone. `operator` names you in a shared
+team, and is described under Several operators. `sandbox_read` lists absolute paths a hand may also
+read, and `sandbox_write` lists absolute paths it may also write. Each entry starts
 with `/` or `~/` and holds no `..` and no control character. Deckhand refuses a `sandbox_read` entry
 that opens home itself or a credential folder, or that would make a clone, a worktree or a
 `sandbox_write` path unwritable. It refuses a `sandbox_write` entry that is home itself, that holds
@@ -226,6 +227,52 @@ The status line follows the captain without asking it anything: one segment, suc
 with the top item's kind, story and wait. On your yes, setup adds it to Claude Code's own, or to
 claude-hud, ccstatusline or CCometixLine, and puts it on a second line under any other. It backs up
 each file first, and setup can take it out again, removing only what it added.
+
+### Several operators
+
+Several people can run deckhand on one Linear team. Each runs setup, a captain and an engine on
+their own machine.
+
+- **Owner.** The owner of a feature is its project lead in Linear. `feature create` and
+  `feature pick` set the lead to you. A feature with no lead belongs to whoever recorded its
+  approval, and a feature with neither has no owner, so every operator is offered its planning.
+- **Crew.** The crew is the owner plus every operator who answered `Join FEATURE?`. A building
+  feature you do not crew, with an unassigned story ready to start, puts that item in your queue.
+  `Not now` quiets it until the feature's approval changes. Only a crew member starts its stories.
+- **What each reaches.** Planning items, such as sections, drafts, spikes and findings, reach the
+  owner only. Approval and re-approval are the owner's alone, since their readiness rests on the
+  owner's machine records, the feature review and drafts. Decision items reach every crew member,
+  and a crew member who is not the owner sees `waiting on NAME`. A story assigned to an operator
+  belongs to that operator's engine, whatever the crew.
+- **Team settings.** One canceled issue named `deckhand team settings` holds the number of features
+  in progress (1 to 9, default 1) and whether a second sign-off is required (default off). Setup
+  writes it with `--features-in-progress N` and `--second-signoff on|off`. Until it is written, the
+  defaults apply and the brief says to run setup. Picking a feature is refused at the limit. More
+  open features than the limit only makes a note, and the engine then loads the features you crew
+  and names the rest. `second_signoff` in `.claude/deckhand.toml` is read for nothing.
+- **Shared and local.** Decisions, the story map, tiers and state charts, implementation plans,
+  claims, approvals, sign-offs, voids and after-merge chores are shared records. Each operator
+  writes one snapshot attachment per issue, titled `deckhand records (NAME)`, and every reader
+  takes the highest version of each record across them. Everything else stays in one machine's
+  SQLite file: hand starts, wakes, questions, review rounds and findings, checks, drafts and spikes.
+  The approval and sign-off links and the Story map document are shown and never read.
+- **The creator check.** A reader drops a snapshot whose `writer` is not the attachment's creator in
+  Linear, so one operator cannot pass a snapshot off as another's. The check has a limit. Anyone
+  with write access to the workspace can still edit or delete an attachment in Linear, and deckhand
+  does not detect that.
+- **Writes Linear does not take.** The record stays queued on your machine, deckhand prints a line
+  that Linear did not take it yet, and the engine sends it later with the same token, so a retry
+  never duplicates. One issue Linear keeps refusing holds the queue back for a while.
+- **Session names.** Set `operator` in `config.toml` to a lowercase slug of at most 32 characters,
+  and sessions are named `OPERATOR.captain`, `OPERATOR.hand-REF` and `OPERATOR.spike-KEY`. Each
+  engine sees only its own. After you set it, relaunch the captain under its new name with the line
+  setup prints. Hands started before keep their old names until they finish. Two engines on one
+  machine each need their own `DECKHAND_CONFIG_DIR` and `DECKHAND_STATE_DIR`, an `operator` and a
+  clone.
+- **A story reassigned mid-build.** When someone else becomes a story's assignee, the engine of the
+  operator who held it stops its hand and keeps the worktree. The new assignee's engine starts a
+  fresh hand on the previous branch. Sign-off and the implementation plan count only from the
+  current assignee, so the new owner plans and signs again.
 
 ## How it is built
 
