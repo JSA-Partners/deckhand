@@ -166,7 +166,7 @@ def _stalled_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
         raise Refusal(f"{story['identifier']} has no hand started")
     if stalls.stall_answer(records, launch) is not None:
         raise Refusal(f"the stop of {story['identifier']}'s hand since it last started is already settled")
-    detail = "its hand stopped and has written nothing since it last started. Restart it"
+    detail = "its hand has written nothing since it last started. Restart it"
     return Pin(story["id"], start.at, [story["id"]], detail, story["identifier"], [story["identifier"]])
 
 

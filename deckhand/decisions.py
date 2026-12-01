@@ -71,7 +71,7 @@ _DESCRIPTIONS = {
         "the item becomes its own parked feature, planned later",
     ],
     asks.EDIT: ["you made the change", "the hand carries on without it"],
-    stalls.STALLED: ["the hand starts again", "the hand stays stopped"],
+    stalls.STALLED: ["the hand is woken, or started again if it stopped", "the hand is stopped"],
 }
 _FEATURE_DESCRIPTIONS = {
     "finding": ["the finding stays unfixed", "the captain fixes the finding"],

@@ -1015,16 +1015,32 @@ def test_an_idle_hand_past_its_restart_waits_for_the_person(clone: Path):
     assert reconcile(idle_facts(store, held(turn_ended=ENDED, restarts=1)), store) == []
 
 
-def test_an_answered_idle_hand_is_stopped_for_the_restart_or_to_stay_stopped(clone: Path):
-    for answer in (stalls.RESTART, stalls.LEAVE):
-        store = alone()
-        store.assign("s1", ME)
-        started(store)
-        start = queue.last_start(store.records("s1"), queue.STORY_HAND)
-        assert start is not None
-        store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": answer}))
-        found = reconcile(idle_facts(store, held(turn_ended=ENDED, restarts=1)), store)
-        assert found == [Stop("hand-ACME-1", "id-ACME-1", "idle")]
+def answered_stall(answer: str) -> FakeStore:
+    store = idle_story(Path())
+    start = queue.last_start(store.records("s1"), queue.STORY_HAND)
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": answer}))
+    return store
+
+
+def test_an_idle_hand_left_stopped_is_stopped(clone: Path):
+    store = answered_stall(stalls.LEAVE)
+    found = reconcile(idle_facts(store, held(turn_ended=ENDED, restarts=1)), store)
+    assert found == [Stop("hand-ACME-1", "id-ACME-1", "idle")]
+
+
+def test_a_restart_answer_wakes_a_live_idle_hand_by_mail_then_asks_again(clone: Path):
+    store = answered_stall(stalls.RESTART)
+    hand = held(turn_ended=ENDED, restarts=1)
+    [wake] = reconcile(idle_facts(store, hand), store)
+    start = fresh_start(store)
+    assert wake == Post("hand-ACME-1", f"nudge:s1:{ENDED}", wakes.NUDGE, wakes.nudge_body(), "s1", start)
+    store.put_record("s1", start)
+    again = replace(hand, turn_ended=at(T - 150))
+    assert reconcile(idle_facts(store, again), store) == []
+    feature, read = features.current(store, "ACME"), fleet.sessions(Shell(row("ACME-1", "blocked", "busy")))
+    found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": 1}, idle=frozenset({"ACME-1"}))
+    assert [(item.kind, item.ref) for item in found] == [(stalls.STALLED, "ACME-1")]
 
 
 def test_an_idle_hand_waiting_on_the_person_is_left_alone(clone: Path):

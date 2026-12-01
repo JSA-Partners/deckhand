@@ -323,7 +323,7 @@ def test_a_stalled_item_asks_through_decide(state: Path, capsys: pytest.CaptureF
     Decide(store).context(["stalled", "ACME-1", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
-    text = "ACME-1: its hand stopped and has written nothing since it last started. Restart it?"
+    text = "ACME-1: its hand has written nothing since it last started. Restart it?"
     assert asked["question"].startswith(text + " [")
     assert [o["label"] for o in asked["options"]] == ["Restart", "Leave it stopped"]
     record_answer(state, asked, "Leave it stopped")

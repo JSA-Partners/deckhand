@@ -53,7 +53,7 @@ def failed_turn(failures: int) -> bool:
     return 0 < failures <= FAILURE_NUDGES
 
 
-# A failed turn's nudge keeps the one restart; any other idle nudge spends it, and past it the person decides.
+# A failed turn's nudge and the person's Restart keep the one restart; any other idle nudge spends it.
 def nudges(tick: _Tick, feature: Feature) -> list[Action]:
     found: list[Action] = []
     for story in feature.live if tick.facts.readable else []:
@@ -72,6 +72,9 @@ def nudges(tick: _Tick, feature: Feature) -> list[Action]:
         elif stalls.auto_restart(records, launch, row.restarts):
             start = asks.hand_start(story, records, launch)
             found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start, restart=True))
+        elif story["state"] != order.DONE and stalls.stall_answer(records, launch) == stalls.RESTART:
+            start = asks.hand_start(story, records, launch)
+            found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start))
         elif story["state"] == order.DONE or stalls.stall_answer(records, launch) is not None:
             found.append(tick.take(Stop(name, session.id, "idle"), slot=False))
     return found
