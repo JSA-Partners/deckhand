@@ -156,14 +156,16 @@ class Snapshots:
         try:
             made = self._linear.attach(issue, shared.url(link, me, token), title, "", metadata)
         except DuplicateUrl:
-            made = None
+            self._cache.landed(issue, None, seqs, [])
+            return None
         except LinearError as error:
             return _problem(error)
         # Readers drop a snapshot whose creator is not its writer, so it has not landed.
-        if made is not None and made["creator"] != me:
+        if made["creator"] != me:
             self._me = None
+            self._cache.know(None)
             return f"Linear recorded the snapshot under {made['creator']}, not {me}"
-        for id in self._cache.landed(issue, made, seqs, replaced, token):
+        for id in self._cache.landed(issue, made, seqs, replaced):
             self._delete(id)
         return None
 

@@ -596,23 +596,6 @@ def test_a_duplicate_retry_then_a_read_leaves_one_own_snapshot(tmp_path: Path) -
     assert entries(fake) == ALL_THREE
 
 
-def test_a_duplicate_send_queues_the_replaced_snapshots_but_never_its_own(tmp_path: Path) -> None:
-    cache = SharedCache(tmp_path / "a.db")
-    at = "2026-12-01T10:00:00.000Z"
-    old = attachment(shared.snapshot([row(1)], A, at, "t1"), id="att-1")
-    sent = attachment(shared.snapshot([row(1), row(1, subject="s1:q2")], A, at, "t2"), id="att-2")
-    cache.absorb(STORY, [old])
-    seq = cache.queue(STORY, item("s1:q2"), 1)
-    replaced = cache.build(STORY, A)[1]
-    with sqlite3.connect(tmp_path / "a.db") as db:
-        db.execute(
-            "INSERT INTO shared (attachment, issue, writer, at, body) VALUES (?, ?, ?, ?, ?)",
-            (sent["id"], STORY, A, at, json.dumps(sent)),
-        )
-    assert cache.landed(STORY, None, [seq], [*replaced, sent["id"]], "t2") == ["att-1"]
-    assert cache.doomed() == ["att-1"]
-
-
 def test_an_own_snapshot_with_no_records_is_deleted(tmp_path: Path) -> None:
     fake = team()
     store, _ = opened(tmp_path, fake)
@@ -634,3 +617,76 @@ def test_a_failed_delete_counts_as_waiting_until_it_is_retried(tmp_path: Path) -
     assert store.waiting() == 1
     assert store.flush() == [] and store.waiting() == 0
     assert len(fake.attachments_of(STORY)) == 1
+
+
+def test_a_duplicate_send_never_deletes_a_record_it_did_not_carry(tmp_path: Path) -> None:
+    fake = team()
+    here, client = opened(tmp_path, fake, "here")
+    there, _ = opened(tmp_path, fake, "there")
+    here.put_record(STORY, item("s1:q1"))
+    there.project_issues(PROJECT)
+    there.put_record(STORY, item("s1:q2"))
+    client.lost = [True]
+    here.put_record(STORY, item("s1:q3"))
+    here.project_issues(PROJECT)
+    client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
+    assert here.flush() == [] and deleted(client) == []
+    assert sorted({subject for snapshot in entries(fake) for _, subject in snapshot}) == ["s1:q1", "s1:q2", "s1:q3"]
+
+
+def test_a_write_after_a_duplicate_send_outranks_what_the_duplicate_carried(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1", "Yes"))
+    store.put_record(STORY, item("s1:q1", "No"))
+    client.lost = [True]
+    store.put_record(STORY, item("s1:q2"))
+    client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
+    assert store.flush() == []
+    store.put_record(STORY, item("s1:q1", "Maybe"))
+    reader = opened(tmp_path, fake, "reader")[0]
+    reader.project_issues(PROJECT)
+    assert [r.data for r in reader.records(STORY) if r.subject == "s1:q1"] == [{"answer": "Maybe"}]
+
+
+def test_a_snapshot_of_another_writer_is_never_doomed_by_a_token_in_the_outbox(tmp_path: Path) -> None:
+    cache = SharedCache(tmp_path / "a.db")
+    cache.know(A)
+    cache.queue(STORY, item("s1:q2"), 1)
+    *_, token = cache.build(STORY, A)
+    old = attachment(shared.snapshot([row(1, by="user-z")], "user-z", "2026-12-01T10:00:00.000Z", "t0"), "user-z")
+    sent = shared.snapshot([row(1, by="user-z")], "user-z", "2026-12-01T10:00:01.000Z", token)
+    cache.absorb(STORY, [old, attachment(sent, "user-z", "att-2")])
+    assert cache.doomed() == []
+
+
+def test_a_read_under_another_person_dooms_nothing_the_saved_viewer_wrote(tmp_path: Path) -> None:
+    fake = team()
+    for n, subjects in enumerate([["s1:q1"], ["s1:q1", "s1:q2"]]):
+        rows = [Shared("", STORY, item(subject), 1, A) for subject in subjects]
+        at = f"2026-12-01T10:00:0{n}.000Z"
+        fake.attach(
+            STORY, shared.url(URL, A, f"t{n}"), "deckhand records (A)", "", shared.snapshot(rows, A, at, f"t{n}")
+        )
+    before = fake.attachments_of(STORY)
+    store, client = opened(tmp_path, fake.operator(B, "Bea"), "a")
+    with sqlite3.connect(tmp_path / "a.db") as db:
+        db.execute(
+            "INSERT INTO engine (key, body, written) VALUES (?, ?, ?)", ("shared-viewer", json.dumps({"id": A}), "")
+        )
+    store.project_issues(PROJECT)
+    assert store.flush() == []
+    assert deleted(client) == [] and fake.attachments_of(STORY) == before
+
+
+def test_a_covered_own_snapshot_read_before_the_viewer_is_known_goes_with_the_next_write(tmp_path: Path) -> None:
+    fake = team()
+    for n, subjects in enumerate([["s1:q1"], ["s1:q1", "s1:q2"]]):
+        rows = [Shared("", STORY, item(subject), 1, A) for subject in subjects]
+        metadata = shared.snapshot(rows, A, f"2026-12-01T10:00:0{n}.000Z", f"t{n}")
+        fake.attach(STORY, shared.url(URL, A, f"t{n}"), "deckhand records (A)", "", metadata)
+    store, _ = opened(tmp_path, fake)
+    store.project_issues(PROJECT)
+    store.put_record(STORY, item("s1:q3"))
+    assert store.flush() == []
+    assert entries(fake) == ALL_THREE
