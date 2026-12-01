@@ -1,6 +1,6 @@
 ---
 name: draft
-description: "Draft one story from its stub and the approved Contract, for the person to take or rewrite."
+description: "Draft one story from its stub and the saved Contract, for the captain to take."
 arguments: story
 argument-hint: "<story>"
 effort: high
@@ -12,7 +12,7 @@ allowed-tools: Bash Read Write Grep Glob
 
 !`deckhand draft context $story`
 
-Above: the story stub, the Frame, the Shape, the approved Contract, the Examples and what a draft holds. You are its hand. REF is $story.
+Above: the story stub, the Frame, the Shape, the saved Contract, the Examples and what a draft holds. You are its hand. REF is $story.
 Write only what the Contract, the Examples and the stub support, and keep the story's own wording where it is clear. List each unknown as an open question; settle none.
 
 Read the code the story touches before you write examples. When a decision is the person's, or a

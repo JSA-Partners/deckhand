@@ -28,6 +28,7 @@ BASH_DENIED = (
 BARE = re.compile(r"""deckhand(?: +(?:[A-Za-z0-9_./:=@,+%-]+|'[ -&(-~]*'|"[ #%-\[\]-_a-~]*"))*""")
 FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {}"
 REASON = "A deckhand question must match its pending question and must not mark an option as recommended."
+REASON_BRAINSTORM = "Mark no option as recommended in any dialog the captain shows."
 POINTERS = {launch.STORY: spec.pointer, launch.DRAFT: spec.draft_pointer}
 USAGE = (
     "hook apply answer|ask|bash|fetch|permission reads one hook event as JSON on stdin; "
@@ -92,11 +93,16 @@ def _unpending(items: list[dict]) -> bool:
     return False
 
 
-def _denied(hook_input: dict) -> bool:
+def _denied(hook_input: dict) -> str | None:
     items = _deckhand_items(hook_input)
     if not items:
-        return False
-    return "answers" in (hook_input.get("tool_input") or {}) or _recommended(items) or _unpending(items)
+        every = (hook_input.get("tool_input") or {}).get("questions") or []
+        if os.environ.get("DECKHAND_ROLE") == "captain" and _recommended(every):
+            return REASON_BRAINSTORM
+        return None
+    if "answers" in (hook_input.get("tool_input") or {}) or _recommended(items) or _unpending(items):
+        return REASON
+    return None
 
 
 # A request reaches this hook only when the captain's allow list does not hold the call.
@@ -245,8 +251,9 @@ class Hook(StoryStep):
                 self._permission(hook_input)
             elif action == "answer":
                 answers.record(hook_input, answers.state_dir())
-            elif action == "ask" and _denied(hook_input):
-                _pre_tool_denial(REASON)
+            elif action == "ask":
+                if reason := _denied(hook_input):
+                    _pre_tool_denial(reason)
         except Exception as problem:
             if action == "permission" and os.environ.get("DECKHAND_ROLE") == "captain":
                 _captain_denial()
