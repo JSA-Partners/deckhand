@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 
 import pytest
 
-from deckhand import features, ops
+from deckhand import chores, features, implplan, ops, signoff
 from deckhand.features import (
     FEATURE_LABEL,
     Budget,
@@ -26,7 +27,10 @@ from deckhand.step import Refusal
 from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from tests.conftest import CountingStore
+from tests.test_chores import released
+from tests.test_feature_approval import P1
 from tests.test_shared import legacy, opened, two_stories
+from tests.test_step_after import CHORES
 
 KIND = features.APPROVAL
 
@@ -390,3 +394,14 @@ def test_a_versioned_approval_beats_a_newer_legacy_row(tmp_path):
     ]
     found = load(store, project)
     assert (found.approval, found.approval.seq) == (again, 2)
+
+
+def test_a_merged_story_keeps_the_plan_and_sign_off_of_the_owner_who_merged_it():
+    store = released()
+    [plan] = [r for r in store.records("s1") if r.kind == implplan.PURPOSE]
+    store.put_record("s1", replace(plan, data=plan.data | {implplan.OWNER: store.viewer()["id"]}))
+    store.assign("s1", None)
+    feature = features.load(store, store.project(P1))
+    assert chores.after_items(feature.records["s1"], "s1") == CHORES
+    assert signoff.signed(feature.records["s1"], "s1") is not None
+    assert chores.unsettled(feature) == len(CHORES)

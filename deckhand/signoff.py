@@ -116,6 +116,10 @@ def version_at(records: list[Record], story: str, head: str) -> str | None:
     return version(head, summary) if summary is not None else None
 
 
+def by_owner(records: list[Record], assignee: str | None) -> list[Record]:
+    return [r for r in records if r.kind != KIND or not r.data.get("by") or r.data["by"] == assignee]
+
+
 def signed(records: list[Record], story: str) -> Record | None:
     held = versions.held(records, KIND, story)
     return held if held is not None and held.author.startswith(review.PERSON) else None

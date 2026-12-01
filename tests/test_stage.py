@@ -6,7 +6,7 @@ from deckhand import asks, checks, features, implplan, queue, review, signoff, s
 from deckhand.records import HAND, Record, iso
 from deckhand.review import Finding, RoundPlan
 
-STORY = {"id": "s1", "identifier": "ACME-1", "state": "In Progress"}
+STORY = {"id": "s1", "identifier": "ACME-1", "state": "In Progress", "assignee": None}
 PERSON = review.PERSON + "session-1"
 PLAN = "plan-v1"
 HEAD = "a" * 40

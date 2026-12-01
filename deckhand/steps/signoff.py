@@ -146,12 +146,12 @@ class Signoff(StoryStep):
     def _findings(self, at: Located) -> list[str]:
         last = _last_branch(at.records, at.story["id"])
         if not last:
-            return ["the branch review has not run", *_open_plan(at.records, at.story["id"])]
+            return ["the branch review has not run", *_open_plan(at.records, at.story)]
         lines = [f"branch round {last['n']}"]
         if last.get("head") and last["head"] != at.head:
             lines += [f"reviewed at {last['head']}, not this head", *_unreviewed(at, last["head"], self._runner)]
         lines += _folded(last.get("findings", []))
-        lines += _open_plan(at.records, at.story["id"])
+        lines += _open_plan(at.records, at.story)
         declined = _declined(at.records)
         lines += ["declined by the person:", *(_finding(f) for f in declined)] if declined else []
         return lines
@@ -207,7 +207,7 @@ class Signoff(StoryStep):
     def _review(self, at: Located) -> None:
         sid, head = at.story["id"], at.head
         summary = signoff.held_summary(at.records, sid, head)
-        plan = versions.held(at.records, implplan.PURPOSE, sid)
+        plan = implplan.held(at.records, at.story)
         if summary is None or plan is None:
             raise Refusal(f"{at.story['identifier']} needs its plan and a change summary at {head} first")
         base, hunks, every = review_hunks(at, at.path, summary, plan.data, self._runner)
@@ -250,8 +250,8 @@ def _last_branch(records: list[Record], story: str) -> dict:
     return latest.data | {"n": latest.subject.rsplit(":", 1)[1]} if latest else {}
 
 
-def _open_plan(records: list[Record], story: str) -> list[str]:
-    latest = review.last(review.counted(records, f"{story}:plan")[0])
+def _open_plan(records: list[Record], story: dict) -> list[str]:
+    latest = review.last(review.counted(records, f"{story['id']}:plan")[0])
     fixed = review.accepted(records)
     found = (
         [f for f in review.open_findings(latest, review.declined(records)) if f["id"] not in fixed] if latest else []
@@ -259,7 +259,7 @@ def _open_plan(records: list[Record], story: str) -> list[str]:
     if not found:
         return []
     lines = [f"plan round {latest.subject.rsplit(':', 1)[1]}, open:"]
-    plan = versions.held(records, implplan.PURPOSE, story)
+    plan = implplan.held(records, story)
     if plan is None or review.reviewed(latest) != plan.version:
         lines.append(f"reviewed plan version {review.reviewed(latest)[:12]}, not the current one")
     return lines + _folded([_manifest_path(f) for f in found])

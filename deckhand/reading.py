@@ -215,6 +215,7 @@ def _facts(
         "feature": feature.project["name"] if feature is not None else None,
         "release": released and not any(chores.open_in(f) for f in [feature, *elsewhere]),
         "chores": sum(chores.unsettled(f) for f in elsewhere),
+        "me": me,
     }
     if feature is not None:
         facts["budget"] = _budget(feature, today)

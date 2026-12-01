@@ -135,7 +135,7 @@ class Review(StoryStep):
                 raise Refusal("the Contract section is not saved")
             found = Target(content_hash(text), text=spec.plain(text))
         elif subject.stage == "plan":
-            plan = versions.held(subject.records, implplan.PURPOSE, subject.stories[0])
+            plan = implplan.held(subject.records, subject.story) if subject.story is not None else None
             if plan is None:
                 raise Refusal(f"{subject.label} has no implementation plan saved")
             text = review.saved_text(state, subject.stories[0], plan.version)

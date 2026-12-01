@@ -115,7 +115,7 @@ def test_plan_saved_with_manifest_record(tmp_path: Path, repo: Path):
     assert docs[0]["body"] == "# Plan\n\n- [ ] one\n"
     [record] = [r for r in store.records("s1") if r.kind == "implplan"]
     assert record.subject == "s1"
-    assert record.data == manifest(after_merge=["drop the old queue"])
+    assert record.data == manifest(after_merge=["drop the old queue"]) | {"owner": None}
     assert record.version == implplan.version((tmp_path / "plan.md").read_bytes(), record.data)
     assert review.saved_text(tmp_path / "state", "s1", record.version) == "# Plan\n\n- [ ] one\n"
     assert ["git", "merge-base", "HEAD", "origin/HEAD"] in git.argvs
@@ -237,3 +237,25 @@ def test_implplan_context_json_prints_the_same_facts(capsys: pytest.CaptureFixtu
     assert text.splitlines()[0] == USAGE and all(
         f"- {name}: {meaning}" in text for name, meaning in found["fields"].items()
     )
+
+
+def test_a_previous_owners_implementation_plan_is_not_the_new_owners(tmp_path: Path, repo: Path):
+    store = setup()
+    approve_everything(store)
+    store.assign("s1", "bob")
+    args = files(tmp_path, manifest())
+    ImplPlan(store, Git(BASE), repo, me=lambda: "bob").apply(args)
+    [old] = [r for r in store.records("s1") if r.kind == implplan.PURPOSE]
+    assert old.data["owner"] == "bob"
+    assert implplan.version(b"# Plan\n\n- [ ] one\n", old.data) == old.version
+    assert implplan.held(store.records("s1"), store.issue("s1")) == old
+    store.assign("s1", "viewer-1")
+    assert implplan.held(store.records("s1"), store.issue("s1")) is None
+    ImplPlan(store, Git(BASE), repo, me=lambda: "viewer-1").apply(args)
+    new = implplan.held(store.records("s1"), store.issue("s1"))
+    assert new is not None and new.data["owner"] == "viewer-1" and new.version == old.version
+
+
+def test_a_plan_with_no_owner_is_held_for_any_assignee():
+    record = Record(implplan.PURPOSE, "s1", "v1", "agent:implplan", manifest())
+    assert implplan.held([record], {"id": "s1", "assignee": "bob"}) == record

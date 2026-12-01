@@ -4,7 +4,7 @@ from pathlib import Path
 
 from deckhand import queue, wakes
 from deckhand.actions import Resume, Stop
-from deckhand.reconcile import reconcile
+from deckhand.reconcile import reconcile, reserved
 from deckhand.records import HAND, Record
 from deckhand.steps.after import After
 from deckhand.store.state import Message
@@ -172,3 +172,16 @@ def test_an_unheard_nudge_for_a_done_prompt_stops_a_working_hand_with_no_turn_en
     assert found == [Stop("hand-ACME-1", "id-ACME-1", "unheard", (1,))]
     asking = working | {"waitingFor": "permission prompt"}
     assert reconcile(facts(store, asking, hands=(unended,), pending=(nudge,), now=T + 601), store) == []
+
+
+def test_a_reassigned_hand_with_mail_is_never_resumed_nor_holds_a_slot(clone: Path):
+    store = alone()
+    store.assign("s1", "bob")
+    stopped = (row("ACME-1", "stopped"),)
+    found = facts(store, *stopped, hands=(held(),), pending=(mail(),), unheard=frozenset({1}))
+    assert reconcile(found, store) == []
+    assert reserved(found) == frozenset()
+    started(store)
+    assert reconcile(facts(store, *stopped, hands=(held(),), pending=(mail(),)), store) == []
+    store.assign("s1", ME)
+    assert reconcile(facts(store, *stopped, hands=(held(),), pending=(mail(),)), store) == [resume(store, [mail()])]

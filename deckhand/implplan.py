@@ -3,9 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 
+from deckhand import versions
+from deckhand.records import Record
 from deckhand.step import Refusal
 
 PURPOSE = "implplan"
+OWNER = "owner"
 CHANGES = ("create", "modify")
 SHAPE = {
     "files": 'a list of {"path", "change"}, change is create or modify',
@@ -113,5 +116,14 @@ def plan_checks(manifest: dict, paths_at_base: set[str]) -> list[str]:
 
 
 def version(plan: bytes, manifest: dict) -> str:
-    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    planned = {name: value for name, value in manifest.items() if name != OWNER}
+    canonical = json.dumps(planned, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(plan + b"\0" + canonical).hexdigest()
+
+
+def owned(records: list[Record], assignee: str | None) -> list[Record]:
+    return [r for r in records if r.kind != PURPOSE or r.data.get(OWNER) in (None, assignee)]
+
+
+def held(records: list[Record], story: dict) -> Record | None:
+    return versions.held(owned(records, story["assignee"]), PURPOSE, story["id"])

@@ -50,13 +50,14 @@ def _signing(records: list[Record], story: str, head: str) -> Stage | None:
     return None
 
 
-def _building(records: list[Record], story: str) -> Stage | None:
-    plan = versions.held(records, implplan.PURPOSE, story)
+def _building(records: list[Record], story: dict) -> Stage | None:
+    plan = implplan.held(records, story)
     if plan is None:
         return None
-    held = _rounds(records, story, "plan")
-    if review.cleared(records, story, "plan", plan.version):
-        answers = review.cap_answers(records, f"{story}:plan")
+    id = story["id"]
+    held = _rounds(records, id, "plan")
+    if review.cleared(records, id, "plan", plan.version):
+        answers = review.cap_answers(records, f"{id}:plan")
         return Stage(BUILDING, None, _newest([*held, *answers]))
     return _review(PLAN_REVIEW, held)
 
@@ -84,4 +85,4 @@ def of(story: dict, records: list[Record], approval: Record | None = None) -> St
         return branch
     if checked is not None:
         return Stage(CHECKS, None, checked.at)
-    return _building(records, id) or _planning(records, approval)
+    return _building(records, story) or _planning(records, approval)

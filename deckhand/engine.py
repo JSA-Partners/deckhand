@@ -275,7 +275,7 @@ class Engine:
         if not stories or good.stores is None:
             return None
         try:
-            fresh = {s["id"]: good.stores("app").records(s["id"]) for s in stories}
+            fresh = {s["id"]: features.owned(s, good.stores("app").records(s["id"])) for s in stories}
         except Refusal:
             return None
         kept = {s["id"]: feature.records.get(s["id"], []) for feature in held for s in feature.stories}

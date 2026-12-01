@@ -16,6 +16,7 @@ from deckhand import (
     inputs,
     ops,
     order,
+    reassign,
     review,
     review_gaps,
     settings,
@@ -187,7 +188,7 @@ class Build(StoryStep):
         story, policy, clone, records = at.story, at.policy, at.clone, at.records
         level = versions.tier(records, story["id"])
         plan = store.document(ops.create_id(story["id"], implplan.PURPOSE))
-        branch = branch_of(records, story) or story["branch_name"]
+        branch = branch_of(records, story) or reassign.branch(story, records) or story["branch_name"]
         approved = spec.gather(store, at.feature, story)
         facts = {
             "story": story["identifier"],
@@ -247,7 +248,7 @@ class Build(StoryStep):
 
     def _push(self, feature: features.Feature, story: dict, clone: Path) -> None:
         records = feature.records.get(story["id"], [])
-        plan = versions.held(records, implplan.PURPOSE, story["id"])
+        plan = implplan.held(records, story)
         if plan is None or not review.cleared(records, story["id"], "plan", plan.version):
             raise Refusal(
                 f"the plan review of {story['identifier']} has not stopped clean at the current plan;"
@@ -263,6 +264,7 @@ class Build(StoryStep):
         if git.merge_base(path, "HEAD", DEFAULT_BASE, self._runner) == git.head(path, self._runner):
             raise Refusal(f"{branch} has no commits beyond {DEFAULT_BASE}; commit the work first")
         repo = gh.repo_name(clone, self._runner)
+        claims.owned_now(self._store_for_run(), story, self.viewer())
         git.push(path, branch, self._runner)
         title = f"{story['identifier']} {story['title']}"
         found = gh.ensure_pr(branch, repo, title, f"Draft for {story['identifier']}.", True, self._runner)
@@ -297,7 +299,7 @@ def fetch_origin(clone: Path, runner: git.Runner) -> None:
 
 
 def worktree_branch(story: dict, records: list[Record]) -> str:
-    branch = branch_of(records, story) or story["branch_name"]
+    branch = branch_of(records, story) or reassign.branch(story, records) or story["branch_name"]
     if not branch:
         raise Refusal(f"{story['identifier']} has no branch name in Linear")
     if branch == "planning":
@@ -307,7 +309,8 @@ def worktree_branch(story: dict, records: list[Record]) -> str:
 
 def make_worktree(store: Store, story: dict, clone: Path, branch: str, runner: git.Runner) -> Path:
     fetch_origin(clone, runner)
-    path = git.worktree_add(clone, branch, DEFAULT_BASE, runner)
+    base = f"origin/{branch}" if git.remote_branch(clone, branch, runner) else DEFAULT_BASE
+    path = git.worktree_add(clone, branch, base, runner)
     ops.ensure_record(store, story["id"], Record(WORKTREE, story["id"], branch, "agent:build", {"branch": branch}))
     return path
 

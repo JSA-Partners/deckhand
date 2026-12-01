@@ -5,14 +5,18 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import claims
+from deckhand import claims, status
 from deckhand.step import Refusal
 from deckhand.steps.implplan import ImplPlan
 from deckhand.store.fake import FakeStore
+from deckhand.store.state import LocalState
 from tests.test_implplan import BASE, Git, manifest
+from tests.test_status import AT, FACTS
 from tests.test_step_review import PLAN, TEAM, planned, repo
 
 __all__ = ["repo"]
+
+BRANCH = "acme-1-orders"
 
 
 def store_with_story() -> FakeStore:
@@ -28,9 +32,9 @@ def test_me_is_the_viewer_of_the_given_store():
 
 def test_claim_is_idempotent():
     store = store_with_story()
-    claims.claim(store, store.issue("s1"), "ann")
-    claims.claim(store, store.issue("s1"), "ann")
-    assert store.writes == [("assign", "s1", "ann")]
+    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH)
+    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH)
+    assert store.writes == [("assign", "s1", "ann"), ("put_record", "s1", claims.KIND, "s1")]
     assert store.issue("s1")["assignee"] == "ann"
 
 
@@ -39,8 +43,52 @@ def test_claim_refuses_taken_story():
     store.assign("s1", "bob")
     store.writes.clear()
     with pytest.raises(Refusal, match="^ACME-1 belongs to bob$"):
-        claims.claim(store, store.issue("s1"), "ann")
+        claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH)
     assert store.writes == []
+
+
+def test_claim_reads_the_assignee_uncached_and_refuses_a_newer_one():
+    store = store_with_story()
+    seen = store.issue("s1")
+    store.assign("s1", "bob")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^ACME-1 was just taken by bob$"):
+        claims.claim(store, seen, "ann", "Ann", BRANCH)
+    assert store.writes == []
+
+
+def test_claim_refuses_when_the_response_names_someone_else(monkeypatch: pytest.MonkeyPatch):
+    store = store_with_story()
+    monkeypatch.setattr(store, "assign", lambda issue, user: FakeStore.assign(store, issue, "bob"))
+    with pytest.raises(Refusal, match="^ACME-1 was just taken by bob$"):
+        claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH)
+    assert claims.latest(store.records("s1")) is None
+
+
+def test_claim_writes_a_claim_record_with_the_branch():
+    store = store_with_story()
+    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH)
+    latest = claims.latest(store.records("s1"))
+    assert latest is not None and latest.data == {"by": "ann", "name": "Ann", "branch": BRANCH}
+
+
+def test_owned_now_refuses_anyone_but_the_assignee_read_now():
+    store = store_with_story()
+    seen = store.issue("s1")
+    store.assign("s1", "ann")
+    claims.owned_now(store, seen, "ann")
+    with pytest.raises(Refusal, match="^ACME-1 belongs to ann$"):
+        claims.owned_now(store, seen, "bob")
+    store.assign("s1", None)
+    with pytest.raises(Refusal, match="^ACME-1 has no owner in Linear$"):
+        claims.owned_now(store, seen, "ann")
+
+
+def test_local_me_reads_the_snapshot(tmp_path: Path):
+    assert claims.local_me(tmp_path) is None
+    with LocalState(tmp_path / "deckhand.db") as rows:
+        status.put(rows, status.snapshot(AT, "ACME", FACTS | {"me": "ann"}, [], []))
+    assert claims.local_me(tmp_path) == "ann"
 
 
 def test_owned_passes_the_owner_and_an_unclaimed_story():
@@ -54,9 +102,8 @@ def test_owned_passes_the_owner_and_an_unclaimed_story():
 
 def test_race_loser_next_write_refuses(tmp_path: Path, repo: Path):
     store = planned(tmp_path, repo)
-    seen = store.issue("s1")
-    claims.claim(store, seen, "ann")
-    claims.claim(store, seen, "bob")
+    claims.claim(store, store.issue("s1"), "ann", "ann", BRANCH)
+    store.assign("s1", "bob")
     assert store.issue("s1")["assignee"] == "bob"
     plan, found = tmp_path / "again.md", tmp_path / "again.json"
     plan.write_text(PLAN + "- [ ] more\n")

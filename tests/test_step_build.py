@@ -18,6 +18,7 @@ from deckhand.steps.implplan import ImplPlan
 from deckhand.steps.review import Review
 from deckhand.store.fake import FakeStore
 from tests import origin
+from tests.shell import REMOTE
 from tests.test_feature_approval import approve_everything, decided, mapped, reapprove, setup
 from tests.test_implplan import BASE, Git, manifest
 from tests.test_step_review import (
@@ -53,7 +54,9 @@ class Shell:
         if shown is not None:
             return shown
         out, code = "", 0
-        if argv[:2] == ["git", "rev-parse"] and "--verify" in argv:
+        if argv[:2] == ["git", "rev-parse"] and argv[-1].startswith(REMOTE):
+            code = 1
+        elif argv[:2] == ["git", "rev-parse"] and "--verify" in argv:
             code = 0 if self.origin else 128
         elif argv[:2] == ["git", "rev-parse"]:
             out = f"{self.head}\n"
@@ -81,6 +84,7 @@ class Shell:
 def labeled(tmp_path: Path, repo: Path) -> FakeStore:
     store = planned(tmp_path, repo)
     store.set_labels("s1", ["widgets"])
+    store.assign("s1", "viewer-1")
     Build(store, Shell(), repo).apply(["s1", "worktree", *TEAM])
     (repo / ".worktrees" / BRANCH).mkdir(parents=True)
     return store
@@ -137,6 +141,16 @@ def test_plan_revised_after_a_clean_round_needs_a_review(tmp_path: Path, repo: P
         push(store, Shell(), repo)
     record_round(step, tmp_path)
     push(store, Shell(), repo)
+
+
+def test_push_refuses_when_the_assignee_changed(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch):
+    store = labeled(tmp_path, repo)
+    record_round(Review(store, Git(BASE), repo), tmp_path)
+    monkeypatch.setattr(store, "assignee", lambda issue: "bob")
+    shell = Shell()
+    with pytest.raises(Refusal, match="^ACME-1 belongs to bob$"):
+        push(store, shell, repo)
+    assert shell.ran("git", "push") == [] and shell.ran("gh", "pr", "create") == []
 
 
 def test_push_without_commits_refuses(tmp_path: Path, repo: Path):
@@ -353,11 +367,8 @@ def test_a_long_examples_section_leaves_the_contract_and_decisions_inline(
 
 
 def test_a_renamed_story_keeps_its_worktree(tmp_path: Path, repo: Path):
-    store = planned(tmp_path, repo)
-    store.set_labels("s1", ["widgets"])
+    store = labeled(tmp_path, repo)
     shell = Shell()
-    Build(store, shell, repo).apply(["s1", "worktree", *TEAM])
-    (repo / ".worktrees" / BRANCH).mkdir(parents=True)
     record_round(Review(store, Git(BASE), repo), tmp_path)
     store._issues["s1"]["branch_name"] = "acme-1-orders-renamed"
     push(store, shell, repo)

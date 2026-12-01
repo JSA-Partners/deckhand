@@ -157,7 +157,7 @@ def test_a_dead_hand_of_the_same_name_is_not_adopted_past_a_missing_folder(clone
 
 
 class Unreachable(FakeStore):
-    def assign(self, issue: str, user: str) -> None:
+    def assignee(self, issue: str) -> None:
         raise LinearError("unreachable", "Linear did not answer")
 
 

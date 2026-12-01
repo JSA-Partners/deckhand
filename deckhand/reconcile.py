@@ -10,12 +10,12 @@ from deckhand.features import Feature, Phase, phase
 from deckhand.launch import SPIKE
 from deckhand.policy import Policy
 from deckhand.reading import Reading
+from deckhand.reassign import held_elsewhere, stops
 from deckhand.records import Record, epoch
 from deckhand.store import Store
 from deckhand.store.state import HandRow, Message
 
 RETRY_AFTER, RETRY_CAP = 60.0, 900.0
-IN_PROGRESS = "In Progress"
 
 
 @dataclass(frozen=True)
@@ -100,6 +100,9 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
     reading = facts.reading
     if reading is not None and reading.me is not None:
         tick = _Tick(facts, sessions, reading.me, used(facts), set(facts.busy), set(reserved(facts)))
+        stopped = [s for held in reading.held for s in stops(held, tick.me, fleet.hands(sessions))]
+        tick.acted.update(stop.name for stop in stopped)
+        found += stopped
         feature = reading.feature
         if feature is not None:
             found += turns.finished(tick, feature) + turns.answers(tick, feature)
@@ -204,10 +207,6 @@ def _adopt(facts: Facts, sessions: list[fleet.Session]) -> list[Action]:
     return found
 
 
-def _held_elsewhere(story: dict, records: list[Record], me: str) -> bool:
-    return story["state"] == IN_PROGRESS and story["assignee"] == me and queue.last_start(records) is None
-
-
 def _since_merge(story: dict, records: list[Record]) -> bool:
     start, merged = queue.last_start(records), queue.merged_at(story)
     return start is not None and (not merged or epoch(start.at) > epoch(merged))
@@ -231,7 +230,7 @@ def _start(tick: _Tick, feature: Feature, works: list[startable.Work]) -> list[A
         story, records = work.story, turns.records_of(feature, work.story)
         name = fleet.hand_name(story["identifier"])
         row = tick.facts.hands.get(name)
-        if name in tick.acted or tick.alive(name) is not None or _held_elsewhere(story, records, tick.me):
+        if name in tick.acted or tick.alive(name) is not None or held_elsewhere(story, records, tick.me):
             continue
         chore = story["state"] == order.DONE
         if chore and stalls.waiting(story, records, False):

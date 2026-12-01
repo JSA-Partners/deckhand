@@ -7,6 +7,7 @@ from pathlib import Path
 from tests import origin
 
 DOT = "\u00b7"
+REMOTE = "refs/remotes/origin/"
 CLAUDE = "2.1.333 (Claude Code)\n"
 LAUNCHED = (
     "Starting background service\u2026\nbackgrounded {dot} {short} {dot} {name}\n  claude agents    list sessions\n"
@@ -37,8 +38,10 @@ class Shell:
         forgets: bool = False,
         fail: tuple[tuple[str, ...], ...] = (),
         version: str = CLAUDE,
+        pushed: tuple[str, ...] = (),
     ) -> None:
         self.rows = list(rows)
+        self.pushed = pushed
         self.version = version
         self.fleet_fails = fleet_fails
         self.short = short
@@ -64,6 +67,8 @@ class Shell:
             out, err = self._backgrounded(argv)
         elif argv[:2] == ["git", "show-ref"]:
             code = 1
+        elif argv[:2] == ["git", "rev-parse"] and argv[-1].startswith(REMOTE):
+            code = 0 if argv[-1].removeprefix(REMOTE) in self.pushed else 1
         return subprocess.CompletedProcess(argv, code, out, err)
 
     def _backgrounded(self, argv: list[str]) -> tuple[str, str]:
@@ -125,6 +130,8 @@ class World:
         elif argv[:2] == ["claude", "rm"]:
             self.rows = [found for found in self.rows if found["id"] != argv[2]]
         elif argv[:2] == ["git", "show-ref"]:
+            code = 1
+        elif argv[:2] == ["git", "rev-parse"] and argv[-1].startswith(REMOTE):
             code = 1
         return subprocess.CompletedProcess(argv, code, out, err)
 

@@ -95,6 +95,7 @@ def test_snapshot_shape():
         "chores": 0,
         "stale_since": None,
         "person_unknown": False,
+        "me": None,
     }
 
 
@@ -196,3 +197,13 @@ def test_stale_keeps_the_first_time_and_the_latest_code():
     first = status.stale({"stale_since": None}, "t1", "unreachable")
     later = status.stale(first, "t2", "unauthorized")
     assert later == {"stale_since": "t1", "stale_why": "unauthorized"}
+
+
+def test_the_snapshot_keeps_me_and_reads_without_it(tmp_path: Path):
+    write(tmp_path, status.snapshot(AT, "ACME", FACTS | {"me": "ann"}, [], []))
+    found = status.read(tmp_path)
+    assert found is not None and found["me"] == "ann"
+    write(tmp_path, {k: v for k, v in status.snapshot(AT, "ACME", FACTS, [], []).items() if k != "me"})
+    assert status.read(tmp_path) is not None
+    write(tmp_path, status.snapshot(AT, "ACME", FACTS, [], []) | {"me": 3})
+    assert status.read(tmp_path) is None

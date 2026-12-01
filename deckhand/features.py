@@ -4,7 +4,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import Enum
 
-from deckhand import ops, planning, review_gaps, versions
+from deckhand import implplan, ops, planning, review_gaps, signoff, versions
 from deckhand.records import Record, content_hash, epoch
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
@@ -205,14 +205,23 @@ def feature_records(held: list[list[Record]]) -> dict[tuple[str, str], Record]:
     return found
 
 
+# A story reassigned mid-build starts its plan and sign-off again; a finished one keeps those its merge used.
+def owned(story: dict, records: list[Record]) -> list[Record]:
+    if story["state"] in FINISHED:
+        return records
+    return implplan.owned(signoff.by_owner(records, story["assignee"]), story["assignee"])
+
+
 def refreshed(feature: Feature, records: dict[str, list[Record]]) -> Feature:
-    own = [found for id, found in records.items() if any(s["id"] == id for s in feature.stories)]
+    stories = {s["id"]: s for s in feature.stories}
+    records = {id: owned(stories[id], found) if id in stories else found for id, found in records.items()}
+    own = [found for id, found in records.items() if id in stories]
     return replace(feature, records=records, shared=feature_records([list(feature.shared.values()), *own]))
 
 
 def load(store: Store, project: dict) -> Feature:
     stories = store.project_issues(project["id"])
-    records = {s["id"]: store.records(s["id"]) for s in stories}
+    records = {s["id"]: owned(s, store.records(s["id"])) for s in stories}
     gone = [store.records(id) for id in store.archived_issues(project["id"]) if id not in records]
     feature = Feature(project, stories, records, shared=feature_records([*records.values(), *gone]))
     if phase(feature) is not Phase.RELEASED:

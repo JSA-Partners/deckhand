@@ -11,7 +11,8 @@ from deckhand.actions import Action, Adopt, Flush, Launch, Leave, Post, Remove, 
 from deckhand.idle import IDLE_AFTER
 from deckhand.policy import Policy
 from deckhand.reading import Reading
-from deckhand.reconcile import IN_PROGRESS, Facts, reconcile, reserved
+from deckhand.reassign import IN_PROGRESS
+from deckhand.reconcile import Facts, reconcile, reserved
 from deckhand.records import HAND, Record, content_hash, epoch, iso
 from deckhand.steps.after import After
 from deckhand.steps.build import Build

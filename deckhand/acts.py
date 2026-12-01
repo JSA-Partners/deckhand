@@ -170,7 +170,8 @@ class Acts:
             command = argv(action.name, action.ref, action.clone, worktree, action.kind, self._runner)
             if queue.last_start(records) is None:
                 ops.ensure_record(self._records, story["id"], start)
-            claims.claim(self._person(), story, action.me)
+            person = self._person()
+            claims.claim(person, story, action.me, person.viewer()["name"], branch)
         output = git.call(command, worktree, self._runner)
         if start is not None:
             ops.ensure_record(self._records, start.subject, start)

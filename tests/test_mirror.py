@@ -203,8 +203,9 @@ def test_a_feature_with_no_owner_is_mirrored_by_every_operator():
 
 def test_only_the_assignees_engine_mirrors_a_sign_off():
     store = building()
-    signed(store)
+    held = signed(store)
     store.assign("s1", "viewer-2")
+    store.put_record("s1", replace(held, data=held.data | {"by": "viewer-2"}))
     feature = load(store)
     assert [a for a in mirror.wanted(feature, "", ME) if isinstance(a, Attach)] == []
     [found] = [a for a in mirror.wanted(feature, "", "viewer-2") if isinstance(a, Attach)]
