@@ -103,8 +103,11 @@ def test_pick_refuses_at_the_limit_and_passes_under_it():
     step(store).apply(["pick", *TEAM, "--project", P1, "--weeks", "1"])
     step(store).apply(["pick", *TEAM, "--project", P2, "--weeks", "1"])
     store.writes.clear()
-    with pytest.raises(Refusal, match="2 features are open against the team's limit of 2; finish or park one first"):
+    with pytest.raises(Refusal) as refused:
         step(store).apply(["pick", *TEAM, "--project", p3, "--weeks", "1"])
+    assert str(refused.value) == (
+        f"2 features are open against the team's limit of 2; finish or park one first: Beta ({P2}), Alpha ({P1})"
+    )
     assert store.writes == []
 
 

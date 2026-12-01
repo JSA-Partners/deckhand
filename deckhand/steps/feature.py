@@ -235,7 +235,10 @@ def _within_limit(store: Store, team: str, id: str) -> None:
     held = [f for f in features.open_features(store, team)[0] if f.project["id"] != id]
     limit = settings.of(store, team)[0].features_in_progress
     if len(held) >= limit:
-        raise Refusal(f"{len(held)} features are open against the team's limit of {limit}; finish or park one first")
+        names = ", ".join(features.describe(f.project) for f in held)
+        raise Refusal(
+            f"{len(held)} features are open against the team's limit of {limit}; finish or park one first: {names}"
+        )
 
 
 def _sha(clone: Path, path: Path, runner: git.Runner) -> str | None:
