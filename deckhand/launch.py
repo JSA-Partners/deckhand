@@ -31,6 +31,7 @@ CAPTAIN_ALLOW = ["Bash(deckhand *)", "Read", "Grep", "Glob", "Agent", "AskUserQu
 CAPTAIN_ALLOW += ["Skill(deckhand:feature)", "Skill(deckhand:signoff)", "Skill(superpowers:*)", "Skill(impeccable:*)"]
 CAPTAIN_DENY = ["SendMessage", "PushNotification", "NotebookEdit", "mcp__*"]
 INPUT = "deckhand-input"
+TRANSCRIPTS = "/**/*.jsonl"
 CAPTAIN_SETTINGS = "captain-settings.json"
 CLAUDE_CONFIG = (
     ".claude/settings.json",
@@ -102,15 +103,21 @@ def _guarded(
 ) -> dict[str, Any]:
     secrets = [str(path) for path in protected.secrets]
     credentials = forms(*(Path.home() / name for name in DENIED_READS))
+    # forms refuses a wildcard, so the transcript pattern is joined to each form of the projects folder.
+    projects = forms(Path.home() / ".claude" / "projects")
     permissions_deny = [*deny]
     permissions_deny += [_rule("Read", path, suffix) for path in credentials for suffix in ("", "/**")]
+    permissions_deny += [_rule("Read", path, TRANSCRIPTS) for path in projects]
     for path in protected.secrets:
         permissions_deny += [_rule("Read", path, "/**"), _rule("Edit", path, "/**")]
     permissions_deny += [_rule("Edit", path, "/**") for path in protected.state]
     state = [str(path) for path in protected.state]
     return {
         "deny": permissions_deny,
-        "filesystem": {"denyWrite": secrets + state + deny_write, "denyRead": secrets + [str(p) for p in credentials]},
+        "filesystem": {
+            "denyWrite": secrets + state + deny_write,
+            "denyRead": secrets + [str(p) for p in credentials] + [f"{p}{TRANSCRIPTS}" for p in projects],
+        },
         "credentials": {
             "files": [{"path": path, "mode": "deny"} for path in secrets],
             "envVars": [{"name": name, "mode": "deny"} for name in env],

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -469,19 +470,35 @@ def test_a_hand_input_folder_is_made_private_and_a_planted_link_refuses(tmp_path
 
 TOOL_CONFIGS = (".npmrc", ".docker/config.json", ".kube/config", ".config/doctl/config.yaml")
 TOOL_CONFIGS += ("Library/Application Support/doctl/config.yaml", ".claude.json", ".claude/.credentials.json")
+TOOL_CONFIGS += (".claude/settings.json", ".claude/settings.local.json", ".claude/history.jsonl")
+TOOL_CONFIGS += (
+    ".claude/projects/-Users-acme-widgets/0b1c.jsonl",
+    ".claude/projects/-Users-acme/0b1c/subagents/a.jsonl",
+)
+STILL_READABLE = (
+    ".claude/plugins/cache/acme/widgets/skills/story/SKILL.md",
+    ".claude/projects/-Users-acme/memory/MEMORY.md",
+)
 
 
-def test_tool_configs_and_the_claude_login_are_unreadable_but_plugin_skills_stay_readable(
+def matches(pattern: str, target: str) -> bool:
+    if "*" not in pattern:
+        return covers(pattern, target)
+    glob = re.escape(pattern).replace(r"\*\*/", "(?:.*/)?").replace(r"\*", "[^/]*")
+    return re.fullmatch(glob, target) is not None
+
+
+def test_tool_configs_transcripts_and_the_claude_login_are_unreadable_but_skills_and_memory_stay_readable(
     tmp_path: Path, home: Path
 ) -> None:
-    skill = home / ".claude" / "plugins" / "cache" / "acme" / "widgets" / "skills" / "story" / "SKILL.md"
     for settings in both_roles(tmp_path):
         reads = [r[len("Read(/") : -1] for r in settings["permissions"]["deny"] if r.startswith("Read(")]
         deny_read = settings["sandbox"]["filesystem"]["denyRead"]
         for name in TOOL_CONFIGS:
-            assert any(covers(pattern, str(home / name)) for pattern in reads), name
-            assert any(covers(pattern, str(home / name)) for pattern in deny_read), name
-        assert not any(covers(pattern, str(skill)) for pattern in [*reads, *deny_read])
+            assert any(matches(pattern, str(home / name)) for pattern in reads), name
+            assert any(matches(pattern, str(home / name)) for pattern in deny_read), name
+        for name in STILL_READABLE:
+            assert not any(matches(pattern, str(home / name)) for pattern in [*reads, *deny_read]), name
 
 
 def test_the_captain_opens_in_focus_view_and_a_hand_does_not(layout: dict) -> None:

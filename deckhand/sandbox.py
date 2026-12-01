@@ -13,8 +13,9 @@ from deckhand.step import Refusal
 CREDENTIALS = (".ssh", ".git-credentials", ".netrc", ".config/git/credentials", ".gnupg", ".aws", ".config/gcloud")
 NEVER_READ = (*CREDENTIALS, ".npmrc", ".docker", ".kube", ".config/doctl", "Library/Application Support/doctl")
 NEVER_READ += (".claude.json", ".claude")
-# Sessions read plugin skills from ~/.claude/plugins/cache, so only its login file is denied by name.
+# Sessions read plugin skills and memory under ~/.claude, so only its login, settings and history are denied by name.
 DENIED_READS = (*(name for name in NEVER_READ if name != ".claude"), ".claude/.credentials.json")
+DENIED_READS += (".claude/settings.json", ".claude/settings.local.json", ".claude/history.jsonl")
 NEVER_WRITE = (".gitconfig", ".config/git", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".config/zsh")
 NEVER_WRITE += (".bashrc", ".bash_profile", ".bash_login", ".profile", ".config/fish")
 NEVER_WRITE += (".local/share/fish/vendor_conf.d", "Library/LaunchAgents")
