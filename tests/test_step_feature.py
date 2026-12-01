@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import git, launch, planning
+from deckhand import git, launch, planning, settings
 from deckhand.features import FEATURE_LABEL
 from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
@@ -89,8 +89,33 @@ def test_pick_refuses_while_another_feature_is_open():
     parked(store, "Beta")
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
     store.writes.clear()
-    with pytest.raises(Refusal, match=rf"Alpha \({P1}\)"):
+    with pytest.raises(Refusal, match="1 features are open against the team's limit of 1"):
         step(store).apply(["pick", *TEAM, "--project", P2, "--weeks", "1"])
+    assert store.writes == []
+
+
+def test_pick_refuses_at_the_limit_and_passes_under_it():
+    store = FakeStore()
+    settings.put(store, "ACME", settings.Settings(2, False))
+    for name in ("Alpha", "Beta", "Gamma"):
+        parked(store, name)
+    p3 = create_id("ACME:Gamma", "feature")
+    step(store).apply(["pick", *TEAM, "--project", P1, "--weeks", "1"])
+    step(store).apply(["pick", *TEAM, "--project", P2, "--weeks", "1"])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="2 features are open against the team's limit of 2; finish or park one first"):
+        step(store).apply(["pick", *TEAM, "--project", p3, "--weeks", "1"])
+    assert store.writes == []
+
+
+def test_new_counts_against_the_team_limit_too():
+    store = FakeStore()
+    settings.put(store, "ACME", settings.Settings(2, False))
+    step(store).apply(["new", *TEAM, "--name", "Alpha", "--weeks", "1"])
+    step(store).apply(["new", *TEAM, "--name", "Beta", "--weeks", "1"])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="2 features are open against the team's limit of 2"):
+        step(store).apply(["new", *TEAM, "--name", "Gamma", "--weeks", "1"])
     assert store.writes == []
 
 
@@ -146,7 +171,7 @@ def test_new_with_weeks_sets_dates_and_refuses_while_another_is_open(capsys: pyt
     assert store.writes == [("create_project", P1), LEAD, ("set_project_dates", P1, "2026-11-20", "2026-12-04")]
     assert capsys.readouterr().out.splitlines()[-1] == f"done: opened Alpha ({P1}), target 2026-12-04"
     store.writes.clear()
-    with pytest.raises(Refusal, match=rf"Alpha \({P1}\) is still open"):
+    with pytest.raises(Refusal, match="1 features are open against the team's limit of 1; finish or park one first"):
         step(store).apply(["new", *TEAM, "--name", "Beta", "--weeks", "1"])
     assert store.writes == []
 
@@ -261,7 +286,7 @@ def test_context_reports_and_pick_refuses_odd_budget_dates(capsys: pytest.Captur
     assert json.loads(capsys.readouterr().out)["open"][0]["budget"] is None
     store.create_project(P2, "ACME", "Beta", "", [FEATURE_LABEL])
     store.writes.clear()
-    with pytest.raises(Refusal, match="Alpha"):
+    with pytest.raises(Refusal, match="1 features are open against the team.s limit of 1"):
         step(store).apply(["pick", *TEAM, "--project", P2, "--weeks", "1"])
     assert store.writes == []
 

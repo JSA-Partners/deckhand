@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import budget, config, git, linker
+from deckhand import budget, config, git, linker, settings
 from deckhand.fleet import Fleet
 from deckhand.linear.client import LinearError
 from deckhand.linear.client import Unauthorized as Rejected
@@ -191,3 +191,13 @@ def document_reads(lead: str) -> list[tuple[str, tuple, tuple]]:
 def test_a_crew_members_link_makes_no_contract_read() -> None:
     crew, owner = document_reads("viewer-2"), document_reads("viewer-1")
     assert owner == [*crew, ("project_documents", (P1,), ())]
+
+
+def test_the_link_takes_second_signoff_from_the_team_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    clone = tmp_path / "widgets"
+    publish(clone, {".claude/deckhand.toml": 'repository_label = "widgets"\n'})
+    monkeypatch.setattr(linker.config, "local", lambda: config.LocalConfig(clones={"widgets": clone}))
+    store = FakeStore()
+    assert not linked(CountingStore(store), T, linker.Kept()).policies[clone].second_signoff
+    settings.put(store, "ACME", settings.Settings(1, True))
+    assert linked(CountingStore(store), T, linker.Kept()).policies[clone].second_signoff

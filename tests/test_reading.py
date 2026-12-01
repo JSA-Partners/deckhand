@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import git, implplan, reading, signoff
+from deckhand import git, implplan, reading, settings, signoff
 from deckhand.config import LocalConfig
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
@@ -65,8 +65,8 @@ def test_read_returns_the_building_facts():
         "feature": "Alpha",
         "budget": {"feature": "Alpha", "days_used": 1, "budget_days": 7, "planning_note": False},
         "order": [
-            story("ACME-1", "Orders", "2026-11-18T11:06:56.000Z"),
-            story("ACME-2", "Receipts", "2026-11-18T11:06:56.000Z"),
+            story("ACME-1", "Orders", "2026-11-18T11:06:57.000Z"),
+            story("ACME-2", "Receipts", "2026-11-18T11:06:57.000Z"),
         ],
         "cycle": [],
         "release": False,
@@ -173,9 +173,19 @@ def test_one_git_show_per_clone_per_recompute(tmp_path: Path, text: str):
     notes: list[str] = []
     policy = reading.policy_for(notes, {"widgets": clone}, runner)
     found = [policy({"labels": ["widgets"]}).second_signoff for _ in range(3)]
-    assert found == [text.endswith("true\n")] * 3
+    assert found == [False] * 3
     assert [argv[:2] for argv in calls].count(["git", "show"]) == 1
-    assert len(notes) == (0 if found[0] else 1)
+    assert len(notes) == (0 if text.startswith("repository") else 1)
+
+
+def test_second_signoff_comes_from_the_team_settings(tmp_path: Path):
+    clone = tmp_path / "widgets"
+    publish(clone, {".claude/deckhand.toml": 'repository_label = "widgets"\n'})
+    policy = reading.policy_for([], {"widgets": clone}, held=settings.Settings(1, True))
+    assert policy({"labels": ["widgets"]}).second_signoff is True
+    store = building()
+    settings.put(store, "ACME", settings.Settings(2, True))
+    assert read(store).settings == settings.Settings(2, True)
 
 
 def test_a_policy_missing_on_origin_is_read_once_per_recompute(tmp_path: Path):

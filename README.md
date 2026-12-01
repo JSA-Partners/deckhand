@@ -136,7 +136,7 @@ branch and never from a checkout. The keys:
 - `extra_lenses`: lenses a review adds at the `plan` or `branch` stage, named from
   `.claude/deckhand/lenses/`
 - `design`: whether the repository has design work, which adds the design lens
-- `second_signoff`: whether a merge waits for a second sign-off
+- `second_signoff`: retired. Setup's `--second-signoff on|off` sets it for the whole team. The key still loads and changes nothing
 - `ignored_checks`: GitHub check names merge leaves out, for a check that fails by design
 - `sandbox.domains`: the hosts the tests reach, open to a hand's sandbox
 

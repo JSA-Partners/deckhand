@@ -5,10 +5,11 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from deckhand import chores, claims, config, features, fleet, git, order, queue, stage
+from deckhand import chores, claims, config, features, fleet, git, order, queue, settings, stage
 from deckhand.features import Feature, Phase
 from deckhand.policy import Policy
 from deckhand.records import Record
+from deckhand.settings import Settings
 from deckhand.step import Refusal
 from deckhand.store import Store
 
@@ -23,6 +24,7 @@ class Reading:
     notes: list[str]
     chores: list[Feature] = field(default_factory=list)
     leaving: list[Feature] = field(default_factory=list)
+    settings: Settings = field(default_factory=Settings)
 
     @property
     def held(self) -> list[Feature]:
@@ -45,12 +47,13 @@ def read(
     if notes is None:
         notes = [fleet_read.note] if fleet_read.note else []
     feature = _current(store, team, notes)
+    held = _settings(store, team, notes)
     elsewhere = _elsewhere(store, team, feature, fleet_read, notes)
     me = _me(person, notes)
     counts = (restarts, failures)
-    waiting = _waiting(store, team, feature, elsewhere, me, fleet_read, local, notes, quiet, counts, idle)
+    waiting = _waiting(store, team, feature, elsewhere, me, fleet_read, local, notes, quiet, counts, idle, held)
     facts = _facts(store, feature, elsewhere, waiting, fleet_read, me, local, today, notes)
-    return Reading(team, feature, me, waiting, facts, notes, elsewhere)
+    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=held)
 
 
 def _current(store: Store, team: str, notes: list[str]) -> Feature | None:
@@ -59,6 +62,13 @@ def _current(store: Store, team: str, notes: list[str]) -> Feature | None:
     except Refusal as error:
         notes.append(str(error))
     return None
+
+
+def _settings(store: Store, team: str, notes: list[str]) -> Settings:
+    held, note = settings.of(store, team)
+    if note is not None:
+        notes.append(note)
+    return held
 
 
 def _elsewhere(store: Store, team: str, feature: Feature | None, read: fleet.Fleet, notes: list[str]) -> list[Feature]:
@@ -124,9 +134,13 @@ def _build_order(store: Store, feature: Feature, me: str | None) -> tuple[list[d
 
 
 def policy_for(
-    notes: list[str], clones: dict[str, Path] | None = None, runner: git.Runner = git.run
+    notes: list[str],
+    clones: dict[str, Path] | None = None,
+    runner: git.Runner = git.run,
+    held: Settings | None = None,
 ) -> Callable[[dict], Policy]:
     clones = clones if clones is not None else {}
+    held = held if held is not None else Settings()
     loaded: dict[Path, Policy | Refusal] = {}
 
     def load(clone: Path) -> Policy | Refusal:
@@ -141,7 +155,7 @@ def policy_for(
         clone = next((clones[label] for label in story["labels"] if label in clones), None)
         found = load(clone) if clone is not None else None
         if isinstance(found, Policy):
-            return found
+            return settings.policy(found, held)
         error = found or Refusal(f"no clone for {', '.join(story['labels'])} in {config.config_dir() / config.FILE}")
         if str(error) not in notes:
             notes.append(str(error))
@@ -162,10 +176,11 @@ def _waiting(
     quiet: frozenset[str],
     counts: tuple[Mapping[str, int] | None, Mapping[str, int] | None],
     idle: frozenset[str],
+    held: Settings,
 ) -> list[queue.Item]:
     if me is None:
         return []
-    policy = policy_for(notes, local.clones)
+    policy = policy_for(notes, local.clones, held=held)
     restarts, failures = counts
     return queue.items(
         store,

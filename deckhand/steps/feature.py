@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
 
-from deckhand import brief, config, features, git, launch, ops, planning
+from deckhand import brief, config, features, git, launch, ops, planning, settings
 from deckhand.features import Phase
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import DEFAULT_BASE, fetch_origin
@@ -173,7 +173,7 @@ class Feature:
         _weeks(parsed)
         store, team = self._store_for_run(), team_key(parsed)
         key = features.key(team, name)
-        _none_open(store, team, ops.create_id(key, features.PURPOSE))
+        _within_limit(store, team, ops.create_id(key, features.PURPOSE))
         self._refresh()
         id = ops.ensure_project(
             store, key, features.PURPOSE, team, name, _description(parsed["references"]), [features.FEATURE_LABEL]
@@ -205,7 +205,7 @@ class Feature:
         if action == "pick":
             if current is not Phase.PARKED:
                 raise Refusal(f"{features.describe(project)} is {current.value}, not parked")
-            _none_open(store, team, project["id"])
+            _within_limit(store, team, project["id"])
             self._refresh()
             _lead(store, project["id"])
             target = self._open(store, project["id"], parsed)
@@ -231,11 +231,11 @@ def _lead(store: Store, project: str) -> None:
         store.set_project_lead(project, me)
 
 
-def _none_open(store: Store, team: str, id: str) -> None:
+def _within_limit(store: Store, team: str, id: str) -> None:
     held = [f for f in features.open_features(store, team) if f.project["id"] != id]
-    if held:
-        names = ", ".join(features.describe(f.project) for f in held)
-        raise Refusal(f"{names} is still open; finish or park it first")
+    limit = settings.of(store, team)[0].features_in_progress
+    if len(held) >= limit:
+        raise Refusal(f"{len(held)} features are open against the team's limit of {limit}; finish or park one first")
 
 
 def _sha(clone: Path, path: Path, runner: git.Runner) -> str | None:

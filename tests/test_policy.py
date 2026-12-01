@@ -106,11 +106,11 @@ def test_extra_lenses_refuses_a_path_for_a_name(name):
     assert name in refused_by(f'repository_label = "acme/widgets"\n\n[extra_lenses]\nplan = ["{name}"]\n')
 
 
-def test_second_signoff_off_by_default():
-    assert parse('repository_label = "acme/widgets"\n').second_signoff is False
-    assert parse('repository_label = "acme/widgets"\nsecond_signoff = true\n').second_signoff is True
-    with pytest.raises(Refusal, match="second_signoff must be true or false"):
-        parse('repository_label = "acme/widgets"\nsecond_signoff = "yes"\n')
+def test_second_signoff_is_a_retired_key_that_changes_nothing():
+    plain = parse('repository_label = "acme/widgets"\n')
+    for value in ("true", "false", '"yes"'):
+        assert parse(f'repository_label = "acme/widgets"\nsecond_signoff = {value}\n') == plain
+    assert plain.second_signoff is False
 
 
 def test_policy_sandbox_domains():

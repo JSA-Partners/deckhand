@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from deckhand import budget, config, fleet, git, mirror, planning, policy, reading
+from deckhand import budget, config, fleet, git, mirror, planning, policy, reading, settings
 from deckhand.linear.client import LinearError, Unauthorized, default_transport
 from deckhand.policy import Policy
 from deckhand.reading import Reading
@@ -106,6 +106,7 @@ def link(
             if name not in kept.labels:
                 kept.labels[name] = held("app").repository_labels(name)
         labels = {name: kept.labels[name] for name in teams}
+        policies = {clone: settings.policy(held, found.settings) for clone, held in policies.items()}
         # Reads the Contract here, so the engine's mirrors never make a Linear read of their own.
         held_contract = None
         if found.feature is not None and found.me is not None and mirror.needs_contract(found.feature, found.me):

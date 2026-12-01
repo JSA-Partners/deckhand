@@ -175,7 +175,7 @@ def test_a_feature_is_planned_approved_and_voided_by_a_contract_change(
 
     store.writes.clear()
     refusal = session.refuse("feature", "apply", "new", *TEAM, "--name", "Beta", "--weeks", "1")
-    assert f"Alpha ({alpha}) is still open" in refusal
+    assert "1 features are open against the team's limit of 1; finish or park one first" in refusal
     assert store.writes == []
 
 

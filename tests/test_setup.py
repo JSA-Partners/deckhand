@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, launch, policyfile, process, sandbox
+from deckhand import answers, launch, policyfile, process, sandbox, settings
 from deckhand.cli import main
 from deckhand.config import LocalConfig
 from deckhand.linear import client
@@ -20,6 +20,7 @@ from deckhand.statusline import Places
 from deckhand.step import Refusal
 from deckhand.steps import setup as setup_step
 from deckhand.steps.setup import Setup
+from deckhand.store.fake import FakeStore
 from tests.test_upgrade import named
 
 
@@ -157,8 +158,8 @@ class Shell:
         return subprocess.CompletedProcess(argv, code, out, "")
 
 
-def make(linear: FakeLinear, shell: Shell | None = None) -> Setup:
-    return Setup(workspace=Workspace(linear), runner=shell or Shell())
+def make(linear: FakeLinear, shell: Shell | None = None, store: FakeStore | None = None) -> Setup:
+    return Setup(workspace=Workspace(linear), runner=shell or Shell(), store=store or FakeStore())
 
 
 ARGS = ["--team-key", "ACME", "--repository", "widgets=acme/widgets"]
@@ -174,6 +175,63 @@ def test_apply_twice_writes_once(capsys: pytest.CaptureFixture[str]):
     setup.apply(ARGS)
     assert len(linear.writes) == first
     assert "no changes" in capsys.readouterr().out
+
+
+SETTINGS = settings.issue_id("ACME")
+
+
+def test_setup_creates_the_settings_issue_canceled_with_the_defaults():
+    store = FakeStore()
+    make(FakeLinear("ACME"), store=store).apply(ARGS)
+    assert store.writes == [
+        ("create_issue", SETTINGS),
+        ("cancel_issue", SETTINGS),
+        ("put_record", SETTINGS, "team-settings", "ACME"),
+    ]
+    [issue] = store.issues([SETTINGS])
+    assert (issue["state"], issue["project"], issue["labels"]) == ("Canceled", None, [])
+    assert settings.of(store, "ACME") == (settings.Settings(1, False), None)
+
+
+def test_setup_rerun_writes_nothing():
+    store = FakeStore()
+    setup = make(FakeLinear("ACME"), store=store)
+    setup.apply(ARGS)
+    store.writes.clear()
+    setup.apply(ARGS)
+    assert store.writes == []
+
+
+def test_setup_flags_write_a_new_version():
+    store = FakeStore()
+    setup = make(FakeLinear("ACME"), store=store)
+    setup.apply(ARGS)
+    store.writes.clear()
+    setup.apply([*ARGS, "--features-in-progress", "3", "--second-signoff", "on"])
+    assert store.writes == [("put_record", SETTINGS, "team-settings", "ACME")]
+    assert settings.of(store, "ACME") == (settings.Settings(3, True), None)
+    store.writes.clear()
+    setup.apply([*ARGS, "--features-in-progress", "3", "--second-signoff", "on"])
+    assert store.writes == []
+    setup.apply([*ARGS, "--second-signoff", "off"])
+    assert settings.of(store, "ACME") == (settings.Settings(3, False), None)
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [["--features-in-progress", "0"], ["--features-in-progress", "10"], ["--second-signoff", "yes"]],
+)
+def test_setup_refuses_a_bad_settings_flag_before_any_write(flags: list[str]):
+    linear, store = FakeLinear("ACME"), FakeStore()
+    with pytest.raises(Refusal, match="takes"):
+        make(linear, store=store).apply([*ARGS, *flags])
+    assert linear.writes == [] and store.writes == []
+
+
+def test_setup_context_writes_no_settings():
+    store = FakeStore()
+    make(FakeLinear("ACME"), store=store).context(ARGS)
+    assert store.writes == []
 
 
 @pytest.mark.parametrize("key", ["ACME", "ZED"])
@@ -544,7 +602,8 @@ def test_setup_refuses_bad_local_flags_before_any_write(extra: list[str], rule: 
 
 
 def test_parse_returns_every_flag(tmp_path: Path):
-    parsed = setup_step._parse(["--team-key", "ACME", "--clone", f"widgets={tmp_path}", "--slot-cap", "2"])
+    args = ["--team-key", "ACME", "--clone", f"widgets={tmp_path}", "--slot-cap", "2"]
+    parsed = setup_step._parse([*args, "--features-in-progress", "2", "--second-signoff", "off"])
     assert parsed == {
         "team_key": "ACME",
         "repositories": {},
@@ -552,6 +611,8 @@ def test_parse_returns_every_flag(tmp_path: Path):
         "slot_cap": 2,
         "statusline": None,
         "policies": {},
+        "features_in_progress": 2,
+        "second_signoff": False,
     }
 
 

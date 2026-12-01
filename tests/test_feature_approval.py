@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, approval, asks, features, ops, planning, queue, review, stalls, versions
+from deckhand import answers, approval, asks, features, ops, planning, queue, review, settings, stalls, versions
 from deckhand.features import FEATURE_LABEL, Phase
 from deckhand.ops import create_id
 from deckhand.records import Record, content_hash
@@ -22,6 +22,7 @@ TEAM = ["--team-key", "ACME"]
 
 def setup(store: FakeStore | None = None, unsaved: tuple[str, ...] = ()) -> FakeStore:
     store = store if store is not None else FakeStore()
+    settings.put(store, "ACME", settings.Settings())
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
     feature = load(store)

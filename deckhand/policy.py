@@ -19,7 +19,8 @@ NOT_A_REPOSITORY = "not a git repository"
 TIER_KEYS = ("0", "1", "2", "3", "4")
 DOMAIN = "must be a hostname, or *. and a hostname of two labels or more"
 HOST = re.compile(r"(?!-)[a-z0-9-]+(\.[a-z0-9-]+)*(?<!-)")
-KEYS = frozenset(
+RETIRED = frozenset({"second_signoff"})
+KEYS = RETIRED | frozenset(
     {
         "repository_label",
         "tier_tools",
@@ -28,7 +29,6 @@ KEYS = frozenset(
         "ignored_checks",
         "extra_lenses",
         "design",
-        "second_signoff",
         "sandbox",
     }
 )
@@ -70,7 +70,6 @@ class Policy:
             ignored_checks=_strings(where, "ignored_checks", table.get("ignored_checks", [])),
             extra_lenses=_extra_lenses(where, table.get("extra_lenses", {})),
             design=_flag(where, table, "design"),
-            second_signoff=_flag(where, table, "second_signoff"),
             sandbox_domains=_sandbox_domains(where, table.get("sandbox", {})),
         )
 

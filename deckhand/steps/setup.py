@@ -8,17 +8,33 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from deckhand import answers, config, gh, git, inputs, launch, policy, policyfile, sandbox, statusline, upgrade
+from deckhand import (
+    answers,
+    config,
+    gh,
+    git,
+    inputs,
+    launch,
+    policy,
+    policyfile,
+    sandbox,
+    settings,
+    statusline,
+    upgrade,
+)
 from deckhand.credentials import Credentials
 from deckhand.linear.connect import connect
 from deckhand.linear.workspace import AUTOMATION, STATES, Workspace
 from deckhand.statusline import Places, Report
 from deckhand.step import Refusal, register
+from deckhand.store import Store
+from deckhand.store.open import Stores
 
 REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 USAGE = (
     "setup takes --team-key KEY, --repository LABEL=owner/name (repeatable), --clone LABEL=PATH (repeatable), "
-    "--slot-cap N, --policy LABEL=FILE (repeatable), and --json on context only; "
+    "--slot-cap N, --policy LABEL=FILE (repeatable), --features-in-progress N, --second-signoff on|off, "
+    "and --json on context only; "
     "or --statusline or --statusline-remove alone"
 )
 OWNERS = {"ccometixline": "CCometixLine"}
@@ -59,6 +75,8 @@ def _parse(args: list[str]) -> dict[str, Any]:
         "slot_cap": None,
         "statusline": None,
         "policies": {},
+        "features_in_progress": None,
+        "second_signoff": None,
     }
     modes = [arg for arg in args if arg in STATUSLINE]
     if modes:
@@ -67,7 +85,7 @@ def _parse(args: list[str]) -> dict[str, Any]:
         return {**parsed, "statusline": STATUSLINE[modes[0]]}
     rest = iter(args)
     for arg in rest:
-        if arg not in ("--team-key", "--repository", "--clone", "--slot-cap", "--policy"):
+        if arg not in ("--team-key", "--repository", "--clone", "--slot-cap", "--policy", *settings.FLAGS):
             raise Refusal(f"unknown argument {arg}; {USAGE}")
         value = next(rest, "")
         if arg == "--team-key":
@@ -85,6 +103,10 @@ def _parse(args: list[str]) -> dict[str, Any]:
             if not label or not path:
                 raise Refusal(f"--policy takes LABEL=FILE, not {value!r}")
             parsed["policies"][label] = path
+        elif arg == "--features-in-progress":
+            parsed["features_in_progress"] = settings.limit(value)
+        elif arg == "--second-signoff":
+            parsed["second_signoff"] = settings.switch(value)
         else:
             parsed["slot_cap"] = _slot_cap(value)
     if not parsed["team_key"]:
@@ -192,9 +214,12 @@ def _suggestions(parsed: dict[str, Any]) -> list[str]:
 
 @register("setup")
 class Setup:
-    def __init__(self, workspace: Workspace | None = None, runner: git.Runner = git.run) -> None:
+    def __init__(
+        self, workspace: Workspace | None = None, runner: git.Runner = git.run, store: Store | None = None
+    ) -> None:
         self._workspace = workspace
         self._runner = runner
+        self._stores = Stores(person=store)
 
     def _workspace_for_run(self) -> Workspace:
         if self._workspace is not None:
@@ -346,6 +371,7 @@ class Setup:
             print(f"done: {change.text}")
         if not changes:
             print("no changes")
+        settings.configure(self._stores("person"), key, parsed["features_in_progress"], parsed["second_signoff"])
         for path, text in files.items():
             if _differs(path, text):
                 path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

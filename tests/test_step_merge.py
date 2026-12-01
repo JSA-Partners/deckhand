@@ -280,8 +280,8 @@ def test_a_local_head_move_is_voided_when_github_cannot_be_reached(
 
 
 def test_merge_waits_for_second_signoff(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
-    two_signers(repo)
     store = ready(tmp_path, repo, state, capsys)
+    two_signers(store)
     sign(store, repo, state, capsys)
     gh = Gh()
     written = list(store.writes)
@@ -296,8 +296,8 @@ def test_merge_waits_for_second_signoff(tmp_path: Path, repo: Path, state: Path,
 def test_second_signoff_does_not_outlive_a_void(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
-    two_signers(repo)
     store = ready(tmp_path, repo, state, capsys)
+    two_signers(store)
     sign(store, repo, state, capsys)
     second(store, repo, state, capsys, "teammate-2", "Sign off")
     with pytest.raises(Refusal, match="checks failed"):

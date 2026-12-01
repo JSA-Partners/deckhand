@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, features, implplan, mirror, review, signoff, versions, wakes
+from deckhand import asks, features, implplan, mirror, review, settings, signoff, versions, wakes
 from deckhand.actions import Attach
 from deckhand.policy import ORIGIN
 from deckhand.records import Record
@@ -757,8 +757,8 @@ def test_every_hand_write_refuses_a_story_another_holds(tmp_path: Path, repo: Pa
     assert store.writes == []
 
 
-def two_signers(repo: Path) -> None:
-    (repo / ".claude" / "deckhand.toml").write_text('repository_label = "widgets"\nsecond_signoff = true\n')
+def two_signers(store: FakeStore) -> None:
+    settings.put(store, "ACME", settings.Settings(1, True))
 
 
 def second(store: FakeStore, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], by: str, choice: str):
@@ -769,8 +769,8 @@ def second(store: FakeStore, repo: Path, state: Path, capsys: pytest.CaptureFixt
 def test_second_signoff_needs_another_person(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
-    two_signers(repo)
     store = ready(tmp_path, repo, state, capsys)
+    two_signers(store)
     sign(store, repo, state, capsys)
     owner = store.viewer()["id"]
     assert signoff.current(store.records("s1"), "s1", "c2")
@@ -794,8 +794,8 @@ def test_second_signoff_needs_another_person(
 def test_a_second_sign_off_in_the_persons_own_words_is_not_yet_with_its_reason(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
-    two_signers(repo)
     store = ready(tmp_path, repo, state, capsys)
+    two_signers(store)
     sign(store, repo, state, capsys)
     second(store, repo, state, capsys, "teammate-2", "The refund path needs a test.")
     [held] = [r for r in store.records("s1") if r.kind == signoff.SECOND]
