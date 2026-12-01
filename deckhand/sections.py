@@ -109,8 +109,16 @@ def parse(name: str, text: str, asked: set[str]) -> dict:
     return _check(name, loaded, asked)
 
 
+def _hung(lead: str, text: str, indent: str) -> str:
+    return lead + text.replace("\n", "\n" + indent)
+
+
 def _list(items: list[str]) -> str:
-    return "\n".join(f"- {item}" for item in items) or "none"
+    return "\n".join(_hung("- ", item, "  ") for item in items) or "none"
+
+
+def _numbered(n: int, head: str, details: list[str]) -> str:
+    return "\n".join([_hung(f"{n}. ", head, "   "), *(_hung("   ", line, "   ") for line in details)])
 
 
 def _markdown(name: str, data: dict) -> str:
@@ -127,17 +135,21 @@ def _markdown(name: str, data: dict) -> str:
         return "\n\n".join(parts)
     if name == "Pre-mortem":
         return "\n".join(
-            f"{n}. {f['failure']}\n   " + (f"Closed by: {f['closed_by']}" if f["closed_by"] is not None else "Open")
+            _numbered(n, f["failure"], [f"Closed by: {f['closed_by']}" if f["closed_by"] is not None else "Open"])
             for n, f in enumerate(data["failures"], 1)
         )
-    lines = []
-    for n, fact in enumerate(data["facts"], 1):
-        lines.append(f"{n}. {fact['fact']}")
-        if fact["verified_by"] is not None:
-            lines.append(f"   Verified by: {fact['verified_by']}")
-        if fact["spike"] is not None:
-            lines.append(f"   Spike: {fact['spike']}")
-    return "\n".join(lines)
+    return "\n".join(
+        _numbered(
+            n,
+            fact["fact"],
+            [
+                f"{label}: {fact[key]}"
+                for label, key in (("Verified by", "verified_by"), ("Spike", "spike"))
+                if fact[key] is not None
+            ],
+        )
+        for n, fact in enumerate(data["facts"], 1)
+    )
 
 
 def render(name: str, data: dict) -> str:

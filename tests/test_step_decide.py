@@ -901,3 +901,37 @@ def test_approval_marks_drafted_sections_approved_and_stays_current(state: Path,
         assert approved_names(held) == {planning.APPROVED.format(name="Bea")}
         feature = features.of_project(held, "ACME", P1)
         assert (features.phase(feature), feature.reapproval_due) == (features.Phase.BUILDING, False)
+
+
+def test_a_failed_mark_keeps_the_approval_drops_the_hold_and_marks_on_the_next_read(
+    state: Path, capsys, monkeypatch: pytest.MonkeyPatch
+):
+    from deckhand.linear.client import LinearError
+    from deckhand.steps.feature import Feature
+
+    def down(*args: object, **kwargs: object) -> None:
+        raise LinearError("INTERNAL_ERROR", "the document write failed")
+
+    store = approved_ready()
+    drafted_again(store)
+    with LocalState(default_path()) as rows:
+        rows.put(watch.HOLD, {})
+    nonce = asked_as(store, capsys, state, ["feature-approval", P1], "Approve")
+    working = store.put_document
+    monkeypatch.setattr(store, "put_document", down)
+    Decide(store).apply([nonce, *TEAM])
+    assert capsys.readouterr().out.splitlines() == [
+        "the drafted sections still read as not approved; they are marked the next time the feature is read",
+        f"done: recorded feature-approval for {P1} on ACME-1 Orders",
+    ]
+    assert features.phase(features.of_project(store, "ACME", P1)) is features.Phase.BUILDING
+    with LocalState(default_path()) as rows:
+        assert rows.get(watch.HOLD) is None
+    assert approved_names(store) == {planning.DRAFTED}
+    Feature(store).context([*TEAM, "--json"])
+    assert approved_names(store) == {planning.DRAFTED}
+    monkeypatch.setattr(store, "put_document", working)
+    Feature(store).context([*TEAM, "--json"])
+    assert approved_names(store) == {planning.APPROVED.format(name="viewer-1")}
+    feature = features.of_project(store, "ACME", P1)
+    assert not feature.reapproval_due

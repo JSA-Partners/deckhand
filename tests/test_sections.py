@@ -163,16 +163,36 @@ def test_a_section_without_its_tail_is_a_gap():
     assert sections.gaps(store, feature, set()) == [GAP.format("Shape")]
 
 
-def test_an_edited_tail_is_a_gap():
+@pytest.mark.parametrize(
+    ("name", "old", "new"),
+    [
+        ("Shape", '"flow"', '"flows"'),
+        ("Facts", '"spike": null', '"spike": null,'),
+        ("Pre-mortem", json.dumps(SAMPLES["Pre-mortem"], sort_keys=True, indent=2), "[]"),
+        ("Pre-mortem", '"closed_by": "an outbox table"', '"closed_by": 3'),
+        ("Shape", '"ruled_out": [\n    "refunds"\n  ]', '"ruled_out": "refunds"'),
+    ],
+)
+def test_an_edited_tail_is_a_gap(name: str, old: str, new: str):
     store, feature = alpha()
-    for name in sections.STRUCTURED:
-        saved(store, feature, name, SAMPLES[name])
+    for each in sections.STRUCTURED:
+        saved(store, feature, each, SAMPLES[each])
     assert sections.gaps(store, feature, set()) == []
-    body = planning.section(store, feature, "Shape") or ""
-    planning.save_section(store, feature, "Shape", body.replace('"flow"', '"flows"'), False)
-    body = planning.section(store, feature, "Facts") or ""
-    planning.save_section(store, feature, "Facts", body.replace('"spike": null', '"spike": null,'), False)
-    assert sections.gaps(store, feature, set()) == [GAP.format("Shape"), GAP.format("Facts")]
+    body = planning.section(store, feature, name) or ""
+    assert old in body
+    planning.save_section(store, feature, name, body.replace(old, new), False)
+    assert sections.gaps(store, feature, set()) == [GAP.format(name)]
+
+
+def test_a_value_over_several_lines_stays_in_its_item():
+    failures = [{"failure": "the queue\ndrops a message", "closed_by": "an outbox\n\ntable"}]
+    shown = sections.markdown(sections.render("Pre-mortem", {"failures": failures}))
+    assert shown == "1. the queue\n   drops a message\n   Closed by: an outbox\n   \n   table"
+    facts = {"facts": [{"fact": "one\ntwo", "verified_by": "read\nit", "spike": None}]}
+    shown = sections.markdown(sections.render("Facts", facts))
+    assert shown == "1. one\n   two\n   Verified by: read\n   it"
+    shape = SAMPLES["Shape"] | {"ruled_out": ["refunds\nand returns"]}
+    assert "## Ruled out\n\n- refunds\n  and returns\n\n" in sections.render("Shape", shape)
 
 
 def test_a_crew_member_reads_the_same_gaps():

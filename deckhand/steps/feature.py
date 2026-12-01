@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -7,6 +8,7 @@ from pathlib import Path
 
 from deckhand import brief, clock, config, features, git, launch, ops, planning, settings
 from deckhand.features import Phase
+from deckhand.linear.client import LinearError
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import DEFAULT_BASE, fetch_origin
 from deckhand.store import Store
@@ -65,6 +67,8 @@ class Feature:
         parked = [{"id": p["id"], "name": p["name"]} for p in features.parked(store, team)]
         facts: dict = {"open": [], "parked": parked}
         for feature in found:
+            with contextlib.suppress(LinearError):
+                planning.mark_current(store, feature)
             budget = clock.of(store, team, feature.project, now)
             current = features.phase(feature)
             replanning = features.replanning(feature)

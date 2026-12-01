@@ -83,3 +83,10 @@ def mark_approved(store: Store, feature: Feature, name: str) -> None:
             key, purpose = _id(feature, section_name)
             text = f"{APPROVED.format(name=name)}\n\n{rest}"
             ops.ensure_document(store, key, purpose, key, section_name, text, project=True)
+
+
+# Retried on every read of an approved feature, so a mark lost to a failed write lands later.
+def mark_current(store: Store, feature: Feature) -> None:
+    held = feature.approval
+    if held is not None and not feature.reapproval_due and held.data.get("name"):
+        mark_approved(store, feature, str(held.data["name"]))

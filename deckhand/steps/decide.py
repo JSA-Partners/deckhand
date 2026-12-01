@@ -26,6 +26,7 @@ from deckhand import (
     wakes,
     watch,
 )
+from deckhand.linear.client import LinearError
 from deckhand.questions import as_tool_input
 from deckhand.records import iso
 from deckhand.step import Refusal, hand_role, register, team_key
@@ -68,6 +69,7 @@ def _parse(args: list[str]) -> dict:
 
 
 PROJECT_KINDS = (clock.BUDGET,)
+UNMARKED = "the drafted sections still read as not approved; they are marked the next time the feature is read"
 
 
 def _made(store: Store, pending: decisions.Pending, team: str, answer: str) -> dict:
@@ -190,9 +192,12 @@ class Decide(StoryStep):
         if decisions.decide(store, pending, state, by, name, made=made):
             decisions.pending_path(nonce, state).unlink(missing_ok=True)
             if pending.kind == features.APPROVAL:
-                planning.mark_approved(store, features.of_project(store, team_key(parsed), pending.subject), name)
                 with LocalState(default_path()) as rows:
                     rows.drop(watch.HOLD)
+                try:
+                    planning.mark_current(store, features.of_project(store, team_key(parsed), pending.subject))
+                except LinearError:
+                    print(UNMARKED)
             print(f"done: recorded {pending.kind} for {pending.subject} on {_where(pending)}")
             return
         decisions.pending_path(nonce, state).unlink(missing_ok=True)
