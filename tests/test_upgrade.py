@@ -5,11 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import git, upgrade
+from deckhand import chores, features, git, upgrade
+from deckhand.reading import Reading
 from deckhand.step import Refusal
-from deckhand.store.local import default_path
+from deckhand.store.linear import LinearStore
+from deckhand.store.local import LocalRecords, default_path
 from deckhand.store.state import LocalState
+from tests.fake_graphql import FakeGraphQL
 from tests.origin import IDENTITY
+from tests.test_chores import CHORES, released
 
 
 def _git(clone: Path, *args: str) -> None:
@@ -105,3 +109,19 @@ def test_a_plugin_dir_outside_the_cache_has_no_newer_version(tmp_path: Path):
     assert upgrade.newest_installed(root) is None
     assert upgrade.newer(root, "6.0.0") is None
     assert upgrade.newer(tmp_path / "deckhand", "6.0.0") is None
+
+
+def test_settle_writes_the_hand_over_through_the_person(tmp_path: Path) -> None:
+    fake = released(CHORES[:1])
+    me = fake.viewer()["id"]
+    feature = features.current(fake, "ACME")
+    assert feature is not None
+    path = tmp_path / "deckhand.db"
+    person_client, app_client = FakeGraphQL(fake), FakeGraphQL(fake)
+    person = LinearStore(person_client, LocalRecords(path))
+    app = LinearStore(app_client, LocalRecords(path), role="app", person=lambda: person)
+    found = upgrade.settle(app, Reading("ACME", feature, me, [], {}, []), "2999-01-01T00:00:00.000Z")
+    assert found is not None and found.feature is not None
+    assert "AttachmentCreate" in person_client.names and "AttachmentCreate" not in app_client.names
+    assert [r.kind for r in LocalRecords(path).records("s1")] == []
+    assert [r.kind for r in found.feature.records["s1"]] == [chores.AFTER_PERSON]

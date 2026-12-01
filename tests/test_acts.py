@@ -382,13 +382,14 @@ def test_a_post_writes_the_row_and_its_record_once(rows: LocalState, db: Path):
     assert kinds(db) == [asks.WAKE]
 
 
-def test_a_leave_writes_its_records_once_and_runs_nothing(rows: LocalState, db: Path):
+def test_leave_writes_the_hand_over_through_the_store(rows: LocalState, db: Path):
     data = {"n": 1, "text": "rotate", "why": "its hand stopped after the merge", "session": "sid-1"}
     left = Record(chores.AFTER_PERSON, "s1:1", "v1", "agent:engine", data)
-    shell = Shell()
-    executor = acts(rows, db, shell)
+    shell, app = Shell(), FakeStore()
+    executor = Acts(rows, LocalRecords(db), lambda: building(), shell, app=lambda: app)
     assert executor.run(Leave(NAME, "s1", (left,))) is None and executor.run(Leave(NAME, "s1", (left,))) is None
-    assert kinds(db) == [chores.AFTER_PERSON] and shell.calls == []
+    assert app.writes == [("put_record", "s1", chores.AFTER_PERSON, "s1:1")]
+    assert kinds(db) == [] and shell.calls == []
 
 
 def test_a_restart_post_raises_the_count_once(rows: LocalState, db: Path):

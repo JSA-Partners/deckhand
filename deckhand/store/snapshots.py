@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Protocol
+
+from deckhand.linear.client import DuplicateUrl, LinearError
+from deckhand.records import Record
+from deckhand.step import Refusal
+from deckhand.store import Store, nodes, shared
+from deckhand.store.cache import SharedCache
+from deckhand.store.local import require_id
+
+
+class Linear(Protocol):
+    def issue(self, id: str) -> dict | None: ...
+
+    def viewer(self) -> dict: ...
+
+    def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict: ...
+
+    def delete_attachment(self, id: str) -> None: ...
+
+
+def _problem(error: LinearError) -> str:
+    return f"{error.code}: {error.message}"
+
+
+class Snapshots:
+    def __init__(
+        self,
+        cache: SharedCache,
+        linear: Linear,
+        now: Callable[[], str],
+        role: str = "person",
+        person: Callable[[], Store] | None = None,
+    ) -> None:
+        self._cache = cache
+        self._linear = linear
+        self._now = now
+        self._role = role
+        self._person = person
+        self._me: dict | None = None
+        self._places: dict[str, tuple[str, str]] = {}
+
+    def saw(self, issue: str, ref: str, url: str) -> None:
+        self._places[issue] = (ref, url)
+
+    # Every operator shares the app's credentials, so only the person writes a shared record.
+    def _writer(self) -> Store | None:
+        if self._role == "person":
+            return None
+        if self._person is None:
+            raise Refusal("a shared record is written as the person, and no person store is open")
+        return self._person()
+
+    def put(self, issue: str, record: Record) -> None:
+        require_id(issue)
+        writer = self._writer()
+        if writer is not None:
+            writer.put_record(issue, record)
+            return
+        version = self._cache.next_version(record.kind, record.subject)
+        self._cache.queue(issue, replace(record, at=self._now()), version)
+        failed = self._send(issue)
+        if failed is not None:
+            line = f"Linear did not take the {record.kind} record for {failed[0]} yet; the engine sends it"
+            print(line, file=sys.stderr)
+
+    def flush(self) -> list[str]:
+        if self._role != "person":
+            return self._person().flush() if self._person is not None else []
+        lines = []
+        for issue in self._cache.waiting():
+            failed = self._send(issue)
+            if failed is not None:
+                lines.append(f"Linear did not take the records for {failed[0]} yet: {failed[1]}")
+        for id in self._cache.doomed():
+            problem = self._delete(id)
+            if problem is not None:
+                lines.append(f"Linear did not delete the replaced records {id} yet: {problem}")
+        return lines
+
+    def _send(self, issue: str) -> tuple[str, str] | None:
+        try:
+            if self._me is None:
+                self._me = self._linear.viewer()
+            if issue not in self._places:
+                self._linear.issue(issue)
+        except LinearError as error:
+            return issue, _problem(error)
+        if issue not in self._places:
+            return issue, "no Linear issue has that id"
+        ref, link = self._places[issue]
+        while True:
+            built = self._cache.build(issue, self._me["id"])
+            if not built[2]:
+                return None
+            problem = self._land(issue, ref, link, *built)
+            if problem is not None:
+                return (ref, problem)
+
+    def _land(
+        self,
+        issue: str,
+        ref: str,
+        link: str,
+        records: list[shared.Shared],
+        replaced: list[str],
+        seqs: list[int],
+        token: str,
+    ) -> str | None:
+        assert self._me is not None
+        me = self._me["id"]
+        title = f"deckhand records ({self._me['name']})"
+        metadata = shared.snapshot(records, me, self._now(), token)
+        try:
+            made = self._linear.attach(issue, shared.url(link, me, token), title, "", metadata)
+        except DuplicateUrl:
+            self._cache.landed(issue, None, seqs, [])
+            return None
+        except LinearError as error:
+            return _problem(error)
+        # A snapshot readers would drop never replaces the ones they keep.
+        kept = replaced if made["creator"] == me else []
+        self._cache.landed(issue, made, seqs, kept)
+        for id in kept:
+            if id != made["id"]:
+                self._delete(id)
+        return None
+
+    def _delete(self, id: str) -> str | None:
+        try:
+            self._linear.delete_attachment(id)
+        except LinearError as error:
+            if not nodes.missing(error):
+                return _problem(error)
+        self._cache.forget(id)
+        return None

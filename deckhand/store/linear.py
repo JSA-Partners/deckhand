@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from deckhand.features import FINISHED
@@ -7,56 +8,34 @@ from deckhand.linear import queries
 from deckhand.linear.client import DuplicateId, LinearClient, LinearError
 from deckhand.linear.workspace import GROUP
 from deckhand.ops import create_id
-from deckhand.records import Record
+from deckhand.records import Clock, Record
 from deckhand.ref import Ref
 from deckhand.step import Refusal
-from deckhand.store import Store, require_flat
+from deckhand.store import Store, nodes, require_flat, shared
 from deckhand.store.attachments import Keep, Kept, parse
+from deckhand.store.cache import SharedCache
 from deckhand.store.canceled import CanceledStates
 from deckhand.store.local import LocalRecords
-
-NOT_FOUND = "Entity not found"
-
-
-def _missing(error: LinearError) -> bool:
-    return error.code == "INPUT_ERROR" and error.message.startswith(NOT_FOUND)
-
-
-def _nodes(connection: dict[str, Any], issue: str, field: str, limit: int) -> list[dict[str, Any]]:
-    if connection["pageInfo"]["hasNextPage"]:
-        raise Refusal(f"{issue} has more than {limit} {field}; deckhand cannot read them safely")
-    return connection["nodes"]
-
-
-def _project(node: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "id": node["id"],
-        "name": node["name"],
-        "description": node["description"],
-        "lead": node["lead"]["id"] if node["lead"] else None,
-        "lead_name": node["lead"]["name"] if node["lead"] else None,
-        "start_date": node["startDate"],
-        "target_date": node["targetDate"],
-        "labels": sorted(
-            n["name"] for n in _nodes(node["labels"], node["id"], "project labels", queries.PROJECT_LABEL_LIMIT)
-        ),
-        "finished": bool(node["anyIssue"]["nodes"]) and not node["unfinished"]["nodes"],
-    }
-
-
-def _assignee(node: dict[str, Any]) -> dict[str, Any]:
-    owner = node["assignee"]
-    return {"assignee": owner["id"] if owner else None, "assignee_name": owner["name"] if owner else None}
+from deckhand.store.snapshots import Snapshots
 
 
 class LinearStore(Store):
-    def __init__(self, client: LinearClient, records: LocalRecords, teams: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        client: LinearClient,
+        records: LocalRecords,
+        teams: dict[str, str] | None = None,
+        role: str = "person",
+        person: Callable[[], Store] | None = None,
+    ) -> None:
         self._client = client
         self._records = records
+        self._cache = SharedCache(records.path)
+        self._snapshots = Snapshots(self._cache, self, Clock(), role, person)
+        self._kept = Kept(self._rest, self._cache.absorb)
         self._teams = teams if teams is not None else {}
         self._pairs: dict[str, set[tuple[str, str]]] = {}
         self._looked_up: set[str] = set()
-        self._kept = Kept(self._rest)
         self._archived: dict[str, list[str]] = {}
         self._canceled = CanceledStates(client)
 
@@ -100,7 +79,7 @@ class LinearStore(Store):
         try:
             return self._paged(query, {**variables, "id": self._team_id(key)}, path, keep)
         except LinearError as error:
-            if not _missing(error) or key in self._looked_up:
+            if not nodes.missing(error) or key in self._looked_up:
                 raise
         return self._paged(query, {**variables, "id": self._look_up_team(key, configured=True)}, path, keep)
 
@@ -126,7 +105,7 @@ class LinearStore(Store):
         try:
             return self._client.query(queries.ISSUE, {"id": id})["issue"]
         except LinearError as error:
-            if _missing(error):
+            if nodes.missing(error):
                 return None
             raise
 
@@ -166,6 +145,7 @@ class LinearStore(Store):
         return id
 
     def _issue(self, node: dict[str, Any], project: str | None) -> dict[str, Any]:
+        self._snapshots.saw(node["id"], node["identifier"], node["url"])
         return {
             "id": node["id"],
             "team": node["team"]["key"],
@@ -178,7 +158,7 @@ class LinearStore(Store):
             "labels": self._labels(node["id"], node["labels"]),
             "url": node["url"],
             "archived": node["archivedAt"] is not None,
-            **_assignee(node),
+            **nodes.assignee(node),
         }
 
     def _state(self, node: dict[str, Any], project: str | None) -> dict[str, Any]:
@@ -234,7 +214,7 @@ class LinearStore(Store):
         try:
             node = self._client.query(queries.DOCUMENT, {"id": id})["document"]
         except LinearError as error:
-            if _missing(error):
+            if nodes.missing(error):
                 return None
             raise
         parent = node["issue"] or node["project"]
@@ -246,13 +226,19 @@ class LinearStore(Store):
         }
 
     def put_record(self, issue: str, record: Record) -> None:
-        self._records.put_record(issue, record)
+        if shared.is_shared(record.kind):
+            self._snapshots.put(issue, record)
+        else:
+            self._records.put_record(issue, record)
 
     def records(self, issue: str) -> list[Record]:
-        return self._records.records(issue)
+        return shared.merged(self._cache.held(issue), self._records.records(issue))
 
     def recorded(self, kind: str) -> list[str]:
-        return self._records.recorded(kind)
+        return sorted(set(self._records.recorded(kind)) | set(self._cache.recorded(kind)))
+
+    def flush(self) -> list[str]:
+        return self._snapshots.flush()
 
     def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict:
         require_flat(metadata)
@@ -295,7 +281,7 @@ class LinearStore(Store):
         try:
             node = self._client.query(queries.ISSUE_RELATIONS, {"id": issue})["issue"]
         except LinearError as error:
-            if _missing(error):
+            if nodes.missing(error):
                 return []
             raise
         return sorted(self._held_pairs(node, {"id": issue}))
@@ -320,15 +306,15 @@ class LinearStore(Store):
         try:
             node = self._client.query(queries.PROJECT, {"id": id, "finished": list(FINISHED)})["project"]
         except LinearError as error:
-            if _missing(error):
+            if nodes.missing(error):
                 return None
             raise
-        return _project(node)
+        return nodes.project(node)
 
     def team_projects(self, team: str) -> list[dict]:
         variables = {"finished": list(FINISHED), "settings": create_id(team, "settings")}
         found = self._team_paged(team, queries.TEAM_PROJECTS, variables, "projects", self._kept.keep_settings)
-        return [_project(n) for n in found]
+        return [nodes.project(n) for n in found]
 
     def set_project_dates(self, project: str, start: str | None, target: str | None) -> None:
         dates = {"startDate": start, "targetDate": target}
@@ -339,30 +325,30 @@ class LinearStore(Store):
 
     def project_issues(self, project: str) -> list[dict]:
         try:
-            nodes = self._paged(queries.PROJECT_ISSUES, {"id": project}, ("project", "issues"))
+            held = self._paged(queries.PROJECT_ISSUES, {"id": project}, ("project", "issues"))
         except LinearError as error:
-            if _missing(error):
+            if nodes.missing(error):
                 return []
             raise
-        for node in nodes:
+        for node in held:
             self._pairs[node["id"]] = set(self._held_pairs(node, {"id": node["id"]}))
             self._kept.keep(node)
-        self._archived[project] = [n["id"] for n in nodes if n["archivedAt"]]
-        return [self._state(node, project) for node in nodes if not node["archivedAt"]]
+        self._archived[project] = [n["id"] for n in held if n["archivedAt"]]
+        return [self._state(node, project) for node in held if not node["archivedAt"]]
 
     def archived_issues(self, project: str) -> list[str]:
         return list(self._archived.get(project, []))
 
     def project_documents(self, project: str) -> list[dict]:
         try:
-            nodes = self._paged(queries.PROJECT_DOCUMENTS, {"id": project}, ("project", "documents"))
+            held = self._paged(queries.PROJECT_DOCUMENTS, {"id": project}, ("project", "documents"))
         except LinearError as error:
-            if _missing(error):
+            if nodes.missing(error):
                 return []
             raise
         return [
             {"id": n["id"], "title": n["title"], "url": n["url"], "at": n["updatedAt"], "body": n["content"]}
-            for n in nodes
+            for n in held
         ]
 
     def assign(self, issue: str, user: str) -> str | None:
@@ -372,7 +358,7 @@ class LinearStore(Store):
 
     def assignee(self, issue: str) -> str | None:
         node = self._issue_node(issue)
-        return _assignee(node)["assignee"] if node else None
+        return nodes.assignee(node)["assignee"] if node else None
 
     def set_project_lead(self, project: str, user: str) -> None:
         self._client.query(queries.PROJECT_UPDATE, {"id": project, "input": {"leadId": user}})

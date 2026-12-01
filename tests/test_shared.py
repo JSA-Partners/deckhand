@@ -1,0 +1,354 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from deckhand import ops
+from deckhand.linear.client import DuplicateUrl, LinearError
+from deckhand.records import Record
+from deckhand.store import require_flat, shared
+from deckhand.store.fake import ISSUE_URL, FakeStore
+from deckhand.store.linear import LinearStore
+from deckhand.store.local import LocalRecords
+from deckhand.store.shared import Shared
+from tests.fake_graphql import FakeGraphQL
+
+PROJECT = "p1"
+STORY = "s1"
+URL = f"{ISSUE_URL}ACME-1"
+A, B = "user-a", "user-b"
+
+
+def item(subject: str = "s1:q1", answer: str = "Yes", kind: str = "decision-item") -> Record:
+    return Record(kind, subject, f"v-{answer}", "person:sess", {"answer": answer})
+
+
+def row(version: int, by: str = A, at: str = "2026-12-01T10:00:00.000Z", subject: str = "s1:q1") -> Shared:
+    return Shared(
+        "att-1", STORY, Record("decision-item", subject, "c1", "person:sess", {"n": version}, at), version, by
+    )
+
+
+def attachment(metadata: dict[str, Any], creator: str = A, id: str = "att-1") -> dict[str, Any]:
+    return {
+        "id": id,
+        "url": f"{URL}?x",
+        "creator": creator,
+        "created_at": "2026-12-01T10:00:00.000Z",
+        "metadata": metadata,
+    }
+
+
+def team(viewer: str = A) -> FakeStore:
+    store = FakeStore(viewer=viewer)
+    store.create_project(PROJECT, "ACME", "Alpha", "", [])
+    store.create_issue(STORY, "ACME", "One", "Outcome.", PROJECT, [])
+    return store
+
+
+class Flaky(FakeGraphQL):
+    def __init__(self, store: FakeStore) -> None:
+        super().__init__(store)
+        self.fail: list[Exception | None] = []
+        self.lost: list[bool] = []
+        self.frozen: list[dict[str, Any]] | None = None
+        self.undeletable: list[Exception] = []
+        self.blind: list[Exception] = []
+
+    def _Viewer(self, variables: dict[str, Any]) -> dict[str, Any]:
+        if self.blind:
+            raise self.blind.pop(0)
+        return super()._Viewer(variables)
+
+    def _AttachmentDelete(self, variables: dict[str, Any]) -> dict[str, Any]:
+        if self.undeletable:
+            raise self.undeletable.pop(0)
+        return super()._AttachmentDelete(variables)
+
+    def _AttachmentCreate(self, variables: dict[str, Any]) -> dict[str, Any]:
+        problem = self.fail.pop(0) if self.fail else None
+        if problem is not None:
+            raise problem
+        made = super()._AttachmentCreate(variables)
+        if self.lost and self.lost.pop(0):
+            raise LinearError("network", "Linear is unreachable")
+        return made
+
+    def _attachments(self, id: str) -> dict[str, Any]:
+        found = super()._attachments(id)
+        return found if self.frozen is None else {"nodes": self.frozen, "pageInfo": found["pageInfo"]}
+
+
+def opened(tmp_path: Path, fake: FakeStore, name: str = "a") -> tuple[LinearStore, Flaky]:
+    client = Flaky(fake)
+    return LinearStore(client, LocalRecords(tmp_path / f"{name}.db")), client
+
+
+def creates(client: FakeGraphQL) -> list[dict[str, Any]]:
+    return [v["input"] for name, v in client.calls if name == "AttachmentCreate"]
+
+
+def deleted(client: FakeGraphQL) -> list[str]:
+    return [v["id"] for name, v in client.calls if name == "AttachmentDelete"]
+
+
+def entries(fake: FakeStore) -> list[list[tuple[str, str]]]:
+    return [
+        [(e["kind"], e["subject"]) for e in json.loads(a["metadata"]["records"])] for a in fake.attachments_of(STORY)
+    ]
+
+
+def test_snapshot_metadata_is_flat_and_round_trips() -> None:
+    rows = [row(1), row(3, subject="s1:q2")]
+    metadata = shared.snapshot(rows, A, "2026-12-01T10:00:01.000Z", "t1")
+    require_flat(metadata)
+    assert set(metadata) == {"schema", "writer", "at", "token", "records"}
+    assert (metadata["schema"], metadata["writer"], metadata["token"]) == (1, A, "t1")
+    found = shared.decoded(STORY, attachment(metadata))
+    assert found == rows
+    assert [s.record.at for s in found] == [r.record.at for r in rows]
+
+
+def test_a_version_at_or_above_two_to_the_53_is_refused() -> None:
+    with pytest.raises(ValueError):
+        shared.snapshot([row(2**53)], A, "2026-12-01T10:00:01.000Z", "t1")
+    metadata = shared.snapshot([row(1)], A, "2026-12-01T10:00:01.000Z", "t1")
+    held = json.loads(str(metadata["records"]))
+    metadata["records"] = json.dumps([held[0] | {"version": 2**53}, held[0] | {"subject": "s1:q2"}])
+    assert [s.record.subject for s in shared.decoded(STORY, attachment(metadata))] == ["s1:q2"]
+
+
+def test_a_snapshot_whose_writer_is_not_its_creator_is_ignored() -> None:
+    metadata = shared.snapshot([row(1)], A, "2026-12-01T10:00:01.000Z", "t1")
+    assert shared.decoded(STORY, attachment(metadata, creator=B)) == []
+    assert shared.decoded(STORY, attachment(metadata | {"schema": 2})) == []
+    assert shared.decoded(STORY, attachment(metadata | {"records": "{}"})) == []
+
+
+def test_an_entry_whose_by_is_not_the_writer_is_skipped() -> None:
+    metadata = shared.snapshot([row(1)], A, "2026-12-01T10:00:01.000Z", "t1")
+    [kept] = json.loads(str(metadata["records"]))
+    others = [kept | {"by": B}, kept | {"kind": "hand-start"}, kept | {"data": [1]}, kept]
+    found = shared.decoded(STORY, attachment(metadata | {"records": json.dumps(others)}))
+    assert [(s.by, s.record.kind) for s in found] == [(A, "decision-item")]
+
+
+def test_the_highest_version_wins_then_at_then_writer() -> None:
+    early, late = "2026-12-01T10:00:00.000Z", "2026-12-01T10:00:05.000Z"
+    assert shared.winners([row(2, A, early), row(1, B, late)])["decision-item", "s1:q1"].version == 2
+    assert shared.winners([row(2, A, early), row(2, B, late)])["decision-item", "s1:q1"].by == B
+    assert shared.winners([row(2, B, early), row(2, A, early)])["decision-item", "s1:q1"].by == B
+
+
+def test_the_kinds_split_into_shared_and_machine() -> None:
+    assert shared.is_shared("decision-item") and shared.is_shared("feature-approval")
+    assert shared.is_shared("team-settings") and shared.is_shared("claim")
+    assert not shared.is_shared("hand-start") and not shared.is_shared("worktree")
+    assert shared.SHARED_KINDS == shared.STORY_KINDS | shared.FEATURE_KINDS | shared.TEAM_KINDS
+
+
+def test_two_writers_of_the_same_version_both_land(tmp_path: Path) -> None:
+    fake = team(A)
+    first, first_client = opened(tmp_path, fake, "a")
+    second, second_client = opened(tmp_path, fake.operator(B, "Bea"), "b")
+    first.put_record(STORY, item(answer="Yes"))
+    second.project_issues(PROJECT)
+    first.put_record(STORY, item(answer="No"))
+    second.put_record(STORY, item(answer="Maybe"))
+    versions = [json.loads(str(c["metadata"]["records"]))[0]["version"] for c in creates(second_client)]
+    assert versions == [2]
+    assert sorted(a["creator"] for a in fake.attachments_of(STORY)) == [A, B]
+    assert not set(deleted(second_client)) and len(deleted(first_client)) == 1
+    first.project_issues(PROJECT)
+    second.project_issues(PROJECT)
+    assert first.records(STORY) == second.records(STORY) == [item(answer="Maybe")]
+
+
+def test_one_snapshot_per_writer_per_issue(tmp_path: Path) -> None:
+    fake = team()
+    store, _ = opened(tmp_path, fake)
+    for subject in ("s1:q1", "s1:q2", "s1:q3"):
+        store.put_record(STORY, item(subject))
+    [held] = fake.attachments_of(STORY)
+    assert held["creator"] == A
+    assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2"), ("decision-item", "s1:q3")]]
+
+
+def test_the_previous_snapshot_is_deleted_only_after_the_new_one_is_created(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1"))
+    [old] = fake.attachments_of(STORY)
+    assert client.names == ["Viewer", "Issue", "AttachmentCreate"]
+    client.calls.clear()
+    store.put_record(STORY, item("s1:q2"))
+    assert client.names == ["AttachmentCreate", "AttachmentDelete"]
+    assert deleted(client) == [old["id"]]
+    client.calls.clear()
+    client.fail = [LinearError("network", "Linear is unreachable")]
+    store.put_record(STORY, item("s1:q3"))
+    assert client.names == ["AttachmentCreate"]
+    assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2")]]
+
+
+def test_two_own_snapshots_are_merged_and_folded_on_the_next_write(tmp_path: Path) -> None:
+    fake = team()
+    at = "2026-12-01T10:00:00.000Z"
+    for n, token in ((1, "t1"), (2, "t2")):
+        own = Shared("", STORY, item(f"s1:q{n}"), 1, A)
+        fake.attach(STORY, shared.url(URL, A, token), "deckhand records (A)", "", shared.snapshot([own], A, at, token))
+    store, client = opened(tmp_path, fake)
+    store.project_issues(PROJECT)
+    assert store.records(STORY) == [item("s1:q1"), item("s1:q2")]
+    store.put_record(STORY, item("s1:q3"))
+    assert len(deleted(client)) == 2
+    assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2"), ("decision-item", "s1:q3")]]
+
+
+def test_each_write_has_its_own_token_in_the_url(tmp_path: Path) -> None:
+    store, client = opened(tmp_path, team())
+    store.put_record(STORY, item("s1:q1"))
+    store.put_record(STORY, item("s1:q2"))
+    first, second = (c["url"] for c in creates(client))
+    assert first != second
+    for url in (first, second):
+        head, _, token = url.rpartition("&token=")
+        assert head == f"{URL}?deckhand=records&writer={A}" and len(token) == 32
+    assert [c["title"] for c in creates(client)] == ["deckhand records (user-a)"] * 2
+
+
+def test_a_write_caches_from_the_response_before_any_read(tmp_path: Path) -> None:
+    store, client = opened(tmp_path, team())
+    store.put_record(STORY, item())
+    assert store.records(STORY) == [item()]
+    assert client.names[-1] == "AttachmentCreate"
+    assert store.recorded("decision-item") == [STORY]
+
+
+def test_a_lagging_read_never_drops_an_own_write(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1"))
+    client.frozen = client._attachments(STORY)["nodes"]
+    store.put_record(STORY, item("s1:q2"))
+    store.project_issues(PROJECT)
+    assert store.records(STORY) == [item("s1:q1"), item("s1:q2")]
+    client.frozen = []
+    store.issues([STORY])
+    assert store.records(STORY) == [item("s1:q1"), item("s1:q2")]
+
+
+def test_a_failed_write_stays_in_the_outbox_and_retries_with_its_token(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    client.fail = [LinearError("network", "Linear is unreachable")]
+    store.put_record(STORY, item())
+    assert (
+        capsys.readouterr().err == "Linear did not take the decision-item record for ACME-1 yet; the engine sends it\n"
+    )
+    assert store.records(STORY) == [] and fake.attachments_of(STORY) == []
+    assert store.flush() == []
+    first, retry = (c["url"] for c in creates(client))
+    assert retry == first
+    assert store.records(STORY) == [item()]
+    assert store.flush() == [] and len(creates(client)) == 2
+
+
+def test_duplicate_url_on_a_retry_counts_as_landed(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    client.lost = [True]
+    store.put_record(STORY, item())
+    client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
+    assert store.flush() == []
+    assert store.flush() == [] and len(creates(client)) == 2
+    assert deleted(client) == []
+    store.project_issues(PROJECT)
+    assert store.records(STORY) == [item()]
+
+
+def test_a_writer_never_deletes_another_writers_snapshot(tmp_path: Path) -> None:
+    fake = team(A)
+    first, first_client = opened(tmp_path, fake, "a")
+    second, _ = opened(tmp_path, fake.operator(B, "Bea"), "b")
+    second.put_record(STORY, item("s1:q9"))
+    own = Shared("", STORY, item("s1:q8"), 1, A)
+    metadata = shared.snapshot([own], A, "2026-12-01T10:00:00.000Z", "forged")
+    fake.operator(B, "Bea").attach(STORY, shared.url(URL, A, "forged"), "forged", "", metadata)
+    theirs = {a["id"] for a in fake.attachments_of(STORY)}
+    first.project_issues(PROJECT)
+    first.put_record(STORY, item("s1:q1"))
+    first.put_record(STORY, item("s1:q2"))
+    assert not theirs & set(deleted(first_client))
+    assert theirs <= {a["id"] for a in fake.attachments_of(STORY)}
+    assert [r.subject for r in first.records(STORY)] == ["s1:q1", "s1:q2", "s1:q9"]
+
+
+def test_machine_kinds_never_reach_linear(tmp_path: Path) -> None:
+    store, client = opened(tmp_path, team())
+    start = Record("hand-start", STORY, "", "agent:hand", {})
+    store.put_record(STORY, start)
+    assert client.calls == []
+    assert store.records(STORY) == [start]
+
+
+def test_ensure_record_writes_once_when_the_winner_is_equal(tmp_path: Path) -> None:
+    store, client = opened(tmp_path, team())
+    ops.ensure_record(store, STORY, item())
+    ops.ensure_record(store, STORY, item())
+    assert len(creates(client)) == 1
+
+
+def down() -> LinearError:
+    return LinearError("network", "Linear is unreachable")
+
+
+def test_an_unheard_snapshot_is_replaced_by_the_next_write(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    client.lost = [True]
+    store.put_record(STORY, item("s1:q1"))
+    store.put_record(STORY, item("s1:q2"))
+    store.project_issues(PROJECT)
+    store.put_record(STORY, item("s1:q3"))
+    assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2"), ("decision-item", "s1:q3")]]
+
+
+def test_a_repeated_write_while_linear_is_down_queues_once(tmp_path: Path) -> None:
+    store, client = opened(tmp_path, team())
+    client.fail = [down(), down()]
+    ops.ensure_record(store, STORY, item())
+    ops.ensure_record(store, STORY, item())
+    assert store.flush() == []
+    [sent] = creates(client)[-1:]
+    assert [e["version"] for e in json.loads(sent["metadata"]["records"])] == [1]
+
+
+def test_a_failed_delete_stays_queued_and_the_next_flush_retries_it(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1"))
+    [old] = fake.attachments_of(STORY)
+    client.undeletable = [down(), down()]
+    store.put_record(STORY, item("s1:q2"))
+    problem = "network: Linear is unreachable"
+    assert store.flush() == [f"Linear did not delete the replaced records {old['id']} yet: {problem}"]
+    assert len(fake.attachments_of(STORY)) == 2
+    assert store.flush() == []
+    assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2")]]
+
+
+def test_a_failed_viewer_read_keeps_the_row_and_returns(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    client.blind = [down()]
+    store.put_record(STORY, item())
+    line = f"Linear did not take the decision-item record for {STORY} yet; the engine sends it\n"
+    assert capsys.readouterr().err == line
+    assert creates(client) == []
+    assert store.flush() == [] and store.records(STORY) == [item()]

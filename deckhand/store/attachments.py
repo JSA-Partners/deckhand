@@ -22,13 +22,15 @@ def parse(node: dict[str, Any]) -> dict[str, Any]:
 
 
 class Kept:
-    def __init__(self, rest: Rest) -> None:
+    def __init__(self, rest: Rest, absorb: Callable[[str, list[dict[str, Any]]], None]) -> None:
         self._rest = rest
+        self._absorb = absorb
         self._held: dict[str, list[dict[str, Any]]] = {}
 
     def keep(self, node: dict[str, Any]) -> None:
         found = self._rest(node["attachments"], queries.ISSUE_ATTACHMENTS, {"id": node["id"]}, ("issue", "attachments"))
         self._held[node["id"]] = [parse(n) for n in found]
+        self._absorb(node["id"], self.of(node["id"]))
 
     def keep_settings(self, team: dict[str, Any]) -> None:
         for node in team["settings"]["nodes"]:

@@ -119,6 +119,9 @@ class CachedStore(Store):
     def recorded(self, kind: str) -> list[str]:
         return self._inner.recorded(kind)
 
+    def flush(self) -> list[str]:
+        return self._inner.flush()
+
     def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict:
         return self._write("attach", issue, url, title, subtitle, metadata)
 

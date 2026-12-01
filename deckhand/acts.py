@@ -102,7 +102,7 @@ class Acts:
             self._state.adopt(action.name, action.short, action.session)
         elif isinstance(action, Leave):
             for record in action.records:
-                ops.ensure_record(self._records, action.issue, record)
+                ops.ensure_record(self._app(), action.issue, record)
         elif isinstance(action, Attach):
             self._app().attach(action.issue, action.url, action.title, action.subtitle, dict(action.metadata))
             self._state.put(action.key, {"digest": action.digest})
@@ -139,7 +139,7 @@ class Acts:
     def _launch(self, action: Launch) -> None:
         self._require_claude()
         story = action.story
-        records = self._records.records(story["id"]) if story is not None else []
+        records = self._app().records(story["id"]) if story is not None else []
         branch = action.name if story is None else worktree_branch(story, records)
         worktree = git.worktree_path(action.clone, branch)
         session = self._alive(action.name)

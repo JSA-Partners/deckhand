@@ -25,6 +25,7 @@ from deckhand.steps.stories import Stories
 from deckhand.store import open as store_open
 from deckhand.store.cached import READS, CachedStore
 from deckhand.store.fake import FakeStore
+from deckhand.store.local import LocalRecords
 from tests.conftest import CountingStore
 from tests.fake_graphql import FakeGraphQL
 from tests.shell import Shell
@@ -85,12 +86,27 @@ def opened(
 ) -> dict[str, CountingStore]:
     found = {"app": counting_store(team), "person": counting_store(team)}
 
-    def open_store(role: str, teams: dict[str, str] | None = None) -> CachedStore:
+    def open_store(role: str, teams: dict[str, str] | None = None, person: object = None) -> CachedStore:
         found[role].opens += 1
         return CachedStore(found[role])
 
     monkeypatch.setattr(store_open, "open_store", open_store)
     return found
+
+
+class Seeded(LocalRecords):
+    def __init__(self, store: FakeStore, path: Path) -> None:
+        super().__init__(path)
+        self._store = store
+
+    def put_record(self, issue: str, record: Record) -> None:
+        self._store.put_record(issue, record)
+
+    def records(self, issue: str) -> list[Record]:
+        return self._store.records(issue)
+
+    def recorded(self, kind: str) -> list[str]:
+        return self._store.recorded(kind)
 
 
 @pytest.fixture
@@ -99,7 +115,7 @@ def linear(monkeypatch: pytest.MonkeyPatch) -> Serve:
         clients = {"app": FakeGraphQL(store), "person": FakeGraphQL(store)}
         monkeypatch.setattr(store_open.Credentials, "load", staticmethod(lambda folder: "credentials"))
         monkeypatch.setattr(store_open, "connect", lambda credentials, role, meter: clients[role])
-        monkeypatch.setattr(store_open, "LocalRecords", lambda path: store)
+        monkeypatch.setattr(store_open, "LocalRecords", lambda path: Seeded(store, path))
         return clients
 
     return serve
@@ -294,14 +310,14 @@ def test_every_measured_command_stays_under_ten_queries(
 
 
 # Exempt from the bound: every write clears the memo, so each story's ensure reads follow its own write.
-def test_stories_apply_reads_a_fixed_six_plus_three_per_new_story(tmp_path: Path, linear: Serve):
+def test_stories_apply_reads_a_fixed_seven_plus_four_per_new_story(tmp_path: Path, linear: Serve):
     keys = (("a", []), ("b", ["a"]), ("c", ["b"]), ("d", ["a"]))
     path = tmp_path / "map.json"
     path.write_text(json.dumps([entry(key, depends_on=deps) for key, deps in keys]))
     store = unmapped()
     served = linear(store)
     Stories(None).apply([*TEAM, "--file", str(path)])
-    assert len(queries(served)) <= 6 + 3 * len(keys)
+    assert len(queries(served)) <= 7 + 4 * len(keys)
     assert "IssueRelations" not in queries(served)
     served = linear(store)
     Stories(None).apply([*TEAM, "--file", str(path)])

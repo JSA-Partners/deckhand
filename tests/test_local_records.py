@@ -19,37 +19,37 @@ ID = "7c1f3a52-0b7e-4c1e-9a55-3f7a1d2b9e10"
 OTHER = "0d4e8b16-5a2c-4f0e-8d3b-6c9a7e1f2b34"
 
 
-def tier(subject: str = "s", version: str = "v1") -> Record:
-    return Record("tier", subject, version, "person", {"level": 1})
+def checks(subject: str = "s", version: str = "v1") -> Record:
+    return Record("checks", subject, version, "person", {"level": 1})
 
 
 def test_a_record_round_trips_with_its_write_time(tmp_path: Path) -> None:
     store = LocalRecords(tmp_path / "deckhand.db", now=lambda: "2026-01-01T00:00:00.000Z")
-    store.put_record(ID, Record("tier", ID, "v1", "person", {"level": 1}))
+    store.put_record(ID, Record("checks", ID, "v1", "person", {"level": 1}))
     found = store.records(ID)
-    assert found == [Record("tier", ID, "v1", "person", {"level": 1})]
+    assert found == [Record("checks", ID, "v1", "person", {"level": 1})]
     assert found[0].at == "2026-01-01T00:00:00.000Z"
 
 
 def test_a_second_write_of_the_same_kind_and_subject_replaces_the_first(tmp_path: Path) -> None:
     store = LocalRecords(tmp_path / "deckhand.db")
-    store.put_record(ID, tier(version="v1"))
-    store.put_record(ID, tier(version="v2"))
+    store.put_record(ID, checks(version="v1"))
+    store.put_record(ID, checks(version="v2"))
     found = store.records(ID)
     assert [r.version for r in found] == ["v2"]
 
 
 def test_records_come_back_in_url_order(tmp_path: Path) -> None:
     store = LocalRecords(tmp_path / "deckhand.db")
-    for kind, subject in [("wake", "a"), ("tier", "b"), ("wake", "b"), ("tier", "a")]:
+    for kind, subject in [("wake", "a"), ("checks", "b"), ("wake", "b"), ("checks", "a")]:
         store.put_record(ID, Record(kind, subject, "v1", "person", {}))
     order = [(r.kind, r.subject) for r in store.records(ID)]
-    assert order == [("tier", "a"), ("tier", "b"), ("wake", "a"), ("wake", "b")]
+    assert order == [("checks", "a"), ("checks", "b"), ("wake", "a"), ("wake", "b")]
 
 
 def test_records_of_another_issue_are_not_returned(tmp_path: Path) -> None:
     store = LocalRecords(tmp_path / "deckhand.db")
-    store.put_record(ID, tier())
+    store.put_record(ID, checks())
     assert store.records(OTHER) == []
 
 
@@ -61,7 +61,7 @@ def test_two_connections_write_at_once_without_locking_errors(tmp_path: Path) ->
     def write(store: LocalRecords, start: int) -> None:
         try:
             for n in range(start, 200, 2):
-                store.put_record(ID, tier(subject=f"s{n:03d}"))
+                store.put_record(ID, checks(subject=f"s{n:03d}"))
         except Exception as error:
             errors.append(error)
 
@@ -80,7 +80,7 @@ def _open_and_write(paths: list[Path], start: Barrier, name: str, report: Queue)
         start.wait(30)
         try:
             store = LocalRecords(path)
-            store.put_record(ID, tier(subject=name))
+            store.put_record(ID, checks(subject=name))
             store.records(ID)
         except Exception as error:
             errors.append(f"{type(error).__name__}: {error}")
@@ -104,7 +104,7 @@ def test_two_processes_open_a_fresh_file_at_once(tmp_path: Path) -> None:
 
 def test_a_second_process_reads_what_the_first_wrote(tmp_path: Path) -> None:
     path = tmp_path / "deckhand.db"
-    LocalRecords(path).put_record(ID, tier())
+    LocalRecords(path).put_record(ID, checks())
     assert [r.subject for r in LocalRecords(path).records(ID)] == ["s"]
 
 
@@ -112,7 +112,7 @@ def test_an_identifier_instead_of_a_uuid_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "deckhand.db"
     store = LocalRecords(path)
     with pytest.raises(Refusal, match="ACME-17"):
-        store.put_record("ACME-17", tier())
+        store.put_record("ACME-17", checks())
     assert store.records(ID) == []
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT count(*) FROM records").fetchone() == (0,)
@@ -168,7 +168,7 @@ def test_a_read_only_file_is_refused_in_plain_words(tmp_path: Path) -> None:
     path.chmod(0o444)
     try:
         with pytest.raises(Refusal) as refused:
-            store.put_record(ID, tier())
+            store.put_record(ID, checks())
     finally:
         path.chmod(0o644)
     assert refused.value.rule == f"deckhand.db in the state folder {tmp_path} is read-only"
@@ -184,7 +184,7 @@ def test_a_file_locked_by_another_process_is_refused_in_plain_words(
     monkeypatch.setattr(local, "BUSY_SECONDS", 0)
     try:
         with pytest.raises(Refusal) as refused:
-            store.put_record(ID, tier())
+            store.put_record(ID, checks())
     finally:
         holder.close()
     assert refused.value.rule == f"deckhand.db in the state folder {tmp_path} is locked by another process"
@@ -192,7 +192,7 @@ def test_a_file_locked_by_another_process_is_refused_in_plain_words(
 
 def test_opening_an_existing_file_does_not_wait_for_a_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "deckhand.db"
-    LocalRecords(path).put_record(ID, tier())
+    LocalRecords(path).put_record(ID, checks())
     holder = sqlite3.connect(path, isolation_level=None)
     holder.execute("BEGIN IMMEDIATE")
     monkeypatch.setattr(local, "BUSY_SECONDS", 0, raising=False)
@@ -217,10 +217,74 @@ def test_an_existing_file_open_to_others_becomes_owner_only(tmp_path: Path) -> N
 
 def test_recorded_lists_each_issue_holding_a_record_of_a_kind_once(tmp_path: Path) -> None:
     store = LocalRecords(tmp_path / "deckhand.db")
-    store.put_record(OTHER, tier("a"))
-    store.put_record(OTHER, tier("b"))
-    store.put_record(ID, tier())
-    store.put_record(ID, Record("sign-off-void", "s", "v1", "person", {}))
-    assert store.recorded("tier") == sorted([ID, OTHER])
-    assert store.recorded("sign-off-void") == [ID]
-    assert store.recorded("sign-off") == []
+    store.put_record(OTHER, checks("a"))
+    store.put_record(OTHER, checks("b"))
+    store.put_record(ID, checks())
+    store.put_record(ID, Record("wake", "s", "v1", "person", {}))
+    assert store.recorded("checks") == sorted([ID, OTHER])
+    assert store.recorded("wake") == [ID]
+    assert store.recorded("hand-start") == []
+
+
+def test_local_records_refuse_a_shared_kind(tmp_path: Path) -> None:
+    path = tmp_path / "deckhand.db"
+    store = LocalRecords(path)
+    with pytest.raises(ValueError):
+        store.put_record(ID, Record("decision-item", "s1:q1", "v1", "person", {"answer": "Yes"}))
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT count(*) FROM records").fetchone() == (0,)
+
+
+V2_RECORDS = (
+    "CREATE TABLE records (issue TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL, "
+    "body TEXT NOT NULL, written TEXT NOT NULL, PRIMARY KEY (issue, kind, subject))"
+)
+V2_HANDS = (
+    "CREATE TABLE hands (name TEXT PRIMARY KEY, ref TEXT NOT NULL, issue TEXT NOT NULL, kind TEXT NOT NULL, "
+    "cwd TEXT NOT NULL, wanted TEXT NOT NULL, short TEXT, session TEXT, turn_ended TEXT, "
+    "restarts INTEGER NOT NULL DEFAULT 0)"
+)
+V4_HANDS = V2_HANDS.removesuffix(")") + ", turn_started TEXT, turn_failures INTEGER NOT NULL DEFAULT 0, resumed TEXT)"
+V2_REST = (
+    "CREATE TABLE messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE NOT NULL, hand TEXT NOT NULL, "
+    "kind TEXT NOT NULL, body TEXT NOT NULL, written TEXT NOT NULL, delivered TEXT, acked TEXT)",
+    "CREATE TABLE engine (key TEXT PRIMARY KEY, body TEXT NOT NULL, written TEXT NOT NULL)",
+)
+
+
+def built(path: Path, version: int, hands: str) -> None:
+    legacy = Record("tier", ID, "v1", "person", {"level": 1})
+    with sqlite3.connect(path) as db:
+        for table in (V2_RECORDS, hands, *V2_REST):
+            db.execute(table)
+        db.execute("INSERT INTO records VALUES (?, 'tier', ?, ?, 'w')", (ID, ID, legacy.to_json()))
+        db.execute(f"PRAGMA user_version={version}")
+
+
+def columns(path: Path, table: str) -> set[str]:
+    with sqlite3.connect(path) as db:
+        return {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+
+
+def test_schema_four_database_opens_as_five_with_its_rows_kept(tmp_path: Path) -> None:
+    path = tmp_path / "deckhand.db"
+    built(path, 4, V4_HANDS)
+    store = LocalRecords(path)
+    assert [(r.kind, r.subject) for r in store.records(ID)] == [("tier", ID)]
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,) == (5,)
+    assert {"shared", "outbox", "deletes"} <= {
+        name for (name,) in sqlite3.connect(path).execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    assert "outbox" in columns(path, "records")
+
+
+def test_schema_two_database_opens_as_five(tmp_path: Path) -> None:
+    path = tmp_path / "deckhand.db"
+    built(path, 2, V2_HANDS)
+    LocalRecords(path)
+    assert "outbox" in columns(path, "records")
+    assert {"turn_started", "turn_failures", "resumed"} <= columns(path, "hands")
+    assert {"attachment", "issue", "writer", "at", "body"} == columns(path, "shared")
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (5,)

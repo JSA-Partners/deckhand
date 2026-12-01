@@ -15,6 +15,7 @@ from deckhand.records import Clock, Record
 from deckhand.ref import Ref
 from deckhand.store import Store, require_flat
 from deckhand.store.local import require_id
+from deckhand.store.shared import is_shared
 
 
 def _branch_name(team: str, number: int, title: str) -> str:
@@ -34,16 +35,26 @@ class FakeStore(Store):
     def __init__(self, now: Callable[[], str] | None = None, viewer: str = "viewer-1") -> None:
         self._now = now or Clock()
         self._viewer = viewer
+        self._name = viewer
         self._issues: dict[str, dict[str, Any]] = {}
         self._projects: dict[str, dict[str, Any]] = {}
         self._documents: dict[str, dict[str, Any]] = {}
         self._records: dict[str, list[Record]] = {}
+        self._shared: dict[str, list[Record]] = {}
         self._attachments: dict[str, dict[str, dict[str, Any]]] = {}
         self._relations: list[list[str]] = []
         self._numbers: dict[str, int] = {}
         self._repositories: dict[str, list[str]] = {}
         self.writes: list[tuple] = []
         self._fail_at: int | None = None
+
+    def operator(self, viewer: str, name: str) -> FakeStore:
+        other = FakeStore(self._now, viewer)
+        other._name = name
+        shared = ("_issues", "_projects", "_documents", "_shared", "_attachments", "_relations", "_numbers")
+        for held in (*shared, "_repositories"):
+            setattr(other, held, getattr(self, held))
+        return other
 
     @classmethod
     def from_snapshot(cls, path: Path) -> FakeStore:
@@ -55,10 +66,11 @@ class FakeStore(Store):
         store._issues = data["issues"]
         store._projects = data["projects"]
         store._documents = data["documents"]
-        store._records = {
-            issue: [replace(Record.from_json(held["record"]), at=held["at"]) for held in found]
-            for issue, found in data["records"].items()
-        }
+        for issue, found in data["records"].items():
+            for held in found:
+                record = replace(Record.from_json(held["record"]), at=held["at"])
+                kept = store._shared if is_shared(record.kind) else store._records
+                kept.setdefault(issue, []).append(record)
         store._attachments = data["attachments"]
         store._relations = data["relations"]
         store._numbers = data["numbers"]
@@ -71,8 +83,8 @@ class FakeStore(Store):
                 "projects": self._projects,
                 "documents": self._documents,
                 "records": {
-                    issue: [{"record": r.to_json(), "at": r.at} for r in found]
-                    for issue, found in self._records.items()
+                    issue: [{"record": r.to_json(), "at": r.at} for r in self.records(issue)]
+                    for issue in sorted(set(self._records) | set(self._shared))
                 },
                 "attachments": self._attachments,
                 "relations": sorted(self._relations),
@@ -177,7 +189,7 @@ class FakeStore(Store):
 
     def put_record(self, issue: str, record: Record) -> None:
         require_id(issue)
-        held = self._records.setdefault(issue, [])
+        held = (self._shared if is_shared(record.kind) else self._records).setdefault(issue, [])
         held[:] = [r for r in held if (r.kind, r.subject) != (record.kind, record.subject)]
         held.append(replace(record, at=self._now()))
         held.sort(key=lambda r: (r.kind, r.subject))
@@ -185,10 +197,14 @@ class FakeStore(Store):
 
     def records(self, issue: str) -> list[Record]:
         require_id(issue)
-        return list(self._records.get(issue, []))
+        return sorted([*self._records.get(issue, []), *self._shared.get(issue, [])], key=lambda r: (r.kind, r.subject))
 
     def recorded(self, kind: str) -> list[str]:
-        return sorted(issue for issue, found in self._records.items() if any(r.kind == kind for r in found))
+        held = (self._shared if is_shared(kind) else self._records).items()
+        return sorted(issue for issue, found in held if any(r.kind == kind for r in found))
+
+    def flush(self) -> list[str]:
+        return []
 
     def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict:
         require_id(issue)
@@ -245,7 +261,7 @@ class FakeStore(Store):
         return [i["id"] for i in self._project_issues(project) if i["archived"]]
 
     def viewer(self) -> dict:
-        return {"id": self._viewer, "name": self._viewer}
+        return {"id": self._viewer, "name": self._name}
 
     def relate(self, blocker: str, blocked: str) -> None:
         self._relations.append([blocker, blocked])

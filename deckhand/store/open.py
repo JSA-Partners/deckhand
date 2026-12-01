@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from deckhand import budget, config
 from deckhand.credentials import Credentials
 from deckhand.linear.connect import connect
@@ -14,12 +16,14 @@ from deckhand.store.state import LocalState
 METERS = {"app": Meter(), "person": Meter()}
 
 
-def open_store(role: str, teams: dict[str, str] | None = None) -> Store:
+def open_store(role: str, teams: dict[str, str] | None = None, person: Callable[[], Store] | None = None) -> Store:
     known = teams if teams is not None else {}
     for key, id in config.local().teams.items():
         known.setdefault(key, id)
     client = connect(Credentials.load(config.config_dir()), role, meter=METERS[role])
-    return CachedStore(LinearStore(client, LocalRecords(default_path()), known))
+    if role == "app" and person is None:
+        person = Stores(teams=known).person
+    return CachedStore(LinearStore(client, LocalRecords(default_path()), known, role, person))
 
 
 # A meter that cannot be kept never changes what the command printed or how it exited.
@@ -46,5 +50,8 @@ class Stores:
     def __call__(self, role: str) -> Store:
         held = self._held[role]
         if held is None:
-            held = self._held[role] = open_store(role, self._teams)
+            held = self._held[role] = open_store(role, self._teams, self.person if role == "app" else None)
         return held
+
+    def person(self) -> Store:
+        return self("person")

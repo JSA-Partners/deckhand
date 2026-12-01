@@ -488,3 +488,24 @@ def test_an_archived_issue_leaves_project_issues_and_is_listed_apart() -> None:
     assert [i["id"] for i in store.project_issues("p1")] == ["i1"]
     assert store.archived_issues("p1") == ["i2"]
     assert store.issue("i2")["archived"] is True
+
+
+def test_an_operator_view_shares_shared_kinds_and_not_machine_kinds() -> None:
+    store = FakeStore(viewer="user-a")
+    make_issue(store, project=None)
+    other = store.operator("user-b", "Bea")
+    store.put_record("i1", Record("decision-item", "i1:q1", "v1", "person", {"answer": "Yes"}))
+    store.put_record("i1", Record("hand-start", "i1", "", "agent:hand", {}))
+    other.put_record("i1", Record("wake", "i1", "n1", "agent:engine", {}))
+    assert [r.kind for r in other.records("i1")] == ["decision-item", "wake"]
+    assert [r.kind for r in store.records("i1")] == ["decision-item", "hand-start"]
+    assert other.issue("i1") == store.issue("i1")
+    assert other.viewer() == {"id": "user-b", "name": "Bea"}
+    assert other.attach("i1", "https://x.invalid/a", "t", "", {})["creator"] == "user-b"
+    assert [a["creator"] for a in store.attachments_of("i1")] == ["user-b"]
+    assert store.writes == [
+        ("create_issue", "i1"),
+        ("put_record", "i1", "decision-item", "i1:q1"),
+        ("put_record", "i1", "hand-start", "i1"),
+    ]
+    assert store.flush() == [] and other.flush() == []

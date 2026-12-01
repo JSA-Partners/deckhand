@@ -1222,3 +1222,29 @@ def test_the_fake_linear_serves_archived_issues_attachments_and_the_settings_iss
     assert linear.attachments_of("i2") == [made]
     linear.team_projects("ACME")
     assert [a["url"] for a in linear.attachments_of(SETTINGS)] == ["https://linear.app/s"]
+
+
+def shared_item() -> Record:
+    return Record("decision-item", "s1:q1", "v1", "person:sess", {"answer": "Yes"})
+
+
+def test_an_app_store_writes_a_shared_record_as_the_person(tmp_path: Path) -> None:
+    fake = FakeStore(viewer="user-a")
+    fake.create_issue("s1", "ACME", "One", "", None, [])
+    path = tmp_path / "deckhand.db"
+    person_client, app_client = FakeGraphQL(fake), FakeGraphQL(fake)
+    person = LinearStore(person_client, LocalRecords(path))
+    app = LinearStore(app_client, LocalRecords(path), role="app", person=lambda: person)
+    app.put_record("s1", shared_item())
+    assert app_client.calls == []
+    assert person_client.names == ["Viewer", "Issue", "AttachmentCreate"]
+    assert app.records("s1") == [shared_item()] and LocalRecords(path).records("s1") == []
+    assert app.flush() == []
+
+
+def test_an_app_store_with_no_person_refuses_a_shared_record(tmp_path: Path) -> None:
+    client = FakeClient()
+    store = LinearStore(client, LocalRecords(tmp_path / "deckhand.db"), role="app")
+    with pytest.raises(Refusal, match="no person store is open"):
+        store.put_record(UUID, shared_item())
+    assert client.calls == [] and store.records(UUID) == []
