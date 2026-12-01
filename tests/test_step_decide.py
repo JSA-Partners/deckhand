@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,9 @@ from deckhand import (
     decisions,
     features,
     implplan,
+    ops,
     planning,
+    queue,
     review,
     spec,
     stalls,
@@ -24,7 +27,7 @@ from deckhand import (
 from deckhand.credentials import Credentials
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
-from deckhand.records import HAND, Record, iso
+from deckhand.records import HAND, Record, content_hash, iso
 from deckhand.step import Refusal
 from deckhand.steps.after import After
 from deckhand.steps.decide import Decide
@@ -32,7 +35,7 @@ from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
-from tests.test_feature_approval import approve_everything, mapped, reviewed, setup, taken
+from tests.test_feature_approval import approve_everything, mapped, reviewed, setup
 from tests.test_implplan import manifest
 from tests.test_queue import alpha, started
 
@@ -246,7 +249,7 @@ def test_an_item_outside_the_map_or_with_two_drafts_is_refused(state: Path):
 @pytest.mark.parametrize(
     "args,match",
     [
-        (["feature-approval", "p9"], "p9 is not the open feature"),
+        (["feature-approval", "p9"], "^p9 is not a feature of ACME$"),
         (["feature-approval", P1, "--story", "s1"], "--story applies only to decision-item"),
         (["lean", "ACME-3"], "ACME-3 is not a story of Alpha"),
         (["decision-item", "Keep it"], "decision-item needs at least one --story"),
@@ -570,7 +573,7 @@ def asked_as(store: FakeStore, capsys, state: Path, args: list[str], answer: str
     return shown["nonce"]
 
 
-def test_any_crew_member_may_approve_and_the_record_names_who(state: Path, capsys):
+def test_only_the_owner_approves_and_the_record_names_who(state: Path, capsys):
     from tests.test_crew import joined
 
     store = approved_ready()
@@ -578,17 +581,44 @@ def test_any_crew_member_may_approve_and_the_record_names_who(state: Path, capsy
     store.set_project_lead(P1, "viewer-1")
     joined(store, BEA)
     store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed(store)
     other = store.operator(BEA, "Bea")
-    reviewed(other)
-    for story in ("s1", "s2"):
-        taken(other, story)
-    nonce = asked_as(other, capsys, state, ["feature-approval", P1], "Approve")
+    with pytest.raises(Refusal, match="^only viewer-1, who owns Alpha, approves it$"):
+        Decide(other).context(["feature-approval", P1, *TEAM])
+    nonce = asked_as(store, capsys, state, ["feature-approval", P1], "Approve")
     other.writes.clear()
-    Decide(other).apply([nonce, *TEAM])
-    assert other.writes == [("put_record", "s1", "feature-approval", P1)]
+    with pytest.raises(Refusal, match="^only viewer-1, who owns Alpha, approves it$"):
+        Decide(other).apply([nonce, *TEAM])
+    assert other.writes == []
+    store.writes.clear()
+    Decide(store).apply([nonce, *TEAM])
+    assert store.writes == [("put_record", "s1", "feature-approval", P1)]
     feature = features.open_feature(store, "ACME")
     assert feature is not None and feature.approval is not None and not feature.reapproval_due
-    assert (feature.approval.data["by"], feature.approval.data["name"]) == (BEA, "Bea")
+    assert (feature.approval.data["by"], feature.approval.data["name"]) == ("viewer-1", "viewer-1")
+
+
+def test_a_feature_decision_acts_on_the_feature_its_subject_names(state: Path, capsys):
+    store = approved_ready()
+    approve_everything(store)
+    store.set_project_lead(P1, "viewer-1")
+    beta = create_id("ACME:Beta", "feature")
+    store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
+    beta_feature = features.of_project(store, "ACME", beta)
+    for name in planning.SECTIONS:
+        planning.save_section(store, beta_feature, name, f"The {name} of Beta.", False)
+    mapped(store, "s3")
+    target = content_hash(features.review_text(store, features.of_project(store, "ACME", beta)))
+    clean = review.round_record(beta, "feature", review.RoundPlan(1, scoped=False, base_hash=""), target, [])
+    ops.ensure_record(store, "s3", clean)
+    ops.ensure_record(store, "s3", Record(queue.TAKEN, "s3", "d1", "agent:captain", {}))
+    nonce = asked_as(store, capsys, state, ["feature-approval", beta], "Approve")
+    store.writes.clear()
+    Decide(store).apply([nonce, *TEAM])
+    assert store.writes == [("put_record", "s3", "feature-approval", beta)]
+    assert features.phase(features.of_project(store, "ACME", beta)) is features.Phase.BUILDING
 
 
 def test_join_is_recorded_once_on_the_anchor_for_the_viewer(state: Path, capsys):
@@ -603,14 +633,15 @@ def test_join_is_recorded_once_on_the_anchor_for_the_viewer(state: Path, capsys)
         ("Join", "you start its unassigned stories in build order"),
         ("Not now", "ask again when the plan changes"),
     ]
-    assert asked["question"].startswith("Join Alpha")
+    assert re.fullmatch(r"Join Alpha \(stories ACME-1 Orders, ACME-2 Receipts\)\? \[[0-9a-f]{12}\]", asked["question"])
     record_answer(state, asked, "Join")
     store.writes.clear()
-    with pytest.raises(Refusal, match=f"for {BEA}"):
+    with pytest.raises(Refusal, match=f"^this answer joins Alpha for {BEA}; only {BEA} records it$"):
         Decide(store).apply([shown["nonce"], *TEAM])
     assert store.writes == []
+    other.writes.clear()
     Decide(other).apply([shown["nonce"], *TEAM])
-    assert other.writes[-1:] == [("put_record", "s1", "crew-join", f"{P1}:{BEA}")]
+    assert other.writes == [("put_record", "s1", "crew-join", f"{P1}:{BEA}")]
     feature = features.open_feature(store, "ACME")
     assert feature is not None and crew.members(feature) == frozenset({"viewer-1", BEA})
     with pytest.raises(Refusal, match="already crews"):

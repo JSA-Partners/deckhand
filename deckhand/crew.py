@@ -15,6 +15,7 @@ YES, NOT_NOW = "Join", "Not now"
 OPTIONS = [YES, NOT_NOW]
 DESCRIPTIONS = ["you start its unassigned stories in build order", "ask again when the plan changes"]
 JOIN_RANK = 3
+PLANS, CREWS = "plans", "crews"
 
 
 def subject(feature: Feature, user: str) -> str:
@@ -45,16 +46,28 @@ def plans(feature: Feature, me: str | None) -> bool:
     return me is not None and lead in (None, me)
 
 
-def reach(feature: Feature, me: str, works: list[Work]) -> list[Work]:
+def role(feature: Feature, me: str | None) -> str:
+    return PLANS if plans(feature, me) else CREWS if crews(feature, me) else ""
+
+
+# A story already assigned to me is mine whoever crews its feature; drafts stay with the owner.
+def _reaches(feature: Feature, me: str, work: Work) -> bool:
     from deckhand import startable
 
-    crewed, planned = crews(feature, me), plans(feature, me)
-    return [
-        w
-        for w in works
-        if (w.kind == startable.AFTER and w.story["assignee"] == me)
-        or (crewed and w.kind != startable.AFTER and (planned or w.kind != startable.DRAFT))
-    ]
+    own = work.story["assignee"] == me
+    if work.kind == startable.DRAFT:
+        return plans(feature, me)
+    if work.kind == startable.AFTER:
+        return own
+    return own or crews(feature, me)
+
+
+def reach(feature: Feature, me: str, works: list[Work]) -> list[Work]:
+    return [w for w in works if _reaches(feature, me, w)]
+
+
+def holds(feature: Feature, me: str | None, live: frozenset[str]) -> bool:
+    return any(s["assignee"] == me or s["identifier"] in live for s in feature.live)
 
 
 def _owns(feature: Feature, me: str | None) -> bool:

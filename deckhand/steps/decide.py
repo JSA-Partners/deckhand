@@ -90,9 +90,14 @@ class Decide(StoryStep):
             return
         store = self._store_for_run()
         if kind == crew.JOIN:
-            self._ask(kind, pins.join_pin(store, team_key(parsed), subject, self.viewer()), parsed["json"])
+            feature = features.of_project(store, team_key(parsed), subject)
+            self._ask(kind, pins.join_pin(store, feature, self.viewer()), parsed["json"])
             return
-        if kind in (chores.AFTER, asks.EDIT, stalls.STALLED):
+        if kind in shared.FEATURE_KINDS:
+            feature = features.of_project(store, team_key(parsed), subject)
+            if kind == features.APPROVAL:
+                decisions.owner_approves(feature, self.viewer())
+        elif kind in (chores.AFTER, asks.EDIT, stalls.STALLED):
             feature = features.owning(store, team_key(parsed), subject)
         elif kind == asks.ANSWER and len(parsed["stories"]) == 1:
             feature = features.owning(store, team_key(parsed), parsed["stories"][0])

@@ -296,4 +296,4 @@ def _feature_items(
         elif story["assignee"] is not None:
             found += _second(story, records, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found]
-    return found + feature_items.items(store, feature, read, counts, idle, quiet, crew.plans(feature, me))
+    return found + feature_items.items(store, feature, read, counts, idle, quiet, crew.role(feature, me))

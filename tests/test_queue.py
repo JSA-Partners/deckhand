@@ -202,7 +202,7 @@ def test_planning_items_reach_only_the_owner():
     store.set_project_lead(P1, ME)
     joined(store, OTHER)
     planning.save_section(store, features.open_feature(store, "ACME"), "Invariants", "Totals are positive.", False)
-    assert plan_items(store, OTHER) == plan_items(store, ME) == [[queue.REAPPROVE]]
+    assert (plan_items(store, ME), plan_items(store, OTHER)) == ([[queue.REAPPROVE]], [])
     planning.save_section(store, features.open_feature(store, "ACME"), "Contract", "POST /refunds.", False)
     assert (len(plan_items(store, ME)), plan_items(store, OTHER)) == (1, [])
 

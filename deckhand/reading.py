@@ -27,18 +27,28 @@ class Reading:
     settings: Settings = field(default_factory=Settings)
     crewed: list[Feature] = field(default_factory=list)
     others: list[Feature] = field(default_factory=list)
+    assigned: list[Feature] = field(default_factory=list)
+
+    @property
+    def worked(self) -> list[Feature]:
+        return [*self.crewed, *self.assigned]
 
     @property
     def held(self) -> list[Feature]:
-        return [*self.crewed, *self.chores]
+        return [*self.worked, *self.chores]
 
     def mapped(self, change: Callable[[Feature], Feature]) -> Reading:
         primary = [self.feature] if self.feature is not None else []
-        held = {f.project["id"]: f for f in [*primary, *self.crewed, *self.chores]}
+        held = {f.project["id"]: f for f in [*primary, *self.held]}
         kept = {id: change(f) for id, f in held.items()}
+
+        def each(found: list[Feature]) -> list[Feature]:
+            return [kept[f.project["id"]] for f in found]
+
         feature = kept[self.feature.project["id"]] if self.feature is not None else None
-        crewed = [kept[f.project["id"]] for f in self.crewed]
-        return replace(self, feature=feature, crewed=crewed, chores=[kept[f.project["id"]] for f in self.chores])
+        return replace(
+            self, feature=feature, crewed=each(self.crewed), assigned=each(self.assigned), chores=each(self.chores)
+        )
 
 
 def read(
@@ -62,13 +72,16 @@ def read(
     others = [f for f in found if not any(f is held for held in crewed)]
     feature = _primary(store, team, crewed, found, me, notes)
     crewed = crewed or ([feature] if feature is not None and not found else [])
+    live = frozenset(ref for ref, s in fleet.hands(fleet_read.sessions).items() if fleet.alive(s))
+    assigned = [f for f in others if me is not None and crew.holds(f, me, live)]
     held = _settings(store, team, notes)
     elsewhere = _elsewhere(store, team, [*found, *crewed], fleet_read, notes)
     counts = (restarts, failures)
-    groups = (crewed, others, elsewhere)
-    waiting = _waiting(store, team, groups, me, fleet_read, local, notes, quiet, counts, idle, held)
+    worked = ([*crewed, *assigned], others, elsewhere)
+    waiting = _waiting(store, team, worked, me, fleet_read, local, notes, quiet, counts, idle, held)
     facts = _facts(store, feature, elsewhere, waiting, fleet_read, me, local, today, notes)
-    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=held, crewed=crewed, others=others)
+    groups = {"crewed": crewed, "others": others, "assigned": assigned}
+    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=held, **groups)
 
 
 def _open(store: Store, team: str, notes: list[str]) -> list[Feature]:
@@ -212,9 +225,9 @@ def _waiting(
         return []
     policy = policy_for(notes, local.clones, held=kept)
     restarts, failures = counts
-    crewed, others, elsewhere = held
+    worked, others, elsewhere = held
     found: list[queue.Item] = []
-    for n, feature in enumerate(crewed or [None]):
+    for n, feature in enumerate(worked or [None]):
         found += queue.items(
             store,
             team,

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from deckhand import answers, asks, chores, crew, ops, queue, review, signoff, stalls
+from deckhand import answers, asks, chores, crew, features, ops, queue, review, signoff, stalls
 from deckhand.answers import Answer
 from deckhand.questions import Question, as_tool_input, build
 from deckhand.records import Record, content_hash
@@ -317,6 +317,19 @@ def _another_signs(store: Store, pending: Pending, by: str) -> None:
         )
 
 
+def _joiner_joins(pending: Pending, by: str) -> None:
+    joiner = pending.subject.rpartition(":")[2]
+    if joiner != by:
+        raise Refusal(f"this answer joins {pending.label} for {joiner}; only {joiner} records it")
+
+
+# Approval reads the review rounds and drafts on the owner's machine, so only the owner approves.
+def owner_approves(feature: features.Feature, by: str) -> None:
+    lead, name = features.owner(feature)
+    if lead is not None and lead != by:
+        raise Refusal(f"only {name or lead}, who owns {feature.project['name']}, approves it")
+
+
 # made runs once the answer is valid and before the record, and returns data the record carries.
 def decide(
     store: Store, pending: Pending, state: Path, by: str, name: str = "", made: Callable[[str], dict] | None = None
@@ -332,9 +345,12 @@ def decide(
         _owner_signs(store, pending, by)
     if pending.kind == signoff.SECOND:
         _another_signs(store, pending, by)
-    joiner = pending.subject.rpartition(":")[2]
-    if pending.kind == crew.JOIN and joiner != by:
-        raise Refusal(f"this answer joins {pending.label} for {joiner}; only {joiner} records it")
+    if pending.kind == crew.JOIN:
+        _joiner_joins(pending, by)
+    if pending.kind == features.APPROVAL:
+        project = store.project(pending.subject)
+        if project is not None:
+            owner_approves(features.load(store, project), by)
     record = Record(
         pending.kind,
         pending.subject,

@@ -10,6 +10,7 @@ import pytest
 from deckhand import (
     asks,
     chores,
+    claims,
     config,
     crew,
     features,
@@ -46,6 +47,7 @@ from tests.test_feature_approval import approved_while_drafting as drafting_appr
 from tests.test_implplan import manifest, repo
 from tests.test_mirror import CONTRACT, mapped_stub, named, signed
 from tests.test_queue import asked, waiting
+from tests.test_queue import asked as store_asked
 from tests.test_step_after import CHORES
 from tests.test_step_build import Shell as GitShell
 from tests.test_step_draft import draft_file
@@ -1327,7 +1329,7 @@ BEA = "viewer-2"
 
 
 def seen_by(store: FakeStore, who: str, *sessions: dict, cap: int = 1) -> tuple[FakeStore, Facts]:
-    other = store.operator(who, who)
+    other = store if store.viewer()["id"] == who else store.operator(who, who)
     found = reading.read(
         other, lambda: other, "ACME", fleet.sessions(Shell(*sessions)), config.local(), date(2026, 11, 17)
     )
@@ -1373,3 +1375,36 @@ def test_a_joined_operator_starts_unassigned_unblocked_stories_in_build_order_wi
     store = three_stories(blocked=True)
     other, seen = seen_by(store, BEA, cap=2)
     assert reconcile(seen, other) == launched(other, clone, BEA, "ACME-2")
+
+
+def reassigned_to(owner: str) -> FakeStore:
+    store = building()
+    store.set_project_lead(P1, ME)
+    store.set_issue_state("s1", IN_PROGRESS)
+    store.assign("s1", owner)
+    claim = {"by": ME, "name": ME, "branch": "acme-1-orders"}
+    store.put_record("s1", Record(claims.KIND, "s1", ME, "agent:engine", claim))
+    return store
+
+
+def test_a_story_reassigned_to_an_operator_who_never_joined_starts_fresh_there(clone: Path):
+    other, seen = seen_by(reassigned_to(BEA), BEA, cap=2)
+    assert seen.reading is not None and seen.reading.crewed == []
+    assert [f.project["name"] for f in seen.reading.assigned] == ["Alpha"]
+    assert reconcile(seen, other) == launched(other, clone, BEA, "ACME-1")
+
+
+def test_a_live_hand_in_a_feature_this_operator_does_not_crew_is_still_stopped(clone: Path):
+    live = row("ACME-1", "working", "busy")
+    other, seen = seen_by(reassigned_to(ME), BEA, live, cap=2)
+    line = f"ACME-1 now belongs to {ME}; its hand is stopped"
+    assert reconcile(seen, other) == [Stop("hand-ACME-1", "id-ACME-1", line, say=line)]
+
+
+def test_a_question_on_a_story_assigned_here_reaches_this_queue_without_a_join(clone: Path):
+    store = reassigned_to(BEA)
+    other = store.operator(BEA, BEA)
+    store_asked(other, "s1")
+    _, seen = seen_by(other, BEA)
+    assert seen.reading is not None
+    assert [(i.kind, i.ref) for i in seen.reading.waiting] == [("question", "ACME-1"), (crew.JOIN, "Alpha")]

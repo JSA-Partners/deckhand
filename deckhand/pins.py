@@ -249,17 +249,14 @@ def pin(
     return Pin(project, version, [s["id"] for s in live], "", feature.project["name"], [_label(s) for s in live])
 
 
-def join_pin(store: Store, team: str, project: str, me: str) -> Pin:
-    held = next((p for p in features.team_features(store, team) if p["id"] == project), None)
-    if held is None:
-        raise Refusal(f"{project} is not a feature of {team}")
-    feature = features.load(store, held)
-    name = features.describe(held)
-    if features.phase(feature) is not features.Phase.BUILDING or feature.approval is None:
-        raise Refusal(f"{name} is {features.phase(feature).value}, not building, so it has no crew to join")
+def join_pin(store: Store, feature: features.Feature, me: str) -> Pin:
+    name = features.describe(feature.project)
+    approval = feature.approval
+    if features.phase(feature) is not features.Phase.BUILDING or approval is None:
+        raise Refusal(f"{name} is {features.phase(feature).value}, so it has no crew to join yet")
     if crew.crews(feature, me):
         raise Refusal(f"{me} already crews {name}")
     first = features.anchor(store, feature)
     live = [first, *(s for s in feature.live if s["id"] != first["id"])]
     ids, labels = [s["id"] for s in live], [_label(s) for s in live]
-    return Pin(crew.subject(feature, me), feature.approval.version, ids, "", held["name"], labels)
+    return Pin(crew.subject(feature, me), approval.version, ids, "", feature.project["name"], labels)

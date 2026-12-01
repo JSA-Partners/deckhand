@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from deckhand import answers, asks, features, fleet, planning, queue, review, review_gaps, spikes, stalls, turns
+from deckhand import answers, asks, crew, features, fleet, planning, queue, review, review_gaps, spikes, stalls, turns
 from deckhand.features import Feature, Phase
 from deckhand.records import Record
 from deckhand.store import Store
 
 
-# A crew member who did not plan the feature still answers its approval, so only that item reaches them.
+# A crew member who did not plan the feature answers its decision items; approval needs the owner's own records.
 def items(
     store: Store,
     feature: Feature,
@@ -16,17 +16,29 @@ def items(
     counts: tuple[Mapping[str, int], Mapping[str, int]],
     idle: frozenset[str],
     quiet: frozenset[str],
-    plans: bool,
+    role: str,
 ) -> list[queue.Item]:
+    if role == crew.CREWS:
+        return _decisions(feature)
+    if role != crew.PLANS:
+        return []
     cap = _cap(feature) if features.replanning(feature) else []
-    approval = _planning(store, feature, cap)
-    if not plans:
-        return [i for i in approval if i.lines[0] in (queue.READY, queue.REAPPROVE)]
-    found = _findings(feature) + cap + approval
+    found = _findings(feature) + cap + _planning(store, feature, cap)
     if features.phase(feature) is Phase.BUILDING:
         return found
     restarts, failures = counts
     return found + _spikes(store, feature, read, restarts, failures, idle, quiet)
+
+
+def _decisions(feature: Feature) -> list[queue.Item]:
+    gaps = features.decision_gaps(feature) if features.replanning(feature) else []
+    return [_planning_item(feature, gaps[0])] if gaps else []
+
+
+def _planning_item(feature: Feature, line: str) -> queue.Item:
+    name = feature.project["name"]
+    # A feature's start is a date with no time of day, so the planning item has no honest age to show.
+    return queue.Item("planning", 3, name, name, "", 0, [line], [queue.FEATURE_SKILL])
 
 
 def _feature_records(feature: Feature) -> list[Record]:
@@ -70,11 +82,7 @@ def _planning(store: Store, feature: Feature, cap: list[queue.Item]) -> list[que
     found = [*plain, *(g.person for g in shown)] or (
         [] if covered else [queue.REAPPROVE if feature.reapproval_due else queue.READY]
     )
-    if not found:
-        return []
-    name = feature.project["name"]
-    # A feature's start is a date with no time of day, so the planning item has no honest age to show.
-    return [queue.Item("planning", 3, name, name, "", 0, [found[0]], [queue.FEATURE_SKILL])]
+    return [_planning_item(feature, found[0])] if found else []
 
 
 def _spikes(

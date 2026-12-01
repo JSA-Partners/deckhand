@@ -98,3 +98,12 @@ def test_waiting_on_names_the_owner_while_a_feature_item_is_due():
     store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
     feature = load(store)
     assert (crew.waiting_on(feature, BEA), crew.waiting_on(feature, ME)) == (ME, None)
+
+
+def test_a_story_assigned_to_me_reaches_me_whoever_crews_the_feature():
+    store = owned()
+    store.assign("s1", CY)
+    feature = load(store)
+    works = [work(store, "s1", startable.BUILD), work(store, "s1", startable.DRAFT), work(store, "s2", startable.BUILD)]
+    assert crew.reach(feature, CY, works) == works[:1]
+    assert crew.reach(feature, ME, works) == works

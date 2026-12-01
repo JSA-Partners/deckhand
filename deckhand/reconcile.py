@@ -103,13 +103,13 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         stopped = [s for held in reading.held for s in stops(held, tick.me, fleet.hands(sessions))]
         tick.acted.update(stop.name for stop in stopped)
         found += stopped
-        for feature in reading.crewed:
+        for feature in reading.worked:
             found += turns.finished(tick, feature) + turns.answers(tick, feature)
             found += turns.nudges(tick, feature) + turns.sync(tick, feature)
         for chore in reading.chores:
             found += turns.finished(tick, chore) + turns.answers(tick, chore) + turns.nudges(tick, chore)
         found += turns.prompted(tick) + delivery.deliver(tick, reading.held)
-        for feature in reading.crewed:
+        for feature in reading.worked:
             works = startable.startable(store, feature, tick.me, facts.clones)
             found += _start(tick, feature, crew.reach(feature, tick.me, works))
         for chore in reading.chores:

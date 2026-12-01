@@ -131,8 +131,22 @@ def plain_gaps(store: Store, feature: Feature) -> list[str]:
     if not live:
         return [*gaps, "the feature has no stories"]
     for story in live:
-        gaps += _map_gaps(feature, story)
-        gaps += [f"{story['identifier']}: decision item {item} is not decided" for item in undecided(feature, story)]
+        gaps += _map_gaps(feature, story) + _undecided_lines(feature, story)
+    return gaps + _open_items(feature)
+
+
+def decision_gaps(feature: Feature) -> list[str]:
+    if not feature.live:
+        return []
+    return [line for story in feature.live for line in _undecided_lines(feature, story)] + _open_items(feature)
+
+
+def _undecided_lines(feature: Feature, story: dict) -> list[str]:
+    return [f"{story['identifier']}: decision item {item} is not decided" for item in undecided(feature, story)]
+
+
+def _open_items(feature: Feature) -> list[str]:
+    live = feature.live
     items: dict[str, str] = {}
     settled: set[str] = set()
     for story in sorted(feature.stories, key=lambda s: s["id"]):
@@ -145,7 +159,7 @@ def plain_gaps(store: Store, feature: Feature) -> list[str]:
             drafted = drafts.get(record.subject)
             if story in live and (drafted is None or versions.settles(record, *drafted)):
                 settled.add(record.subject)
-    return gaps + [f"decision item {items[subject]} is open" for subject in sorted(items) if subject not in settled]
+    return [f"decision item {items[subject]} is open" for subject in sorted(items) if subject not in settled]
 
 
 def review_gap_list(store: Store, feature: Feature) -> list[review_gaps.Gap]:
@@ -183,6 +197,13 @@ def owning(store: Store, team: str, ref: str) -> Feature:
     if project is None or not is_feature(project):
         raise Refusal(f"{ref} is not a story of any feature of {team}")
     return load(store, project)
+
+
+def of_project(store: Store, team: str, project: str) -> Feature:
+    held = next((p for p in team_features(store, team) if p["id"] == project), None)
+    if held is None:
+        raise Refusal(f"{project} is not a feature of {team}")
+    return load(store, held)
 
 
 def crosses_repositories(store: Store, feature: Feature, story: dict) -> bool:
