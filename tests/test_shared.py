@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -365,6 +366,7 @@ def test_a_failed_delete_stays_queued_and_the_next_flush_retries_it(tmp_path: Pa
     problem = "network: Linear is unreachable"
     assert store.flush() == [f"Linear did not delete a replaced records snapshot yet: {problem}"]
     assert len(fake.attachments_of(STORY)) == 2
+    client.clock.later(RETRY_AFTER)
     assert store.flush() == []
     assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2")]]
 
@@ -810,6 +812,10 @@ def test_an_issue_that_refuses_backs_off_alone_while_the_others_are_sent(tmp_pat
     assert entries_of(fake, STORY) == [[("decision-item", "s1:q1")]]
 
 
+def homed(store: LinearStore) -> Callable[[str], str | None]:
+    return lambda project: features.home(store, project)
+
+
 def test_a_queued_approval_whose_anchor_is_gone_lands_on_the_new_anchor(tmp_path: Path) -> None:
     fake = two_stories()
     store, client = opened(tmp_path, fake)
@@ -818,9 +824,9 @@ def test_a_queued_approval_whose_anchor_is_gone_lands_on_the_new_anchor(tmp_path
     assert store.waiting() == 1
     del fake._issues[STORY]
     restarted, client = opened(tmp_path, fake)
-    assert restarted.flush() == [] and entries_of(fake, "s2") == []
+    assert restarted.flush(homed(restarted)) == [] and entries_of(fake, "s2") == []
     assert restarted.waiting() == 1
-    assert restarted.flush() == []
+    assert restarted.flush(homed(restarted)) == []
     assert entries_of(fake, "s2") == [[(features.APPROVAL, PROJECT)]]
     [sent] = creates(client)
     assert sent["issueId"] == "s2"
@@ -838,5 +844,51 @@ def test_a_queued_approval_is_dropped_with_a_line_when_no_live_story_is_left(tmp
     store.put_record(STORY, approval("fv3"))
     del fake._issues[STORY]
     restarted, _ = opened(tmp_path, fake)
-    assert restarted.flush() == ["the feature-approval records of an issue Linear no longer has are dropped"]
+    assert restarted.flush(homed(restarted)) == [
+        "the feature-approval records of an issue Linear no longer has are dropped"
+    ]
     assert restarted.waiting() == 0
+
+
+def test_a_rehomed_approval_keeps_its_version_above_an_unread_send_of_the_gone_issue(tmp_path: Path) -> None:
+    fake = two_stories()
+    store, client = opened(tmp_path, fake)
+    client.lost = [True]
+    store.put_record(STORY, approval("fv1"))
+    client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
+    assert store.flush() == []
+    client.fail = [down()]
+    store.put_record(STORY, approval("fv2"))
+    del fake._issues[STORY]
+    restarted, client = opened(tmp_path, fake)
+    assert restarted.flush(homed(restarted)) == [] and restarted.flush(homed(restarted)) == []
+    [sent] = creates(client)
+    assert sent["issueId"] == "s2"
+    assert [(e["content"], e["version"]) for e in json.loads(sent["metadata"]["records"])] == [("fv2", 2)]
+    assert SharedCache(tmp_path / "a.db").next_version(features.APPROVAL, PROJECT) == 3
+
+
+def test_a_refused_delete_is_not_retried_within_the_wait(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1"))
+    client.undeletable = [down(), down(), down()]
+    store.put_record(STORY, item("s1:q2"))
+    line = "Linear did not delete a replaced records snapshot yet: network: Linear is unreachable"
+    assert store.flush() == [line]
+    client.clock.later(RETRY_AFTER / 2)
+    assert store.flush() == [line] and len(client.undeletable) == 1
+    client.clock.later(RETRY_AFTER)
+    assert store.flush() == [line] and client.undeletable == []
+
+
+def test_a_viewer_read_that_keeps_failing_is_not_retried_within_the_wait(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    client.blind = [down(), down()]
+    line = "Linear did not read the viewer yet: network: Linear is unreachable"
+    assert store.flush() == [line]
+    client.clock.later(RETRY_AFTER / 2)
+    assert store.flush() == [line] and len(client.blind) == 1
+    client.clock.later(RETRY_AFTER)
+    assert store.flush() == [line] and client.blind == []

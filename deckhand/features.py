@@ -304,6 +304,12 @@ def owner_name(feature: Feature) -> str | None:
     return named or ("a teammate" if lead else None)
 
 
+def home(store: Store, project: str) -> str | None:
+    found = store.project(project)
+    feature = Feature(found, store.project_issues(project)) if found is not None else None
+    return anchor(store, feature)["id"] if feature is not None and feature.live else None
+
+
 def anchor(store: Store, feature: Feature) -> dict:
     from deckhand import order
 

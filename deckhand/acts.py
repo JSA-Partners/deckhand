@@ -4,7 +4,7 @@ import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from deckhand import answers, asks, claims, config, fleet, git, launch, ops, queue, wakes
+from deckhand import answers, asks, claims, config, features, fleet, git, launch, ops, queue, wakes
 from deckhand.actions import Action, Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.policy import Policy
@@ -118,7 +118,7 @@ class Acts:
         lines = store.lead_missing(action.projects)
         for issue, record in action.shares:
             ops.ensure_record(store, issue, record)
-        lines += store.flush()
+        lines += store.flush(lambda project: features.home(store, project))
         return "; ".join(lines) or None
 
     def _require_claude(self) -> None:

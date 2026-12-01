@@ -9,7 +9,7 @@ from deckhand.features import APPROVAL
 from deckhand.linear.client import DuplicateUrl, LinearError
 from deckhand.records import Record, epoch
 from deckhand.step import Refusal
-from deckhand.store import Store, homes, nodes, shared
+from deckhand.store import Store, nodes, shared
 from deckhand.store.cache import SharedCache
 from deckhand.store.local import require_id
 
@@ -24,12 +24,6 @@ class Linear(Protocol):
     def delete_attachment(self, id: str) -> None: ...
 
     def set_project_lead(self, project: str, user: str) -> None: ...
-
-    def project(self, id: str) -> dict | None: ...
-
-    def project_issues(self, project: str) -> list[dict]: ...
-
-    def relations(self, issue: str) -> list[tuple[str, str]]: ...
 
 
 @dataclass(frozen=True)
@@ -85,34 +79,55 @@ class Snapshots:
             line = f"Linear did not take the {record.kind} record for {failed.ref} yet; the engine sends it"
             print(line, file=sys.stderr)
 
-    def flush(self) -> list[str]:
+    def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]:
         if self._role != "person":
-            return self._person().flush() if self._person is not None else []
+            return self._person().flush(home) if self._person is not None else []
         self._cache.migrate()
-        lines = [line for line in map(self._flushed, self._cache.queued()) if line]
+        lines = [line for line in (self._flushed(issue, home) for issue in self._cache.queued()) if line]
+        key = "viewer"
+        held = self._cache.backing(key, self._clock())
+        if held is not None:
+            return [*lines, f"Linear did not read the viewer yet: {held[1]}"]
         try:
             me = self._viewer()
-        except LinearError:
-            return lines
+        except LinearError as error:
+            self._cache.failed(key, "the viewer", _problem(error), self._clock())
+            return [*lines, f"Linear did not read the viewer yet: {_problem(error)}"]
+        self._cache.cleared(key)
         for id in self._cache.doomed(me["id"]):
-            problem = self._delete(id)
-            if problem is not None:
-                lines.append(f"Linear did not delete a replaced records snapshot yet: {problem}")
+            line = self._doomed(id)
+            if line is not None:
+                lines.append(line)
         return lines
 
-    def _flushed(self, issue: str) -> str | None:
+    def _doomed(self, id: str) -> str | None:
+        key = f"delete:{id}"
+        held = self._cache.backing(key, self._clock())
+        problem = held[1] if held is not None else self._delete(id)
+        if problem is None:
+            self._cache.cleared(key)
+            return None
+        if held is None:
+            self._cache.failed(key, "a snapshot", problem, self._clock())
+        return f"Linear did not delete a replaced records snapshot yet: {problem}"
+
+    def _flushed(self, issue: str, home: Callable[[str], str | None] | None) -> str | None:
         failed = self._attempt(issue)
         if failed is None:
             return None
         if not failed.gone:
             return f"Linear did not take the records for {failed.ref} yet: {failed.problem}"
         try:
-            anchors = homes.anchors(self._linear, self._cache.feature_subjects(issue))
+            anchors = self._anchors(issue, home)
         except LinearError as error:
             self._cache.failed(f"issue:{issue}", failed.ref, _problem(error), self._clock())
             return f"Linear did not take the records for {failed.ref} yet: {_problem(error)}"
         kinds = ", ".join(self._cache.drop(issue, anchors))
         return f"the {kinds} records of an issue Linear no longer has are dropped" if kinds else None
+
+    def _anchors(self, issue: str, home: Callable[[str], str | None] | None) -> dict[str, str]:
+        projects = {subject.partition(":")[0] for subject in self._cache.feature_subjects(issue)}
+        return {project: anchor for project in sorted(projects) if home and (anchor := home(project))}
 
     def lead_missing(self, projects: Iterable[tuple[str, str]]) -> list[str]:
         if self._role != "person":

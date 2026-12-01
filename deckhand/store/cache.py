@@ -290,8 +290,7 @@ class SharedCache:
             )
             return [subject for (subject,) in rows]
 
-    # A deleted issue takes its own rows along. A feature record moves to the lowest sibling holding it,
-    # otherwise to its feature's anchor, with its content and version kept.
+    # A deleted issue's feature record moves to its lowest legacy sibling, else to the feature's anchor.
     def drop(self, issue: str, anchors: dict[str, str] | None = None) -> list[str]:
         anchors = anchors or {}
         dropped: set[str] = set()

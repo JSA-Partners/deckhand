@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Protocol
 
 from deckhand.records import Record
@@ -54,7 +54,7 @@ class Store(Protocol):
 
     def recorded(self, kind: str) -> list[str]: ...
 
-    def flush(self) -> list[str]: ...
+    def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]: ...
 
     def waiting(self) -> int: ...
 

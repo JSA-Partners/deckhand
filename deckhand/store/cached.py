@@ -120,8 +120,8 @@ class CachedStore(Store):
     def recorded(self, kind: str) -> list[str]:
         return self._inner.recorded(kind)
 
-    def flush(self) -> list[str]:
-        return self._inner.flush()
+    def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]:
+        return self._inner.flush(home)
 
     def waiting(self) -> int:
         return self._inner.waiting()

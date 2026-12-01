@@ -214,7 +214,7 @@ class FakeStore(Store):
         held = (self._shared if is_shared(kind) else self._records).items()
         return sorted(issue for issue, found in held if any(r.kind == kind for r in found))
 
-    def flush(self) -> list[str]:
+    def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]:
         return []
 
     def waiting(self) -> int:

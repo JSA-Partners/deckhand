@@ -241,8 +241,8 @@ class LinearStore(Store):
     def recorded(self, kind: str) -> list[str]:
         return sorted(set(self._records.recorded(kind)) | set(self._cache.recorded(kind)))
 
-    def flush(self) -> list[str]:
-        return self._snapshots.flush()
+    def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]:
+        return self._snapshots.flush(home)
 
     def waiting(self) -> int:
         return self._cache.waiting()

@@ -288,3 +288,21 @@ def test_schema_two_database_opens_as_six(tmp_path: Path) -> None:
     assert {"attachment", "issue", "writer", "at", "body"} == columns(path, "shared")
     with sqlite3.connect(path) as db:
         assert db.execute("PRAGMA user_version").fetchone() == (6,)
+
+
+def test_schema_five_database_keeps_its_shared_rows_when_it_opens_as_six(tmp_path: Path) -> None:
+    path = tmp_path / "deckhand.db"
+    LocalRecords(path)
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO outbox (issue, kind, subject, version, body) VALUES ('s1', 'lean', 's1', 4, '{}')")
+        db.execute("INSERT INTO unread VALUES ('t1', 's1', 'lean', 's1', 3)")
+        db.execute("INSERT INTO deletes VALUES ('att-1', 'user-a')")
+        db.execute("DROP TABLE backoff")
+        db.execute("PRAGMA user_version=5")
+    LocalRecords(path)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT issue, kind, version FROM outbox").fetchall() == [("s1", "lean", 4)]
+        assert db.execute("SELECT token, version FROM unread").fetchall() == [("t1", 3)]
+        assert db.execute("SELECT attachment, writer FROM deletes").fetchall() == [("att-1", "user-a")]
+        assert db.execute("SELECT count(*) FROM backoff").fetchone() == (0,)
+        assert db.execute("PRAGMA user_version").fetchone() == (6,)
