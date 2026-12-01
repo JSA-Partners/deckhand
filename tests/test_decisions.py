@@ -71,22 +71,30 @@ def test_decide_with_option_description_refuses(tmp_path: Path):
     assert store.writes == []
 
 
-def test_decide_records_on_every_story(tmp_path: Path):
-    question, pending = ask(tmp_path, stories=["s1", "s2"])
+def test_a_feature_kind_is_recorded_once_on_the_first_story(tmp_path: Path):
+    question, pending = ask(tmp_path, stories=["s2", "s1"])
     answered(tmp_path, question, "Approve", "sess-9")
     store = store_with("s1", "s2")
     assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
-    for story in ("s1", "s2"):
-        [record] = store.records(story)
-        assert (record.kind, record.subject, record.version) == ("feature-approval", "Checkout", "v1")
-        assert record.author == "person:sess-9"
-        assert record.data == {
-            "answer": "Approve",
-            "question": question.text,
-            "nonce": question.nonce,
-            "by": "viewer-1",
-            "via": "plain",
-        }
+    assert store.writes == [("put_record", "s2", "feature-approval", "Checkout")]
+    [record] = store.records("s2")
+    assert (record.kind, record.subject, record.version) == ("feature-approval", "Checkout", "v1")
+    assert record.author == "person:sess-9"
+    assert record.data == {
+        "answer": "Approve",
+        "question": question.text,
+        "nonce": question.nonce,
+        "by": "viewer-1",
+        "via": "plain",
+    }
+
+
+def test_a_story_kind_is_recorded_on_every_story(tmp_path: Path):
+    question, pending = ask(tmp_path, "finding", stories=["s2", "s1"])
+    answered(tmp_path, question, review.DECLINE)
+    store = store_with("s1", "s2")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    assert store.writes == [("put_record", s, "finding", "Checkout") for s in ("s2", "s1")]
 
 
 @pytest.mark.parametrize(("answered_in", "deciding", "via"), [("captain", None, "plain"), (None, "captain", "captain")])

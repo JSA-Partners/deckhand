@@ -5,6 +5,7 @@ from datetime import date
 
 import pytest
 
+from deckhand import features, ops
 from deckhand.features import (
     FEATURE_LABEL,
     Budget,
@@ -25,8 +26,12 @@ from deckhand.step import Refusal
 from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from tests.conftest import CountingStore
+from tests.test_shared import legacy, opened, two_stories
 
-APPROVAL = Record("feature-approval", "s", "1", "me", {})
+KIND = features.APPROVAL
+
+APPROVAL = Record("feature-approval", "p", "1", "me", {})
+SHARED = {(KIND, "p"): APPROVAL}
 
 
 def story(id: str, state: str = "Backlog") -> dict:
@@ -41,8 +46,7 @@ def test_phase_parked_planning_building_released():
     assert phase(Feature(project(None))) is Phase.PARKED
     assert phase(Feature(project(), [story("a")])) is Phase.PLANNING
     assert phase(Feature(project())) is Phase.PLANNING
-    approved = {"a": [APPROVAL], "b": [APPROVAL]}
-    assert phase(Feature(project(), [story("a"), story("b")], approved, "1")) is Phase.BUILDING
+    assert phase(Feature(project(), [story("a"), story("b")], {}, "1", SHARED)) is Phase.BUILDING
     assert phase(Feature(project(), [story("a"), story("b")], {"a": []})) is Phase.PLANNING
     done = [story("a", "Done"), story("b", "Canceled"), story("c", "Duplicate")]
     assert phase(Feature(project(), done)) is Phase.RELEASED
@@ -50,15 +54,14 @@ def test_phase_parked_planning_building_released():
 
 def test_a_plan_changed_after_approval_keeps_building_and_waits_for_reapproval():
     stories = [story("a"), story("b")]
-    approved = {"a": [APPROVAL], "b": [APPROVAL]}
-    current = Feature(project(), stories, approved, "1")
+    current = Feature(project(), stories, {}, "1", SHARED)
     assert (phase(current), current.approved_once, current.reapproval_due, replanning(current)) == (
         Phase.BUILDING,
         True,
         False,
         False,
     )
-    for changed in (Feature(project(), stories, approved, "2"), Feature(project(), stories, {"a": [APPROVAL]}, "1")):
+    for changed in (Feature(project(), stories, {}, "2", SHARED),):
         assert (phase(changed), changed.approved_once, changed.reapproval_due, replanning(changed)) == (
             Phase.BUILDING,
             True,
@@ -72,7 +75,7 @@ def test_a_plan_changed_after_approval_keeps_building_and_waits_for_reapproval()
         False,
         True,
     )
-    released = Feature(project(), [story("a", "Done")], {"a": [APPROVAL]})
+    released = Feature(project(), [story("a", "Done")], {}, shared=SHARED)
     assert (phase(released), replanning(released)) == (Phase.RELEASED, False)
 
 
@@ -80,22 +83,47 @@ def test_only_an_unbuilt_undrafted_open_story_needs_a_draft_while_reapproval_is_
     built = Record("hand-start", "b", "", "agent:hand", {"kind": "story"})
     drafted = Record("draft-taken", "c", "d1", "agent:captain", {})
     stories = [story("a"), story("b"), story("c"), story("d", "Done")]
-    records = {"a": [], "b": [APPROVAL, built], "c": [APPROVAL, drafted], "d": [APPROVAL]}
-    due = Feature(project(), stories, records, "1")
+    records = {"a": [], "b": [built], "c": [drafted], "d": []}
+    due = Feature(project(), stories, records, "2", SHARED)
     assert [s["id"] for s in stories if needs_draft(due, s)] == ["a"]
-    records = {"a": [APPROVAL], "b": [APPROVAL], "c": [APPROVAL], "d": [APPROVAL]}
-    current = Feature(project(), stories, records, "1")
+    current = Feature(project(), stories, records, "1", SHARED)
     assert [s["id"] for s in stories if needs_draft(current, s)] == []
 
 
-def test_open_feature_refuses_two():
+def opened_feature(store: FakeStore, name: str) -> str:
+    id = create_id(f"ACME:{name}", "feature")
+    store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
+    store.set_project_dates(id, "2026-11-16", "2026-11-23")
+    return id
+
+
+def named(found: Feature | None) -> str | None:
+    return found.project["name"] if found is not None else None
+
+
+def test_open_feature_takes_the_only_one_then_the_owned_then_refuses():
     store = FakeStore()
-    for name in ("Alpha", "Beta"):
-        id = create_id(f"ACME:{name}", "feature")
-        store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
-        store.set_project_dates(id, "2026-11-16", "2026-11-23")
-    with pytest.raises(Refusal, match=r"(?=.*Alpha)(?=.*Beta)"):
-        open_feature(store, "ACME")
+    assert open_feature(store, "ACME", "viewer-1") is None
+    alpha = opened_feature(store, "Alpha")
+    assert named(open_feature(store, "ACME", "viewer-2")) == "Alpha"
+    beta = opened_feature(store, "Beta")
+    store.set_project_lead(alpha, "viewer-1")
+    store.set_project_lead(beta, "viewer-2")
+    assert named(open_feature(store, "ACME", "viewer-1")) == "Alpha"
+    assert named(open_feature(store, "ACME", "viewer-2")) == "Beta"
+    for me in ("viewer-3", None):
+        with pytest.raises(Refusal, match=r"(?=.*Alpha)(?=.*Beta)"):
+            open_feature(store, "ACME", me)
+
+
+def test_current_never_refuses_on_more_than_one_open_feature():
+    store = FakeStore()
+    opened_feature(store, "Alpha")
+    opened_feature(store, "Beta")
+    first, second = (f.project for f in features.open_features(store, "ACME"))
+    store.set_project_lead(second["id"], "viewer-2")
+    assert named(current(store, "ACME", "viewer-2")) == second["name"]
+    assert named(current(store, "ACME", "viewer-3")) == named(current(store, "ACME")) == first["name"]
 
 
 def test_current_is_the_open_feature_else_the_newest_released():
@@ -166,7 +194,7 @@ def test_budget_over_after_target():
 
 def test_building_ignores_canceled_and_duplicate_stories():
     stories = [story("a"), story("b", "Canceled"), story("c", "Duplicate")]
-    assert phase(Feature(project(), stories, {"a": [APPROVAL]}, "1")) is Phase.BUILDING
+    assert phase(Feature(project(), stories, {}, "1", SHARED)) is Phase.BUILDING
     assert phase(Feature(project(), [*stories[1:], story("d")], {})) is Phase.PLANNING
     assert phase(Feature(project(), stories, {})) is Phase.PLANNING
 
@@ -235,11 +263,100 @@ def test_phase_of_an_open_feature_is_unchanged(counting_store: Callable[[FakeSto
     found = load(store, store.team_projects("ACME")[0])
     assert phase(found) is Phase.PLANNING
     assert found.version is not None
-    story_id = found.stories[0]["id"]
-    approved = Feature(
-        found.project,
-        found.stories,
-        {story_id: [Record("feature-approval", story_id, found.version, "me", {})]},
-        found.version,
-    )
+    held = Record("feature-approval", found.project["id"], found.version, "me", {})
+    approved = Feature(found.project, found.stories, found.records, found.version, {(KIND, found.project["id"]): held})
     assert phase(approved) is Phase.BUILDING
+
+
+def alpha(store: FakeStore, *names: str) -> str:
+    id = opened_feature(store, "Alpha")
+    for name in names:
+        store.create_issue(name, "ACME", name, "Outcome.", id, [])
+    return id
+
+
+def approve(store: FakeStore, issue: str, project: str, by: str = "viewer-1") -> Record:
+    found = load(store, store.project(project))
+    record = Record(KIND, project, found.version, "person:s", {"by": by, "name": by.title()})
+    ops.ensure_record(store, issue, record)
+    return record
+
+
+def test_a_story_added_after_approval_makes_reapproval_due():
+    store = FakeStore()
+    id = alpha(store, "s1")
+    approve(store, "s1", id)
+    approved = load(store, store.project(id))
+    assert (phase(approved), approved.reapproval_due) == (Phase.BUILDING, False)
+    store.create_issue("s2", "ACME", "Two", "Outcome.", id, [])
+    grown = load(store, store.project(id))
+    assert (phase(grown), grown.reapproval_due, store.records("s2")) == (Phase.BUILDING, True, [])
+
+
+def test_the_newest_approval_on_any_story_of_the_feature_wins():
+    store = FakeStore()
+    id = alpha(store, "s1", "s2")
+    old = approve(store, "s1", id)
+    store.set_issue_text("s1", "One, reworded", "Outcome.")
+    new = approve(store, "s2", id)
+    found = load(store, store.project(id))
+    assert old.version != new.version
+    assert (found.approval, found.approval.version, found.reapproval_due) == (new, new.version, False)
+
+
+def test_owner_is_the_lead_then_the_approver_then_none():
+    store = FakeStore()
+    id = alpha(store, "s1")
+    assert features.owner(load(store, store.project(id))) == (None, None)
+    approve(store, "s1", id, "viewer-2")
+    assert features.owner(load(store, store.project(id))) == ("viewer-2", "Viewer-2")
+    store.set_project_lead(id, "viewer-3")
+    assert features.owner(load(store, store.project(id))) == ("viewer-3", "viewer-3")
+
+
+def test_the_anchor_is_the_first_live_story_by_build_order():
+    store = FakeStore()
+    id = alpha(store, "s1", "s2", "s3")
+    store.relate("s2", "s1")
+    assert features.anchor(store, load(store, store.project(id)))["id"] == "s2"
+    store.set_issue_state("s2", "Canceled")
+    assert features.anchor(store, load(store, store.project(id)))["id"] == "s1"
+
+
+def test_a_second_operator_reads_the_same_phase_and_version():
+    store = FakeStore()
+    id = alpha(store, "s1", "s2")
+    approve(store, "s1", id)
+    other = store.operator("viewer-2", "Bea")
+    mine, theirs = load(store, store.project(id)), load(other, other.project(id))
+    assert (phase(mine), mine.version, mine.approval) == (phase(theirs), theirs.version, theirs.approval)
+    assert (phase(theirs), theirs.reapproval_due) == (Phase.BUILDING, False)
+
+
+def test_feature_records_survive_an_archived_anchor(tmp_path):
+    fake = two_stories()
+    store, _ = opened(tmp_path, fake)
+    project = store.project("p1")
+    record = Record(KIND, "p1", load(store, project).version, "person:s", {"by": "user-a"})
+    store.put_record("s1", record)
+    fake.cancel_issue("s1")
+    fake.archive_issue("s1")
+    reader, _ = opened(tmp_path, fake, "b")
+    found = load(reader, reader.project("p1"))
+    assert [s["id"] for s in found.stories] == ["s2"]
+    assert (found.approval, phase(found)) == (record, Phase.BUILDING)
+
+
+def test_a_migrated_approval_on_a_canceled_lowest_story_reads_building_with_no_reapproval_due(tmp_path):
+    fake = two_stories()
+    fake.set_issue_state("s1", "Canceled")
+    store, _ = opened(tmp_path, fake)
+    version = load(store, store.project("p1")).version
+    for issue in ("s1", "s2"):
+        legacy(tmp_path / "a.db", issue, Record(KIND, "p1", version, "person:s", {"by": "user-a"}))
+    before = load(store, store.project("p1"))
+    assert (phase(before), before.reapproval_due) == (Phase.BUILDING, False)
+    assert store.flush() == []
+    assert [a["id"] for a in fake.attachments_of("s1")] != [] and fake.attachments_of("s2") == []
+    after = load(store, store.project("p1"))
+    assert (phase(after), after.reapproval_due, after.approval.version) == (Phase.BUILDING, False, version)

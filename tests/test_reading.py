@@ -66,7 +66,7 @@ def test_read_returns_the_building_facts():
         "budget": {"feature": "Alpha", "days_used": 1, "budget_days": 7, "planning_note": False},
         "order": [
             story("ACME-1", "Orders", "2026-11-18T11:06:56.000Z"),
-            story("ACME-2", "Receipts", "2026-11-18T11:06:57.000Z"),
+            story("ACME-2", "Receipts", "2026-11-18T11:06:56.000Z"),
         ],
         "cycle": [],
         "release": False,
@@ -124,7 +124,7 @@ def test_two_open_features_load_no_chore_feature_from_their_signed_stories():
     store.put_record("s1", Record(signoff.KIND, "s1", "c1:digest", "person:sess", {"answer": "Sign off"}))
     opened_next(store)
     found = read(store)
-    assert found.feature is None and found.notes[0].startswith("more than one feature is open")
+    assert found.feature is not None and found.notes == []
     assert (found.chores, found.facts["chores"]) == ([], 0)
 
 

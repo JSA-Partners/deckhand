@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from deckhand import asks, checks, features, implplan, order, queue, review, signoff, versions
+from deckhand import asks, checks, implplan, order, queue, review, signoff, versions
 from deckhand.records import Record
 
 DRAFTING, PLANNING, PLAN_REVIEW, BUILDING = "drafting", "planning", "plan review", "building"
 CHECKS, BRANCH_REVIEW, SIGN_OFF, MERGING, MERGED = "checks", "branch review", "sign-off", "merging", "merged"
-_PLANNED = (queue.DRAFT, queue.TAKEN, features.APPROVAL)
+_PLANNED = (queue.DRAFT, queue.TAKEN)
 
 
 @dataclass(frozen=True)
@@ -61,17 +61,17 @@ def _building(records: list[Record], story: str) -> Stage | None:
     return _review(PLAN_REVIEW, held)
 
 
-def _planning(records: list[Record]) -> Stage:
+def _planning(records: list[Record], approval: Record | None) -> Stage:
     starts = [r for r in records if r.kind == asks.HAND_START]
     story_starts = [r for r in starts if r.data.get("kind") == queue.STORY_HAND]
-    planned = [r for r in records if r.kind in _PLANNED]
+    planned = [r for r in records if r.kind in _PLANNED] + ([approval] if approval is not None else [])
     if story_starts or planned:
         return Stage(PLANNING, None, _newest(story_starts or planned))
     drafts = [r for r in starts if r.data.get("kind") == queue.DRAFT_HAND]
     return Stage(DRAFTING, None, _newest(drafts))
 
 
-def of(story: dict, records: list[Record]) -> Stage:
+def of(story: dict, records: list[Record], approval: Record | None = None) -> Stage:
     id = story["id"]
     if story["state"] == order.DONE:
         return Stage(MERGED, None, None)
@@ -84,4 +84,4 @@ def of(story: dict, records: list[Record]) -> Stage:
         return branch
     if checked is not None:
         return Stage(CHECKS, None, checked.at)
-    return _building(records, id) or _planning(records)
+    return _building(records, id) or _planning(records, approval)

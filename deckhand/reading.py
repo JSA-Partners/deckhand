@@ -64,7 +64,7 @@ def _current(store: Store, team: str, notes: list[str]) -> Feature | None:
 def _elsewhere(store: Store, team: str, feature: Feature | None, read: fleet.Fleet, notes: list[str]) -> list[Feature]:
     alive = frozenset(s.name for s in read.sessions if fleet.alive(s))
     try:
-        held = [feature] if feature is not None else features.open_features(store, team)
+        held = [*([feature] if feature is not None else []), *features.open_features(store, team)]
         return chores.elsewhere(store, team, {s["id"] for f in held for s in f.stories}, alive)
     except Refusal as error:
         notes.append(str(error))
@@ -114,7 +114,7 @@ def _build_order(store: Store, feature: Feature, me: str | None) -> tuple[list[d
             "owner": s["assignee_name"],
             "mine": me is None or s["assignee"] in (None, me),
             "blocked_by": _blockers(s, edges, by_id),
-            "stage": stage.as_data(stage.of(s, feature.records.get(s["id"], []))),
+            "stage": stage.as_data(stage.of(s, feature.records.get(s["id"], []), feature.approval)),
             "completed_at": s.get("completed_at"),
             "draft": _draft_at(feature.records.get(s["id"], [])),
         }

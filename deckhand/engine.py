@@ -286,8 +286,8 @@ class Engine:
         held = self._reading
         if held is None:
             return
-        feature = replace(held.feature, records=fresh) if held.feature is not None else None
-        self._reading = replace(held, feature=feature, chores=[replace(f, records=fresh) for f in held.chores])
+        feature = features.refreshed(held.feature, fresh) if held.feature is not None else None
+        self._reading = replace(held, feature=feature, chores=[features.refreshed(f, fresh) for f in held.chores])
 
     def _reconcile(self, good: Linked, facts: Facts) -> None:
         assert good.stores is not None

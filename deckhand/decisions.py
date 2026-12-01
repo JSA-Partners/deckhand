@@ -11,7 +11,7 @@ from deckhand.answers import Answer
 from deckhand.questions import Question, as_tool_input, build
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal
-from deckhand.store import Store
+from deckhand.store import Store, shared
 
 ITEM = "decision-item"
 
@@ -338,6 +338,7 @@ def decide(
         | ({"repo": pending.repo} if pending.repo and pending.kind == signoff.KIND else {})
         | (made(answer) if made is not None else {}),
     )
-    for story in pending.stories:
+    homes = pending.stories[:1] if pending.kind in shared.FEATURE_KINDS else pending.stories
+    for story in homes:
         ops.ensure_record(store, story, record)
     return True

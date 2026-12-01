@@ -98,7 +98,24 @@ def test_pick_sets_dates_from_budget():
     store = FakeStore()
     parked(store)
     step(store).apply(["pick", *TEAM, "--project", P1, "--weeks", "2"])
-    assert store.writes[-1] == ("set_project_dates", P1, "2026-11-20", "2026-12-04")
+    assert store.writes[-2:] == [("set_project_dates", P1, "2026-11-20", "2026-12-04"), LEAD]
+
+
+LEAD = ("set_project_lead", P1, "viewer-1")
+
+
+def test_pick_and_create_set_the_lead():
+    store = FakeStore()
+    step(store).apply(["new", *TEAM, "--name", "Alpha", "--weeks", "1"])
+    step(store).apply(["new", *TEAM, "--name", "Alpha", "--weeks", "1"])
+    assert [w for w in store.writes if w[0] == "set_project_lead"] == [LEAD]
+    step(store).apply(["park", *TEAM, "--project", P1])
+    other = store.operator("viewer-2", "Bea")
+    parked(other, "Beta")
+    other.writes.clear()
+    step(other).apply(["pick", *TEAM, "--project", P2, "--weeks", "1"])
+    assert other.writes == [("set_project_dates", P2, "2026-11-20", "2026-11-27"), ("set_project_lead", P2, "viewer-2")]
+    assert (other.project(P2)["lead"], store.project(P1)["lead"]) == ("viewer-2", "viewer-1")
 
 
 @pytest.mark.parametrize("weeks", ["0", "3", "x", ""])
@@ -120,13 +137,13 @@ def test_reference_marked_as_reference_in_description():
     assert made["id"] == create_id("ACME:Alpha", "feature")
     assert "Reference (not a decision):\n- ACME-4" in made["description"]
     assert made["labels"] == ["deckhand"]
-    assert store.writes == [("create_project", P1), ("set_project_dates", P1, "2026-11-20", "2026-11-27")]
+    assert store.writes == [("create_project", P1), ("set_project_dates", P1, "2026-11-20", "2026-11-27"), LEAD]
 
 
 def test_new_with_weeks_sets_dates_and_refuses_while_another_is_open(capsys: pytest.CaptureFixture[str]):
     store = FakeStore()
     step(store).apply(["new", *TEAM, "--name", "Alpha", "--weeks", "2"])
-    assert store.writes == [("create_project", P1), ("set_project_dates", P1, "2026-11-20", "2026-12-04")]
+    assert store.writes == [("create_project", P1), ("set_project_dates", P1, "2026-11-20", "2026-12-04"), LEAD]
     assert capsys.readouterr().out.splitlines()[-1] == f"done: opened Alpha ({P1}), target 2026-12-04"
     store.writes.clear()
     with pytest.raises(Refusal, match=rf"Alpha \({P1}\) is still open"):
@@ -147,7 +164,12 @@ def test_new_labels_a_project_an_older_run_left_unlabeled():
     store.create_project(P1, "ACME", "Alpha", "")
     step(store).apply(["new", *TEAM, "--name", "Alpha", "--weeks", "1"])
     assert store.project(P1)["labels"] == ["deckhand"]
-    assert [w[0] for w in store.writes] == ["create_project", "set_project_labels", "set_project_dates"]
+    assert [w[0] for w in store.writes] == [
+        "create_project",
+        "set_project_labels",
+        "set_project_dates",
+        "set_project_lead",
+    ]
 
 
 def test_park_refuses_with_an_approved_story():
@@ -155,7 +177,7 @@ def test_park_refuses_with_an_approved_story():
     parked(store)
     step(store).apply(["pick", *TEAM, "--project", P1, "--weeks", "2"])
     store.create_issue("i1", "ACME", "t", "", P1, [])
-    store.put_record("i1", Record("feature-approval", "i1", "1", "me", {}))
+    store.put_record("i1", Record("feature-approval", P1, "1", "me", {}))
     store.writes.clear()
     with pytest.raises(Refusal, match="feature-approval"):
         step(store).apply(["park", *TEAM, "--project", P1])
@@ -254,7 +276,7 @@ def test_a_hand_made_project_with_dates_is_not_a_feature(capsys: pytest.CaptureF
     facts = json.loads(capsys.readouterr().out)
     assert (facts["open"], facts["parked"]) == ([], [{"id": P1, "name": "Alpha"}])
     step(store).apply(["new", *TEAM, "--name", "Beta", "--weeks", "1"])
-    assert store.writes[-1] == ("set_project_dates", P2, "2026-11-20", "2026-11-27")
+    assert store.writes[-2] == ("set_project_dates", P2, "2026-11-20", "2026-11-27")
 
 
 @pytest.mark.parametrize("action", [["pick", "--weeks", "1"], ["park"]])

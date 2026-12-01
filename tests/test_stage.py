@@ -26,8 +26,8 @@ class Log:
         self.records.append(held)
         return held
 
-    def of(self, state: str = "In Progress") -> stage.Stage:
-        return stage.of({**STORY, "state": state}, self.records)
+    def of(self, state: str = "In Progress", approval: Record | None = None) -> stage.Stage:
+        return stage.of({**STORY, "state": state}, self.records, approval)
 
 
 def started(log: Log, kind: str = queue.STORY_HAND) -> Record:
@@ -94,10 +94,12 @@ def test_a_written_draft_is_planning():
     assert log.of() == stage.Stage(stage.PLANNING, None, draft.at)
 
 
-def test_an_approved_story_is_planning():
+def test_every_story_of_an_approved_feature_is_planning():
     log = Log()
-    approval = log.add(Record(features.APPROVAL, "s1", "f1", PERSON, {}))
-    assert log.of() == stage.Stage(stage.PLANNING, None, approval.at)
+    approval = log.add(Record(features.APPROVAL, "p1", "f1", PERSON, {}))
+    log.records.clear()
+    assert log.of(approval=approval) == stage.Stage(stage.PLANNING, None, approval.at)
+    assert log.of() == stage.Stage(stage.DRAFTING, None, None)
 
 
 def test_a_story_hand_is_planning_since_it_started():

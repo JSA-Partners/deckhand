@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import Enum
 
 from deckhand import ops, planning, review_gaps, versions
-from deckhand.records import Record, content_hash
+from deckhand.records import Record, content_hash, epoch
 from deckhand.step import Refusal
-from deckhand.store import Store
+from deckhand.store import Store, shared
 
 APPROVAL = "feature-approval"
 PURPOSE = "feature"
@@ -30,24 +30,23 @@ class Feature:
     stories: list[dict] = field(default_factory=list)
     records: dict[str, list[Record]] = field(default_factory=dict)
     version: str | None = None
+    shared: dict[tuple[str, str], Record] = field(default_factory=dict)
+
+    @property
+    def approval(self) -> Record | None:
+        return self.shared.get((APPROVAL, self.project["id"]))
 
     @property
     def live(self) -> list[dict]:
         return [s for s in self.stories if s["state"] not in DROPPED]
 
-    def approved(self, story: dict) -> bool:
-        return any(r.kind == APPROVAL for r in self.records.get(story["id"], []))
-
-    def approval_current(self, story: dict) -> bool:
-        return any(r.kind == APPROVAL and r.version == self.version for r in self.records.get(story["id"], []))
-
     @property
     def approved_once(self) -> bool:
-        return any(self.approved(s) for s in self.live)
+        return self.approval is not None
 
     @property
     def reapproval_due(self) -> bool:
-        return self.approved_once and not all(self.approval_current(s) for s in self.live)
+        return self.approval is not None and self.approval.version != self.version
 
 
 def phase(feature: Feature) -> Phase:
@@ -193,9 +192,30 @@ def crosses_repositories(store: Store, feature: Feature, story: dict) -> bool:
     return any(group & set(other["labels"]) != mine for other in feature.live if other["id"] in edges)
 
 
+def _newest(record: Record) -> tuple[float, str]:
+    return (epoch(record.at) if record.at else 0.0), str(record.data.get("by", ""))
+
+
+# Snapshots on different issues carry no common order but their time, so the newest record wins.
+def feature_records(held: list[list[Record]]) -> dict[tuple[str, str], Record]:
+    found: dict[tuple[str, str], Record] = {}
+    for record in (r for records in held for r in records if r.kind in shared.FEATURE_KINDS):
+        key = (record.kind, record.subject)
+        if key not in found or _newest(record) > _newest(found[key]):
+            found[key] = record
+    return found
+
+
+def refreshed(feature: Feature, records: dict[str, list[Record]]) -> Feature:
+    own = [found for id, found in records.items() if any(s["id"] == id for s in feature.stories)]
+    return replace(feature, records=records, shared=feature_records([list(feature.shared.values()), *own]))
+
+
 def load(store: Store, project: dict) -> Feature:
     stories = store.project_issues(project["id"])
-    feature = Feature(project, stories, {s["id"]: store.records(s["id"]) for s in stories})
+    records = {s["id"]: store.records(s["id"]) for s in stories}
+    gone = [store.records(id) for id in store.archived_issues(project["id"]) if id not in records]
+    feature = Feature(project, stories, records, shared=feature_records([*records.values(), *gone]))
     if phase(feature) is not Phase.RELEASED:
         feature.version = versions.feature_version(store, feature)
     return feature
@@ -218,25 +238,45 @@ def _started(store: Store, team: str, finished: bool) -> list[Feature]:
     return [load(store, p) for p in held]
 
 
-def _one_open(found: list[Feature]) -> Feature | None:
-    held = [f for f in found if phase(f) in (Phase.PLANNING, Phase.BUILDING)]
-    if len(held) > 1:
-        raise Refusal("more than one feature is open: " + ", ".join(describe(f.project) for f in held))
-    return held[0] if held else None
-
-
 def open_features(store: Store, team: str) -> list[Feature]:
     return [f for f in _started(store, team, finished=False) if phase(f) in (Phase.PLANNING, Phase.BUILDING)]
 
 
-def open_feature(store: Store, team: str) -> Feature | None:
-    return _one_open(open_features(store, team))
+def _owned(found: list[Feature], me: str | None) -> Feature | None:
+    if len(found) == 1:
+        return found[0]
+    return next((f for f in found if me is not None and owner(f)[0] == me), None)
 
 
-def current(store: Store, team: str) -> Feature | None:
-    found = open_feature(store, team)
-    if found is not None:
-        return found
+def open_feature(store: Store, team: str, me: str | None = None) -> Feature | None:
+    found = open_features(store, team)
+    held = _owned(found, me)
+    if held is None and found:
+        raise Refusal("more than one feature is open: " + ", ".join(describe(f.project) for f in found))
+    return held
+
+
+def owner(feature: Feature) -> tuple[str | None, str | None]:
+    if feature.project.get("lead"):
+        return feature.project["lead"], feature.project.get("lead_name")
+    if feature.approval is not None and feature.approval.data.get("by"):
+        return str(feature.approval.data["by"]), feature.approval.data.get("name")
+    return None, None
+
+
+def anchor(store: Store, feature: Feature) -> dict:
+    from deckhand import order
+
+    if not feature.live:
+        raise Refusal(f"{describe(feature.project)} has no stories to hold the decision")
+    placed, _ = order.build_order(feature.live, order.edges(store, feature))
+    return placed[0]
+
+
+def current(store: Store, team: str, me: str | None = None) -> Feature | None:
+    found = open_features(store, team)
+    if found:
+        return _owned(found, me) or found[0]
     held = [p for p in team_features(store, team) if p["start_date"] and p["finished"]]
     latest = max((_dates(p) for p in held), default=None)
     # Features released on the same dates are told apart by their last merge, so only those are loaded.

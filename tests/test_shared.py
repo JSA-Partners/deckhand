@@ -495,8 +495,7 @@ def test_a_legacy_row_newer_than_the_cached_winner_is_sent(tmp_path: Path) -> No
 def phase(store: LinearStore) -> features.Phase:
     project = store.project(PROJECT)
     assert project is not None
-    stories = store.project_issues(PROJECT)
-    return features.phase(features.Feature(project, stories, {s["id"]: store.records(s["id"]) for s in stories}))
+    return features.phase(features.load(store, project))
 
 
 def test_legacy_approval_keeps_the_feature_building_until_and_after_it_lands(tmp_path: Path) -> None:

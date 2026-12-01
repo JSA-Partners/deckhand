@@ -163,7 +163,7 @@ def _story_id(feature: features.Feature, key: str) -> str:
 def _check_discovery(feature: features.Feature, entries: list[dict]) -> None:
     held = {s["id"] for s in feature.stories}
     keys = {e["key"] for e in entries}
-    approved = any(feature.approved(s) for s in feature.live)
+    approved = feature.approved_once
     for entry in entries:
         key = entry["key"]
         new = _story_id(feature, key) not in held

@@ -4,7 +4,7 @@ from deckhand import asks, chores, features, queue, review, signoff, stalls, sta
 from deckhand.decisions import KINDS, Pin
 from deckhand.records import Record
 from deckhand.step import Refusal
-from deckhand.store import Store
+from deckhand.store import Store, shared
 
 ITEM_KINDS = {chores.AFTER: "N", asks.EDIT: "ID"}
 STORY_ARGUMENT = ("decision-item", asks.ANSWER)
@@ -242,5 +242,8 @@ def pin(
     live = feature.live
     if not live:
         raise Refusal(f"{features.describe(feature.project)} has no stories to hold the decision")
+    if kind in shared.FEATURE_KINDS:
+        first = features.anchor(store, feature)
+        live = [first, *(s for s in live if s["id"] != first["id"])]
     version = versions.version_for(store, feature, kind, project)
     return Pin(project, version, [s["id"] for s in live], "", feature.project["name"], [_label(s) for s in live])

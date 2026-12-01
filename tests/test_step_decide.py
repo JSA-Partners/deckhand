@@ -105,10 +105,9 @@ def test_pending_question_round_trips_through_context_and_apply(state: Path, cap
         state,
     )
     step.apply([nonce, *TEAM])
-    for story in ("s1", "s2"):
-        [record] = [r for r in store.records(story) if r.kind == "feature-approval"]
-        assert (record.version, record.author) == (version, "person:sess")
-        assert record.data["by"] == "viewer-1"
+    [record] = [r for r in store.records("s1") if r.kind == "feature-approval"]
+    assert (record.version, record.author) == (version, "person:sess")
+    assert record.data["by"] == "viewer-1"
     assert store.records("x1") == []
     assert not decisions.pending_path(nonce, state).exists()
 
@@ -398,10 +397,25 @@ def test_decide_apply_makes_no_linear_write_for_a_mirror(state: Path, capsys):
     record_answer(state, shown["tool_input"]["questions"][0], "Approve")
     store.writes.clear()
     Decide(store).apply([shown["nonce"], *TEAM])
-    assert store.writes == [("put_record", s, "feature-approval", P1) for s in ("s1", "s2")]
-    for story in ("s1", "s2"):
-        [record] = [r for r in store.records(story) if r.kind == "feature-approval"]
-        assert (record.data["by"], record.data["name"]) == ("viewer-1", "viewer-1")
+    assert store.writes == [("put_record", "s1", "feature-approval", P1)]
+    [record] = [r for r in store.records("s1") if r.kind == "feature-approval"]
+    assert (record.data["by"], record.data["name"]) == ("viewer-1", "viewer-1")
+
+
+def test_approval_is_written_once_on_the_anchor(state: Path, capsys):
+    store = approved_ready()
+    store.relate("s2", "s1")
+    reviewed(store)
+    Decide(store).context(["feature-approval", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], "Approve")
+    store.writes.clear()
+    Decide(store).apply([shown["nonce"], *TEAM])
+    assert store.writes == [("put_record", "s2", "feature-approval", P1)]
+    assert [r for r in store.records("s1") if r.kind == "feature-approval"] == []
+    assert capsys.readouterr().out == f"done: recorded feature-approval for {P1} on ACME-2\n"
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None and (features.phase(feature), feature.reapproval_due) == (features.Phase.BUILDING, False)
 
 
 def test_make_it_a_story_opens_a_parked_feature_named_for_the_chore(state: Path, capsys):

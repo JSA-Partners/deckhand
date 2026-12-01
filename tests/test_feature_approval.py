@@ -81,7 +81,7 @@ def approve_everything(store: FakeStore) -> None:
 
 
 def reapprove(store: FakeStore) -> None:
-    decided(store, "feature-approval", P1, "Approve", [s["id"] for s in load(store).live])
+    decided(store, "feature-approval", P1, "Approve", [features.anchor(store, load(store))["id"]])
 
 
 # The person can approve the feature while the engine launches a story's first draft hand.

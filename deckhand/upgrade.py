@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
 
-from deckhand import chores, config, git, ops, order
+from deckhand import chores, config, features, git, ops, order
 from deckhand.features import Feature
 from deckhand.hosts import SEMVER
 from deckhand.reading import Reading
@@ -110,7 +110,7 @@ def settle(store: Store, found: Reading | None, since: str) -> Reading | None:
 
     def kept(feature: Feature) -> Feature:
         ids = {s["id"] for s in feature.stories}
-        return replace(feature, records={**feature.records, **{k: v for k, v in fresh.items() if k in ids}})
+        return features.refreshed(feature, {**feature.records, **{k: v for k, v in fresh.items() if k in ids}})
 
     feature = kept(found.feature) if found.feature is not None else None
     return replace(found, feature=feature, chores=[kept(f) for f in found.chores])

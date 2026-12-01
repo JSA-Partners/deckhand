@@ -178,7 +178,9 @@ class Feature:
         id = ops.ensure_project(
             store, key, features.PURPOSE, team, name, _description(parsed["references"]), [features.FEATURE_LABEL]
         )
-        print(f"done: opened {name} ({id}), target {self._open(store, id, parsed)}")
+        target = self._open(store, id, parsed)
+        _lead(store, id)
+        print(f"done: opened {name} ({id}), target {target}")
 
     def _open(self, store: Store, id: str, parsed: dict) -> str:
         held = store.project(id)
@@ -205,10 +207,12 @@ class Feature:
                 raise Refusal(f"{features.describe(project)} is {current.value}, not parked")
             _none_open(store, team, project["id"])
             self._refresh()
-            print(f"done: picked {project['name']}, target {self._open(store, project['id'], parsed)}")
+            target = self._open(store, project["id"], parsed)
+            _lead(store, project["id"])
+            print(f"done: picked {project['name']}, target {target}")
             return
-        if any(feature.approved(s) for s in feature.stories):
-            raise Refusal(f"{features.describe(project)} has a story with a feature-approval record")
+        if feature.approval is not None:
+            raise Refusal(f"{features.describe(project)} has a feature-approval record")
         if current is not Phase.PLANNING:
             raise Refusal(f"{features.describe(project)} is {current.value}, only a feature in planning can be parked")
         ops.ensure_project_dates(store, project["id"], None, None)
@@ -218,6 +222,13 @@ class Feature:
 def _weeks(parsed: dict) -> None:
     if parsed.get("weeks") not in ("1", "2"):
         raise Refusal(f"--weeks must be 1 or 2, not {parsed.get('weeks', '')!r}")
+
+
+def _lead(store: Store, project: str) -> None:
+    me = store.viewer()["id"]
+    held = store.project(project)
+    if held is None or held["lead"] != me:
+        store.set_project_lead(project, me)
 
 
 def _none_open(store: Store, team: str, id: str) -> None:

@@ -14,9 +14,8 @@ COMMIT = "https://github.com/acme/widgets/commit/c2"
 
 
 def named(store: FakeStore, name: str = "Ada") -> FakeStore:
-    for story in ("s1", "s2"):
-        [held] = [r for r in store.records(story) if r.kind == features.APPROVAL]
-        store.put_record(story, replace(held, data=held.data | {"name": name}))
+    [held] = [r for r in store.records("s1") if r.kind == features.APPROVAL]
+    store.put_record("s1", replace(held, data=held.data | {"name": name}))
     return store
 
 
