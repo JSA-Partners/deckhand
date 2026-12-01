@@ -74,37 +74,16 @@ def undecided(feature: Feature, story: dict) -> list[str]:
 
 
 def needs_draft(feature: Feature, story: dict) -> bool:
-    from deckhand import asks, queue
+    from deckhand import drafts
 
     records = feature.records.get(story["id"], [])
-    built = any(r.kind == asks.HAND_START and r.data.get("kind") == queue.STORY_HAND for r in records)
-    drafted = any(r.kind in (queue.DRAFT, *queue.TAKEN_KINDS) for r in records)
-    return feature.reapproval_due and story["state"] not in FINISHED and not built and not drafted
-
-
-def untaken_draft(records: list[Record]) -> Record | None:
-    from deckhand import queue
-
-    if any(r.kind in queue.TAKEN_KINDS for r in records):
-        return None
-    return next((r for r in records if r.kind == queue.DRAFT), None)
-
-
-def _draft_gaps(records: list[Record], ref: str, due: bool = False) -> list[str]:
-    from deckhand import queue, stalls
-
-    if untaken_draft(records) is not None:
-        return [f"{ref}: its draft is not taken"]
-    if any(r.kind in queue.TAKEN_KINDS for r in records):
-        return []
-    if stalls.stall_answer(records, queue.DRAFT_HAND) == stalls.LEAVE:
-        return []
-    if queue.last_start(records, queue.DRAFT_HAND):
-        return [f"{ref}: its draft is being written"]
-    return [f"{ref}: it has no draft yet"] if due else []
+    unstarted = not drafts.built(records) and not drafts.drafted(records)
+    return feature.reapproval_due and story["state"] not in FINISHED and unstarted
 
 
 def _map_gaps(feature: Feature, story: dict) -> list[str]:
+    from deckhand import drafts
+
     records, ref = feature.records.get(story["id"], []), story["identifier"]
     level = versions.tier(records, story["id"])
     if level is None:
@@ -113,7 +92,7 @@ def _map_gaps(feature: Feature, story: dict) -> list[str]:
         found = [f"{ref}: tier {level.level} needs a state chart in the story map"]
     else:
         found = []
-    return found + _draft_gaps(records, ref, needs_draft(feature, story))
+    return found + drafts.gaps(records, ref, needs_draft(feature, story))
 
 
 def approval_gaps(store: Store, feature: Feature, captain: bool = False) -> list[str]:

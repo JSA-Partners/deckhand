@@ -77,7 +77,7 @@ def test_reassigned_story_starts_fresh_for_the_new_owner_from_the_pushed_branch(
     worktree = clone / ".worktrees" / OLD
     assert ["git", "worktree", "add", "-b", OLD, str(worktree), f"origin/{OLD}"] in [argv for argv, _ in shell.calls]
     latest = claims.latest(store.records("s1"))
-    assert latest is not None and latest.data == {"by": ME, "name": ME, "branch": OLD}
+    assert latest is not None and latest.data == {"by": ME, "name": ME, "branch": OLD, "launch": "story"}
     assert ("assign", "s1", ME) not in store.writes
 
 

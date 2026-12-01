@@ -33,7 +33,7 @@ def _name(store: Store, story: dict, who: str) -> str:
 
 
 # Linear has no conditional update, so the claim reads the assignee uncached and trusts the assignment's response.
-def claim(person: Store, story: dict, me: str, name: str, branch: str) -> None:
+def claim(person: Store, story: dict, me: str, name: str, branch: str, launch: str) -> None:
     owned(story, me)
     ref = story["identifier"]
     who = person.assignee(story["id"])
@@ -45,7 +45,7 @@ def claim(person: Store, story: dict, me: str, name: str, branch: str) -> None:
             raise Refusal(f"Linear did not assign {ref}")
         if who != me:
             raise Refusal(f"{ref} was just taken by {_name(person, story, who)}")
-    data = {"by": me, "name": name, "branch": branch}
+    data = {"by": me, "name": name, "branch": branch, "launch": launch}
     ops.ensure_record(person, story["id"], Record(KIND, story["id"], me, AUTHOR, data))
 
 

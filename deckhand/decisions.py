@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from deckhand import answers, asks, chores, crew, features, ops, queue, review, signoff, stalls
+from deckhand import answers, asks, chores, crew, drafts, features, ops, queue, review, signoff, stalls
 from deckhand.answers import Answer
 from deckhand.questions import Question, as_tool_input, build
 from deckhand.records import Record, content_hash
@@ -366,6 +366,8 @@ def decide(
     homes = pending.stories[:1] if pending.kind in shared.FEATURE_KINDS else pending.stories
     for story in homes:
         ops.ensure_record(store, story, record)
+    if pending.kind == stalls.STALLED and answer == stalls.LEAVE:
+        drafts.left(store, pending.stories[0], pending.version)
     if pending.stage == "feature" and pending.kind in (review.DECISION, review.CAP_DECISION):
         _share_review(store, pending)
     return True

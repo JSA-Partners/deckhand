@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
-from deckhand import chores, claims, config, crew, features, fleet, git, order, queue, settings, stage
+from deckhand import chores, claims, config, crew, drafts, features, fleet, git, order, queue, settings, stage
 from deckhand.features import Feature, Phase
 from deckhand.policy import Policy
 from deckhand.records import Record
@@ -156,7 +156,7 @@ def _blockers(story: dict, edges: list[tuple[str, str]], by_id: dict[str, dict])
 
 
 def _draft_at(records: list[Record]) -> str | None:
-    draft = features.untaken_draft(records)
+    draft = drafts.untaken(records)
     return draft.at if draft is not None else None
 
 

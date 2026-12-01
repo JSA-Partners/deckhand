@@ -27,6 +27,9 @@ STORY_KINDS = frozenset(
         "after-merge",
         "after-merge-done",
         "after-merge-person",
+        "story-draft",
+        "draft-taken",
+        "draft-dropped",
     }
 )
 FEATURE_KINDS = frozenset({"feature-approval", "crew-join", "feature-review"})

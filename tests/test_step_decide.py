@@ -341,6 +341,27 @@ def test_a_stalled_item_asks_through_decide(state: Path, capsys: pytest.CaptureF
         Decide(store).context(["stalled", "ACME-2", *TEAM, "--json"])
 
 
+def test_leaving_a_stalled_draft_hand_drops_its_draft_on_every_machine(state: Path, capsys):
+    from tests.test_crew import owned
+    from tests.test_drafts import added, claimed, plain
+
+    store = owned()
+    other = added(store)
+    claimed(store, "viewer-1", queue.DRAFT_HAND)
+    started(store, "s3", queue.DRAFT_HAND)
+    assert plain(store) == plain(other) == ["ACME-3: its draft is being written"]
+    [start] = [r for r in store.records("s3") if r.kind == asks.HAND_START]
+    nonce = asked_as(store, capsys, state, ["stalled", "ACME-3"], "Leave it stopped")
+    store.writes.clear()
+    Decide(store).apply([nonce, *TEAM])
+    assert store.writes == [
+        ("put_record", "s3", stalls.STALLED, "s3"),
+        ("put_record", "s3", queue.DROPPED_DRAFT, "s3"),
+    ]
+    assert [r.version for r in other.records("s3") if r.kind == queue.DROPPED_DRAFT] == [start.at]
+    assert plain(store) == plain(other) == []
+
+
 @pytest.mark.parametrize("kind", ["stalled", "config-edit"])
 def test_a_released_story_is_decided_for_its_stalled_hand_and_its_config_edit(state: Path, capsys, kind: str):
     store = released(feature_store())

@@ -34,8 +34,8 @@ def test_me_is_the_viewer_of_the_given_store():
 
 def test_claim_is_idempotent():
     store = store_with_story()
-    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH)
-    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH)
+    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story")
+    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story")
     assert store.writes == [("assign", "s1", "ann"), ("put_record", "s1", claims.KIND, "s1")]
     assert store.issue("s1")["assignee"] == "ann"
 
@@ -45,7 +45,7 @@ def test_claim_refuses_taken_story():
     store.assign("s1", "bob")
     store.writes.clear()
     with pytest.raises(Refusal, match="^ACME-1 belongs to bob$"):
-        claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH)
+        claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story")
     assert store.writes == []
 
 
@@ -55,7 +55,7 @@ def test_claim_reads_the_assignee_uncached_and_refuses_a_newer_one():
     store.assign("s1", "bob")
     store.writes.clear()
     with pytest.raises(Refusal, match="^ACME-1 was just taken by bob$"):
-        claims.claim(store, seen, "ann", "Ann", BRANCH)
+        claims.claim(store, seen, "ann", "Ann", BRANCH, "story")
     assert store.writes == []
 
 
@@ -63,15 +63,15 @@ def test_claim_refuses_when_the_response_names_someone_else(monkeypatch: pytest.
     store = store_with_story()
     monkeypatch.setattr(store, "assign", lambda issue, user: FakeStore.assign(store, issue, "bob"))
     with pytest.raises(Refusal, match="^ACME-1 was just taken by bob$"):
-        claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH)
+        claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story")
     assert claims.latest(store.records("s1")) is None
 
 
 def test_claim_writes_a_claim_record_with_the_branch():
     store = store_with_story()
-    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH)
+    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story")
     latest = claims.latest(store.records("s1"))
-    assert latest is not None and latest.data == {"by": "ann", "name": "Ann", "branch": BRANCH}
+    assert latest is not None and latest.data == {"by": "ann", "name": "Ann", "branch": BRANCH, "launch": "story"}
 
 
 def test_owned_now_refuses_anyone_but_the_assignee_read_now():
@@ -104,7 +104,7 @@ def test_owned_passes_the_owner_and_an_unclaimed_story():
 
 def test_race_loser_next_write_refuses(tmp_path: Path, repo: Path):
     store = planned(tmp_path, repo)
-    claims.claim(store, store.issue("s1"), "ann", "ann", BRANCH)
+    claims.claim(store, store.issue("s1"), "ann", "ann", BRANCH, "story")
     store.assign("s1", "bob")
     assert store.issue("s1")["assignee"] == "bob"
     plan, found = tmp_path / "again.md", tmp_path / "again.json"
