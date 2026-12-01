@@ -1508,13 +1508,27 @@ def test_only_the_owners_engine_writes_the_report_and_only_once():
     store.set_project_lead(P1, ME)
     _, seen = seen_by(store, ME)
     assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == [
-        Close(P1, features.of_project(store, "ACME", P1))
+        Close(P1, "ACME", features.of_project(store, "ACME", P1))
     ]
     other, seen = seen_by(store, "viewer-2")
     assert [a for a in reconcile(seen, other) if isinstance(a, Close)] == []
     close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 17, 12, tzinfo=UTC))
     _, seen = seen_by(store, ME)
     assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == []
+
+
+def test_a_released_feature_with_every_story_canceled_is_closed_and_leaves_the_read():
+    store = released([])
+    store.set_project_lead(P1, ME)
+    for id in ("s1", "s2"):
+        store.set_issue_state(id, "Canceled")
+    _, seen = seen_by(store, ME)
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == [
+        Close(P1, "ACME", features.of_project(store, "ACME", P1))
+    ]
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 17, 12, tzinfo=UTC))
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and seen.reading.closing == []
 
 
 def test_a_feature_with_an_open_chore_is_not_closed_yet():

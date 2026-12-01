@@ -156,12 +156,7 @@ class Acts:
             closed = Record(cuts.PULL_CLOSED, action.branch, action.branch, chores.ENGINE, {})
             ops.ensure_record(self._records, action.story, closed)
         elif isinstance(action, Close):
-            self._close(action.feature)
-
-    def _close(self, feature: features.Feature) -> None:
-        if not feature.stories:
-            raise Refusal(f"{features.describe(feature.project)} has no stories to close")
-        close.write(self._app(), feature.stories[0]["team"], feature, self._now())
+            close.write(self._app(), action.team, action.feature, self._now())
 
     # The lead goes first, since a landed flush deletes the legacy approvals it is read from.
     def _flush(self, action: Flush) -> str | None:

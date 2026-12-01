@@ -24,7 +24,7 @@ LAUNCH = f"{START}:Launch"
 # Only a write that lands clears a failed mirror. A flush backs off per issue inside the store.
 MIRRORS = (Attach.__name__, PutDocument.__name__, MarkApproved.__name__)
 FLUSH = Flush.__name__
-CLOSE = ClosePull.__name__
+CLOSES = (ClosePull.__name__, Close.__name__)
 
 
 @dataclass(frozen=True)
@@ -125,6 +125,6 @@ def _settled(kind: str, name: str, stories: Stories) -> bool:
         return name in stories.finished
     if kind == FINISHED_STOP:
         return name not in stories.finished
-    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, CLOSE, *MIRRORS):
+    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, *CLOSES, *MIRRORS):
         return False
     return name in stories.finished or name not in stories.wanted

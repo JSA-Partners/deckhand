@@ -48,10 +48,8 @@ class Tally:
     classes: dict[str, int]
 
 
-# A feature with no Done story was emptied by a cut and has nothing to report.
 def due(feature: Feature) -> bool:
-    done = any(s["state"] == order.DONE for s in feature.live)
-    return features.phase(feature) is Phase.RELEASED and done and not chores.open_in(feature)
+    return features.phase(feature) is Phase.RELEASED and not chores.open_in(feature)
 
 
 def closing(team_projects: list[dict], team_records: Iterable[Record]) -> list[dict]:
@@ -183,6 +181,9 @@ def report(store: Store, team: str, feature: Feature, team_records: Iterable[Rec
 
 # A stale read can send the close again, so a feature already closed is left as it is.
 def write(store: Store, team: str, feature: Feature, now: datetime) -> None:
+    if not any(s["state"] == order.DONE for s in feature.live):
+        cuts.retire(store, feature)
+        return
     home, project = settings.issue_id(team), feature.project["id"]
     held = store.records(home)
     if any((r.kind, r.subject) == (CLOSED, project) for r in held):
@@ -204,6 +205,8 @@ def write(store: Store, team: str, feature: Feature, now: datetime) -> None:
         "budget_days": found.budget_days,
         "at": at,
         "crew": sorted(crew.members(feature)),
+        "owner": features.owner(feature)[0] or "",
+        "owner_name": features.owner_name(feature) or "",
     }
     ops.ensure_record(store, home, Record(CLOSED, project, at, chores.ENGINE, data))
 
@@ -235,11 +238,17 @@ def items(team_records: Iterable[Record], me: str) -> list[Item]:
         lines = [
             f"{name} is closed: {counts}, day {data.get('days_used')} of {data.get('budget_days')}",
             f"report: {data.get('url')}",
-            "the production release is yours",
+            _release(data, me),
         ]
         at = str(data.get("at", ""))
         found.append(Item(KIND, RANK, name, name, at, 0, lines, [f"decide context {KIND} {project}"]))
     return found
+
+
+def _release(data: dict, me: str) -> str:
+    if data.get("owner") == me:
+        return "the production release is yours"
+    return f"the production release is {data.get('owner_name') or 'the owner'}'s"
 
 
 def _showing(records: list[Record], held: str) -> list[Record]:

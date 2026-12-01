@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from deckhand import close, cuts, features, learning, review, settings
@@ -52,6 +53,10 @@ def test_a_feature_closes_once_its_last_chore_settles():
     assert close.due(alpha(closed_feature())) is True
     building_store = building()
     assert close.due(alpha(building_store)) is False
+    canceled = closed_feature()
+    for story in ("s1", "s2"):
+        canceled.set_issue_state(story, "Canceled")
+    assert close.due(alpha(canceled)) is True
 
 
 def test_the_report_totals_planned_discovered_cut_and_reshaped():
@@ -131,6 +136,7 @@ def test_queue_time_lists_each_answered_item_with_its_wait():
 def closed(project: str, name: str, at: str, classes: dict[str, int], crew: tuple[str, ...] = (ME, OTHER)) -> Record:
     data = {"name": name, "url": f"https://linear.invalid/document/{project}", "classes": classes}
     data |= {"planned": 3, "discovered": 1, "cut": 1, "reshaped": 0, "days_used": 6, "budget_days": 7, "at": at}
+    data |= {"owner": ME, "owner_name": "Ada"}
     return Record(close.CLOSED, project, at, HAND, data | {"crew": list(crew)})
 
 
@@ -143,14 +149,15 @@ def test_the_close_item_reaches_every_crew_member_until_done():
     line = "Alpha is closed: 3 planned, 1 discovered, 1 cut, day 6 of 7"
     lines = [line, f"report: https://linear.invalid/document/{P1}", "the production release is yours"]
     item = Item(close.KIND, 3, "Alpha", "Alpha", "2026-11-20T15:00:00Z", 0, lines, [f"decide context close {P1}"])
+    theirs = replace(item, lines=[*lines[:2], "the production release is Ada's"])
     assert close.items(held, ME) == [item]
-    assert close.items(held, OTHER) == [item]
+    assert close.items(held, OTHER) == [theirs]
     assert close.items(held, "viewer-3") == []
     later = [*held, answered(close.KIND, close.subject(P1, ME), close.LATER, "2026-11-20T15:00:00Z")]
     assert close.items(later, ME) == [item]
     done = [*held, answered(close.KIND, close.subject(P1, ME), close.DONE, "2026-11-20T15:00:00Z")]
     assert close.items(done, ME) == []
-    assert close.items(done, OTHER) == [item]
+    assert close.items(done, OTHER) == [theirs]
 
 
 def test_a_class_in_two_features_is_offered_once():
@@ -199,6 +206,7 @@ def test_write_puts_the_document_then_the_tally_once():
     assert store.document(document)["title"] == close.TITLE
     assert record.subject == P1 and record.data["url"] == f"https://linear.invalid/document/{document}"
     assert record.data["crew"] == [ME] and record.data["planned"] == 2 and record.data["at"] == "2026-11-20T15:00:00Z"
+    assert record.data.get("owner") == ME
     store.writes.clear()
     close.write(store, "ACME", alpha(store), datetime(2026, 11, 21, tzinfo=UTC))
     assert store.writes == []

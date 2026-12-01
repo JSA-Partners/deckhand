@@ -126,6 +126,7 @@ class Heal:
 @dataclass(frozen=True)
 class Close:
     project: str
+    team: str
     feature: Feature = field(compare=False, repr=False)
 
     @property

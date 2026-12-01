@@ -3,7 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from deckhand import fleet
-from deckhand.actions import Attach, ClosePull, Flush, Launch, Resume, Stop
+from deckhand.actions import Attach, Close, ClosePull, Flush, Launch, Resume, Stop
+from deckhand.features import Feature
 from deckhand.lines import Lines, Stories
 from deckhand.retry import RETRY_AFTER
 
@@ -86,5 +87,16 @@ def test_a_failed_pull_close_backs_off_across_a_settle_until_it_lands():
     lines.heard(close, "ACME-2: gh pr failed: HTTP 502", 100.0)
     lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()))
     assert lines.backing_off(close, 110.0)
+    lines.heard(close, None, 200.0)
+    assert not lines.backing_off(close, 201.0)
+
+
+def test_a_failed_close_backs_off_across_a_settle_until_it_lands():
+    close = Close("p1", "ACME", Feature({"id": "p1", "name": "Alpha"}))
+    lines = Lines()
+    lines.heard(close, "close:p1: network: Linear is unreachable", 100.0)
+    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()))
+    assert lines.backing_off(close, 110.0)
+    assert lines.newest() == "close:p1: network: Linear is unreachable"
     lines.heard(close, None, 200.0)
     assert not lines.backing_off(close, 201.0)

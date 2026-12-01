@@ -893,10 +893,33 @@ def test_close_writes_the_document_and_the_tally(rows: LocalState, db: Path):
     store.writes.clear()
     now = datetime(2026, 11, 20, 15, tzinfo=UTC)
     executor = Acts(rows, LocalRecords(db), lambda: store, Shell(), now=lambda: now)
-    assert executor.run(Close(P1, features.of_project(store, "ACME", P1))) is None
+    assert executor.run(Close(P1, "ACME", features.of_project(store, "ACME", P1))) is None
     document, home = create_id(P1, close.PURPOSE), settings.issue_id("ACME")
     assert store.writes == [("put_document", document), ("put_record", home, close.CLOSED, P1)]
     assert store.document(document)["body"].startswith("# Close report: Alpha\n")
     store.writes.clear()
-    assert executor.run(Close(P1, features.of_project(store, "ACME", P1))) is None
+    assert executor.run(Close(P1, "ACME", features.of_project(store, "ACME", P1))) is None
     assert store.writes == []
+
+
+def test_close_writes_to_the_engine_teams_settings_issue(rows: LocalState, db: Path):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    held = features.of_project(store, "ACME", P1)
+    held.stories[0] = held.stories[0] | {"team": "BETA"}
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell(), now=lambda: datetime(2026, 11, 20, tzinfo=UTC))
+    assert executor.run(Close(P1, "ACME", held)) is None
+    assert [r.subject for r in store.records(settings.issue_id("ACME")) if r.kind == close.CLOSED] == [P1]
+    assert store.records(settings.issue_id("BETA")) == []
+
+
+def test_close_of_a_feature_with_no_done_story_retires_it(rows: LocalState, db: Path):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    for id in ("s1", "s2"):
+        store.set_issue_state(id, "Canceled")
+    store.writes.clear()
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell(), now=lambda: datetime(2026, 11, 20, tzinfo=UTC))
+    assert executor.run(Close(P1, "ACME", features.of_project(store, "ACME", P1))) is None
+    assert store.writes == [("set_project_dates", P1, None, None), ("set_project_labels", P1, [])]
+    assert features.team_features(store, "ACME") == []

@@ -140,7 +140,8 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         for held in reading.held if facts.configured else []:
             found += _cloneless(tick, held)
         found += _mirrors(facts, reading) if facts.readable else []
-        found += [Close(f.project["id"], f) for f in reading.closing if facts.readable and _closes(f, tick.me)]
+        closing = [f for f in reading.closing if facts.readable and _closes(f, tick.me)]
+        found += [Close(f.project["id"], reading.team, f) for f in closing]
         found += _spikes(tick) + _stalled_spikes(tick, store, reading.feature)
     return [action for action in found if action.name not in facts.busy]
 
