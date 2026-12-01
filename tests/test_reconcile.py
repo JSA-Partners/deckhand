@@ -335,8 +335,28 @@ def test_a_copy_under_one_name_is_removed_and_the_recorded_one_kept(clone: Path)
     old = row("ACME-1", "working", "busy", at=1795000000000)
     new = row("ACME-1", "working", "busy", at=1795000060000) | {"id": "id-new", "sessionId": "sid-new"}
     assert reconcile(facts(store, old, new, hands=(held(),)), store) == [Remove("hand-ACME-1", "id-new")]
-    unrecorded = facts(store, old, new, hands=(held(session="sid-other"),))
-    assert reconcile(unrecorded, store) == [Remove("hand-ACME-1", "id-ACME-1")]
+    unrecorded = facts(store, old, new, hands=(held(short=None, session="sid-other"),))
+    newest = [Remove("hand-ACME-1", "id-ACME-1"), Adopt("hand-ACME-1", "id-new", "sid-new")]
+    assert reconcile(unrecorded, store) == newest
+
+
+def test_a_copy_newer_than_a_resumed_hand_not_yet_adopted_is_the_one_removed(clone: Path):
+    store = building()
+    own = row("ACME-1", "working", "busy", at=1795000000000)
+    copy = row("ACME-1", "working", "busy", at=1795000060000) | {"id": "id-new", "sessionId": "sid-new"}
+    found = reconcile(facts(store, own, copy, hands=(held(session="sid-before-the-resume"),)), store)
+    assert found == [Remove("hand-ACME-1", "id-new"), Adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")]
+
+
+def test_a_hand_resumed_under_a_title_of_its_own_is_neither_resumed_nor_launched_again(clone: Path):
+    store = building()
+    started(store)
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.RESTART}))
+    titled = row("ACME-1", "working", "busy") | {"id": "07fc8010", "name": "acme-1 plan", "sessionId": "07fc-uuid"}
+    found = facts(store, titled, hands=(held(short="07fc8010", session="07fc-uuid", restarts=2),), pending=(mail(),))
+    assert reconcile(replace(found, read=fleet.claimed(found.read, found.hands)), store) == []
 
 
 def test_an_answer_posts_one_keyed_message_with_its_wake_record(clone: Path):

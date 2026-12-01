@@ -122,7 +122,7 @@ class Acts:
         return git.call(["claude", verb, short], None, self._runner)
 
     def _alive(self, name: str) -> fleet.Session | None:
-        read = fleet.sessions(self._runner)
+        read = fleet.claimed(fleet.sessions(self._runner), self._state.hands())
         if read.note:
             raise Refusal(read.note)
         found = [s for s in read.sessions if s.name == name and fleet.alive(s)]
@@ -184,7 +184,7 @@ class Acts:
         hand = settings(row.ref, _clone_of(worktree), worktree, row.kind, self._runner)
         cwd = Path(action.cwd) if action.cwd else None
         plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
-        argv = launch.resume_argv(action.session, action.text, hand, Path(plugin) if plugin else None)
+        argv = launch.resume_argv(action.name, action.session, action.text, hand, Path(plugin) if plugin else None)
         output = git.call(argv, cwd, self._runner)
         copy = launch.backgrounded(output)[1]
         if copy is not None:

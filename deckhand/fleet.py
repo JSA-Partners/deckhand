@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 
 from deckhand import git
 from deckhand.records import iso
+from deckhand.store.local import default_path
+from deckhand.store.state import HandRow, LocalState
 
 COMMAND = ["claude", "agents", "--json", "--all"]
 HAND, SPIKE, CAPTAIN = "hand-", "spike-", "captain"
@@ -67,6 +70,20 @@ def sessions(runner: git.Runner = git.run) -> Fleet:
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         return Fleet([], "the fleet read failed: claude agents printed no list of sessions")
     return Fleet([_session(row) for row in rows])
+
+
+# A resumed session lists under a new id and a title of its own, so the hand rows say whose it is.
+def claimed(read: Fleet, rows: Mapping[str, HandRow]) -> Fleet:
+    shorts = {row.short: row.name for row in rows.values() if row.short}
+    recorded = {row.session: row.name for row in rows.values() if row.session}
+    named = [replace(s, name=shorts.get(s.id) or recorded.get(s.session_id) or s.name) for s in read.sessions]
+    return replace(read, sessions=named)
+
+
+def read(runner: git.Runner = git.run) -> Fleet:
+    found = sessions(runner)
+    with LocalState(default_path()) as rows:
+        return claimed(found, rows.hands())
 
 
 def hand_name(ref: str) -> str:

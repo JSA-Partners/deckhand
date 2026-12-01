@@ -240,8 +240,8 @@ def hand_argv(name: str, settings: dict[str, Any], prompt: str, plugin_dir: Path
     return ["claude", "--bg", "--name", name, *_hand_run(settings, prompt, plugin_dir)]
 
 
-def resume_argv(session: str, prompt: str, settings: dict[str, Any], plugin_dir: Path | None) -> list[str]:
-    return ["claude", "--bg", "--resume", session, *_hand_run(settings, prompt, plugin_dir)]
+def resume_argv(name: str, session: str, prompt: str, settings: dict[str, Any], plugin_dir: Path | None) -> list[str]:
+    return ["claude", "--bg", "--name", name, "--resume", session, *_hand_run(settings, prompt, plugin_dir)]
 
 
 def backgrounded(output: str) -> tuple[str | None, str | None]:

@@ -77,6 +77,7 @@ class World:
         self.calls: list[list[str]] = []
         self.fail: set[tuple[str, ...]] = set()
         self.silent = False
+        self.titled = False
         self.reads_before_failing: int | None = None
 
     def __call__(self, argv, cwd=None, stdin=None):
@@ -115,6 +116,12 @@ class World:
             return LAUNCHED.format(dot=DOT, short=self._new(name, cwd)["id"], name=name)
         session = argv[argv.index("--resume") + 1]
         original = next(found for found in self.rows if found["sessionId"] == session)
+        # Claude Code resumes into a new id and session under a title of its own, a live original kept running.
+        if self.titled:
+            if "status" not in original:
+                self.rows.remove(original)
+            fresh = self._new(f"{original['name'].removeprefix('hand-').lower()} plan", cwd)
+            return LAUNCHED.format(dot=DOT, short=fresh["id"], name=fresh["name"])
         if "status" in original:
             copy = self._new(original["name"], cwd)["id"]
             return COPIED.format(dot=DOT, short=original["id"], copy=copy)

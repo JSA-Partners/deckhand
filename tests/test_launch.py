@@ -462,12 +462,13 @@ def test_backgrounded_reads_the_short_id_and_a_copy() -> None:
 
 def test_a_resume_names_the_session_its_mode_settings_plugin_and_the_text() -> None:
     settings = {"env": {"DECKHAND_ROLE": "hand"}}
-    argv = launch.resume_argv("sid-1", "Mail.", settings, None)
+    argv = launch.resume_argv("hand-ACME-1", "sid-1", "Mail.", settings, None)
     shown = json.dumps(settings)
-    assert argv == ["claude", "--bg", "--resume", "sid-1", "--permission-mode", "auto", "--settings", shown, "Mail."]
-    argv = launch.resume_argv("sid-1", "Mail.", settings, Path("/plugin"))
+    named = ["claude", "--bg", "--name", "hand-ACME-1", "--resume", "sid-1"]
+    assert argv == [*named, "--permission-mode", "auto", "--settings", shown, "Mail."]
+    argv = launch.resume_argv("hand-ACME-1", "sid-1", "Mail.", settings, Path("/plugin"))
     assert argv == [
-        "claude", "--bg", "--resume", "sid-1", "--permission-mode", "auto",
+        *named, "--permission-mode", "auto",
         "--settings", shown, "--plugin-dir", "/plugin", "Mail.",
     ]  # fmt: skip
 

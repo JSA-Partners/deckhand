@@ -150,7 +150,8 @@ def _copies(facts: Facts) -> tuple[list[Remove], list[fleet.Session]]:
     removed: list[Remove] = []
     for name, group in sorted(groups.items()):
         row = facts.hands.get(name)
-        recorded = [s for s in group if row is not None and row.session and s.session_id == row.session]
+        launched = [s for s in group if row is not None and row.short and s.id == row.short]
+        recorded = launched or [s for s in group if row is not None and row.session and s.session_id == row.session]
         kept = recorded[0] if recorded else max(group, key=_started)
         removed += [Remove(name, s.id) for s in group if s is not kept]
     removed += _stopped_copies(facts)

@@ -109,6 +109,24 @@ def test_the_engine_reads_the_fleet_every_five_seconds_and_linear_every_minute(m
     assert intervals == [5.0, 60.0]
 
 
+def test_the_engine_reads_a_resumed_hand_under_a_title_of_its_own_as_the_hand(monkeypatch: pytest.MonkeyPatch):
+    reads = []
+
+    class Recording(Poller):
+        def __init__(self, read, *rest):
+            reads.append(read)
+            super().__init__(read, *rest)
+
+    with LocalState(default_path()) as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", "story", "/w")
+        rows.launched("hand-ACME-1", "07fc8010")
+    titled = {"id": "07fc8010", "name": "acme-1 plan", "sessionId": "07fc-uuid", "state": "working", "status": "busy"}
+    monkeypatch.setattr("deckhand.steps.engine.Poller", Recording)
+    with pytest.raises(RuntimeError):
+        run(monkeypatch, lambda *args: (_ for _ in ()).throw(RuntimeError("screen")), Shell(titled))
+    assert [s.name for s in reads[0]().sessions] == ["hand-ACME-1"]
+
+
 def test_a_failed_linear_read_says_why_by_its_code(monkeypatch: pytest.MonkeyPatch):
     failed = []
 

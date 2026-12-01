@@ -98,6 +98,15 @@ def test_context_shows_live_hands(clone: Path, capsys: pytest.CaptureFixture[str
     assert "the fleet read failed" in capsys.readouterr().out
 
 
+def test_context_shows_a_resumed_hand_under_a_title_of_its_own(clone: Path, capsys: pytest.CaptureFixture[str]):
+    with LocalState(default_path()) as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", "story", "/w")
+        rows.launched("hand-ACME-1", "07fc8010")
+    titled = row("ACME-1", "working", "busy") | {"id": "07fc8010", "name": "acme-1 plan", "sessionId": "07fc-uuid"}
+    hand(building(), Shell(titled)).context(TEAM)
+    assert capsys.readouterr().out.splitlines() == ["live: hand-ACME-1 working"]
+
+
 QUESTION = "Does the queue keep order?"
 
 

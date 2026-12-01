@@ -601,6 +601,15 @@ def test_stop_all_stops_every_alive_hand_and_spike(rig: Rig):
     assert order[0] == "worker"
 
 
+def test_stop_all_stops_a_resumed_hand_under_a_title_of_its_own(rig: Rig):
+    held_hand(rig)
+    rig.state.launched(NAME, "07fc8010")
+    titled = row("ACME-1", "working", "busy") | {"id": "07fc8010", "name": "acme-1 plan", "sessionId": "07fc-uuid"}
+    shell = Shell(titled)
+    assert rig.engine.stop_all(shell) == []
+    assert [argv for argv, _ in shell.calls if argv[1] == "stop"] == [["claude", "stop", "07fc8010"]]
+
+
 def test_a_launch_in_flight_past_five_seconds_during_stop_all_ends_stopped(rig: Rig):
     began, shell = threading.Event(), Shell(row("ACME-1", "idle", "idle"))
 

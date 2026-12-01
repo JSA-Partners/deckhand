@@ -39,7 +39,7 @@ class Hand:
         return self._stores("app")
 
     def _fleet(self) -> fleet.Fleet:
-        read = fleet.sessions(self._runner)
+        read = fleet.read(self._runner)
         if read.note:
             raise Refusal(read.note)
         return read
@@ -48,7 +48,7 @@ class Hand:
         parsed = _parse(args)
         if parsed["words"]:
             raise Refusal(f"context takes no REF; {USAGE}")
-        read = fleet.sessions(self._runner)
+        read = fleet.read(self._runner)
         feature = features.current(self._app(), team_key(parsed))
         held = [*sorted(fleet.hands(read.sessions).items()), *sorted(fleet.spikes(read.sessions).items())]
         facts = {

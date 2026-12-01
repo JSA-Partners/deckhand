@@ -341,7 +341,7 @@ class Engine:
         said: list[str] = []
         try:
             self._worker.stop()
-            read = fleet.sessions(runner)
+            read = fleet.claimed(fleet.sessions(runner), self._state.hands())
             if read.note:
                 said = [f"cannot stop the hands: {read.note}"]
             else:

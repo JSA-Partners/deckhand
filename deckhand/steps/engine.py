@@ -109,7 +109,7 @@ class Engine:
         from deckhand import tui
 
         runner, clock = self._runner, self._clock
-        fleets = Poller(lambda: fleet.sessions(runner), engine.FLEET_EVERY, tui.fleet_failed, "deckhand-fleet", clock)
+        fleets = Poller(lambda: fleet.read(runner), engine.FLEET_EVERY, tui.fleet_failed, "deckhand-fleet", clock)
         link = linker.Linker(team, fleets.latest, clock)
 
         # The first Linear read waits for the first fleet read, so a hand is never read as missing.

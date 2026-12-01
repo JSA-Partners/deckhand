@@ -207,7 +207,7 @@ class Stories:
             asked -= {spikes.key_of(project, document) for document in spikes.answered(store, feature)}
         if not asked:
             return
-        read = fleet.sessions(self._runner)
+        read = fleet.read(self._runner)
         if read.note:
             raise Refusal(read.note)
         for key, session in sorted(fleet.spikes(read.sessions).items()):

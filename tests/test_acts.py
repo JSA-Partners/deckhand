@@ -214,7 +214,7 @@ def test_a_resume_runs_by_full_id_in_the_saved_folder_and_marks_delivered(rows: 
     shell = Shell(row("ACME-1", "stopped"))
     assert acts(rows, db, shell).run(a_resume(held)) is None
     [(argv, cwd)] = shell.launches()
-    assert argv[:4] == ["claude", "--bg", "--resume", "sid-ACME-1"] and argv[-1] == "Mail for you."
+    assert argv[:6] == ["claude", "--bg", "--name", NAME, "--resume", "sid-ACME-1"] and argv[-1] == "Mail for you."
     assert cwd == held
     [message] = rows.pending()
     assert message.delivered is not None
@@ -232,7 +232,7 @@ def test_a_resume_keeps_the_hands_settings_mode_and_plugin(
     [(argv, _)] = shell.launches()
     rebuilt = acts_module.settings("ACME-1", clone, held, queue.STORY_HAND, Shell())
     assert argv == [
-        "claude", "--bg", "--resume", "sid-ACME-1", "--permission-mode", "auto",
+        "claude", "--bg", "--name", NAME, "--resume", "sid-ACME-1", "--permission-mode", "auto",
         "--settings", json.dumps(rebuilt), "--plugin-dir", str(plugin), "Mail for you.",
     ]  # fmt: skip
     assert (rebuilt["env"]["DECKHAND_ROLE"], rebuilt["env"]["DECKHAND_STORY"]) == ("hand", "ACME-1")
@@ -297,6 +297,22 @@ def test_a_resume_of_a_live_session_runs_nothing(rows: LocalState, db: Path, hel
     shell = Shell(row("ACME-1", "working", "busy"))
     assert acts(rows, db, shell).run(a_resume(held, restart=True)) is None
     assert shell.launches() == []
+    assert rows.pending()[0].delivered is None and rows.hands()[NAME].restarts == 0
+
+
+TITLED = {"id": "07fc8010", "name": "acme-1 plan", "sessionId": "07fc8010-uuid", "state": "working", "status": "busy"}
+
+
+@pytest.mark.parametrize("recorded", ["short", "session"])
+def test_a_resume_while_the_hand_runs_under_a_title_of_its_own_runs_nothing(
+    rows: LocalState, db: Path, held: Path, recorded: str
+):
+    wanted(rows, held, short="07fc8010")
+    if recorded == "session":
+        rows.adopt(NAME, "gone1", "07fc8010-uuid")
+    shell = Shell(row("ACME-1", "stopped"), TITLED)
+    assert acts(rows, db, shell).run(a_resume(held, restart=True)) is None
+    assert argvs(shell) == [["claude", "--version"], ["claude", "agents", "--json", "--all"]]
     assert rows.pending()[0].delivered is None and rows.hands()[NAME].restarts == 0
 
 
@@ -482,6 +498,22 @@ def test_a_silent_relaunch_whose_fleet_read_failed_is_adopted_on_the_next_tick(c
     assert (held.short, held.session) == (running["id"], running["sessionId"])
     assert loop.tick() == []
     assert loop.world.launches() == launched and loop.restarts() == restarts
+
+
+def test_a_resumed_hand_under_a_title_of_its_own_is_never_resumed_again(clone: Path, rows: LocalState):
+    loop = Loop(rows)
+    loop.running()
+    loop.world.titled = True
+    loop.world.stop(NAME)
+    assert loop.tick() == [None] and loop.world.launches() == 2
+    start = queue.last_start(loop.store.records("s1"))
+    assert start is not None
+    loop.store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.RESTART}))
+    loop.tick()
+    rows.post("wake:s1:n1", NAME, asks.ANSWER, "The person decided sign-off.")
+    loop.tick()
+    assert loop.world.launches() == 2
+    assert [found["id"] for found in loop.world.rows if "status" in found] == [rows.hands()[NAME].short]
 
 
 def test_a_silent_resume_reads_its_short_id_from_the_fleet(rows: LocalState, db: Path, held: Path):

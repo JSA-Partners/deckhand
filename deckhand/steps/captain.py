@@ -81,7 +81,7 @@ class Captain:
 
     def _board(self, color: bool) -> None:
         g, terminal = brief.glyphs(_encoding()), sys.stdout.isatty()
-        read, now = fleet.sessions(self._runner), self._clock()
+        read, now = fleet.read(self._runner), self._clock()
         found = board.build(status.read(answers.state_dir()), read, now, board.midnight(now), g)
         cols = min(shutil.get_terminal_size((frame.WIDTH, 24)).columns, frame.WIDTH) if terminal else frame.WIDTH
         print(frame.text(frame.render(found, g, cols), color and terminal))

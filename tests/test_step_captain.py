@@ -459,6 +459,16 @@ def test_board_prints_once_in_plain_text_off_a_terminal(state: Path, capsys: pyt
     assert [argv[:2] for argv, _ in shell.calls] == [["claude", "agents"]]
 
 
+def test_board_shows_a_resumed_hand_under_a_title_of_its_own_as_working(state: Path, capsys):
+    seeded(state, stories=[{"ref": "ACME-2", "title": "Receipts", "state": "Backlog", "blocked_by": []}])
+    with LocalState(default_path()) as rows:
+        rows.want("hand-ACME-2", "ACME-2", "s2", "story", "/w")
+        rows.launched("hand-ACME-2", "07fc8010")
+    titled = row("ACME-2", "working", "busy") | {"id": "07fc8010", "name": "acme-2 plan", "sessionId": "07fc-uuid"}
+    out, _ = board_of([], capsys, Shell(titled))
+    assert any(line.split()[:3] == ["◐", "ACME-2", "Receipts"] for line in out.splitlines())
+
+
 def test_board_without_a_snapshot_says_linear_is_being_read(state: Path, capsys: pytest.CaptureFixture[str]):
     out, _ = board_of([], capsys)
     assert "reading Linear for the first time" in out

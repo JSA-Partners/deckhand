@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 
 from deckhand import fleet
 from deckhand.fleet import Session
 from deckhand.git import GitError
 from deckhand.records import iso
+from deckhand.store.local import default_path
+from deckhand.store.state import HandRow, LocalState
 
 ROWS = [
     {
@@ -170,3 +173,41 @@ def test_an_alive_session_wins_over_a_newer_stopped_one():
     stopped = Session("a2", "hand-ACME-1", "sid-b", "/w", "2026-11-18T11:00:00.000Z", "stopped", None, None)
     assert fleet.hands([working, stopped])["ACME-1"].id == "a1"
     assert fleet.slots_used([working, stopped]) == 1
+
+
+def resumed(short: str, name: str, status: str | None = "busy") -> Session:
+    return Session(short, name, f"{short}-uuid", "/w", "2026-12-01T00:39:26.000Z", "working", status, None)
+
+
+def hand_row(short: str | None, session: str | None) -> HandRow:
+    return HandRow("hand-SBX-61", "SBX-61", "s1", "story", "/w", "2026-12-01T00:36:43.317Z", short, session, None, 2)
+
+
+def test_a_resumed_session_under_a_new_title_is_read_as_its_hand():
+    captain = Session("", "captain", "c-uuid", "/w", "", "", "idle", None)
+    titled = resumed("07fc8010", "sbx-61 implementation plan")
+    other = resumed("5e5e5e5e", "widgets-2e")
+    read = fleet.claimed(fleet.Fleet([captain, titled, other]), {"hand-SBX-61": hand_row("07fc8010", None)})
+    assert [s.name for s in read.sessions] == ["captain", "hand-SBX-61", "widgets-2e"]
+    assert fleet.hands(read.sessions)["SBX-61"].id == "07fc8010"
+    assert fleet.slots_used(read.sessions) == 1
+
+
+def test_a_session_is_read_as_its_hand_by_the_recorded_session_alone():
+    titled = resumed("44dd336a", "sbx-61 keeper ledger tests")
+    read = fleet.claimed(fleet.Fleet([titled]), {"hand-SBX-61": hand_row(None, "44dd336a-uuid")})
+    assert read.sessions[0] == replace(titled, name="hand-SBX-61")
+
+
+def test_a_failed_read_is_kept_as_it_is():
+    failed = fleet.Fleet([], "the fleet read failed: claude agents printed no JSON")
+    assert fleet.claimed(failed, {"hand-SBX-61": hand_row("07fc8010", None)}) == failed
+
+
+def test_the_fleet_read_names_each_session_the_hand_rows_record():
+    rows = [{"id": "07fc8010", "name": "sbx-61 implementation plan", "sessionId": "07fc8010-uuid", "status": "busy"}]
+    with LocalState(default_path()) as state:
+        state.want("hand-SBX-61", "SBX-61", "s1", "story", "/w")
+        state.launched("hand-SBX-61", "07fc8010")
+    read = fleet.read(Agents(json.dumps(rows)))
+    assert [s.name for s in read.sessions] == ["hand-SBX-61"]
