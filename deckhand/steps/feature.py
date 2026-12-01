@@ -58,7 +58,7 @@ class Feature:
 
     def _facts(self, store: Store, team: str) -> dict:
         today = self._today()
-        found = features.open_features(store, team)
+        found, _ = features.open_features(store, team)
         parked = [{"id": p["id"], "name": p["name"]} for p in features.parked(store, team)]
         facts: dict = {"open": [], "parked": parked}
         for feature in found:
@@ -232,7 +232,7 @@ def _lead(store: Store, project: str) -> None:
 
 
 def _within_limit(store: Store, team: str, id: str) -> None:
-    held = [f for f in features.open_features(store, team) if f.project["id"] != id]
+    held = [f for f in features.open_features(store, team)[0] if f.project["id"] != id]
     limit = settings.of(store, team)[0].features_in_progress
     if len(held) >= limit:
         raise Refusal(f"{len(held)} features are open against the team's limit of {limit}; finish or park one first")

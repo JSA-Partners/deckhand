@@ -122,6 +122,7 @@ def test_missing_clone_degrades_to_a_note():
 
 def test_two_open_features_load_no_chore_feature_from_their_signed_stories():
     store = setup()
+    settings.put(store, "ACME", settings.Settings(features_in_progress=2))
     plan = manifest(after_merge=["rotate the webhook secret"])
     store.put_record("s1", Record(implplan.PURPOSE, "s1", "p1", "agent:implplan", plan))
     store.put_record("s1", Record(signoff.KIND, "s1", "c1:digest", "person:sess", {"answer": "Sign off"}))
@@ -129,6 +130,15 @@ def test_two_open_features_load_no_chore_feature_from_their_signed_stories():
     found = read(store)
     assert found.feature is not None and found.notes == []
     assert (found.chores, found.facts["chores"]) == ([], 0)
+
+
+def test_more_open_features_than_the_limit_are_named_in_a_note_and_left_unloaded():
+    store = setup()
+    opened_next(store)
+    found = read(store)
+    [note] = found.notes
+    assert note.startswith("more features are open than the team's limit of 1: ")
+    assert sorted([note.rsplit(": ", 1)[1], found.facts["feature"]]) == ["Alpha", "Beta"]
 
 
 @pytest.mark.parametrize("name", ["Older", "Zeta"])

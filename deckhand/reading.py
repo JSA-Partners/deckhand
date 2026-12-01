@@ -67,7 +67,8 @@ def read(
     if notes is None:
         notes = [fleet_read.note] if fleet_read.note else []
     me = _me(person, notes)
-    found = _open(store, team, notes)
+    held = _settings(store, team, notes)
+    found = _open(store, team, me, held.features_in_progress, notes)
     crewed = crew.ordered(found, me)
     opened = [*crewed, *[f for f in found if f not in crewed]]
     others = [f for f in found if not any(f is held for held in crewed)]
@@ -75,7 +76,6 @@ def read(
     crewed = crewed or ([feature] if feature is not None and not found else [])
     live = frozenset(ref for ref, s in fleet.hands(fleet_read.sessions).items() if fleet.alive(s))
     assigned = [f for f in others if me is not None and crew.holds(f, me, live)]
-    held = _settings(store, team, notes)
     elsewhere = _elsewhere(store, team, [*found, *crewed], fleet_read, notes)
     counts = (restarts, failures)
     worked = ([*crewed, *assigned], others, elsewhere)
@@ -85,12 +85,15 @@ def read(
     return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=held, **groups)
 
 
-def _open(store: Store, team: str, notes: list[str]) -> list[Feature]:
+def _open(store: Store, team: str, me: str | None, limit: int, notes: list[str]) -> list[Feature]:
     try:
-        return features.open_features(store, team)
+        found, left = features.open_features(store, team, me, limit)
     except Refusal as error:
         notes.append(str(error))
-    return []
+        return []
+    if left:
+        notes.append(f"more features are open than the team's limit of {limit}: {', '.join(left)}")
+    return found
 
 
 # With no person to read, the first open feature is shown, though nothing is crewed or started.

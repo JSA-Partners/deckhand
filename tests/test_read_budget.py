@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, implplan, reading, signoff
+from deckhand import answers, implplan, ops, reading, settings, signoff
 from deckhand.config import LocalConfig
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
@@ -203,41 +203,70 @@ def test_engine_read_with_no_open_feature_loads_one_feature(linear: Serve):
     assert len(queries(served)) < BOUND
 
 
-def test_one_chore_candidate_adds_at_most_two_requests(linear: Serve):
-    store = alpha(2)
-    served = linear(store)
-    engine_read()
-    before = len(queries(served))
-    plan = manifest(after_merge=["rotate the webhook secret"])
-    store.put_record("beta0", Record(implplan.PURPOSE, "beta0", "p1", "agent:implplan", plan))
-    store.put_record("beta0", Record(signoff.KIND, "beta0", "c1:digest", "person:sess", {"answer": "Sign off"}))
-    served = linear(store)
-    found = engine_read()
-    assert [f.project["name"] for f in found.chores] == ["Beta"]
-    assert len(queries(served)) <= before + 2, Counter(queries(served))
-
-
 def _with_chore(store: FakeStore, story: str) -> None:
     plan = manifest(after_merge=["rotate the webhook secret"])
     store.put_record(story, Record(implplan.PURPOSE, story, "p1", "agent:implplan", plan))
     store.put_record(story, Record(signoff.KIND, story, "c1:digest", "person:sess", {"answer": "Sign off"}))
 
 
-def test_each_further_chore_feature_adds_one_request(linear: Serve):
+def test_chore_features_cost_no_request_of_their_own(linear: Serve):
     store = alpha(2)
+    counts = []
+    for story, name in (("beta0", "Beta"), ("gamma0", "Gamma"), ("delta0", "Delta")):
+        _with_chore(store, story)
+        served = linear(store)
+        found = engine_read()
+        assert name in [f.project["name"] for f in found.chores]
+        counts.append(Counter(queries(served)))
+    assert counts[0] == counts[1] == counts[2]
+    assert counts[0]["ProjectIssues"] == 1
+
+
+def _join(store: FakeStore, user: str) -> None:
+    approval = load(store).approval
+    assert approval is not None
+    data = {"answer": "Join", "by": user}
+    record = Record("crew-join", f"{P1}:{user}", approval.version, "person:s", data)
+    ops.ensure_record(store.operator(user, user), "s1", record)
+
+
+def test_engine_read_with_records_on_ten_stories_stays_under_ten_requests(linear: Serve):
+    store = alpha(10)
+    _join(store, "bea")
+    served = linear(store)
+    assert len(engine_read().facts["order"]) == 10
+    assert len(queries(served)) < BOUND, Counter(queries(served))
+
+
+def test_request_count_is_constant_in_operator_count(linear: Serve):
+    counts = []
+    for operators in (("bea",), ("bea", "cy")):
+        store = alpha(4)
+        for user in operators:
+            _join(store, user)
+            store.put_record("s2", Record("claim", "s2", "c", "agent:claim", {"by": user, "name": user, "branch": "b"}))
+        served = linear(store)
+        assert len(engine_read().facts["order"]) == 4
+        counts.append(queries(served))
+    assert len(counts[0]) == len(counts[1]) < BOUND
+
+
+def test_two_open_features_add_one_request_each(linear: Serve):
+    store = alpha(2)
+    settings.put(store, "ACME", settings.Settings(features_in_progress=2))
     served = linear(store)
     engine_read()
-    none = len(queries(served))
-    _with_chore(store, "beta0")
+    one = Counter(queries(served))
+    omega = create_id("ACME:Omega", "feature")
+    store.create_project(omega, "ACME", "Omega", "", [FEATURE_LABEL])
+    store.set_project_dates(omega, "2026-11-23", "2026-11-30")
+    store.create_issue("omega0", "ACME", "Open", "Outcome.", omega, ["widgets"])
     served = linear(store)
     engine_read()
-    first = len(queries(served))
-    _with_chore(store, "gamma0")
-    served = linear(store)
-    found = engine_read()
-    assert sorted(f.project["name"] for f in found.chores) == ["Beta", "Gamma"]
-    assert first <= none + 2
-    assert len(queries(served)) == first + 1, Counter(queries(served))
+    two = Counter(queries(served))
+    assert two["ProjectIssues"] == one["ProjectIssues"] + 1
+    assert two - one == Counter({"ProjectIssues": 1, "ProjectDocuments": 1})
+    assert sum(two.values()) < BOUND
 
 
 def test_request_count_is_constant_in_story_count(linear: Serve):
@@ -309,6 +338,20 @@ def test_every_measured_command_stays_under_ten_queries(
     assert len(queries(served)) < BOUND, Counter(queries(served))
     if command == "decide apply on a sign-off":
         assert capsys.readouterr().out.startswith("done: recorded sign-off")
+
+
+def test_shared_writes_in_decide_add_only_the_attachment_and_viewer_requests(
+    tmp_path: Path, repo: Path, linear: Serve, capsys: pytest.CaptureFixture[str]
+):
+    store, run = _signed(tmp_path, repo, capsys)
+    capsys.readouterr()
+    served = linear(store)
+    run()
+    assert served["app"].names == []
+    assert served["person"].names == ["Viewer", "Issue", "Viewer", "AttachmentCreate"]
+    [(_, sent)] = [call for call in served["person"].calls if call[0] == "AttachmentCreate"]
+    assert sent["input"]["issueId"] == "s1"
+    assert sent["input"]["url"].split("?")[1].startswith("deckhand=records&writer=")
 
 
 # Exempt from the bound: every write clears the memo, so each story's ensure reads follow its own write.

@@ -121,11 +121,30 @@ def test_open_feature_takes_the_only_one_then_the_owned_then_the_crewed_then_ref
             open_feature(store, "ACME", me)
 
 
+def test_open_features_past_the_limit_are_named_not_loaded(counting_store: Callable[[FakeStore], CountingStore]):
+    store = FakeStore()
+    alpha, beta, gamma = (opened_feature(store, name) for name in ("Alpha", "Beta", "Gamma"))
+    store.set_project_lead(gamma, "viewer-1")
+    for id in (alpha, beta, gamma):
+        store.create_issue(f"s-{id}", "ACME", "Story", "", id, [])
+    counting = counting_store(store)
+    found, left = features.open_features(CachedStore(counting), "ACME", "viewer-1", 2)
+    rest = sorted((alpha, beta))
+    names = {alpha: "Alpha", beta: "Beta"}
+    assert [f.project["name"] for f in found] == ["Gamma", names[rest[0]]]
+    assert left == [names[rest[1]]]
+    assert [call[1] for call in counting.log if call[0] == "project_issues"] == [(gamma,), (rest[0],)]
+    found, left = features.open_features(CachedStore(counting), "ACME", "viewer-1", 3)
+    assert (sorted(f.project["name"] for f in found), left) == (["Alpha", "Beta", "Gamma"], [])
+    found, left = features.open_features(CachedStore(counting), "ACME")
+    assert (sorted(f.project["name"] for f in found), left) == (["Alpha", "Beta", "Gamma"], [])
+
+
 def test_current_never_refuses_on_more_than_one_open_feature():
     store = FakeStore()
     opened_feature(store, "Alpha")
     opened_feature(store, "Beta")
-    first, second = (f.project for f in features.open_features(store, "ACME"))
+    first, second = (f.project for f in features.open_features(store, "ACME")[0])
     store.set_project_lead(second["id"], "viewer-2")
     assert named(current(store, "ACME", "viewer-2")) == second["name"]
     assert named(current(store, "ACME", "viewer-3")) == named(current(store, "ACME")) == first["name"]

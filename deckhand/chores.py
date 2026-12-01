@@ -86,9 +86,16 @@ def elsewhere(store: Store, team: str, seen: set[str], alive: frozenset[str] = f
     if not candidates:
         return []
     live = [i for i in store.issues(candidates) if i["team"] == team and i["state"] not in features.DROPPED]
-    owning = {issue["project"] for issue in live}
-    held = sorted((p for p in features.team_features(store, team) if p["id"] in owning), key=lambda p: p["id"])
-    return [features.load(store, p) for p in held]
+    by_project: dict[str, list[dict]] = {}
+    for issue in live:
+        by_project.setdefault(issue["project"], []).append(issue)
+    projects = sorted((p for p in features.team_features(store, team) if p["id"] in by_project), key=lambda p: p["id"])
+    return [_held(store, p, by_project[p["id"]]) for p in projects]
+
+
+def _held(store: Store, project: dict, stories: list[dict]) -> features.Feature:
+    held = {s["id"]: features.owned(s, store.records(s["id"])) for s in stories}
+    return features.Feature(project, stories, held, shared=features.feature_records(list(held.values())))
 
 
 def after_merge_queue(held: list[features.Feature], me: str) -> list[tuple[dict, int, str, str, str]]:

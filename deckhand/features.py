@@ -267,14 +267,31 @@ def _started(store: Store, team: str, finished: bool) -> list[Feature]:
     return [load(store, p) for p in held]
 
 
-def open_features(store: Store, team: str) -> list[Feature]:
-    return [f for f in _started(store, team, finished=False) if phase(f) in (Phase.PLANNING, Phase.BUILDING)]
+def _open(feature: Feature) -> bool:
+    return phase(feature) in (Phase.PLANNING, Phase.BUILDING)
+
+
+def open_features(
+    store: Store, team: str, me: str | None = None, limit: int | None = None
+) -> tuple[list[Feature], list[str]]:
+    held = [p for p in team_features(store, team) if p["start_date"] and not p["finished"]]
+    if limit is None or len(held) <= limit:
+        return [f for f in (load(store, p) for p in held) if _open(f)], []
+    held = sorted(held, key=lambda p: (p["lead"] != me, p["id"]))
+    found: list[Feature] = []
+    for n, project in enumerate(held):
+        if len(found) >= limit:
+            return found, [p["name"] for p in held[n:]]
+        loaded = load(store, project)
+        if _open(loaded):
+            found.append(loaded)
+    return found, []
 
 
 def open_feature(store: Store, team: str, me: str | None = None) -> Feature | None:
     from deckhand import crew
 
-    found = open_features(store, team)
+    found, _ = open_features(store, team)
     held = crew.pick(found, me)
     if held is None and found:
         raise Refusal("more than one feature is open: " + ", ".join(describe(f.project) for f in found))
@@ -301,7 +318,7 @@ def anchor(store: Store, feature: Feature) -> dict:
 def current(store: Store, team: str, me: str | None = None) -> Feature | None:
     from deckhand import crew
 
-    found = open_features(store, team)
+    found, _ = open_features(store, team)
     if found:
         return (crew.ordered(found, me) or found)[0]
     return released(store, team)
