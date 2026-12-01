@@ -908,6 +908,9 @@ def test_cut_drops_every_open_story(state: Path, capsys):
     assert store.issue("s1")["project"] == P1
     assert features.phase(features.of_project(store, "ACME", P1)) is features.Phase.RELEASED
     assert f"done: recorded cut for {P1} on the team's settings issue" in capsys.readouterr().out
+    [timed] = [r for r in store.records(settled) if r.kind == learning.QUEUE_TIME]
+    assert timed.data["project"] == P1
+    assert learning.queue_times(store, "ACME", features.of_project(store, "ACME", P1)) == [timed]
 
 
 def test_a_cut_before_the_deadline_is_a_withdrawal(state: Path, capsys):
@@ -1203,3 +1206,19 @@ def test_a_prompt_answer_is_timed_under_the_open_feature(state: Path, capsys):
     [held] = store.records(learning.QUEUE_TIME)
     assert held.data["project"] == P1
     assert learning.queue_times(store, "ACME", features.open_feature(store, "ACME")) == [held]
+
+
+def test_a_prompt_answer_is_still_timed_when_two_features_are_open(state: Path, capsys):
+    prompting_spike()
+    shown = ask_prompt(capsys)
+    record_answer(state, shown["tool_input"]["questions"][0], "Later")
+    store = feature_store()
+    beta = create_id("ACME:Beta", "feature")
+    store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
+    with pytest.raises(Refusal, match="more than one feature is open"):
+        features.open_feature(store, "ACME")
+    Decide(store).apply([shown["nonce"], *TEAM])
+    [held] = store.records(learning.QUEUE_TIME)
+    assert held.data["project"] == ""

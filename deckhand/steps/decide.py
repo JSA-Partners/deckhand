@@ -288,11 +288,14 @@ def _team_or_none(parsed: dict) -> str:
 def _project(store: Store, team: str, pending: decisions.Pending) -> str:
     if pending.kind in PROJECT_KINDS:
         return pending.subject
-    story = store.issue(pending.stories[0]) if pending.stories else None
-    if story is not None:
-        return story["project"] or ""
-    open_feature = features.open_feature(store, team, claims.local_me()) if team else None
-    return open_feature.project["id"] if open_feature is not None else ""
+    try:
+        story = store.issue(pending.stories[0]) if pending.stories else None
+        if story is not None:
+            return story["project"] or ""
+        held = features.open_feature(store, team, claims.local_me()) if team else None
+    except (Refusal, LinearError):
+        return ""
+    return held.project["id"] if held is not None else ""
 
 
 def _timed(store: Store, pending: decisions.Pending, found: Answer, recorded: bool, by: str, team: str) -> None:
