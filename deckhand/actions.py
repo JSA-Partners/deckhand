@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from deckhand.features import Feature
 from deckhand.records import Record
 
 
@@ -125,6 +126,7 @@ class Heal:
 @dataclass(frozen=True)
 class Close:
     project: str
+    feature: Feature = field(compare=False, repr=False)
 
     @property
     def name(self) -> str:

@@ -1507,7 +1507,9 @@ def test_only_the_owners_engine_writes_the_report_and_only_once():
     store = released([])
     store.set_project_lead(P1, ME)
     _, seen = seen_by(store, ME)
-    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == [Close(P1)]
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == [
+        Close(P1, features.of_project(store, "ACME", P1))
+    ]
     other, seen = seen_by(store, "viewer-2")
     assert [a for a in reconcile(seen, other) if isinstance(a, Close)] == []
     close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 17, 12, tzinfo=UTC))

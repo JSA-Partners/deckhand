@@ -375,7 +375,7 @@ def test_closing_loads_only_unclosed_features(linear: Serve):
     before = Counter(queries(served))
     found = engine_read()
     assert [f.project["id"] for f in found.closing] == [late]
-    assert sum((Counter(queries(served)) - before).values()) > sum(plain.values())
+    assert Counter(queries(served)) - before == plain + Counter({"ProjectIssues": 1})
     store.put_record(home, closed_record(late, "Late"))
     before = Counter(queries(served))
     assert engine_read().closing == []
