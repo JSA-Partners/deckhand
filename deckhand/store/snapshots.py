@@ -79,26 +79,33 @@ class Snapshots:
             line = f"Linear did not take the {record.kind} record for {failed.ref} yet; the engine sends it"
             print(line, file=sys.stderr)
 
-    def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]:
+    def flush(self, home: Callable[[str], str | None]) -> list[str]:
         if self._role != "person":
             return self._person().flush(home) if self._person is not None else []
         self._cache.migrate()
         lines = [line for line in (self._flushed(issue, home) for issue in self._cache.queued()) if line]
-        key = "viewer"
-        held = self._cache.backing(key, self._clock())
-        if held is not None:
-            return [*lines, f"Linear did not read the viewer yet: {held[1]}"]
-        try:
-            me = self._viewer()
-        except LinearError as error:
-            self._cache.failed(key, "the viewer", _problem(error), self._clock())
-            return [*lines, f"Linear did not read the viewer yet: {_problem(error)}"]
-        self._cache.cleared(key)
-        for id in self._cache.doomed(me["id"]):
+        problem = self._read_viewer()
+        if problem is not None:
+            return [*lines, f"Linear did not read the viewer yet: {problem}"] if self._cache.waiting() else lines
+        assert self._me is not None
+        for id in self._cache.doomed(self._me["id"]):
             line = self._doomed(id)
             if line is not None:
                 lines.append(line)
         return lines
+
+    def _read_viewer(self) -> str | None:
+        if self._me is not None:
+            return None
+        held = self._cache.backing("viewer", self._clock())
+        if held is not None:
+            return held[1]
+        try:
+            self._viewer()
+        except LinearError as error:
+            self._cache.failed("viewer", "the viewer", _problem(error), self._clock())
+            return _problem(error)
+        return None
 
     def _doomed(self, id: str) -> str | None:
         key = f"delete:{id}"
@@ -111,7 +118,7 @@ class Snapshots:
             self._cache.failed(key, "a snapshot", problem, self._clock())
         return f"Linear did not delete a replaced records snapshot yet: {problem}"
 
-    def _flushed(self, issue: str, home: Callable[[str], str | None] | None) -> str | None:
+    def _flushed(self, issue: str, home: Callable[[str], str | None]) -> str | None:
         failed = self._attempt(issue)
         if failed is None:
             return None
@@ -125,9 +132,9 @@ class Snapshots:
         kinds = ", ".join(self._cache.drop(issue, anchors))
         return f"the {kinds} records of an issue Linear no longer has are dropped" if kinds else None
 
-    def _anchors(self, issue: str, home: Callable[[str], str | None] | None) -> dict[str, str]:
+    def _anchors(self, issue: str, home: Callable[[str], str | None]) -> dict[str, str]:
         projects = {subject.partition(":")[0] for subject in self._cache.feature_subjects(issue)}
-        return {project: anchor for project in sorted(projects) if home and (anchor := home(project))}
+        return {project: anchor for project in sorted(projects) if (anchor := home(project))}
 
     def lead_missing(self, projects: Iterable[tuple[str, str]]) -> list[str]:
         if self._role != "person":
@@ -155,6 +162,7 @@ class Snapshots:
     def _viewer(self) -> dict:
         if self._me is None:
             self._me = self._linear.viewer()
+            self._cache.cleared("viewer")
         return self._me
 
     def _clock(self) -> float:

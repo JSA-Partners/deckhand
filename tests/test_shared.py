@@ -279,11 +279,11 @@ def test_a_failed_write_stays_in_the_outbox_and_retries_with_its_token(
         capsys.readouterr().err == "Linear did not take the decision-item record for ACME-1 yet; the engine sends it\n"
     )
     assert store.records(STORY) == [] and fake.attachments_of(STORY) == []
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     first, retry = (c["url"] for c in creates(client))
     assert retry == first
     assert store.records(STORY) == [item()]
-    assert store.flush() == [] and len(creates(client)) == 2
+    assert store.flush(lambda _: None) == [] and len(creates(client)) == 2
 
 
 def test_duplicate_url_on_a_retry_counts_as_landed(tmp_path: Path) -> None:
@@ -292,8 +292,8 @@ def test_duplicate_url_on_a_retry_counts_as_landed(tmp_path: Path) -> None:
     client.lost = [True]
     store.put_record(STORY, item())
     client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
-    assert store.flush() == []
-    assert store.flush() == [] and len(creates(client)) == 2
+    assert store.flush(lambda _: None) == []
+    assert store.flush(lambda _: None) == [] and len(creates(client)) == 2
     assert deleted(client) == []
     store.project_issues(PROJECT)
     assert store.records(STORY) == [item()]
@@ -351,7 +351,7 @@ def test_a_repeated_write_while_linear_is_down_queues_once(tmp_path: Path) -> No
     client.fail = [down(), down()]
     ops.ensure_record(store, STORY, item())
     ops.ensure_record(store, STORY, item())
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     [sent] = creates(client)[-1:]
     assert [e["version"] for e in json.loads(sent["metadata"]["records"])] == [1]
 
@@ -364,10 +364,10 @@ def test_a_failed_delete_stays_queued_and_the_next_flush_retries_it(tmp_path: Pa
     client.undeletable = [down(), down()]
     store.put_record(STORY, item("s1:q2"))
     problem = "network: Linear is unreachable"
-    assert store.flush() == [f"Linear did not delete a replaced records snapshot yet: {problem}"]
+    assert store.flush(lambda _: None) == [f"Linear did not delete a replaced records snapshot yet: {problem}"]
     assert len(fake.attachments_of(STORY)) == 2
     client.clock.later(RETRY_AFTER)
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2")]]
 
 
@@ -379,7 +379,7 @@ def test_a_failed_viewer_read_keeps_the_row_and_returns(tmp_path: Path, capsys: 
     line = "Linear did not take the decision-item record for ACME-1 yet; the engine sends it\n"
     assert capsys.readouterr().err == line
     assert creates(client) == []
-    assert store.flush() == [] and store.records(STORY) == [item()]
+    assert store.flush(lambda _: None) == [] and store.records(STORY) == [item()]
 
 
 def test_a_snapshot_created_under_another_user_is_a_failed_send(
@@ -396,7 +396,7 @@ def test_a_snapshot_created_under_another_user_is_a_failed_send(
     assert deleted(client) == [] and old in fake.attachments_of(STORY)
     assert store.records(STORY) == [item("s1:q1")]
     client.stranger = None
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert deleted(client) == [old["id"]]
     assert store.records(STORY) == [item("s1:q1"), item("s1:q2")]
 
@@ -459,7 +459,7 @@ def test_legacy_rows_are_queued_once_through_the_person_role(tmp_path: Path) -> 
     assert cache.legacy() == [(STORY, item())] and app.waiting() == 1
     assert cache.migrate() == 1 and cache.migrate() == 0
     assert cache.legacy() == [] and app.waiting() == 1
-    assert app.flush() == [] and app.flush() == []
+    assert app.flush(lambda _: None) == [] and app.flush(lambda _: None) == []
     assert entries(fake) == [[("decision-item", "s1:q1")]] and len(creates(client)) == 1
     assert app.waiting() == 0 and marks(tmp_path / "a.db") == []
     assert app.records(STORY) == [item()] and app.records(STORY)[0].at == WRITTEN
@@ -471,7 +471,7 @@ def test_legacy_approval_on_every_story_becomes_one_record(tmp_path: Path) -> No
     legacy(tmp_path / "a.db", "s2", approval("fv2"), "2026-11-02T10:00:00.000Z")
     legacy(tmp_path / "a.db", STORY, approval("fv1"))
     assert store.waiting() == 2
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     [sent] = creates(client)
     assert sent["issueId"] == STORY
     assert [(e["kind"], e["subject"], e["content"]) for e in json.loads(sent["metadata"]["records"])] == [
@@ -488,7 +488,7 @@ def test_legacy_rows_of_one_issue_become_one_snapshot(tmp_path: Path) -> None:
     lean = Record("lean", STORY, "l1", "person:sess", {"lean": "small"})
     for record in (item("s1:q1"), item("s1:q2"), lean):
         legacy(tmp_path / "a.db", STORY, record)
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert len(creates(client)) == 1
     assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2"), ("lean", STORY)]]
     assert store.records(STORY) == [item("s1:q1"), item("s1:q2"), lean]
@@ -500,7 +500,7 @@ def test_a_legacy_row_a_newer_shared_write_covers_is_dropped_not_sent(tmp_path: 
     store.put_record(STORY, item(answer="No"))
     legacy(tmp_path / "a.db", STORY, item(answer="Yes"))
     assert store.records(STORY) == [item(answer="No")]
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert len(creates(client)) == 1 and store.waiting() == 0 and marks(tmp_path / "a.db") == []
     assert store.records(STORY) == [item(answer="No")]
 
@@ -510,7 +510,7 @@ def test_a_legacy_row_newer_than_the_cached_winner_is_sent(tmp_path: Path) -> No
     store, client = opened(tmp_path, fake)
     store.put_record(STORY, item(answer="No"))
     legacy(tmp_path / "a.db", STORY, item(answer="Yes"), "2999-01-01T00:00:00.000Z")
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert len(creates(client)) == 2 and store.waiting() == 0 and marks(tmp_path / "a.db") == []
     assert store.records(STORY) == [item(answer="Yes")]
 
@@ -528,10 +528,12 @@ def test_legacy_approval_keeps_the_feature_building_until_and_after_it_lands(tmp
         legacy(tmp_path / "a.db", story, approval())
     assert phase(store) is features.Phase.BUILDING
     client.fail = [down()]
-    assert store.flush() == ["Linear did not take the records for ACME-1 yet: network: Linear is unreachable"]
+    assert store.flush(lambda _: None) == [
+        "Linear did not take the records for ACME-1 yet: network: Linear is unreachable"
+    ]
     assert phase(store) is features.Phase.BUILDING
     client.clock.later(RETRY_AFTER)
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert fake.attachments_of(STORY) != [] and marks(tmp_path / "a.db") == []
     assert phase(store) is features.Phase.BUILDING
 
@@ -543,13 +545,15 @@ def test_a_crash_after_the_write_resends_the_same_token(tmp_path: Path, duplicat
     for story in (STORY, "s2"):
         legacy(tmp_path / "a.db", story, approval())
     client.lost = [True]
-    assert store.flush() == ["Linear did not take the records for ACME-1 yet: network: Linear is unreachable"]
+    assert store.flush(lambda _: None) == [
+        "Linear did not take the records for ACME-1 yet: network: Linear is unreachable"
+    ]
     assert marks(tmp_path / "a.db") == [(STORY, features.APPROVAL, True), ("s2", features.APPROVAL, True)]
     assert store.waiting() == 1 and SharedCache(tmp_path / "a.db").legacy() == []
     if duplicate:
         client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
     client.clock.later(RETRY_AFTER)
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     first, resend = (c["url"] for c in creates(client))
     assert resend == first
     assert marks(tmp_path / "a.db") == (
@@ -570,10 +574,10 @@ def test_a_legacy_row_of_a_deleted_issue_is_dropped_with_a_line(tmp_path: Path) 
     legacy(tmp_path / "a.db", "s0", approval("fv2"), "2026-11-02T10:00:00.000Z")
     legacy(tmp_path / "a.db", STORY, approval("fv1"))
     line = "the decision-item records of an issue Linear no longer has are dropped"
-    assert store.flush() == [line]
+    assert store.flush(lambda _: None) == [line]
     assert creates(client) == [] and marks(tmp_path / "a.db") == [(STORY, features.APPROVAL, True)]
     assert store.waiting() == 1
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     [sent] = creates(client)
     assert sent["issueId"] == STORY
     assert [e["content"] for e in json.loads(sent["metadata"]["records"])] == ["fv2"]
@@ -585,7 +589,9 @@ def test_an_issue_that_refuses_the_write_keeps_its_row_and_shows_the_error(tmp_p
     store, client = opened(tmp_path, fake)
     legacy(tmp_path / "a.db", STORY, item())
     client.fail = [LinearError("INVALID_INPUT", "Issue is archived")]
-    assert store.flush() == ["Linear did not take the records for ACME-1 yet: INVALID_INPUT: Issue is archived"]
+    assert store.flush(lambda _: None) == [
+        "Linear did not take the records for ACME-1 yet: INVALID_INPUT: Issue is archived"
+    ]
     assert store.waiting() == 1 and store.records(STORY) == [item()]
 
 
@@ -601,9 +607,9 @@ def test_a_read_between_a_lost_write_and_its_retry_leaves_one_own_snapshot(tmp_p
     store.put_record(STORY, item("s1:q2"))
     reader = opened(tmp_path, fake)[0] if fresh else store
     reader.project_issues(PROJECT)
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     store.put_record(STORY, item("s1:q3"))
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert entries(fake) == ALL_THREE
 
 
@@ -614,10 +620,10 @@ def test_a_duplicate_retry_then_a_read_leaves_one_own_snapshot(tmp_path: Path) -
     client.lost = [True]
     store.put_record(STORY, item("s1:q2"))
     client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     store.project_issues(PROJECT)
     store.put_record(STORY, item("s1:q3"))
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert entries(fake) == ALL_THREE
 
 
@@ -629,7 +635,7 @@ def test_an_own_snapshot_with_no_records_is_deleted(tmp_path: Path) -> None:
     fake.attach(STORY, shared.url(URL, A, "t0"), "deckhand records (A)", "", empty)
     store.project_issues(PROJECT)
     store.put_record(STORY, item("s1:q2"))
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2")]]
 
 
@@ -640,7 +646,7 @@ def test_a_failed_delete_counts_as_waiting_until_it_is_retried(tmp_path: Path) -
     client.undeletable = [down()]
     store.put_record(STORY, item("s1:q2"))
     assert store.waiting() == 1
-    assert store.flush() == [] and store.waiting() == 0
+    assert store.flush(lambda _: None) == [] and store.waiting() == 0
     assert len(fake.attachments_of(STORY)) == 1
 
 
@@ -655,7 +661,7 @@ def test_a_duplicate_send_never_deletes_a_record_it_did_not_carry(tmp_path: Path
     here.put_record(STORY, item("s1:q3"))
     here.project_issues(PROJECT)
     client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
-    assert here.flush() == [] and deleted(client) == []
+    assert here.flush(lambda _: None) == [] and deleted(client) == []
     assert sorted({subject for snapshot in entries(fake) for _, subject in snapshot}) == ["s1:q1", "s1:q2", "s1:q3"]
 
 
@@ -667,7 +673,7 @@ def test_a_write_after_a_duplicate_send_outranks_what_the_duplicate_carried(tmp_
     client.lost = [True]
     store.put_record(STORY, item("s1:q2"))
     client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     store.put_record(STORY, item("s1:q1", "Maybe"))
     reader = opened(tmp_path, fake, "reader")[0]
     reader.project_issues(PROJECT)
@@ -702,7 +708,7 @@ def test_a_read_under_another_person_dooms_nothing_the_saved_viewer_wrote(tmp_pa
             "INSERT INTO engine (key, body, written) VALUES (?, ?, ?)", ("shared-viewer", json.dumps({"id": A}), "")
         )
     store.project_issues(PROJECT)
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert deleted(client) == [] and fake.attachments_of(STORY) == before
 
 
@@ -712,7 +718,7 @@ def test_a_covered_own_snapshot_read_before_the_viewer_is_known_goes_with_the_ne
     store, _ = opened(tmp_path, fake)
     store.project_issues(PROJECT)
     store.put_record(STORY, item("s1:q3"))
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert entries(fake) == ALL_THREE
 
 
@@ -733,7 +739,7 @@ def test_a_write_after_a_duplicate_send_never_ties_what_the_duplicate_carried(tm
     client.lost = [True]
     store.put_record(STORY, item("s1:q1", "No"))
     client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     store.put_record(STORY, item("s1:q1", "Maybe"))
     assert sorted(versions(fake)) == [(2, "No"), (3, "Maybe")]
     assert answer(opened(tmp_path, fake, "reader")[0]) == [{"answer": "Maybe"}]
@@ -747,10 +753,10 @@ def test_a_write_after_a_duplicate_send_never_falls_below_what_it_carried(tmp_pa
     store.put_record(STORY, item("s1:q1", "No"))
     store.put_record(STORY, item("s1:q1", "Maybe"))
     client.lost = [True]
-    store.flush()
+    store.flush(lambda _: None)
     client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
     client.clock.later(RETRY_AFTER)
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     store.put_record(STORY, item("s1:q1", "Later"))
     assert answer(opened(tmp_path, fake, "reader")[0]) == [{"answer": "Later"}]
 
@@ -762,7 +768,7 @@ def test_an_engine_that_reads_its_viewer_deletes_a_covered_own_snapshot_after_a_
     engine.viewer()
     engine.project_issues(PROJECT)
     assert engine.waiting() == 1
-    assert engine.flush() == []
+    assert engine.flush(lambda _: None) == []
     assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2")]]
 
 
@@ -775,9 +781,9 @@ def test_a_queued_delete_is_sent_only_by_the_writer_who_queued_it(tmp_path: Path
     store.put_record(STORY, item("s1:q2"))
     other, other_client = opened(tmp_path, fake.operator(B, "Bea"))
     other.put_record(STORY, item("s1:q9"))
-    assert other.flush() == []
+    assert other.flush(lambda _: None) == []
     assert deleted(other_client) == [] and old in fake.attachments_of(STORY)
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert deleted(client)[-1:] == [old["id"]] and old not in fake.attachments_of(STORY)
 
 
@@ -794,21 +800,21 @@ def test_an_issue_that_refuses_backs_off_alone_while_the_others_are_sent(tmp_pat
     store.put_record("s2", item("s2:q1"))
     client.refuses = {STORY}
     refused = "Linear did not take the records for ACME-1 yet: INVALID_INPUT: Issue is archived"
-    assert store.flush() == [refused]
+    assert store.flush(lambda _: None) == [refused]
     assert entries_of(fake, "s2") == [[("decision-item", "s2:q1")]]
     client.fail = [down()]
     store.put_record("s2", item("s2:q2"))
     clock.later(5)
-    assert store.flush() == [refused]
+    assert store.flush(lambda _: None) == [refused]
     assert entries_of(fake, "s2") == [[("decision-item", "s2:q1"), ("decision-item", "s2:q2")]]
     assert attempts(client, STORY) == 2
     clock.later(60)
-    assert store.flush() == [refused] and attempts(client, STORY) == 3
+    assert store.flush(lambda _: None) == [refused] and attempts(client, STORY) == 3
     clock.later(60)
-    assert store.flush() == [refused] and attempts(client, STORY) == 3
+    assert store.flush(lambda _: None) == [refused] and attempts(client, STORY) == 3
     client.refuses = set()
     clock.later(60)
-    assert store.flush() == [] and attempts(client, STORY) == 4
+    assert store.flush(lambda _: None) == [] and attempts(client, STORY) == 4
     assert entries_of(fake, STORY) == [[("decision-item", "s1:q1")]]
 
 
@@ -856,7 +862,7 @@ def test_a_rehomed_approval_keeps_its_version_above_an_unread_send_of_the_gone_i
     client.lost = [True]
     store.put_record(STORY, approval("fv1"))
     client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     client.fail = [down()]
     store.put_record(STORY, approval("fv2"))
     del fake._issues[STORY]
@@ -875,20 +881,53 @@ def test_a_refused_delete_is_not_retried_within_the_wait(tmp_path: Path) -> None
     client.undeletable = [down(), down(), down()]
     store.put_record(STORY, item("s1:q2"))
     line = "Linear did not delete a replaced records snapshot yet: network: Linear is unreachable"
-    assert store.flush() == [line]
+    assert store.flush(lambda _: None) == [line]
     client.clock.later(RETRY_AFTER / 2)
-    assert store.flush() == [line] and len(client.undeletable) == 1
+    assert store.flush(lambda _: None) == [line] and len(client.undeletable) == 1
     client.clock.later(RETRY_AFTER)
-    assert store.flush() == [line] and client.undeletable == []
+    assert store.flush(lambda _: None) == [line] and client.undeletable == []
 
 
 def test_a_viewer_read_that_keeps_failing_is_not_retried_within_the_wait(tmp_path: Path) -> None:
     fake = team()
     store, client = opened(tmp_path, fake)
-    client.blind = [down(), down()]
+    client.blind = [down(), down(), down(), down(), down()]
+    store.put_record(STORY, item())
     line = "Linear did not read the viewer yet: network: Linear is unreachable"
-    assert store.flush() == [line]
+    assert store.flush(lambda _: None)[-1] == line
+    left = len(client.blind)
     client.clock.later(RETRY_AFTER / 2)
-    assert store.flush() == [line] and len(client.blind) == 1
+    assert store.flush(lambda _: None)[-1] == line and len(client.blind) == left
     client.clock.later(RETRY_AFTER)
-    assert store.flush() == [line] and client.blind == []
+    assert store.flush(lambda _: None)[-1] == line and len(client.blind) < left
+
+
+def test_a_viewer_read_that_succeeds_through_a_put_ends_the_viewer_wait(tmp_path: Path) -> None:
+    fake = two_stories()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1"))
+    client.undeletable = [down()]
+    store.put_record(STORY, item("s1:q2"))
+    [old] = [a["id"] for a in fake.attachments_of(STORY)][:1]
+    restarted, client = opened(tmp_path, fake)
+    client.blind = [down()]
+    assert restarted.flush(lambda _: None) == ["Linear did not read the viewer yet: network: Linear is unreachable"]
+    restarted.put_record("s2", item("s2:q1"))
+    client.clock.later(RETRY_AFTER / 2)
+    assert restarted.flush(lambda _: None) == []
+    assert old in deleted(client)
+
+
+def test_a_flush_without_a_home_resolver_does_not_call(tmp_path: Path) -> None:
+    store, _ = opened(tmp_path, team())
+    with pytest.raises(TypeError):
+        store.flush()
+    with pytest.raises(TypeError):
+        FakeStore().flush()
+
+
+def test_linear_down_with_nothing_waiting_shows_no_viewer_line(tmp_path: Path) -> None:
+    store, client = opened(tmp_path, team())
+    client.blind = [down()]
+    assert store.flush(lambda _: None) == []
+    assert store.waiting() == 0

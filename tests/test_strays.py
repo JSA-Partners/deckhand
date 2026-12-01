@@ -204,7 +204,7 @@ def test_a_heal_linear_did_not_take_says_queued_and_is_not_repeated(tmp_path: Pa
         features.APPROVAL
     ]
     client.clock.later(RETRY_AFTER)
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert strays.found(store, features.load(store, project)) == []
 
 

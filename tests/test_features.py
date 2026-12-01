@@ -380,7 +380,7 @@ def test_a_migrated_approval_on_a_canceled_lowest_story_reads_building_with_no_r
         legacy(tmp_path / "a.db", issue, Record(KIND, "p1", version, "person:s", {"by": "user-a"}))
     before = load(store, store.project("p1"))
     assert (phase(before), before.reapproval_due) == (Phase.BUILDING, False)
-    assert store.flush() == []
+    assert store.flush(lambda _: None) == []
     assert [a["id"] for a in fake.attachments_of("s1")] != [] and fake.attachments_of("s2") == []
     after = load(store, store.project("p1"))
     assert (phase(after), after.reapproval_due, after.approval.version) == (Phase.BUILDING, False, version)

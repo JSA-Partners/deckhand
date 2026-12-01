@@ -508,4 +508,4 @@ def test_an_operator_view_shares_shared_kinds_and_not_machine_kinds() -> None:
         ("put_record", "i1", "decision-item", "i1:q1"),
         ("put_record", "i1", "hand-start", "i1"),
     ]
-    assert store.flush() == [] and other.flush() == []
+    assert store.flush(lambda _: None) == [] and other.flush(lambda _: None) == []

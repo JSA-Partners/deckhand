@@ -1239,7 +1239,7 @@ def test_an_app_store_writes_a_shared_record_as_the_person(tmp_path: Path) -> No
     assert app_client.calls == []
     assert person_client.names == ["Issue", "Viewer", "AttachmentCreate"]
     assert app.records("s1") == [shared_item()] and LocalRecords(path).records("s1") == []
-    assert app.flush() == []
+    assert app.flush(lambda _: None) == []
 
 
 def test_an_app_store_with_no_person_refuses_a_shared_record(tmp_path: Path) -> None:

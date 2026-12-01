@@ -230,7 +230,7 @@ class FakeStore(Store):
     def project_queued(self, project: str) -> dict[tuple[str, str], int]:
         return {}
 
-    def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]:
+    def flush(self, home: Callable[[str], str | None]) -> list[str]:
         return []
 
     def waiting(self) -> int:
