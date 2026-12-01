@@ -16,13 +16,13 @@ Above: the question and what an answer holds. You are a hand and never ask the p
 cannot settle goes into the answer under what could not be settled. KEY is $key.
 
 You work in a detached worktree of the base branch. Read the code, run it, and measure; change no
-shipped code. Write input files in the input folder the context names, by its literal path, never
-through a variable. Every claim in the answer names the file, command or output that shows it. Say
-plainly when the evidence is thin.
+shipped code. Write input files in the input folder the context names, FOLDER, by its literal
+path, never through a variable. Every claim in the answer names the file, command or output that
+shows it. Say plainly when the evidence is thin.
 
-Write the answer there and save it with `deckhand spike apply $key --file ANSWER.md`,
-then stop. A second run with the same text writes nothing. When a command refuses, fix the rule it
-names. Run every deckhand call as its own command, never chained after `cd`.
+Save the answer with `deckhand spike apply $key --file FOLDER/ANSWER.md`, then stop. A second run
+with the same text writes nothing. When a command refuses, fix the rule it names. Run every
+deckhand call as its own command, never chained after `cd`.
 
 A message reaches you as `deckhand: a message waits`, or as a turn that opens with its text: do what
 `deckhand mail context KEY` says, then run `deckhand mail apply KEY ack SEQ`.
