@@ -82,3 +82,16 @@ def test_the_settings_read_costs_no_extra_request(tmp_path: Path) -> None:
     assert settings.of(reader, "ACME") == (settings.Settings(2, True), None)
     assert client.names == before
     assert before.count("TeamProjects") == 1
+
+
+def test_a_step_that_never_read_the_team_reads_the_settings_once(tmp_path: Path) -> None:
+    fake = FakeStore(viewer="user-a")
+    fake.create_project("p1", "ACME", "Feature", "")
+    writer = LinearStore(FakeGraphQL(fake), LocalRecords(tmp_path / "writer.db"))
+    settings.ensure(writer, "ACME")
+    settings.put(writer, "ACME", settings.Settings(2, True))
+    client = FakeGraphQL(fake)
+    reader = LinearStore(client, LocalRecords(tmp_path / "reader.db"))
+    assert settings.read(reader, "ACME") == (settings.Settings(2, True), None)
+    assert settings.read(reader, "ACME") == (settings.Settings(2, True), None)
+    assert client.names.count("TeamProjects") == 1

@@ -52,6 +52,15 @@ def of(store: Store, team: str) -> tuple[Settings, str | None]:
     return (found, None) if found is not None else (Settings(), MALFORMED)
 
 
+# A step process may never have read its team, and the team read is what brings the settings in.
+def read(store: Store, team: str) -> tuple[Settings, str | None]:
+    found = of(store, team)
+    if found[1] != MISSING:
+        return found
+    store.team_projects(team)
+    return of(store, team)
+
+
 def put(store: Store, team: str, wanted: Settings) -> None:
     if wanted.features_in_progress not in LIMITS:
         raise Refusal(f"the features in progress limit must be between 1 and 9, not {wanted.features_in_progress}")

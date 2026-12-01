@@ -144,7 +144,7 @@ class StoryStep:
             raise Refusal(f"{features.describe(feature.project)} is {current.value}, not building; approve it first")
         story = features.story(store, feature, ref)
         clone = self._clone(story["labels"])
-        policy = settings.policy(Policy.load(clone, self._runner), settings.of(store, team_key)[0])
+        policy = settings.policy(Policy.load(clone, self._runner), settings.read(store, team_key)[0])
         if policy.repository_label not in story["labels"]:
             raise Refusal(
                 f"{story['identifier']} belongs to another repository; this clone is {policy.repository_label}"
