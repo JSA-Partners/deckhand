@@ -748,6 +748,15 @@ def test_a_wanted_spike_is_launched_within_the_slot_cap(clone: Path):
     ]
 
 
+def test_a_wanted_spike_stopped_at_its_box_is_never_launched(clone: Path):
+    store = empty_feature()
+    key = "a1b2c3d4e5f6"
+    name = fleet.spike_name(key)
+    spike = HandRow(name, key, P1, "spike", str(clone / ".worktrees" / name), BEFORE, None, None, None, 0)
+    box = {"minutes": 120, "asked_at": "2026-12-01T09:00:00Z", "boxes": 1, "stopped": True}
+    assert reconcile(facts(store, hands=(spike,), boxes={key: box}), store) == []
+
+
 def test_a_wanted_spike_with_a_stopped_session_restarts(clone: Path):
     store = empty_feature()
     key = "a1b2c3d4e5f6"

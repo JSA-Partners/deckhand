@@ -335,11 +335,12 @@ def _cloneless(tick: _Tick, feature: Feature) -> list[Action]:
 
 def _spikes(tick: _Tick) -> list[Action]:
     found = []
+    boxed = timebox.stopped(tick.facts.boxes)
     for row in tick.facts.hands.values():
         parents = Path(row.cwd).parents
         if row.kind != SPIKE or row.short or len(parents) < 2 or tick.alive(row.name) is not None:
             continue
-        if tick.free() and row.name not in tick.acted and not tick.backing_off(row.name):
+        if tick.free() and row.name not in tick.acted and row.ref not in boxed and not tick.backing_off(row.name):
             restart = any(s.name == row.name for s in tick.sessions)
             spike = Launch(row.name, row.ref, SPIKE, parents[1], None, tick.me, restart)
             found.append(tick.take(spike, slot=True))
