@@ -29,6 +29,11 @@ def joined(store: FakeStore, user: str, answer: str = crew.YES) -> None:
     ops.ensure_record(store.operator(user, user), features.anchor(store, feature)["id"], record)
 
 
+def joined_in_planning(store: FakeStore, user: str) -> None:
+    record = Record(crew.JOIN, f"{P1}:{user}", "v1", "person:s", {"answer": crew.YES, "by": user})
+    ops.ensure_record(store.operator(user, user), features.anchor(store, load(store))["id"], record)
+
+
 def work(store: FakeStore, story: str, kind: str) -> startable.Work:
     return startable.Work(store.issue(story), kind, CLONE)
 
@@ -42,6 +47,16 @@ def test_the_crew_is_the_owner_and_who_joined():
     assert crew.members(feature) == frozenset({ME, BEA})
     assert [crew.crews(feature, who) for who in (ME, BEA, CY, None)] == [True, True, False, False]
     assert [crew.plans(feature, who) for who in (ME, BEA, CY)] == [True, False, False]
+
+
+def test_joined_crew_stay_crew_while_a_feature_reads_planning():
+    store = setup(FakeStore(now=Clock()))
+    store.set_project_lead(P1, ME)
+    joined_in_planning(store, BEA)
+    feature = load(store)
+    assert features.phase(feature) is features.Phase.PLANNING
+    assert crew.members(feature) == frozenset({ME, BEA})
+    assert (crew.crews(feature, BEA), crew.plans(feature, BEA), crew.role(feature, BEA)) == (True, False, crew.CREWS)
 
 
 def test_a_feature_with_no_owner_is_crewed_and_planned_by_everyone():

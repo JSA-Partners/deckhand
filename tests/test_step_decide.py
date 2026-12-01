@@ -669,6 +669,29 @@ def test_a_crew_reapproval_keeps_the_owner_of_a_leadless_feature(state: Path, tm
         assert (crew.role(feature, "viewer-1"), crew.role(feature, BEA)) == (crew.PLANS, crew.CREWS)
 
 
+def test_a_joiner_sees_approval_while_the_feature_is_back_in_planning(state: Path, tmp_path: Path, capsys):
+    from tests.test_crew import joined_in_planning
+    from tests.test_feature_items import lines
+
+    store = approved_ready()
+    store.set_project_lead(P1, "viewer-1")
+    joined_in_planning(store, BEA)
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed_on_the_owners_machine(store, tmp_path)
+    other = store.operator(BEA, "Bea")
+    assert features.phase(features.of_project(other, "ACME", P1)) is features.Phase.PLANNING
+    assert lines(other, BEA) == lines(store, "viewer-1") == [[queue.READY]]
+    capsys.readouterr()
+    nonce = asked_as(other, capsys, state, ["feature-approval", P1], "Approve")
+    other.writes.clear()
+    Decide(other).apply([nonce, *TEAM])
+    assert other.writes == [("put_record", "s1", "feature-approval", P1)]
+    feature = features.of_project(store, "ACME", P1)
+    assert features.phase(feature) is features.Phase.BUILDING and feature.approval is not None
+    assert (feature.approval.data["by"], feature.approval.data["name"]) == (BEA, "Bea")
+    assert crew.members(feature) == frozenset({"viewer-1", BEA})
+
+
 def test_a_non_crew_operator_cannot_approve(state: Path, tmp_path: Path, capsys):
     from tests.test_feature_items import lines
 

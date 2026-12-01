@@ -31,8 +31,7 @@ def _joined(feature: Feature) -> set[str]:
 
 def members(feature: Feature) -> frozenset[str]:
     lead, _ = features.owner(feature)
-    joined = set() if features.phase(feature) is Phase.PLANNING else _joined(feature)
-    return frozenset(joined | ({lead} if lead is not None else set()))
+    return frozenset(_joined(feature) | ({lead} if lead is not None else set()))
 
 
 # A feature with no owner yet belongs to nobody, so every operator crews and plans it.
