@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from deckhand import process
+from deckhand import commands, process
 from deckhand.commands import Command, environment, missing_rule, run
 
 plain = st.from_regex(r"[A-Za-z_][A-Za-z0-9_]{0,20}", fullmatch=True)
@@ -73,3 +74,13 @@ def test_commands_run_on_the_trusted_path(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(tempfile, "tempdir", str(temp))
     monkeypatch.setenv("PATH", f"{temp}{os.pathsep}{os.environ['PATH']}")
     assert run(Command("checks", "git --version", tmp_path, scrubbed=False)).tail.startswith("git version")
+
+
+def test_a_timeout_stops_every_process_the_command_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(commands, "TIMEOUT", 1)
+    marker = tmp_path / "marker"
+    script = f"cd '{tmp_path}' && sh -c 'sleep 2 && touch marker' && true"
+    out = run(Command("checks", script, tmp_path, scrubbed=False))
+    assert (out.code, out.tail) == (-1, "timed out after 1 seconds")
+    time.sleep(2.5)
+    assert not marker.exists()

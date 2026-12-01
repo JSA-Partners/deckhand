@@ -43,21 +43,14 @@ def own(policy: Policy, label: str, worktree: Path, peers: list[str]) -> list[co
 
 
 def _side(stack: ExitStack, label: str, clone: Path, worktree: Path, own_label: str, runner: git.Runner) -> Side:
-    try:
-        git.fetch(clone, runner)
-    except git.GitError as error:
-        raise Refusal(f"cannot fetch origin in clone {label} for its {TEST}: {error.stderr_tail}") from None
+    peer = policy.fetched(clone, label, TEST, runner)
+    if peer.contract is None:
+        raise Refusal(key_gap(TEST, label))
     try:
         scratch = stack.enter_context(git.detached(clone, policy.ORIGIN, runner))
         commit = git.head(scratch, runner)
     except git.GitError as error:
         raise Refusal(f"cannot open {policy.ORIGIN} of clone {label} for its {TEST}: {error.stderr_tail}") from None
-    try:
-        peer = Policy.load(clone, runner)
-    except Refusal as refusal:
-        raise Refusal(policy.described(refusal.rule, clone, label)) from None
-    if peer.contract is None:
-        raise Refusal(key_gap(TEST, label))
     env = {"DECKHAND_CONTRACT_PEER": str(worktree), "DECKHAND_CONTRACT_PEER_LABEL": own_label}
     return Side(label, commit, commands.Command(TEST, peer.contract.test, scratch, env))
 

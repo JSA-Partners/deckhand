@@ -65,8 +65,8 @@ def test_apply_runs_the_checker_in_a_scratch_checkout_and_records_the_verdict(
     scratch = scratch_of(shell)
     assert shell.argvs == [
         FETCH,
-        ["git", "worktree", "add", "--detach", scratch, "origin/HEAD"],
         SHOW,
+        ["git", "worktree", "add", "--detach", scratch, "origin/HEAD"],
         ["git", "worktree", "remove", "--force", scratch],
     ]
     assert len(checker.ran) == 5
@@ -169,9 +169,28 @@ def test_a_clone_without_model_check_refuses_with_the_key(store: FakeStore, repo
         apply(store, shell, repo, checker, "ACME-1", "--file", model_file)
     assert caught.value.rule == "model.check is not set in .claude/deckhand.toml of clone widgets"
     assert (store.writes, checker.ran) == ([], [])
-    scratch = scratch_of(shell)
-    assert shell.argvs[-1] == ["git", "worktree", "remove", "--force", scratch]
-    assert not Path(scratch).exists()
+    assert shell.argvs == [FETCH, SHOW]
+
+
+def test_a_clone_whose_fetch_fails_refuses_naming_the_key(store: FakeStore, repo: Path, model_file: str):
+    shell = Shell(fetch_fails=True)
+    with pytest.raises(Refusal) as caught:
+        apply(store, shell, repo, Checker(), "ACME-1", "--file", model_file)
+    assert caught.value.rule == (
+        "cannot fetch origin in clone widgets for its model.check: fatal: unable to access origin"
+    )
+    assert (store.writes, shell.argvs) == ([], [FETCH])
+
+
+def test_a_policy_missing_from_origin_is_described(store: FakeStore, repo: Path, model_file: str):
+    (repo / ".claude" / "deckhand.toml").unlink()
+    shell = Shell()
+    with pytest.raises(Refusal) as caught:
+        apply(store, shell, repo, Checker(), "ACME-1", "--file", model_file)
+    assert caught.value.rule == (
+        ".claude/deckhand.toml is not on origin's default branch of clone widgets; merge the setup pull request"
+    )
+    assert store.writes == [] and shell.ran("git", "worktree") == []
 
 
 class Merging(Shell):

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import os
+import signal
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -50,19 +52,24 @@ def environment(extra: Mapping[str, str], scrubbed: bool) -> dict[str, str]:
 
 
 def run(command: Command) -> Outcome:
-    try:
-        done = subprocess.run(
-            command.run,
-            shell=True,
-            cwd=command.cwd,
-            env=environment(command.env, command.scrubbed),
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT,
-        )
-    except subprocess.TimeoutExpired:
-        return Outcome(command, -1, f"timed out after {TIMEOUT} seconds")
-    return Outcome(command, done.returncode, git.stderr_tail(f"{done.stdout}\n{done.stderr}", TAIL_LINES))
+    with subprocess.Popen(
+        command.run,
+        shell=True,
+        cwd=command.cwd,
+        env=environment(command.env, command.scrubbed),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            return Outcome(command, -1, f"timed out after {TIMEOUT} seconds")
+    return Outcome(command, proc.returncode, git.stderr_tail(f"{stdout}\n{stderr}", TAIL_LINES))
 
 
 def missing_rule(outcome: Outcome, label: str) -> str:

@@ -122,14 +122,13 @@ class ModelStep(StoryStep):
         if clone is None:
             raise Refusal(_no_clone(label))
         model = models.parse(inputs.read(parsed.get("file", ""), "--file", USAGE))
-        git.fetch(clone, self._runner)
+        found = policy.fetched(clone, label, models.KEY, self._runner)
+        if found.repository_label not in story["labels"]:
+            raise Refusal(f"{ref} belongs to another repository; this clone is {found.repository_label}")
+        if found.model is None:
+            raise Refusal(policy.key_gap(models.KEY, found.repository_label))
+        tools = found.model
         with git.detached(clone, policy.ORIGIN, self._runner) as scratch:
-            found = Policy.load(clone, self._runner)
-            if found.repository_label not in story["labels"]:
-                raise Refusal(f"{ref} belongs to another repository; this clone is {found.repository_label}")
-            if found.model is None:
-                raise Refusal(policy.key_gap(models.KEY, found.repository_label))
-            tools = found.model
             verdict = models.check(model, tools, scratch, self._checker)
         written = models.record(story["id"], model, verdict, tools)
         if models.held(records, story["id"]) != written:

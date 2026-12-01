@@ -186,10 +186,10 @@ def test_a_check_the_shell_cannot_find_names_its_key_and_voids_the_sign_off(
     configured(repo, "make lint", "no-such-tool")
     rule = (
         "the command for checks in .claude/deckhand.toml of clone widgets was not found (exit 127); "
-        "install its tool or fix the key"
+        "install its tool or fix the key: no-such-tool\nsh: no-such-tool: command not found"
     )
     with pytest.raises(Refusal) as refused:
-        run(store, repo, Commands(failing="no-such-tool", code=127))
+        run(store, repo, Commands(failing="no-such-tool", output="sh: no-such-tool: command not found", code=127))
     assert str(refused.value) == rule
     data = held(store).data
     assert (data["passed"], data["command"], data["keys"]) == (False, "no-such-tool", ["checks", "checks"])

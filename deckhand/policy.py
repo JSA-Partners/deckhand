@@ -126,6 +126,17 @@ def described(rule: str, clone: Path, label: str) -> str:
     return f"{detail} in {FILE} of clone {label}"
 
 
+def fetched(clone: Path, label: str, key: str, runner: git.Runner = git.run) -> Policy:
+    try:
+        git.fetch(clone, runner)
+    except git.GitError as error:
+        raise Refusal(f"cannot fetch origin in clone {label} for its {key}: {error.stderr_tail}") from None
+    try:
+        return Policy.load(clone, runner)
+    except Refusal as refusal:
+        raise Refusal(described(refusal.rule, clone, label)) from None
+
+
 def key_gap(key: str, label: str) -> str:
     return f"{key} is not set in {FILE} of clone {label}"
 

@@ -82,9 +82,9 @@ class Checks(StoryStep):
         store.put_record(story["id"], Record(KIND, story["id"], head, "agent:checks", data))
         if failed:
             _void(store, story["id"], records, head, failed.command.run)
-            if failed.missing:
-                raise Refusal(commands.missing_rule(failed, policy.repository_label))
             name, tail = failed.command.run, failed.tail
+            if failed.missing:
+                raise Refusal(f"{commands.missing_rule(failed, policy.repository_label)}: {name}\n{tail}")
             raise Refusal(f"{name} failed at {head}; the failure is recorded. Fix it and run checks again:\n{tail}")
         print(f"done: {len(policy.checks) or 'no'} checks passed for {story['identifier']} at {head}")
 

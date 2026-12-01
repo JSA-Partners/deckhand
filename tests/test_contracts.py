@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import commands, contracts
+from deckhand import commands, contracts, git
 from deckhand.features import Feature
 from deckhand.policy import ContractTools, Policy
 from deckhand.step import Refusal
@@ -131,6 +131,29 @@ def test_a_peer_without_a_clone_or_key_refuses_and_leaves_no_worktree(tmp_path: 
         "contract.test is not set in .claude/deckhand.toml of clone gadgets"
     )
     assert worktrees(gadgets) == 1
+
+
+def test_a_peer_without_the_key_never_adds_a_worktree(tmp_path: Path):
+    gadgets = tmp_path / "gadgets"
+    origin.publish(gadgets, {POLICY: WITHOUT_CONTRACT})
+    ran: list[list[str]] = []
+
+    def recording(argv, cwd=None, stdin=None):
+        ran.append(argv)
+        return git.run(argv, cwd, stdin)
+
+    clones = {"gadgets": gadgets}
+    with pytest.raises(Refusal), contracts.other_sides(["gadgets"], clones, tmp_path, "widgets", recording):
+        pass
+    assert [argv for argv in ran if argv[:2] == ["git", "worktree"]] == []
+
+
+def test_a_peer_whose_policy_is_not_on_origin_is_described(tmp_path: Path):
+    gadgets = tmp_path / "gadgets"
+    origin.publish(gadgets, {"README.md": "gadgets\n"})
+    assert refused(tmp_path, ["gadgets"], {"gadgets": gadgets}) == (
+        ".claude/deckhand.toml is not on origin's default branch of clone gadgets; merge the setup pull request"
+    )
 
 
 def test_a_peer_whose_fetch_fails_refuses_naming_the_clone(tmp_path: Path):
