@@ -36,5 +36,6 @@ if one is, say so before the sign-off question.
 
 Last, decide `deckhand decide context sign-off REF`. While anything is missing it offers
 "Not yet" and "Back"; "Back" records nothing. The answer to this question is final: never ask
-again. On "Sign off", tell the person the hand merges it next, pinned to this head. On "Not yet",
-say in a sentence what the hand should change; any new commit needs review and sign-off again.
+again. On "Sign off", tell the person the hand merges it next, pinned to this head. "Not yet"
+reaches the hand only as the person's own words, typed in the dialog, of what to change; a bare
+"Not yet" holds the story until they give them. Any new commit needs review and sign-off again.

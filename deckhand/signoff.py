@@ -120,6 +120,11 @@ def signed(records: list[Record], story: str) -> Record | None:
     return held if held is not None and held.author.startswith(review.PERSON) else None
 
 
+# A Not yet with no words leaves the hand nothing to change, so it stays with the person until it has some.
+def wants_words(record: Record) -> bool:
+    return record.kind in (KIND, SECOND) and record.data.get("answer") == NOT_YET and not record.data.get("note")
+
+
 def signed_head(record: Record) -> str:
     return record.version.split(":", 1)[0]
 

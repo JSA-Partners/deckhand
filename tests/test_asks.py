@@ -188,3 +188,12 @@ def test_wakes_due_lists_every_decision_oldest_first_and_wake_due_is_the_newest(
     assert asks.wake_due([start, first, second], "s1") == second
     woke = stamped("wake", "2026-11-19T10:30:00.000Z", "agent:captain")
     assert asks.wakes_due([start, first, second, woke], "s1") == []
+
+
+@pytest.mark.parametrize("kind", ["sign-off", "second-sign-off"])
+def test_a_not_yet_wakes_the_hand_only_with_the_persons_words(kind: str):
+    start = stamped("hand-start", "2026-11-19T18:00:00.000Z", "agent:hand")
+    bare = Record(kind, "s1", "v1", "person:s1", {"answer": "Not yet"}, at="2026-11-19T18:10:00.000Z")
+    assert asks.wake_due([start, bare], "s1") is None
+    worded = Record(kind, "s1", "v1", "person:s1", {"answer": "Not yet", "note": "Add a test."}, at=bare.at)
+    assert asks.wake_due([start, worded], "s1") == worded

@@ -48,7 +48,7 @@ _OPTIONS = {
 
 _SIGN_OFF = {
     signoff.SIGN: "the hand merges it, pinned to this head",
-    signoff.NOT_YET: "the hand changes what you name",
+    signoff.NOT_YET: "type what the hand should change; Not yet alone holds the story until you do",
     signoff.BACK: "nothing is recorded",
 }
 
@@ -60,7 +60,10 @@ _DESCRIPTIONS = {
         "carry on with those P1s open; every later change is still reviewed",
         "the hand reworks it and the rounds count again",
     ],
-    signoff.SECOND: ["the hand merges it, pinned to the signed head", "the story waits for a new sign-off"],
+    signoff.SECOND: [
+        "the hand merges it, pinned to the signed head",
+        "type what to change; the story waits for a new sign-off",
+    ],
     signoff.IN_TUICR: ["your tuicr comments are read now", "nothing is recorded; you are asked again"],
     chores.AFTER: [
         "the item is done",

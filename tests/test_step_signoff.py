@@ -331,6 +331,8 @@ def test_an_early_not_yet_wakes_the_hand(tmp_path: Path, repo: Path, state: Path
     save_summary(store, tmp_path, repo)
     assert asks.wake_due(store.records("s1"), "s1") is None
     sign(store, repo, state, capsys, signoff.NOT_YET)
+    assert asks.wake_due(store.records("s1"), "s1") is None
+    sign(store, repo, state, capsys, "Split the migration out.")
     woken = asks.wake_due(store.records("s1"), "s1")
     assert woken is not None and woken.kind == signoff.KIND
 

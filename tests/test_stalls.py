@@ -235,3 +235,22 @@ def test_a_hand_waiting_on_a_re_sign_is_not_stalled():
     assert signoff.resign_due(records, "s1", "c2") is not None
     assert stalls.waiting(story, records, second=False)
     assert not stalls.stalled(story, records, None, "story")
+
+
+def test_a_bare_not_yet_keeps_the_sign_off_with_the_person_and_never_stalls_the_hand(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    started(store, "s1")
+    sign(store, repo, state, capsys, signoff.NOT_YET)
+    records = store.records("s1")
+    assert not signoff.current(records, "s1", "c2")
+    assert asks.wake_due(records, "s1") is None
+    assert idle_items(store, frozenset({"ACME-1"}), {"ACME-1": 1}) == []
+    [item] = waiting(store)
+    assert (item.kind, item.next) == (signoff.KIND, ["/deckhand:signoff ACME-1"])
+    assert "say what it should change" in item.lines[1]
+    sign(store, repo, state, capsys, "Split the migration out.")
+    woken = asks.wake_due(store.records("s1"), "s1")
+    assert woken is not None and woken.data["note"] == "Split the migration out."
+    assert waiting(store) == []

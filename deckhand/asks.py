@@ -180,6 +180,7 @@ def wakes_due(records: list[Record], story: str, merged_at: str = "") -> list[Re
         return []
     floor = max([merged_at, *(r.at for r in records if not _person(r))])
     due = [r for r in records if _person(r) and r.kind in WAITING and r.at > floor and _waited(records, r, story)]
+    due = [r for r in due if not signoff.wants_words(r)]
     return sorted(due, key=lambda r: r.at)
 
 

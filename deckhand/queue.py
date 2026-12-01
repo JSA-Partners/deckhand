@@ -82,7 +82,8 @@ def _signoff(story: dict, records: list[Record]) -> list[Item]:
         line = f"the sign-off at {head[:12]} is void: {void.data.get('reason')}; {again}"
         return [story_item(signoff.KIND, 0, story, void.at, [line], next, head)]
     if sign is not None and sign.version == version:
-        return []
+        words = ["Not yet has no words for the hand; say what it should change"]
+        return [story_item(signoff.KIND, 0, story, sign.at, words, next, head)] if signoff.wants_words(sign) else []
     return [story_item(signoff.KIND, 0, story, summary.at, [f"ready to sign off at {head[:12]}"], next, head)]
 
 
