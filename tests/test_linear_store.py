@@ -658,6 +658,22 @@ def test_set_issue_text_updates_title_and_description(records: LocalRecords) -> 
     assert client.calls == [("IssueUpdate", {"id": UUID, "input": {"title": "New", "description": "Body"}})]
 
 
+@pytest.mark.parametrize("project", ["proj-2", None])
+def test_set_issue_project_moves_the_issue_and_writes_no_state(records: LocalRecords, project: str | None) -> None:
+    client = FakeClient(IssueUpdate={"issueUpdate": {"success": True}})
+    LinearStore(client, records).set_issue_project(UUID, project)
+    assert client.calls == [("IssueUpdate", {"id": UUID, "input": {"projectId": project}})]
+
+
+def test_the_fake_linear_moves_an_issue_out_of_its_project() -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "")
+    store.create_issue(UUID, "ACME", "t", "d", "p1", [])
+    FakeGraphQL(store).query(queries.ISSUE_UPDATE, {"id": UUID, "input": {"projectId": None}})
+    assert store.project_issues("p1") == []
+    assert store.writes[-1] == ("set_issue_project", UUID, None)
+
+
 def test_repository_labels_lists_the_children_of_the_group(records: LocalRecords) -> None:
     nodes = [
         {"id": "g", "name": "Repository", "isGroup": True, "parent": None},

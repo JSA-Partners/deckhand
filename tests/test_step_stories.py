@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, decisions, dialogs, features, ops, planning, spikes, tiers, versions
+from deckhand import answers, cuts, decisions, dialogs, features, ops, planning, settings, spikes, tiers, versions
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
 from deckhand.records import Record
@@ -258,7 +258,7 @@ def approve(store: FakeStore, *keys: str) -> None:
         store.put_record(story_id(key), Record(features.APPROVAL, P1, version, "person:s", {}))
 
 
-def test_story_added_after_approval_needs_missed_by_and_a_cut(tmp_path: Path):
+def test_a_discovered_story_must_cut_one(tmp_path: Path):
     store = setup()
     run(store, tmp_path, [entry("a"), entry("c")])
     approve(store, "a", "c")
@@ -267,18 +267,43 @@ def test_story_added_after_approval_needs_missed_by_and_a_cut(tmp_path: Path):
     for bad, match in [
         (entry("b"), "missed_by"),
         (entry("b", missed_by="whim", cuts="c"), "missed_by"),
-        (entry("b", missed_by="rule"), "cuts"),
+        (entry("b", missed_by="rule"), "needs cuts"),
+        (entry("b", missed_by="rule", spends_budget=True), "unknown field spends_budget"),
         (entry("b", missed_by="rule", cuts="ghost"), "ghost"),
         (entry("b", missed_by="rule", cuts="a"), "still in the map"),
     ]:
         with pytest.raises(Refusal, match=match):
             run(store, tmp_path, [kept, bad])
     assert store.writes == []
-    run(store, tmp_path, [kept, entry("b", missed_by="rule", cuts="c")])
+
+
+def test_the_cut_story_carries_the_miss(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    approve(store, "a", "c")
+    run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="c")])
     [record] = [r for r in store.records(story_id("b")) if r.kind == "discovered"]
     assert record.data == {"missed_by": "rule", "cuts": "c"}
-    run(store, tmp_path, [kept, entry("b", missed_by="spike", spends_budget=True)])
-    assert any(r.data.get("spends_budget") for r in store.records(story_id("b")))
+    [cut] = cuts.of(store.records(settings.issue_id("ACME")), P1)
+    assert cut.subject == f"{P1}:{story_id('c')}"
+    assert (cut.data["cause"], cut.data["for"], cut.data["missed_by"]) == ("discovered", "b", "rule")
+    assert store.issue(story_id("c"))["project"] is None
+    store.writes.clear()
+    run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="c")])
+    assert store.writes == []
+
+
+def test_a_reshaped_feature_map_adopts_its_moved_stories(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("b", depends_on=["a"])])
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    into, _ = cuts.reshape(store, "ACME", feature, "viewer-1", "n1")
+    store.set_project_dates(into, "2026-12-01", "2026-12-08")
+    store.writes.clear()
+    run(store, tmp_path, [entry("a"), entry("b", depends_on=["a"])])
+    assert [w for w in store.writes if w[0] == "create_issue"] == []
+    assert {s["id"] for s in store.project_issues(into)} == {story_id("a"), story_id("b")}
 
 
 def test_a_voided_approval_keeps_the_rule_for_new_stories(tmp_path: Path):
@@ -341,7 +366,6 @@ FIELDS = {
     "decisions",
     "missed_by",
     "cuts",
-    "spends_budget",
 }
 
 

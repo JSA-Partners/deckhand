@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, clock, crew, queue, review, signoff, stalls
+from deckhand import asks, chores, clock, crew, deadline, queue, review, signoff, stalls
 
 ITEM = "decision-item"
 
@@ -20,9 +20,10 @@ KINDS = (
     queue.PROMPT,
     crew.JOIN,
     clock.BUDGET,
+    deadline.KIND,
 )
 
-PIN_OPTIONS = (ITEM, asks.ANSWER, signoff.KIND)
+PIN_OPTIONS = (ITEM, asks.ANSWER, signoff.KIND, deadline.KIND)
 CUSTOMER_OPTIONS = ["Discuss first", "Later"]
 CUSTOMER_DESCRIPTIONS = [
     "nothing is recorded; talk it through, then answer in your own words",
@@ -44,6 +45,7 @@ OPTIONS = {
     queue.PROMPT: [signoff.DONE, signoff.LATER],
     crew.JOIN: crew.OPTIONS,
     clock.BUDGET: clock.OPTIONS,
+    deadline.KIND: deadline.OPTIONS_DUE,
 }
 
 SIGN_OFF = {
@@ -51,6 +53,8 @@ SIGN_OFF = {
     signoff.NOT_YET: "type what the hand should change; Not yet alone holds the story until you do",
     signoff.BACK: "nothing is recorded",
 }
+CUT = dict(zip(deadline.OPTIONS_EARLY, deadline.DESCRIPTIONS, strict=True))
+BY_OPTION = {signoff.KIND: SIGN_OFF, deadline.KIND: CUT}
 
 DESCRIPTIONS = {
     ITEM: ["the draft is the answer", "type the answer in your own words"],
@@ -99,6 +103,7 @@ ASKS = {
     queue.PROMPT: "Done at the prompt of",
     crew.JOIN: "Join",
     clock.BUDGET: "Set the budget of",
+    deadline.KIND: deadline.ASK,
 }
 STAGE_CAP = {
     "branch": "Three review rounds left a P1 open. Proceed to sign-off or rework the branch for",
@@ -127,10 +132,11 @@ CHOSEN = (
     queue.PROMPT,
     crew.JOIN,
     clock.BUDGET,
+    deadline.KIND,
 )
 
 OWN_WORDS = {signoff.KIND: signoff.NOT_YET, signoff.SECOND: signoff.NOT_YET, chores.AFTER: chores.DROP}
-MIRRORED = ("feature-approval", signoff.KIND)
+MIRRORED = ("feature-approval", signoff.KIND, deadline.KIND)
 SIGN_OFF_LABELS = [signoff.SIGN, signoff.NOT_YET, signoff.BACK]
 
 POSITIVE = {

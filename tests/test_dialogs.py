@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import dialogs, signoff
+from deckhand import deadline, dialogs, signoff
 
 
 def test_every_kind_has_an_ask_except_the_item_dialog():
@@ -24,6 +24,11 @@ def test_a_description_row_matches_the_options_it_describes():
 
 def test_every_sign_off_option_is_described():
     assert set(dialogs.SIGN_OFF) >= set(dialogs.OPTIONS[signoff.KIND])
+
+
+def test_every_option_a_described_kind_offers_is_described():
+    assert set(dialogs.BY_OPTION) <= set(dialogs.PIN_OPTIONS)
+    assert set(dialogs.CUT) == {*deadline.OPTIONS_DUE, *deadline.OPTIONS_EARLY}
 
 
 def test_recorded_and_chosen_kinds_are_kinds():

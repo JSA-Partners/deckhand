@@ -95,7 +95,7 @@ def read(
     elsewhere = _elsewhere(store, team, [*found, *crewed], fleet_read, notes)
     counts = (restarts, failures)
     worked = ([*crewed, *assigned], others, elsewhere)
-    waiting = _waiting(store, team, worked, me, fleet_read, local, notes, quiet, counts, idle, limits)
+    waiting = _waiting(store, team, worked, me, fleet_read, local, notes, quiet, counts, idle, limits, now)
     held = (team, now)
     facts = _facts(store, held, feature, opened, elsewhere, waiting, fleet_read, me, local, notes)
     groups = {"crewed": crewed, "others": others, "assigned": assigned}
@@ -244,6 +244,7 @@ def _waiting(
     counts: tuple[Mapping[str, int] | None, Mapping[str, int] | None],
     idle: frozenset[str],
     kept: Settings,
+    now: datetime,
 ) -> list[queue.Item]:
     if me is None:
         return []
@@ -264,6 +265,7 @@ def _waiting(
             failures=failures,
             idle=idle,
             elsewhere=elsewhere if n == 0 else (),
+            now=now,
         )
     return queue.ranked([*found, *crew.join_items(store, others, me)])
 

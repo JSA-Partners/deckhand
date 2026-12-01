@@ -13,6 +13,7 @@ from deckhand import (
     claims,
     clock,
     crew,
+    deadline,
     decisions,
     dialogs,
     features,
@@ -44,7 +45,7 @@ USAGE = (
     " config-edit takes a story and --item ID, stalled takes a story,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
     " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as,"
-    " crew-join and budget take the feature id;"
+    " crew-join, budget and cut take the feature id;"
     " apply NONCE"
 )
 
@@ -68,11 +69,14 @@ def _parse(args: list[str]) -> dict:
     return found
 
 
-PROJECT_KINDS = (clock.BUDGET,)
+PROJECT_KINDS = (clock.BUDGET, deadline.KIND)
 UNMARKED = "the drafted sections still read as not approved; the owner's engine marks them on its next read"
 
 
-def _made(store: Store, pending: decisions.Pending, team: str, answer: str) -> dict:
+def _made(store: Store, pending: decisions.Pending, team: str, by: str, now: datetime, answer: str) -> dict:
+    if pending.kind == deadline.KIND:
+        feature = features.of_project(store, team, pending.subject)
+        return deadline.made(store, team, feature, answer, by, pending.nonce, now)
     if pending.kind == clock.BUDGET:
         feature = features.of_project(store, team, pending.subject)
         clock.settable(feature)
@@ -128,6 +132,9 @@ class Decide(StoryStep):
             raise Refusal("no feature is open")
         if kind == clock.BUDGET:
             self._ask(kind, clock.budget_pin(team_key(parsed), feature, self._now()), parsed["json"])
+            return
+        if kind == deadline.KIND:
+            self._ask(kind, deadline.pin(store, team_key(parsed), feature, self._now()), parsed["json"])
             return
         if kind == features.APPROVAL:
             decisions.crew_approves(feature, self.viewer())
@@ -187,8 +194,8 @@ class Decide(StoryStep):
             _prompted(pending, state)
             return
         store = self._store_for_run()
-        made = partial(_made, store, pending, team_key(parsed))
         by, name = self._viewer()
+        made = partial(_made, store, pending, team_key(parsed), by, self._now())
         if decisions.decide(store, pending, state, by, name, made=made):
             decisions.pending_path(nonce, state).unlink(missing_ok=True)
             if pending.kind == features.APPROVAL:

@@ -168,6 +168,10 @@ class FakeStore(Store):
         held["description"] = description
         self._wrote("set_issue_text", issue, title, description)
 
+    def set_issue_project(self, issue: str, project: str | None) -> None:
+        self._issues[issue]["project"] = project
+        self._wrote("set_issue_project", issue, project)
+
     def add_repository_label(self, team: str, name: str) -> None:
         self._repositories.setdefault(team, []).append(name)
 

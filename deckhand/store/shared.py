@@ -30,10 +30,11 @@ STORY_KINDS = frozenset(
         "story-draft",
         "draft-taken",
         "draft-dropped",
+        "reshaped",
     }
 )
 FEATURE_KINDS = frozenset({"feature-approval", "crew-join", "feature-review"})
-TEAM_KINDS = frozenset({"team-settings", "clock", "budget"})
+TEAM_KINDS = frozenset({"team-settings", "clock", "budget", "cut", "story-cut"})
 SHARED_KINDS = STORY_KINDS | FEATURE_KINDS | TEAM_KINDS
 
 _TEXT = ("kind", "subject", "content", "author", "by", "at")

@@ -13,6 +13,8 @@ from deckhand import (
     chores,
     clock,
     crew,
+    cuts,
+    deadline,
     decisions,
     features,
     implplan,
@@ -868,6 +870,92 @@ def test_the_budget_refuses_flags_it_does_not_take(state: Path, extra: list[str]
     with pytest.raises(Refusal, match=f"{named} does not apply to budget"):
         Decide(store, now=lambda: STARTED).context(["budget", P1, *extra, *TEAM])
     assert store.writes == []
+
+
+OVER = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+
+
+def cut_asked(store: FakeStore, capsys, state: Path, answer: str, now: datetime = OVER) -> str:
+    Decide(store, now=lambda: now).context([deadline.KIND, P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], answer)
+    return shown["nonce"]
+
+
+def test_cut_drops_every_open_story(state: Path, capsys):
+    store = alpha()
+    store.set_issue_state("s1", "Done")
+    nonce = cut_asked(store, capsys, state, deadline.CUT)
+    store.writes.clear()
+    Decide(store, now=lambda: OVER).apply([nonce, *TEAM])
+    settled = settings.issue_id("ACME")
+    assert store.writes == [
+        ("put_record", settled, cuts.KIND, f"{P1}:s2"),
+        ("set_issue_project", "s2", None),
+        ("put_record", settled, deadline.KIND, P1),
+    ]
+    [held] = [r for r in store.records(settled) if r.kind == deadline.KIND]
+    assert (held.data["answer"], held.data["stories"], held.data["into"]) == (deadline.CUT, ["s2"], "")
+    [cut] = cuts.of(store.records(settled), P1)
+    assert (cut.version, cut.data["cause"]) == (nonce, "deadline")
+    assert store.issue("s1")["project"] == P1
+    assert features.phase(features.of_project(store, "ACME", P1)) is features.Phase.RELEASED
+    assert f"done: recorded cut for {P1} on the team's settings issue" in capsys.readouterr().out
+
+
+def test_a_cut_before_the_deadline_is_a_withdrawal(state: Path, capsys):
+    store = alpha()
+    store.set_issue_state("s1", "Done")
+    early = datetime(2026, 11, 20, tzinfo=UTC)
+    nonce = cut_asked(store, capsys, state, deadline.CUT, early)
+    Decide(store, now=lambda: early).apply([nonce, *TEAM])
+    [cut] = cuts.of(store.records(settings.issue_id("ACME")), P1)
+    assert cut.data["cause"] == "withdrawn"
+
+
+def test_reshape_answer_moves_the_open_stories(state: Path, capsys):
+    store = alpha()
+    store.set_issue_state("s1", "Done")
+    nonce = cut_asked(store, capsys, state, deadline.RESHAPE)
+    Decide(store, now=lambda: OVER).apply([nonce, *TEAM])
+    into = create_id(f"ACME:reshaped:{P1}:{nonce}", features.PURPOSE)
+    [held] = [r for r in store.records(settings.issue_id("ACME")) if r.kind == deadline.KIND]
+    assert (held.data["answer"], held.data["stories"], held.data["into"]) == (deadline.RESHAPE, ["s2"], into)
+    assert store.issue("s2")["project"] == into
+
+
+def test_keep_building_records_nothing_and_cuts_nothing(state: Path, capsys):
+    store = alpha()
+    early = datetime(2026, 11, 20, tzinfo=UTC)
+    nonce = cut_asked(store, capsys, state, deadline.KEEP, early)
+    store.writes.clear()
+    Decide(store, now=lambda: early).apply([nonce, *TEAM])
+    assert store.writes == []
+    assert "done: answered Keep building, no cut recorded" in capsys.readouterr().out
+
+
+def test_a_second_answer_after_the_first_lands_refuses(state: Path, capsys):
+    store = alpha()
+    store.set_issue_state("s1", "Done")
+    first = cut_asked(store, capsys, state, deadline.CUT)
+    other = store.operator("user-2", "Grace")
+    second = cut_asked(other, capsys, state, deadline.RESHAPE)
+    Decide(store, now=lambda: OVER).apply([first, *TEAM])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^already answered by viewer-1$"):
+        Decide(other, now=lambda: OVER).apply([second, *TEAM])
+    assert store.writes == [] and other.writes == []
+
+
+def test_only_the_crew_cuts_a_feature(state: Path, capsys):
+    store = alpha()
+    store.set_project_lead(P1, "viewer-1")
+    other = store.operator("user-2", "Grace")
+    nonce = cut_asked(other, capsys, state, deadline.CUT)
+    other.writes.clear()
+    with pytest.raises(Refusal, match="^only the crew of Alpha cuts or reshapes it$"):
+        Decide(other, now=lambda: OVER).apply([nonce, *TEAM])
+    assert other.writes == []
 
 
 def drafted_again(store: FakeStore) -> None:

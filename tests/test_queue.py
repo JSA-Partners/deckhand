@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from deckhand import (
     asks,
     chores,
+    deadline,
     features,
     fleet,
     gaps,
@@ -223,6 +225,19 @@ def test_a_released_feature_raises_no_planning_item():
     assert feature is not None and features.phase(feature) is features.Phase.RELEASED
     found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"))
     assert [i for i in found if i.kind == "planning"] == []
+
+
+def test_a_released_feature_raises_no_deadline_item():
+    store = alpha()
+    over = datetime(2026, 12, 1, tzinfo=UTC)
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"), now=over)
+    assert [i.kind for i in found if i.kind == deadline.KIND] == [deadline.KIND]
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"), now=over)
+    assert [i for i in found if i.kind == deadline.KIND] == []
 
 
 def test_second_signoff_shown_only_to_others(

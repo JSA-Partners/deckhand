@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 
 from deckhand import (
@@ -236,11 +237,12 @@ def items(
     failures: Mapping[str, int] | None = None,
     idle: frozenset[str] = frozenset(),
     elsewhere: Sequence[Feature] = (),
+    now: datetime | None = None,
 ) -> list[Item]:
     found = _after_merge([*([feature] if feature is not None else []), *elsewhere], me)
     if feature is not None:
         found += _feature_items(
-            store, team, feature, me, read, policy_for, quiet, (restarts or {}, failures or {}), idle
+            store, team, feature, me, read, policy_for, quiet, (restarts or {}, failures or {}), idle, now
         )
     for chore in elsewhere:
         found += _chore_items(chore, me, read)
@@ -271,8 +273,9 @@ def _feature_items(
     quiet: frozenset[str],
     counts: tuple[Mapping[str, int], Mapping[str, int]],
     idle: frozenset[str],
+    now: datetime | None,
 ) -> list[Item]:
-    from deckhand import crew, feature_items, stalls
+    from deckhand import crew, deadline, feature_items, stalls
 
     restarts, failures = counts
     building = features.phase(feature) is Phase.BUILDING
@@ -299,4 +302,5 @@ def _feature_items(
         elif story["assignee"] is not None and crew.crews(feature, me):
             found += _second(story, records, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found]
-    return found + feature_items.items(store, team, feature, read, counts, idle, quiet, crew.role(feature, me))
+    found += feature_items.items(store, team, feature, read, counts, idle, quiet, crew.role(feature, me))
+    return found + (deadline.items(store, team, feature, me, now) if now is not None else [])

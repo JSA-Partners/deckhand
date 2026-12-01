@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from deckhand import answers, chores, crew, dialogs, drafts, features, ops, review, signoff, stalls
+from deckhand import answers, chores, crew, deadline, dialogs, drafts, features, ops, review, signoff, stalls
 from deckhand.answers import Answer
 from deckhand.questions import Question, as_tool_input, build
 from deckhand.records import Record, content_hash
@@ -59,7 +59,8 @@ def make_question(kind: str, pin: Pin) -> Question:
     held = featured or dialogs.DESCRIPTIONS.get(kind)
     if kind == dialogs.ITEM and options == dialogs.CUSTOMER_OPTIONS:
         held = dialogs.CUSTOMER_DESCRIPTIONS
-    descriptions = [dialogs.SIGN_OFF.get(o, "") for o in options] if kind == signoff.KIND else held
+    by_option = dialogs.BY_OPTION.get(kind)
+    descriptions = [by_option.get(o, "") for o in options] if by_option is not None else held
     return build(kind, pin.label or pin.subject, question_text(kind, pin), options, descriptions)
 
 
@@ -130,6 +131,8 @@ def _creates_record(pending: Pending, answer: str, note: str | None) -> bool:
         return bool(answer.strip()) and answer not in ("Change", *dialogs.CUSTOMER_OPTIONS)
     if pending.kind == signoff.KIND and answer == signoff.BACK:
         return False
+    if pending.kind == deadline.KIND:
+        return answer != deadline.KEEP
     if pending.kind in dialogs.RECORDED:
         return True
     return answer == dialogs.POSITIVE[pending.kind]

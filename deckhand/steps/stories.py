@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, claims, crew, features, fleet, git, inputs, ops, planning, spikes, tiers, versions
+from deckhand import answers, claims, crew, cuts, features, fleet, git, inputs, ops, planning, spikes, tiers, versions
 from deckhand.linear.client import LinearError
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal, register, team_key
@@ -13,7 +13,7 @@ USAGE = "stories takes [--team-key KEY] on both verbs, --json on context only, a
 MISSED_BY = ("rule", "example", "invariant", "spike", "external")
 _LISTS = ("depends_on", "unknowns", "new_here")
 _REQUIRED = ("key", "title", "outcome", "repository", "tier")
-_OPTIONAL = ("state_chart", "after_merge", "missed_by", "cuts", "spends_budget", "decisions")
+_OPTIONAL = ("state_chart", "after_merge", "missed_by", "cuts", "decisions")
 _TIERS = ", ".join(f"{t.fact} ({t.label})" for t in tiers.TIERS)
 SHAPE = {
     "key": "a short name for the story, unique in the map",
@@ -34,8 +34,7 @@ SHAPE = {
         'or {"item": text, "customer_data": true} with no draft for anything about customer data'
     ),
     "missed_by": f"after approval, the planning step that missed this story, one of {', '.join(MISSED_BY)}",
-    "cuts": "after approval, the key of a story this one replaces",
-    "spends_budget": "after approval, true when the story spends budget instead of cutting one",
+    "cuts": "after approval, the key of a story this one replaces; that story leaves the feature",
 }
 
 
@@ -88,8 +87,6 @@ def _check_entry(index: int, entry: object) -> None:
     for name in ("missed_by", "cuts"):
         if name in entry and not isinstance(entry[name], str):
             raise Refusal(f"entry {index} field {name} must be a string")
-    if "spends_budget" in entry and not isinstance(entry["spends_budget"], bool):
-        raise Refusal(f"entry {index} field spends_budget must be true or false")
 
 
 def _check_decisions(index: int, value: object) -> None:
@@ -166,14 +163,19 @@ def _description(entry: dict) -> str:
     return "\n\n".join(parts)
 
 
+# A reshaped feature's map adopts a story moved in from the old feature by the key its stub carries.
 def _story_id(feature: features.Feature, key: str) -> str:
+    for story in feature.stories:
+        if any(r.kind == "stub" and r.subject == key for r in feature.records.get(story["id"], [])):
+            return story["id"]
     return ops.create_id(feature.project["id"], "story:" + key)
 
 
+# A rerun of a map whose new story already cut its story finds the cut story gone, which is no fault.
 def _check_discovery(feature: features.Feature, entries: list[dict]) -> None:
-    held = {s["id"] for s in feature.stories}
+    held = {s["id"]: s for s in feature.stories}
     keys = {e["key"] for e in entries}
-    approved = feature.approved_once
+    approved = feature.approval is not None
     for entry in entries:
         key = entry["key"]
         new = _story_id(feature, key) not in held
@@ -184,21 +186,31 @@ def _check_discovery(feature: features.Feature, entries: list[dict]) -> None:
         if cut is not None:
             if cut in keys:
                 raise Refusal(f"{key} cuts {cut}, which is still in the map")
-            if _story_id(feature, cut) not in held:
+            gone = held.get(_story_id(feature, cut))
+            if new and gone is None:
                 raise Refusal(f"{key} cuts {cut}, which is not a story of this feature")
+            if new and gone is not None and gone["state"] in features.FINISHED:
+                raise Refusal(f"{key} cuts {cut}, which is already {gone['state']}")
         if approved and new:
             if missed is None:
                 raise Refusal(f"{key} is new after approval; it needs missed_by, one of {', '.join(MISSED_BY)}")
-            if cut is None and entry.get("spends_budget") is not True:
-                raise Refusal(f"{key} is new after approval; it needs cuts (a story key) or spends_budget true")
+            if cut is None:
+                raise Refusal(f"{key} is new after approval; it needs cuts, the key of a story it replaces")
 
 
 def _discovery(entry: dict) -> dict:
-    found = {"missed_by": entry["missed_by"]}
-    for name in ("cuts", "spends_budget"):
-        if name in entry:
-            found[name] = entry[name]
-    return found
+    return {"missed_by": entry["missed_by"]} | ({"cuts": entry["cuts"]} if "cuts" in entry else {})
+
+
+def _cut(store: Store, team: str, feature: features.Feature, entries: list[dict], by: str) -> None:
+    live = {s["id"]: s for s in cuts.open_stories(feature)}
+    for entry in (e for e in entries if "cuts" in e):
+        story = live.get(_story_id(feature, entry["cuts"]))
+        if story is None:
+            continue
+        why = {"for": entry["key"], "missed_by": entry.get("missed_by", "")}
+        cuts.note(store, team, feature, story, "discovered", by, _story_id(feature, entry["key"]), **why)
+        cuts.drop(store, story)
 
 
 @register("stories")
@@ -255,7 +267,8 @@ class Stories:
         _check_graph(entries)
         store = self._store_for_run()
         team = team_key(parsed)
-        feature = crew.planned(store, team, claims.here(self._stores.person))
+        me = claims.here(self._stores.person)
+        feature = crew.planned(store, team, me)
         self._refuse_running_spike(store, feature)
         known = store.repository_labels(team)
         for entry in entries:
@@ -267,17 +280,20 @@ class Stories:
         _check_discovery(feature, entries)
         project = feature.project["id"]
         ids = {e["key"]: _story_id(feature, e["key"]) for e in entries}
+        existing = {s["id"] for s in feature.stories}
         for entry in entries:
-            id = ops.ensure_issue(
-                store,
-                project,
-                "story:" + entry["key"],
-                team=team,
-                title=entry["title"],
-                description=_description(entry),
-                project=project,
-                labels=[entry["repository"]],
-            )
+            id = ids[entry["key"]]
+            if id not in existing:
+                ops.ensure_issue(
+                    store,
+                    project,
+                    "story:" + entry["key"],
+                    team=team,
+                    title=entry["title"],
+                    description=_description(entry),
+                    project=project,
+                    labels=[entry["repository"]],
+                )
             ops.ensure_issue_text(store, id, entry["title"], _description(entry))
             ops.ensure_labels(store, id, [entry["repository"]], known)
             for dep in entry["depends_on"]:
@@ -295,6 +311,7 @@ class Stories:
             if "missed_by" in entry:
                 record = Record("discovered", entry["key"], "1", versions.MAP_AUTHOR, _discovery(entry))
                 ops.ensure_record(store, id, record)
+        _cut(store, team, feature, entries, me)
         print(f"done: {len(entries)} stories in the map for {feature.project['name']}")
         held = {issue["id"]: issue["identifier"] for issue in store.issues(list(ids.values()))}
         for entry in entries:

@@ -232,6 +232,8 @@ class FakeGraphQL:
             self.store.set_issue_text(id, fields["title"], fields["description"])
         if "assigneeId" in fields:
             self.store.assign(id, fields["assigneeId"])
+        if "projectId" in fields:
+            self.store.set_issue_project(id, fields["projectId"])
         owner = self._issue(id)["assignee"]
         return {"issueUpdate": {"success": True, "issue": {"assignee": {"id": owner} if owner else None}}}
 
