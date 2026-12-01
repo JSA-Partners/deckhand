@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import cuts, features, git, implplan, reading, settings, signoff
+from deckhand import close, cuts, features, git, implplan, reading, settings, signoff
 from deckhand.config import LocalConfig
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
@@ -24,6 +24,7 @@ from tests.test_feature_approval import P1, TEAM, approve_everything, setup
 from tests.test_implplan import manifest
 from tests.test_queue import ME, Clock, alpha, hand, started
 from tests.test_read_budget import Serve, engine_read, linear, queries
+from tests.test_read_budget import released as finished
 from tests.test_step_build import state
 
 __all__ = ["linear", "state"]
@@ -335,3 +336,58 @@ def test_team_records_cost_no_request(linear: Serve):
     assert (Counter(queries(served)) - before) - plain == Counter()
     assert [key for key in found.team_records if key[0] == cuts.KIND] == [(cuts.KIND, f"{P1}:s2")]
     assert found.closed_pulls == frozenset({"s2"})
+
+
+def test_a_feature_closes_while_another_is_open():
+    store = released([])
+    store.set_project_lead(P1, ME)
+    opened_next(store)
+    found = read(store)
+    assert [f["name"] for f in found.facts["features"]] == ["Beta"]
+    assert [f.project["id"] for f in found.closing if close.due(f)] == [P1]
+    assert all(f.project["id"] != P1 for f in found.held)
+
+
+def closed_record(project: str, name: str) -> Record:
+    data = {"name": name, "url": "", "classes": {}, "at": "2026-10-30T00:00:00Z", "crew": [ME]}
+    return Record(close.CLOSED, project, "1", "agent:engine", data)
+
+
+def test_closing_loads_only_unclosed_features(linear: Serve):
+    store = building()
+    home = settings.issue_id("ACME")
+    served = linear(store)
+    before = Counter(queries(served))
+    engine_read()
+    plain = Counter(queries(served)) - before
+    for n in range(5):
+        finished(store, f"Past{n}", f"2026-10-{10 + n:02d}", f"2026-10-{17 + n:02d}")
+        project = create_id(f"ACME:Past{n}", "feature")
+        store.put_record(home, Record("clock", project, "1", "person:feature", {"started": "2026-10-10T00:00:00Z"}))
+        store.put_record(home, closed_record(project, f"Past{n}"))
+    before = Counter(queries(served))
+    engine_read()
+    assert Counter(queries(served)) - before == plain
+    finished(store, "Late", "2026-11-02", "2026-11-09")
+    late = create_id("ACME:Late", "feature")
+    store.set_project_lead(late, ME)
+    store.put_record(home, Record("clock", late, "1", "person:feature", {"started": "2026-11-02T00:00:00Z"}))
+    before = Counter(queries(served))
+    found = engine_read()
+    assert [f.project["id"] for f in found.closing] == [late]
+    assert sum((Counter(queries(served)) - before).values()) > sum(plain.values())
+    store.put_record(home, closed_record(late, "Late"))
+    before = Counter(queries(served))
+    assert engine_read().closing == []
+    assert Counter(queries(served)) - before == plain
+
+
+def test_an_all_cut_feature_is_not_ready_to_release():
+    store = building()
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Canceled")
+    found = read(store)
+    assert found.feature is not None and found.feature.project["id"] == P1
+    assert found.facts["release"] is False
+    store.set_issue_state("s1", "Done")
+    assert read(store).facts["release"] is True

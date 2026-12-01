@@ -11,6 +11,7 @@ from deckhand import (
     asks,
     chores,
     claims,
+    close,
     config,
     crew,
     cuts,
@@ -27,7 +28,20 @@ from deckhand import (
     stalls,
     wakes,
 )
-from deckhand.actions import Action, Adopt, ClosePull, Flush, Launch, Leave, MarkApproved, Post, Remove, Resume, Stop
+from deckhand.actions import (
+    Action,
+    Adopt,
+    Close,
+    ClosePull,
+    Flush,
+    Launch,
+    Leave,
+    MarkApproved,
+    Post,
+    Remove,
+    Resume,
+    Stop,
+)
 from deckhand.idle import IDLE_AFTER
 from deckhand.policy import Policy
 from deckhand.reading import Reading
@@ -1487,3 +1501,23 @@ def test_a_stopped_spike_is_stopped_once(clone: Path):
     gone = spike_row(hand.ref, "stopped")
     assert reconcile(facts(store, gone, hands=(hand,), boxes={hand.ref: box}), store) == []
     assert reconcile(facts(store, live, hands=(hand,), boxes={hand.ref: box | {"stopped": False}}), store) == []
+
+
+def test_only_the_owners_engine_writes_the_report_and_only_once():
+    store = released([])
+    store.set_project_lead(P1, ME)
+    _, seen = seen_by(store, ME)
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == [Close(P1)]
+    other, seen = seen_by(store, "viewer-2")
+    assert [a for a in reconcile(seen, other) if isinstance(a, Close)] == []
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 17, 12, tzinfo=UTC))
+    _, seen = seen_by(store, ME)
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == []
+
+
+def test_a_feature_with_an_open_chore_is_not_closed_yet():
+    store = released()
+    store.set_project_lead(P1, ME)
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and [f.project["id"] for f in seen.reading.closing] == [P1]
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == []

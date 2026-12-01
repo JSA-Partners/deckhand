@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, clock, crew, deadline, queue, review, signoff, stalls, timebox
+from deckhand import asks, chores, clock, close, crew, deadline, queue, review, signoff, stalls, timebox
 
 ITEM = "decision-item"
 
@@ -22,6 +22,8 @@ KINDS = (
     clock.BUDGET,
     deadline.KIND,
     timebox.KIND,
+    close.KIND,
+    close.OFFER,
 )
 
 PIN_OPTIONS = (ITEM, "finding", asks.ANSWER, signoff.KIND, deadline.KIND)
@@ -56,6 +58,8 @@ OPTIONS = {
     clock.BUDGET: clock.OPTIONS,
     deadline.KIND: deadline.OPTIONS_DUE,
     timebox.KIND: timebox.OPTIONS,
+    close.KIND: close.OPTIONS,
+    close.OFFER: close.OFFER_OPTIONS,
 }
 
 SIGN_OFF = {
@@ -90,6 +94,8 @@ DESCRIPTIONS = {
     crew.JOIN: crew.DESCRIPTIONS,
     clock.BUDGET: clock.DESCRIPTIONS,
     timebox.KIND: timebox.DESCRIPTIONS,
+    close.KIND: close.DESCRIPTIONS,
+    close.OFFER: close.OFFER_DESCRIPTIONS,
 }
 FEATURE_DESCRIPTIONS = {
     "finding": ["the finding stays unfixed", "the captain fixes the finding"],
@@ -116,6 +122,8 @@ ASKS = {
     clock.BUDGET: "Set the budget of",
     deadline.KIND: deadline.ASK,
     timebox.KIND: timebox.ASK,
+    close.KIND: close.ASK,
+    close.OFFER: close.OFFER_ASK,
 }
 STAGE_CAP = {
     "branch": "Three review rounds left a P1 open. Proceed to sign-off or rework the branch for",
@@ -133,6 +141,7 @@ RECORDED = (
     crew.JOIN,
     clock.BUDGET,
     timebox.KIND,
+    close.OFFER,
 )
 CHOSEN = (
     "finding",
@@ -147,6 +156,8 @@ CHOSEN = (
     clock.BUDGET,
     deadline.KIND,
     timebox.KIND,
+    close.KIND,
+    close.OFFER,
 )
 
 OWN_WORDS = {signoff.KIND: signoff.NOT_YET, signoff.SECOND: signoff.NOT_YET, chores.AFTER: chores.DROP}
@@ -157,4 +168,5 @@ POSITIVE = {
     "feature-approval": "Approve",
     "lean": "Prove it in Lean",
     signoff.IN_TUICR: signoff.DONE,
+    close.KIND: close.DONE,
 }

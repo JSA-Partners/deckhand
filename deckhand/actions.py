@@ -123,6 +123,15 @@ class Heal:
 
 
 @dataclass(frozen=True)
+class Close:
+    project: str
+
+    @property
+    def name(self) -> str:
+        return f"close:{self.project}"
+
+
+@dataclass(frozen=True)
 class Flush:
     name: str = "outbox"
     projects: tuple[tuple[str, str], ...] = ()
@@ -132,5 +141,17 @@ class Flush:
 
 Mirror = Attach | PutDocument | MarkApproved
 Action = (
-    Launch | Resume | Post | Stop | Remove | Adopt | Leave | Attach | PutDocument | MarkApproved | ClosePull | Flush
+    Launch
+    | Resume
+    | Post
+    | Stop
+    | Remove
+    | Adopt
+    | Leave
+    | Attach
+    | PutDocument
+    | MarkApproved
+    | ClosePull
+    | Close
+    | Flush
 )

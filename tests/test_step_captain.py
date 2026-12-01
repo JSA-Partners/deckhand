@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, checks, config, fleet, launch, reading, status, watch
+from deckhand import answers, checks, close, config, features, fleet, launch, reading, status, watch
 from deckhand.git import GitError
 from deckhand.records import HAND, Record, iso
 from deckhand.step import REGISTRY, Refusal
@@ -607,3 +607,15 @@ def test_a_released_feature_past_its_deadline_shows_no_deadline(clone: Path, cap
     engine_wrote(store, now=datetime(2026, 12, 1, tzinfo=UTC))
     shown = output([], capsys)
     assert "past its deadline" not in shown and "day 15 of 7" not in shown
+
+
+def test_the_release_line_yields_to_the_close_item(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    engine_wrote(store)
+    assert output([], capsys).splitlines()[-1] == "ready to release: Alpha"
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), DAY)
+    engine_wrote(store)
+    shown = output([], capsys)
+    assert "ready to release" not in shown
+    assert "Alpha is closed: 2 planned, 0 discovered, 0 cut, day 1 of 7" in shown

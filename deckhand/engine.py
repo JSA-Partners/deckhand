@@ -28,7 +28,7 @@ from deckhand import (
     wakes,
     watch,
 )
-from deckhand.actions import Action, Adopt, Attach, Launch, Leave, MarkApproved, Post, PutDocument, Resume, Stop
+from deckhand.actions import Action, Adopt, Attach, Close, Launch, Leave, MarkApproved, Post, PutDocument, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines, Stories
 from deckhand.linker import Linked
@@ -214,7 +214,7 @@ class Engine:
             if isinstance(action, HOLDS):
                 self._holding.discard(action.name)
             self._lines.heard(action, line, now)
-            if not isinstance(action, Post | Adopt | Leave | Attach | PutDocument | MarkApproved):
+            if not isinstance(action, Post | Adopt | Leave | Attach | PutDocument | MarkApproved | Close):
                 self._settling[action.name] = (now, isinstance(action, HOLDS))
                 self._fleets.poke()
         began = self._fleets.began()

@@ -184,3 +184,14 @@ def test_a_reshaped_storys_hand_stops_and_its_pull_request_stays(tmp_path: Path)
     found = cuts.actions(team(store), ME, live(), {"widgets": tmp_path}, frozenset())
     assert found == [Stop("hand-ACME-2", "id-ACME-2", line, say=line)]
     assert cuts.actions(team(store), ME, live(LATER), {"widgets": tmp_path}, frozenset()) == []
+
+
+def test_a_cut_story_carries_the_lenses_its_findings_were_marked_plannable_in():
+    store = building()
+    store.set_issue_state("s1", "Done")
+    data = {"by": ME, "lens": "security", "severity": "P2", "path": "a.py", "line": 1, "summary": "x"}
+    store.put_record("s2", Record("plannable", "f1", "r1", "person:s", data | {"plannable": True}))
+    store.put_record("s2", Record("plannable", "f2", "r1", "person:s", data | {"plannable": False, "lens": "tests"}))
+    cuts.cut(store, "ACME", feature(store), "deadline", ME, "n1")
+    [held] = cuts.of(store.records(SETTINGS), P1)
+    assert held.data["plannable"] == ["security"]

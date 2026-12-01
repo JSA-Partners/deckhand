@@ -3,7 +3,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from deckhand import fleet
-from deckhand.actions import Action, Attach, ClosePull, Flush, Launch, MarkApproved, PutDocument, Remove, Resume, Stop
+from deckhand.actions import (
+    Action,
+    Attach,
+    Close,
+    ClosePull,
+    Flush,
+    Launch,
+    MarkApproved,
+    PutDocument,
+    Remove,
+    Resume,
+    Stop,
+)
 from deckhand.retry import RETRY_AFTER, wait
 
 START, STOP, REMOVE, FINISHED_STOP = "start", "Stop", "Remove", "Stop:finished"
@@ -70,7 +82,7 @@ class Lines:
         return found
 
     def backing_off(self, action: Action, now: float) -> bool:
-        if not isinstance(action, Stop | Remove | Attach | PutDocument | MarkApproved | ClosePull):
+        if not isinstance(action, Stop | Remove | Attach | PutDocument | MarkApproved | ClosePull | Close):
             return False
         tries, last = self._tries.get(_key(action), (0, now))
         return bool(tries) and now - last < wait(tries)

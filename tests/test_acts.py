@@ -4,6 +4,7 @@ import json
 import subprocess
 import time
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from deckhand import (
     asks,
     chores,
+    close,
     config,
     cuts,
     features,
@@ -21,12 +23,14 @@ from deckhand import (
     queue,
     review_gaps,
     sandbox,
+    settings,
     stalls,
     wakes,
 )
 from deckhand.actions import (
     Adopt,
     Attach,
+    Close,
     ClosePull,
     Flush,
     Launch,
@@ -40,6 +44,7 @@ from deckhand.actions import (
 )
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
+from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.reading import Reading
 from deckhand.reconcile import Facts, reconcile
@@ -51,6 +56,7 @@ from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
 from tests.conftest import CountingStore
 from tests.shell import Shell, World, row
+from tests.test_chores import released
 from tests.test_feature_approval import P1
 from tests.test_mirror import CONTRACT, named
 from tests.test_planning import LATER
@@ -878,3 +884,18 @@ def test_close_pull_closes_and_records(rows: LocalState, db: Path, tmp_path: Pat
     closed = [["gh", "pr", "close", "acme-2-receipts", "--repo", "acme/widgets"]] if open else []
     assert argvs(shell) == [["gh", "repo", "view", "--json", "nameWithOwner"], listed, *closed]
     assert [(r.kind, r.subject) for r in LocalRecords(db).records("s2")] == [(cuts.PULL_CLOSED, "acme-2-receipts")]
+
+
+def test_close_writes_the_document_and_the_tally(rows: LocalState, db: Path):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    store.writes.clear()
+    now = datetime(2026, 11, 20, 15, tzinfo=UTC)
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell(), now=lambda: now)
+    assert executor.run(Close(P1)) is None
+    document, home = create_id(P1, close.PURPOSE), settings.issue_id("ACME")
+    assert store.writes == [("put_document", document), ("put_record", home, close.CLOSED, P1)]
+    assert store.document(document)["body"].startswith("# Close report: Alpha\n")
+    store.writes.clear()
+    assert executor.run(Close(P1)) is None
+    assert store.writes == []

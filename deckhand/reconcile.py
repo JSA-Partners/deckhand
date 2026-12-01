@@ -7,6 +7,7 @@ from pathlib import Path
 from deckhand import (
     asks,
     chores,
+    close,
     crew,
     cuts,
     delivery,
@@ -25,7 +26,7 @@ from deckhand import (
     turns,
     wakes,
 )
-from deckhand.actions import Action, Adopt, Flush, Launch, Leave, Post, Remove, Resume, Stop
+from deckhand.actions import Action, Adopt, Close, Flush, Launch, Leave, Post, Remove, Resume, Stop
 from deckhand.features import Feature, Phase, phase
 from deckhand.launch import SPIKE
 from deckhand.policy import Policy
@@ -139,8 +140,13 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         for held in reading.held if facts.configured else []:
             found += _cloneless(tick, held)
         found += _mirrors(facts, reading) if facts.readable else []
+        found += [Close(f.project["id"]) for f in reading.closing if facts.readable and _closes(f, tick.me)]
         found += _spikes(tick) + _stalled_spikes(tick, store, reading.feature)
     return [action for action in found if action.name not in facts.busy]
+
+
+def _closes(feature: Feature, me: str) -> bool:
+    return close.due(feature) and features.owner(feature)[0] == me
 
 
 def _flush(facts: Facts, store: Store) -> list[Flush]:

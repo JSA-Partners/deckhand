@@ -12,6 +12,7 @@ from deckhand import (
     asks,
     chores,
     clock,
+    close,
     crew,
     cuts,
     deadline,
@@ -41,6 +42,7 @@ from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
+from tests.test_chores import released as chores_released
 from tests.test_clock import budgeted
 from tests.test_feature_approval import approve_everything, mapped, reviewed, setup
 from tests.test_implplan import manifest
@@ -1276,3 +1278,49 @@ def test_a_box_of_a_stopped_spike_is_refused(state: Path, capsys):
         Decide(store).context(["spike-box", "k1", *TEAM])
     with pytest.raises(Refusal, match="^no time box is recorded for spike k2$"):
         Decide(store).context(["spike-box", "k2", *TEAM])
+
+
+def closed_alpha() -> FakeStore:
+    store = chores_released([])
+    store.set_project_lead(P1, "viewer-1")
+    store.put_record("s1", Record("discovered", "orders", "1", "agent:map", {"missed_by": "example"}))
+    past = create_id("ACME:Past", "feature")
+    data = {"name": "Past", "url": "", "classes": {"missed:example": 1}, "at": "2026-10-01T00:00:00Z"}
+    store.put_record(settings.issue_id("ACME"), Record(close.CLOSED, past, "1", HAND, data | {"crew": ["viewer-1"]}))
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 20, tzinfo=UTC))
+    return store
+
+
+def ask(state: Path, store: FakeStore, capsys, args: list[str], choice: str) -> dict:
+    capsys.readouterr()
+    Decide(store).context([*args, *TEAM, "--json"])
+    asked = json.loads(capsys.readouterr().out)
+    question = asked["tool_input"]["questions"][0]
+    record_answer(state, question, choice)
+    Decide(store).apply([asked["nonce"], *TEAM])
+    return question
+
+
+def test_make_it_a_story_parks_a_check_feature(state: Path, capsys):
+    store = closed_alpha()
+    held = store.records(settings.issue_id("ACME"))
+    assert [o.ref for o in close.offers(held, "viewer-1")] == ["missed:example"]
+    question = ask(state, store, capsys, [close.OFFER, "missed:example"], close.MAKE)
+    assert question["question"].startswith("Seen in two features; make it a check: missed:example: seen in Past, Alpha")
+    id = create_id("ACME:check:missed:example", features.PURPOSE)
+    made = store.project(id)
+    assert made is not None
+    assert (made["name"], made["start_date"], made["labels"]) == ("Check: missed:example", None, [FEATURE_LABEL])
+    assert all(part in made["description"] for part in ("Past, Alpha", "a lint rule, else a type"))
+    [decided] = [r for r in store.records(settings.issue_id("ACME")) if r.kind == close.OFFER]
+    assert (decided.subject, decided.version, decided.data["project"]) == ("missed:example", P1, id)
+    assert close.offers(store.records(settings.issue_id("ACME")), "viewer-1") == []
+
+
+@pytest.mark.parametrize(("choice", "left"), [(close.LATER, 1), (close.DONE, 0)])
+def test_done_clears_the_close_item_and_later_records_nothing(state: Path, capsys, choice: str, left: int):
+    store = closed_alpha()
+    ask(state, store, capsys, [close.KIND, P1], choice)
+    held = store.records(settings.issue_id("ACME"))
+    assert [i.ref for i in close.items(held, "viewer-1")] == ["Past", *(["Alpha"] * left)]
+    assert len([r for r in held if r.kind == close.KIND]) == 1 - left

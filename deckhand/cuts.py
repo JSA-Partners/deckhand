@@ -38,7 +38,10 @@ def _label(store: Store, team: str, story: dict) -> str:
 
 
 def note(store: Store, team: str, feature: Feature, story: dict, cause: str, by: str, version: str, **why: str) -> None:
-    claim = claims.latest(feature.records.get(story["id"], []))
+    from deckhand import learning
+
+    records = feature.records.get(story["id"], [])
+    claim = claims.latest(records)
     data = {
         "ref": story["identifier"],
         "title": story["title"],
@@ -48,7 +51,7 @@ def note(store: Store, team: str, feature: Feature, story: dict, cause: str, by:
         "branch": str(claim.data.get("branch", "")) if claim is not None else "",
         "assignee": story["assignee"] or "",
         "label": _label(store, team, story),
-        "plannable": [],
+        "plannable": learning.lenses(since_reshape(records, frozenset({learning.PLANNABLE}))),
         "by": by,
     }
     record = Record(KIND, subject(feature.project["id"], story["id"]), version, AUTHOR, data)

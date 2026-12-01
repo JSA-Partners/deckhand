@@ -12,6 +12,7 @@ from deckhand import (
     chores,
     claims,
     clock,
+    close,
     crew,
     deadline,
     decisions,
@@ -25,6 +26,7 @@ from deckhand import (
     planning,
     queue,
     review,
+    settings,
     signoff,
     timebox,
     wakes,
@@ -49,7 +51,8 @@ USAGE = (
     " config-edit takes a story and --item ID, stalled takes a story,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
     " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as,"
-    " crew-join, budget and cut take the feature id, spike-box takes the spike's key;"
+    " crew-join, budget, cut and close take the feature id, spike-box takes the spike's key,"
+    " check-offer takes the class;"
     " apply NONCE"
 )
 
@@ -74,6 +77,7 @@ def _parse(args: list[str]) -> dict:
 
 
 PROJECT_KINDS = (clock.BUDGET, deadline.KIND)
+CLOSE_KINDS = (close.KIND, close.OFFER)
 UNMARKED = "the drafted sections still read as not approved; the owner's engine marks them on its next read"
 
 
@@ -93,6 +97,9 @@ def _made(store: Store, pending: decisions.Pending, team: str, by: str, now: dat
         with LocalState(default_path()) as rows:
             timebox.made(rows, pending.subject, answer)
         return {}
+    if pending.kind == close.OFFER:
+        held = store.records(settings.issue_id(team))
+        return {"project": close.make_check(store, team, pending.subject, held)} if answer == close.MAKE else {}
     if pending.kind != chores.AFTER:
         return {}
     story = store.issue(pending.stories[0])
@@ -129,7 +136,7 @@ class Decide(StoryStep):
         if len(parsed["words"]) != 2:
             raise Refusal(f"context takes KIND and SUBJECT; {USAGE}")
         kind, subject = parsed["words"]
-        if kind in PROJECT_KINDS:
+        if kind in (*PROJECT_KINDS, *CLOSE_KINDS):
             _no_flags(kind, parsed)
         if kind == queue.PROMPT:
             self._ask(kind, _prompt_pin(subject), parsed["json"])
@@ -147,6 +154,11 @@ class Decide(StoryStep):
             raise Refusal("no feature is open")
         if kind == clock.BUDGET:
             self._ask(kind, clock.budget_pin(team_key(parsed), feature, self._now()), parsed["json"])
+            return
+        if kind in CLOSE_KINDS:
+            held = store.records(settings.issue_id(team_key(parsed)))
+            found = close.pin(held, team_key(parsed), feature, self.viewer()) if kind == close.KIND else None
+            self._ask(kind, found or close.offer_pin(held, team_key(parsed), subject), parsed["json"])
             return
         if kind == deadline.KIND:
             self._ask(kind, deadline.pin(store, team_key(parsed), feature, self._now()), parsed["json"])
@@ -232,8 +244,10 @@ class Decide(StoryStep):
 
 
 def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> features.Feature | None:
-    if kind in PROJECT_KINDS:
+    if kind in (*PROJECT_KINDS, close.KIND):
         return features.of_project(store, team, subject)
+    if kind == close.OFFER:
+        return features.of_project(store, team, close.newest(store.records(settings.issue_id(team)), subject))
     if kind in shared.FEATURE_KINDS or (kind == review.CAP_DECISION and parsed.get("stage") == "feature"):
         return features.of_project(store, team, subject)
     if kind == "finding" and subject in {p["id"] for p in features.team_features(store, team)}:
@@ -257,7 +271,7 @@ def _mark(store: Store, pending: decisions.Pending, name: str) -> None:
 def _no_flags(kind: str, parsed: dict) -> None:
     given = (["--story"] if parsed["stories"] else []) + [f"--{n}" for n in ("finding", "item", "stage") if n in parsed]
     if given:
-        raise Refusal(f"{', '.join(given)} does not apply to {kind}, which takes only the feature id")
+        raise Refusal(f"{', '.join(given)} does not apply to {kind}, which takes only its subject")
 
 
 def _where(pending: decisions.Pending) -> str:
@@ -299,6 +313,8 @@ def _team_or_none(parsed: dict) -> str:
 def _project(store: Store, team: str, pending: decisions.Pending) -> str:
     if pending.kind in PROJECT_KINDS:
         return pending.subject
+    if pending.kind in CLOSE_KINDS:
+        return pending.version if pending.kind == close.OFFER else pending.subject.partition(":")[0]
     try:
         story = store.issue(pending.stories[0]) if pending.stories else None
         if story is not None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from deckhand import (
@@ -9,6 +10,7 @@ from deckhand import (
     asks,
     chores,
     claims,
+    close,
     config,
     cuts,
     features,
@@ -26,6 +28,7 @@ from deckhand.actions import (
     Action,
     Adopt,
     Attach,
+    Close,
     ClosePull,
     Flush,
     Launch,
@@ -92,12 +95,14 @@ class Acts:
         person: Callable[[], Store],
         runner: git.Runner = git.run,
         app: Callable[[], Store] | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._state = state
         self._records = records
         self._person = person
         self._runner = runner
         self._app = app or person
+        self._now = now
         self._claude_checked = False
 
     def run(self, action: Action) -> str | None:
@@ -150,6 +155,18 @@ class Acts:
             gh.close_pr(action.branch, gh.repo_name(action.clone, self._runner), self._runner)
             closed = Record(cuts.PULL_CLOSED, action.branch, action.branch, chores.ENGINE, {})
             ops.ensure_record(self._records, action.story, closed)
+        elif isinstance(action, Close):
+            self._close(action.project)
+
+    def _close(self, project: str) -> None:
+        store = self._app()
+        found = store.project(project)
+        if found is None:
+            raise Refusal(f"no feature {project} is left to close")
+        feature = features.load(store, found)
+        if not feature.stories:
+            raise Refusal(f"{features.describe(found)} has no stories to close")
+        close.write(store, feature.stories[0]["team"], feature, self._now())
 
     # The lead goes first, since a landed flush deletes the legacy approvals it is read from.
     def _flush(self, action: Flush) -> str | None:
