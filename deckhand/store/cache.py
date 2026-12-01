@@ -12,6 +12,9 @@ from deckhand.records import Record, epoch
 from deckhand.store import shared
 from deckhand.store.local import connect, opened
 from deckhand.store.shared import Shared
+from deckhand.store.state import LocalState
+
+VIEWER = "shared-viewer"
 
 
 def _at(attachment: dict) -> str:
@@ -51,9 +54,20 @@ def _newer(held: Shared, record: Record) -> bool:
     return epoch(held.record.at) >= epoch(record.at)
 
 
+def _token(attachment: dict) -> object:
+    return attachment["metadata"].get("token")
+
+
+def _own(db: sqlite3.Connection, attachments: list[dict]) -> set[str]:
+    found = db.execute("SELECT body FROM engine WHERE key = ?", (VIEWER,)).fetchone()
+    mine = {json.loads(found[0])["id"]} if found is not None else set()
+    sent = {token for (token,) in db.execute("SELECT DISTINCT token FROM outbox WHERE token IS NOT NULL")}
+    return mine | {a["creator"] for a in attachments if _token(a) in sent}
+
+
 def _settle(db: sqlite3.Connection, attachments: list[dict]) -> None:
     for attachment in attachments:
-        token = attachment["metadata"].get("token")
+        token = _token(attachment)
         if isinstance(token, str):
             db.execute("DELETE FROM records WHERE outbox = ?", (token,))
 
@@ -74,13 +88,21 @@ class SharedCache:
                 raise
             db.execute("COMMIT")
 
+    def know(self, viewer: str) -> None:
+        with LocalState(self._path) as rows:
+            if rows.get(VIEWER) != {"id": viewer}:
+                rows.put(VIEWER, {"id": viewer})
+
     # Newest first, a snapshot is kept unless the ones kept already cover its records, so a lagging read drops
     # nothing it lacks and an old snapshot comes back only when it holds something newer ones do not.
+    # A covered one this operator wrote is deleted, since no later write of theirs names it.
     def absorb(self, issue: str, attachments: list[dict]) -> None:
         found = [a for a in attachments if shared.valid(a)]
         if not found:
             return
+        listed = {a["id"] for a in found}
         with self._locked() as db:
+            own = _own(db, found)
             doomed = {id for (id,) in db.execute("SELECT attachment FROM deletes")}
             by: dict[str, list[dict]] = {}
             for attachment in found:
@@ -94,6 +116,8 @@ class SharedCache:
                 for attachment in sorted(candidates.values(), key=lambda a: (epoch(_at(a)), a["id"]), reverse=True):
                     rows = shared.decoded(issue, attachment)
                     if _covered(rows, won):
+                        if writer in own and attachment["id"] in listed:
+                            db.execute("INSERT OR IGNORE INTO deletes (attachment) VALUES (?)", (attachment["id"],))
                         continue
                     won = shared.winners([*won.values(), *rows])
                     self._keep(db, issue, attachment)
@@ -110,7 +134,7 @@ class SharedCache:
             rows = db.execute("SELECT issue, body FROM shared").fetchall()
         else:
             rows = db.execute("SELECT issue, body FROM shared WHERE issue = ?", (issue,)).fetchall()
-        return [found for at, body in rows for found in shared.decoded(at, json.loads(body))]
+        return [found for held, body in rows for found in shared.decoded(held, json.loads(body))]
 
     def held(self, issue: str) -> list[Shared]:
         with opened(self._path) as db:
@@ -176,15 +200,24 @@ class SharedCache:
         merged = shared.winners([*own, *queued]).values()
         return sorted(merged, key=lambda s: (s.record.kind, s.record.subject)), replaced, seqs, token
 
-    def landed(self, issue: str, attachment: dict | None, seqs: list[int], replaced: list[str]) -> None:
+    def landed(
+        self, issue: str, attachment: dict | None, seqs: list[int], replaced: list[str], token: str = ""
+    ) -> list[str]:
         with self._locked() as db:
             if attachment is not None:
                 self._keep(db, issue, attachment)
                 _settle(db, [attachment])
             db.execute(f"DELETE FROM outbox WHERE seq IN ({','.join('?' * len(seqs))})", seqs)
-            for id in [id for id in replaced if attachment is None or id != attachment["id"]]:
+            sent = {
+                id
+                for id, body in db.execute("SELECT attachment, body FROM shared WHERE issue = ?", (issue,))
+                if attachment is None and _token(json.loads(body)) == token
+            }
+            doomed = [id for id in replaced if id not in sent and (attachment is None or id != attachment["id"])]
+            for id in doomed:
                 db.execute("INSERT OR IGNORE INTO deletes (attachment) VALUES (?)", (id,))
                 db.execute("DELETE FROM shared WHERE attachment = ?", (id,))
+        return doomed
 
     def forget(self, attachment: str) -> None:
         with self._locked() as db:

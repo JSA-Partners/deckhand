@@ -102,11 +102,17 @@ class Snapshots:
         lines = []
         for id, name in due:
             try:
-                self._me = self._me or self._linear.viewer()
-                self._linear.set_project_lead(id, self._me["id"])
+                me = self._viewer()
+                self._linear.set_project_lead(id, me["id"])
             except LinearError as error:
                 lines.append(f"Linear did not set the lead of {name} yet: {_problem(error)}")
         return lines
+
+    def _viewer(self) -> dict:
+        if self._me is None:
+            self._me = self._linear.viewer()
+            self._cache.know(self._me["id"])
+        return self._me
 
     def _send(self, issue: str) -> tuple[str, str] | None:
         try:
@@ -118,12 +124,11 @@ class Snapshots:
             return "an issue", GONE
         ref, link = self._places[issue]
         try:
-            if self._me is None:
-                self._me = self._linear.viewer()
+            me = self._viewer()
         except LinearError as error:
             return ref, _problem(error)
         while True:
-            built = self._cache.build(issue, self._me["id"])
+            built = self._cache.build(issue, me["id"])
             if not built[2]:
                 return None
             problem = self._land(issue, ref, link, *built)
@@ -147,18 +152,15 @@ class Snapshots:
         try:
             made = self._linear.attach(issue, shared.url(link, me, token), title, "", metadata)
         except DuplicateUrl:
-            self._cache.landed(issue, None, seqs, [])
-            return None
+            made = None
         except LinearError as error:
             return _problem(error)
         # Readers drop a snapshot whose creator is not its writer, so it has not landed.
-        if made["creator"] != me:
+        if made is not None and made["creator"] != me:
             self._me = None
             return f"Linear recorded the snapshot under {made['creator']}, not {me}"
-        self._cache.landed(issue, made, seqs, replaced)
-        for id in replaced:
-            if id != made["id"]:
-                self._delete(id)
+        for id in self._cache.landed(issue, made, seqs, replaced, token):
+            self._delete(id)
         return None
 
     def _delete(self, id: str) -> str | None:

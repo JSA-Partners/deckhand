@@ -562,3 +562,64 @@ def test_an_issue_that_refuses_the_write_keeps_its_row_and_shows_the_error(tmp_p
     client.fail = [LinearError("INVALID_INPUT", "Issue is archived")]
     assert store.flush() == ["Linear did not take the records for ACME-1 yet: INVALID_INPUT: Issue is archived"]
     assert store.waiting() == 1 and store.records(STORY) == [item()]
+
+
+ALL_THREE = [[("decision-item", "s1:q1"), ("decision-item", "s1:q2"), ("decision-item", "s1:q3")]]
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_a_read_between_a_lost_write_and_its_retry_leaves_one_own_snapshot(tmp_path: Path, fresh: bool) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1"))
+    client.lost = [True]
+    store.put_record(STORY, item("s1:q2"))
+    reader = opened(tmp_path, fake)[0] if fresh else store
+    reader.project_issues(PROJECT)
+    assert store.flush() == []
+    store.put_record(STORY, item("s1:q3"))
+    assert store.flush() == []
+    assert entries(fake) == ALL_THREE
+
+
+def test_a_duplicate_retry_then_a_read_leaves_one_own_snapshot(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1"))
+    client.lost = [True]
+    store.put_record(STORY, item("s1:q2"))
+    client.fail = [DuplicateUrl("INPUT_ERROR", "duplicate url")]
+    assert store.flush() == []
+    store.project_issues(PROJECT)
+    store.put_record(STORY, item("s1:q3"))
+    assert store.flush() == []
+    assert entries(fake) == ALL_THREE
+
+
+def test_a_duplicate_send_queues_the_replaced_snapshots_but_never_its_own(tmp_path: Path) -> None:
+    cache = SharedCache(tmp_path / "a.db")
+    at = "2026-12-01T10:00:00.000Z"
+    old = attachment(shared.snapshot([row(1)], A, at, "t1"), id="att-1")
+    sent = attachment(shared.snapshot([row(1), row(1, subject="s1:q2")], A, at, "t2"), id="att-2")
+    cache.absorb(STORY, [old])
+    seq = cache.queue(STORY, item("s1:q2"), 1)
+    replaced = cache.build(STORY, A)[1]
+    with sqlite3.connect(tmp_path / "a.db") as db:
+        db.execute(
+            "INSERT INTO shared (attachment, issue, writer, at, body) VALUES (?, ?, ?, ?, ?)",
+            (sent["id"], STORY, A, at, json.dumps(sent)),
+        )
+    assert cache.landed(STORY, None, [seq], [*replaced, sent["id"]], "t2") == ["att-1"]
+    assert cache.doomed() == ["att-1"]
+
+
+def test_an_own_snapshot_with_no_records_is_deleted(tmp_path: Path) -> None:
+    fake = team()
+    store, _ = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1"))
+    empty = {"schema": 1, "writer": A, "at": "2026-12-01T10:00:00.000Z", "token": "t0", "records": "[]"}
+    fake.attach(STORY, shared.url(URL, A, "t0"), "deckhand records (A)", "", empty)
+    store.project_issues(PROJECT)
+    store.put_record(STORY, item("s1:q2"))
+    assert store.flush() == []
+    assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2")]]
