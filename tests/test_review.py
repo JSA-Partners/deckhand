@@ -43,7 +43,7 @@ def test_unchanged_text_stops():
     assert review.next_round(rounds, "h1", set()) == Stop("unchanged")
 
 
-def test_unchanged_wins_over_clean_and_cap():
+def test_unchanged_wins_over_clean_below_the_cap():
     rounds = [done(1, "h1"), done(2, "h2"), done(3, "h3", raw(severity="P1"))]
     assert review.next_round(rounds, "h3", set()) == Stop("unchanged")
 
@@ -139,11 +139,11 @@ def test_proceed_restarts_the_count_of_p1_rounds():
     assert review.next_round([*rounds, fourth], "h5", excused, since=since) == RoundPlan(5, scoped=True, base_hash="h4")
 
 
-def test_at_the_cap_a_moved_head_with_the_same_diff_stops_at_the_cap():
+def test_at_the_cap_the_same_diff_stops_at_the_cap_whatever_the_head():
     p1 = raw(severity="P1")
     rounds = [done(n, f"h{n}", p1, stage="branch", head=f"c{n}") for n in (1, 2, 3)]
     assert review.next_round(rounds, "h3", set(), "c4") == Stop("cap")
-    assert review.next_round(rounds, "h3", set(), "c3") == Stop("unchanged")
+    assert review.next_round(rounds, "h3", set(), "c3") == Stop("cap")
 
 
 def test_a_waived_p1_is_never_carried_into_the_next_round():
