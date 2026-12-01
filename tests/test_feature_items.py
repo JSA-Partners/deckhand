@@ -18,7 +18,7 @@ def lines(store: FakeStore, me: str) -> list[list[str]]:
     return [item.lines for item in found]
 
 
-def test_an_open_decision_item_reaches_every_crew_member_and_approval_only_the_owner():
+def test_an_open_decision_item_reaches_every_crew_member():
     store = owned()
     joined(store, BEA)
     expect(store, "s2", "receipts", "Send receipts by email")
@@ -26,12 +26,12 @@ def test_an_open_decision_item_reaches_every_crew_member_and_approval_only_the_o
     assert [lines(store, who) for who in (ME, BEA, CY)] == [[[UNDECIDED]], [[UNDECIDED]], []]
 
 
-def test_the_approval_item_reaches_only_the_owner():
+def test_the_approval_item_reaches_every_crew_member():
     store = owned()
     joined(store, BEA)
     store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
     reviewed(store)
-    assert [lines(store, who) for who in (ME, BEA, CY)] == [[[queue.REAPPROVE]], [], []]
+    assert [lines(store, who) for who in (ME, BEA, CY)] == [[[queue.REAPPROVE]], [[queue.REAPPROVE]], []]
 
 
 def test_a_feature_with_no_owner_gives_everyone_its_approval_item():

@@ -128,7 +128,7 @@ def join_items(store: Store, others: list[Feature], me: str) -> list[Item]:
 
 
 def waiting_on(feature: Feature, me: str | None) -> str | None:
-    if plans(feature, me) or not features.replanning(feature):
+    if crews(feature, me) or not features.replanning(feature):
         return None
     lead, name = features.owner(feature)
     return name or lead

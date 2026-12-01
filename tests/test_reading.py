@@ -279,10 +279,10 @@ def test_the_facts_name_each_open_feature_with_its_owner_and_who_it_waits_on():
     ]
 
 
-def test_a_crew_member_who_is_not_the_owner_waits_on_the_owner_for_an_approval_due():
+def test_only_an_operator_outside_the_crew_waits_on_the_owner_for_an_approval_due():
     store = building()
     store.set_project_lead(create_id("ACME:Alpha", "feature"), "viewer-2")
-    joined(store, ME)
     store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
-    found = read(store)
-    assert [f["waiting_on"] for f in found.facts["features"]] == ["viewer-2"]
+    assert [f["waiting_on"] for f in read(store).facts["features"]] == ["viewer-2"]
+    joined(store, ME)
+    assert [f["waiting_on"] for f in read(store).facts["features"]] == [None]

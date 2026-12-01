@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import answers, chores, decisions, review, signoff
+from deckhand.features import FEATURE_LABEL
 from deckhand.questions import as_tool_input
 from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
@@ -40,6 +41,7 @@ def answered(tmp_path: Path, question, answer: str, session: str = "sess", **cha
 
 def store_with(*ids: str) -> FakeStore:
     store = FakeStore()
+    store.create_project("Checkout", "ACME", "Checkout", "", [FEATURE_LABEL])
     for id in ids:
         store.create_issue(id, "ACME", id, "", None, [])
     store.writes.clear()
@@ -482,3 +484,14 @@ def test_only_done_in_tuicr_is_recorded(tmp_path: Path, said: str, written: bool
     store = store_with("s1")
     assert decisions.decide(store, pending, tmp_path, "u1") is written
     assert [r.kind for r in store.records("s1")] == (["tuicr"] if written else [])
+
+
+def test_an_approval_of_a_feature_that_is_gone_is_refused(tmp_path: Path):
+    question, pending = ask(tmp_path)
+    answered(tmp_path, question, "Approve")
+    store = FakeStore()
+    store.create_issue("s1", "ACME", "s1", "", None, [])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^no feature Checkout is left to approve$"):
+        decisions.decide(store, pending, tmp_path, "viewer-1")
+    assert store.writes == []

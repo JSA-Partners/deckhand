@@ -21,9 +21,10 @@
   phases, decisions and their pending answers, versions of held records, tiers, implementation plans
   and their checks, review rounds and their stops, lenses, checks, the change summary and its lines
   to check, tuicr and the sign-off; `review_gaps.py` the review's gaps, worded for the hand or the
-  person, and `approval.py` the feature's one approval screen; `queue.py` the person's ranked items,
-  `fleet.py` the Claude Code sessions and their slots, `startable.py` which stories a hand may start
-  and when one is due, `claims.py` who owns a story, `asks.py` a hand's questions and wakes,
+  person, and the shared outcome of the feature review they are read from, and `approval.py` the
+  feature's one approval screen; `queue.py` the person's ranked items, `fleet.py` the Claude Code
+  sessions and their slots, `startable.py` which stories a hand may start and when one is due,
+  `claims.py` who owns a story, `asks.py` a hand's questions and wakes,
   `wakes.py` the text of the messages a hand is sent, `gaps.py` permission gaps, `spikes.py` spike
   questions and answers, `order.py` the build order, `answers.py` the dialog answers the hook
   stores, `inputs.py` the files a hand may hand in; `stage.py` where each story is in the build and
@@ -45,7 +46,8 @@
   story map, written by its owner's engine from the shared records and never read
 - Several operators: `crew.py` who crews a feature and its join item, `settings.py` the team's
   settings issue and its flags, `reassign.py` a story that changed hands mid-build and the hand it
-  stops, `feature_items.py` the items of a feature, by whether the reader plans or only crews it
+  stops, `feature_items.py` the items of a feature, by whether the reader plans or only crews it,
+  `drafts.py` a story's draft state as every machine reads it
 - `monitors/monitors.json` registers `watch.sh`, the watcher every session runs; in a session that
   is neither captain nor hand it parks rather than exits, since an exit costs a model turn
 - `frame.py` lays the board out to a width and `tui.py` draws it full screen, row by row in plain

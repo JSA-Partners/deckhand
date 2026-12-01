@@ -240,9 +240,9 @@ their own machine.
   feature you do not crew, with an unassigned story ready to start, puts that item in your queue.
   `Not now` quiets it until the feature's approval changes. Only a crew member starts its stories.
 - **What each reaches.** Planning items, such as sections, drafts, spikes and findings, reach the
-  owner only. Approval and re-approval are the owner's alone, since their readiness rests on the
-  owner's machine records, the feature review and drafts. Decision items reach every crew member,
-  and a crew member who is not the owner sees `waiting on NAME`. A story assigned to an operator
+  owner only. Approval, re-approval and decision items reach every crew member, and any of them
+  may answer; the approval names who gave it. While a feature is planned, its owner is its whole
+  crew. An operator outside the crew sees `waiting on NAME`. A story assigned to an operator
   belongs to that operator's engine, whatever the crew.
 - **Team settings.** One canceled issue named `deckhand team settings` holds the number of features
   in progress (1 to 9, default 1) and whether a second sign-off is required (default off). Setup
@@ -251,10 +251,12 @@ their own machine.
   open features than the limit only makes a note, and the engine then loads the features you crew
   and names the rest. `second_signoff` in `.claude/deckhand.toml` is read for nothing.
 - **Shared and local.** Decisions, the story map, tiers and state charts, implementation plans,
-  claims, approvals, sign-offs, voids and after-merge chores are shared records. Each operator
-  writes one snapshot attachment per issue, titled `deckhand records (NAME)`, and every reader
-  takes the highest version of each record across them. Everything else stays in one machine's
-  SQLite file: hand starts, wakes, questions, review rounds and findings, checks, drafts and spikes.
+  claims, drafts, approvals, the outcome of the feature review, sign-offs, voids and after-merge
+  chores are shared records. Each operator writes one snapshot attachment per issue, titled
+  `deckhand records (NAME)`, and every reader takes the highest version of each record across
+  them. Everything else stays in one machine's SQLite file: hand starts, wakes, questions, review
+  rounds and findings, checks and spikes. The machine that runs the feature review shares what its
+  rounds hold, so every crew member's machine reads the same approval gaps.
   The approval and sign-off links and the Story map document are shown and never read.
 - **The creator check.** A reader drops a snapshot whose `writer` is not the attachment's creator in
   Linear, so one operator cannot pass a snapshot off as another's. The check has a limit. Anyone

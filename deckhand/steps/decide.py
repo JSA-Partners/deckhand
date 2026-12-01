@@ -96,7 +96,7 @@ class Decide(StoryStep):
         if feature is None:
             raise Refusal("no feature is open")
         if kind == features.APPROVAL:
-            decisions.owner_approves(feature, self.viewer())
+            decisions.crew_approves(feature, self.viewer())
         at_head = kind in (signoff.KIND, signoff.IN_TUICR)
         head, repo = self._head(subject, team_key(parsed), kind == signoff.KIND) if at_head else ("", "")
         pin = pins.pin(

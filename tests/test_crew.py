@@ -92,12 +92,13 @@ def test_no_join_item_without_an_unassigned_unblocked_story():
     assert crew.join_items(store, [load(store)], BEA) == []
 
 
-def test_waiting_on_names_the_owner_while_a_feature_item_is_due():
+def test_waiting_on_names_the_owner_to_an_operator_outside_the_crew():
     store = owned()
-    assert crew.waiting_on(load(store), BEA) is None
+    joined(store, BEA)
+    assert crew.waiting_on(load(store), CY) is None
     store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
     feature = load(store)
-    assert (crew.waiting_on(feature, BEA), crew.waiting_on(feature, ME)) == (ME, None)
+    assert [crew.waiting_on(feature, who) for who in (CY, BEA, ME)] == [ME, None, None]
 
 
 def test_a_story_assigned_to_me_reaches_me_whoever_crews_the_feature():

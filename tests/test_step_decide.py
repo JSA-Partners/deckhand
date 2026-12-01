@@ -594,29 +594,76 @@ def asked_as(store: FakeStore, capsys, state: Path, args: list[str], answer: str
     return shown["nonce"]
 
 
-def test_only_the_owner_approves_and_the_record_names_who(state: Path, capsys):
+CY = "viewer-3"
+
+
+def crewed() -> tuple[FakeStore, FakeStore]:
     from tests.test_crew import joined
 
     store = approved_ready()
     approve_everything(store)
     store.set_project_lead(P1, "viewer-1")
     joined(store, BEA)
-    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
-    reviewed(store)
-    other = store.operator(BEA, "Bea")
-    with pytest.raises(Refusal, match="^only viewer-1, who owns Alpha, approves it$"):
-        Decide(other).context(["feature-approval", P1, *TEAM])
-    nonce = asked_as(store, capsys, state, ["feature-approval", P1], "Approve")
+    return store, store.operator(BEA, "Bea")
+
+
+def reviewed_on_the_owners_machine(store: FakeStore, tmp_path: Path) -> None:
+    from deckhand.steps.review import FeatureReview
+    from tests.test_step_review import record_round
+
+    record_round(FeatureReview(store), tmp_path)
+
+
+def approved_by_bea(store: FakeStore, other: FakeStore, state: Path, capsys) -> None:
+    from tests.test_feature_items import lines
+
+    assert lines(other, BEA) == lines(store, "viewer-1") == [[queue.REAPPROVE]]
+    capsys.readouterr()
+    nonce = asked_as(other, capsys, state, ["feature-approval", P1], "Approve")
     other.writes.clear()
-    with pytest.raises(Refusal, match="^only viewer-1, who owns Alpha, approves it$"):
-        Decide(other).apply([nonce, *TEAM])
-    assert other.writes == []
-    store.writes.clear()
-    Decide(store).apply([nonce, *TEAM])
-    assert store.writes == [("put_record", "s1", "feature-approval", P1)]
-    feature = features.open_feature(store, "ACME")
-    assert feature is not None and feature.approval is not None and not feature.reapproval_due
-    assert (feature.approval.data["by"], feature.approval.data["name"]) == ("viewer-1", "viewer-1")
+    Decide(other).apply([nonce, *TEAM])
+    assert other.writes == [("put_record", "s1", "feature-approval", P1)]
+    for held in (store, other):
+        feature = features.of_project(held, "ACME", P1)
+        assert features.phase(feature) is features.Phase.BUILDING and not feature.reapproval_due
+        assert feature.approval is not None
+        assert (feature.approval.data["by"], feature.approval.data["name"]) == (BEA, "Bea")
+
+
+def test_a_joined_crew_member_approves_from_another_machine(state: Path, tmp_path: Path, capsys):
+    store, other = crewed()
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed_on_the_owners_machine(store, tmp_path)
+    approved_by_bea(store, other, state, capsys)
+
+
+def test_reapproval_by_a_crew_member_on_another_machine(state: Path, tmp_path: Path, capsys):
+    store, other = crewed()
+    store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
+    mapped(store, "s3")
+    ops.ensure_record(store, "s3", Record(queue.DRAFT, "s3", "d1", "agent:draft", {}))
+    ops.ensure_record(store, "s3", Record(queue.TAKEN, "s3", "d1", "agent:captain", {}))
+    reviewed_on_the_owners_machine(store, tmp_path)
+    approved_by_bea(store, other, state, capsys)
+
+
+def test_a_non_crew_operator_cannot_approve(state: Path, tmp_path: Path, capsys):
+    from tests.test_feature_items import lines
+
+    store, _ = crewed()
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed_on_the_owners_machine(store, tmp_path)
+    outsider = store.operator(CY, "Cy")
+    assert lines(outsider, CY) == []
+    with pytest.raises(Refusal, match="^only the crew of Alpha approves it$"):
+        Decide(outsider).context(["feature-approval", P1, *TEAM])
+    capsys.readouterr()
+    nonce = asked_as(store, capsys, state, ["feature-approval", P1], "Approve")
+    outsider.writes.clear()
+    with pytest.raises(Refusal, match="^only the crew of Alpha approves it$"):
+        Decide(outsider).apply([nonce, *TEAM])
+    assert outsider.writes == []
+    assert features.of_project(store, "ACME", P1).reapproval_due
 
 
 def test_a_feature_decision_acts_on_the_feature_its_subject_names(state: Path, capsys):

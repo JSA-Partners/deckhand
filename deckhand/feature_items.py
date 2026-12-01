@@ -8,7 +8,7 @@ from deckhand.records import Record
 from deckhand.store import Store
 
 
-# A crew member who did not plan the feature answers its decision items; approval needs the owner's own records.
+# A crew member who did not plan the feature answers its decision items and its approval, never its planning.
 def items(
     store: Store,
     feature: Feature,
@@ -19,11 +19,12 @@ def items(
     role: str,
 ) -> list[queue.Item]:
     if role == crew.CREWS:
-        return _decisions(feature)
+        ready = [i for i in _planning(store, feature) if i.lines[0] in (queue.READY, queue.REAPPROVE)]
+        return _decisions(feature) + ready
     if role != crew.PLANS:
         return []
     cap = _cap(feature) if features.replanning(feature) else []
-    found = _findings(feature) + cap + _planning(store, feature, cap)
+    found = _findings(feature) + cap + _planning(store, feature)
     if features.phase(feature) is Phase.BUILDING:
         return found
     restarts, failures = counts
@@ -71,12 +72,13 @@ def _cap(feature: Feature) -> list[queue.Item]:
     return [queue.Item(review.DECISION, 1, name, name, latest.at, 0, lines, next)]
 
 
-def _planning(store: Store, feature: Feature, cap: list[queue.Item]) -> list[queue.Item]:
+def _planning(store: Store, feature: Feature) -> list[queue.Item]:
     if not features.replanning(feature):
         return []
-    own = {p.subject for p in _feature_proposals(feature)}
+    held = features.review_outcome(feature)
+    asked = {p.id for p in held.p1 if p.proposed or held.capped}
     typed = features.review_gap_list(store, feature)
-    shown = [g for g in typed if not (g.kind == review_gaps.P1_KIND and (cap or g.id in own))]
+    shown = [g for g in typed if not (g.kind == review_gaps.P1_KIND and g.id in asked)]
     plain = features.plain_gaps(store, feature)
     covered = len(shown) < len(typed)
     found = [*plain, *(g.person for g in shown)] or (
