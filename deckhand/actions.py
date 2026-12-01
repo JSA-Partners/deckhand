@@ -93,10 +93,21 @@ class PutDocument:
 
 
 @dataclass(frozen=True)
+class Heal:
+    project: str
+    feature: str
+    left: str
+    anchor: str
+    anchor_ref: str
+    record: Record
+
+
+@dataclass(frozen=True)
 class Flush:
     name: str = "outbox"
     projects: tuple[tuple[str, str], ...] = ()
     shares: tuple[tuple[str, Record], ...] = ()
+    heals: tuple[Heal, ...] = ()
 
 
 Mirror = Attach | PutDocument

@@ -19,6 +19,7 @@ from deckhand import (
     spikes,
     stalls,
     startable,
+    strays,
     turns,
     wakes,
 )
@@ -125,7 +126,7 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
             found += turns.finished(tick, chore) + turns.answers(tick, chore) + turns.nudges(tick, chore)
         found += turns.prompted(tick) + delivery.deliver(tick, reading.held)
         for feature in reading.worked:
-            works = startable.startable(store, feature, tick.me, facts.clones)
+            works = strays.guarded(store, feature, startable.startable(store, feature, tick.me, facts.clones))
             found += _start(tick, feature, crew.reach(feature, tick.me, works))
         for chore in reading.chores:
             found += _start(tick, chore, startable.after_merge(chore, tick.me, facts.clones))
@@ -142,11 +143,17 @@ def _flush(facts: Facts, store: Store) -> list[Flush]:
     reading = facts.reading
     held = reading.held if reading is not None else []
     me = reading.me if reading is not None else None
-    shares = tuple(found for f in held if (found := _unshared(store, f, me)) is not None)
-    if not facts.outbox and not shares:
+    loaded = [*reading.crewed, *reading.others] if reading is not None else []
+    heals = tuple(heal for f in loaded for heal in strays.heals(store, f, me))
+    healed = {heal.project for heal in heals if heal.record.kind == review_gaps.KIND}
+    shares = tuple(
+        found for f in held if f.project["id"] not in healed and (found := _unshared(store, f, me)) is not None
+    )
+    if not facts.outbox and not shares and not heals:
         return []
     leadless = [f for f in held if not f.project["lead"] and phase(f) is not Phase.RELEASED]
-    return [Flush(projects=tuple((f.project["id"], f.project["name"]) for f in leadless), shares=shares)]
+    projects = tuple((f.project["id"], f.project["name"]) for f in leadless)
+    return [Flush(projects=projects, shares=shares, heals=heals)]
 
 
 # A feature reviewed before its outcome was shared gets it from its owner's machine, the one holding the rounds.

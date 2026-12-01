@@ -241,6 +241,9 @@ class LinearStore(Store):
     def recorded(self, kind: str) -> list[str]:
         return sorted(set(self._records.recorded(kind)) | set(self._cache.recorded(kind)))
 
+    def project_records(self, project: str) -> list[shared.Shared]:
+        return self._cache.project_records(project)
+
     def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]:
         return self._snapshots.flush(home)
 

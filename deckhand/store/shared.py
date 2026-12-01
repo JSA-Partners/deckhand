@@ -52,6 +52,10 @@ def is_shared(kind: str) -> bool:
     return kind in SHARED_KINDS
 
 
+def project_of(record: Record) -> str | None:
+    return record.subject.partition(":")[0] if record.kind in FEATURE_KINDS else None
+
+
 def _version(value: Any) -> bool:
     return type(value) is int and 0 < value < LIMIT
 

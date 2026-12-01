@@ -31,6 +31,7 @@ class Feature:
     records: dict[str, list[Record]] = field(default_factory=dict)
     version: str | None = None
     shared: dict[tuple[str, str], Record] = field(default_factory=dict)
+    issues: frozenset[str] | None = None
 
     @property
     def approval(self) -> Record | None:
@@ -234,8 +235,9 @@ def refreshed(feature: Feature, records: dict[str, list[Record]]) -> Feature:
 def load(store: Store, project: dict) -> Feature:
     stories = store.project_issues(project["id"])
     records = {s["id"]: owned(s, store.records(s["id"])) for s in stories}
-    gone = [store.records(id) for id in store.archived_issues(project["id"]) if id not in records]
-    feature = Feature(project, stories, records, shared=feature_records([*records.values(), *gone]))
+    archived = [id for id in store.archived_issues(project["id"]) if id not in records]
+    held = feature_records([*records.values(), *(store.records(id) for id in archived)])
+    feature = Feature(project, stories, records, shared=held, issues=frozenset([*records, *archived]))
     if phase(feature) is not Phase.RELEASED:
         feature.version = versions.feature_version(store, feature)
     return feature

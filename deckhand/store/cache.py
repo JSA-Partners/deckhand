@@ -149,6 +149,11 @@ class SharedCache:
         with opened(self._path) as db:
             return sorted({s.issue for s in self._held(db) if s.record.kind == kind})
 
+    def project_records(self, project: str) -> list[Shared]:
+        with opened(self._path) as db:
+            held = self._held(db)
+        return [s for s in held if shared.project_of(s.record) == project]
+
     def next_version(self, kind: str, subject: str) -> int:
         with opened(self._path) as db:
             return self._next(db, kind, subject)

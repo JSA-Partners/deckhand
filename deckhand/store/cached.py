@@ -7,6 +7,7 @@ from typing import Any
 from deckhand.records import Record
 from deckhand.ref import Ref
 from deckhand.store import Store
+from deckhand.store.shared import Shared
 
 READS = frozenset(
     {
@@ -44,7 +45,7 @@ WRITES = frozenset(
 )
 
 
-PASSES = frozenset({"assignee", "attachments_of", "archived_issues", "waiting"})
+PASSES = frozenset({"assignee", "attachments_of", "archived_issues", "waiting", "project_records"})
 
 
 class CachedStore(Store):
@@ -119,6 +120,9 @@ class CachedStore(Store):
 
     def recorded(self, kind: str) -> list[str]:
         return self._inner.recorded(kind)
+
+    def project_records(self, project: str) -> list[Shared]:
+        return self._inner.project_records(project)
 
     def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]:
         return self._inner.flush(home)

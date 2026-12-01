@@ -5,6 +5,7 @@ from typing import Protocol
 
 from deckhand.records import Record
 from deckhand.ref import Ref
+from deckhand.store.shared import Shared
 
 
 def require_flat(metadata: dict[str, str | int]) -> None:
@@ -53,6 +54,8 @@ class Store(Protocol):
     def records(self, issue: str) -> list[Record]: ...
 
     def recorded(self, kind: str) -> list[str]: ...
+
+    def project_records(self, project: str) -> list[Shared]: ...
 
     def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]: ...
 

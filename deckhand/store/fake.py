@@ -15,7 +15,7 @@ from deckhand.records import Clock, Record
 from deckhand.ref import Ref
 from deckhand.store import Store, require_flat
 from deckhand.store.local import require_id
-from deckhand.store.shared import is_shared
+from deckhand.store.shared import Shared, is_shared, project_of
 
 
 def _branch_name(team: str, number: int, title: str) -> str:
@@ -41,6 +41,7 @@ class FakeStore(Store):
         self._documents: dict[str, dict[str, Any]] = {}
         self._records: dict[str, list[Record]] = {}
         self._shared: dict[str, list[Record]] = {}
+        self._writers: dict[tuple[str, str, str], str] = {}
         self._attachments: dict[str, dict[str, dict[str, Any]]] = {}
         self._relations: list[list[str]] = []
         self._numbers: dict[str, int] = {}
@@ -52,7 +53,7 @@ class FakeStore(Store):
     def operator(self, viewer: str, name: str) -> FakeStore:
         other = FakeStore(self._now, viewer)
         other._name = name
-        shared = ("_issues", "_projects", "_documents", "_shared", "_attachments", "_relations", "_numbers")
+        shared = ("_issues", "_projects", "_documents", "_shared", "_writers", "_attachments", "_relations", "_numbers")
         for held in (*shared, "_repositories"):
             setattr(other, held, getattr(self, held))
         return other
@@ -203,6 +204,7 @@ class FakeStore(Store):
         held = (self._shared if shared else self._records).setdefault(issue, [])
         held[:] = [r for r in held if (r.kind, r.subject) != (record.kind, record.subject)]
         held.append(replace(record, at=self._now(), seq=seq if shared else 0))
+        self._writers[issue, record.kind, record.subject] = self._viewer
         held.sort(key=lambda r: (r.kind, r.subject))
         self._wrote("put_record", issue, record.kind, record.subject)
 
@@ -213,6 +215,14 @@ class FakeStore(Store):
     def recorded(self, kind: str) -> list[str]:
         held = (self._shared if is_shared(kind) else self._records).items()
         return sorted(issue for issue, found in held if any(r.kind == kind for r in found))
+
+    def project_records(self, project: str) -> list[Shared]:
+        return [
+            Shared("", issue, record, record.seq, self._writers.get((issue, record.kind, record.subject), ""))
+            for issue, held in sorted(self._shared.items())
+            for record in held
+            if project_of(record) == project
+        ]
 
     def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]:
         return []
@@ -273,6 +283,9 @@ class FakeStore(Store):
 
     def archive_issue(self, id: str) -> None:
         self._issues[id]["archived"] = True
+
+    def move_issue(self, id: str, project: str | None) -> None:
+        self._issues[id]["project"] = project
 
     def archived_issues(self, project: str) -> list[str]:
         return [i["id"] for i in self._project_issues(project) if i["archived"]]

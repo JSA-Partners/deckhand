@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
-from deckhand import chores, claims, config, crew, drafts, features, fleet, git, order, queue, settings, stage
+from deckhand import chores, claims, config, crew, drafts, features, fleet, git, order, queue, settings, stage, strays
 from deckhand.features import Feature, Phase
 from deckhand.policy import Policy
 from deckhand.records import Record
@@ -69,6 +69,7 @@ def read(
     me = _me(person, notes)
     limits = _settings(store, team, notes)
     found = _open(store, team, me, limits.features_in_progress, notes)
+    notes += [line for f in found for line in strays.notes(store, f, me)]
     crewed = crew.ordered(found, me)
     opened = [*crewed, *[f for f in found if f not in crewed]]
     others = [f for f in found if not any(f is held for held in crewed)]

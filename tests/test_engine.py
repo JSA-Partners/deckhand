@@ -127,7 +127,7 @@ class Down:
         method = getattr(self.inner, name)
 
         def called(*args: Any, **kwargs: Any) -> Any:
-            if name not in ("records", "put_record", "recorded", "waiting", "archived_issues"):
+            if name not in ("records", "put_record", "recorded", "waiting", "archived_issues", "project_records"):
                 self.calls += 1
                 if self.down:
                     raise self.error

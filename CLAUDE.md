@@ -47,7 +47,8 @@
 - Several operators: `crew.py` who crews a feature and its join item, `settings.py` the team's
   settings issue and its flags, `reassign.py` a story that changed hands mid-build and the hand it
   stops, `feature_items.py` the items of a feature, by whether the reader plans or only crews it,
-  `drafts.py` a story's draft state as every machine reads it
+  `drafts.py` a story's draft state as every machine reads it, `strays.py` a feature record left
+  on a story that moved out of its feature, which its writer's engine writes again on the anchor
 - `monitors/monitors.json` registers `watch.sh`, the watcher every session runs; in a session that
   is neither captain nor hand it parks rather than exits, since an exit costs a model turn
 - `frame.py` lays the board out to a width and `tui.py` draws it full screen, row by row in plain
