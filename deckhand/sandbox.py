@@ -59,7 +59,8 @@ def _write_base(entry: str) -> Path:
 
 def _never_read(protected: Protected, *more: Path) -> Callable[[Path], Path | None]:
     home = forms(Path.home())
-    secrets = [*protected.secrets, *forms(*(Path.home() / name for name in NEVER_READ), *more)]
+    claude = (claude_dir(), claude_dir() / ".claude.json")
+    secrets = [*protected.secrets, *forms(*(Path.home() / name for name in NEVER_READ), *claude, *more)]
 
     def opened(path: Path) -> Path | None:
         if any(_key(path) == _key(root) for root in home):
