@@ -417,3 +417,10 @@ def test_refresh_detached_never_moves_the_clone_through_a_worktree_without_its_g
     branch = subprocess.run(["git", "symbolic-ref", "--short", "HEAD"], cwd=clone, capture_output=True, text=True)
     assert branch.stdout.strip() == "main"
     assert sha == git.head(path)
+
+
+def test_refresh_detached_leaves_the_clone_status_clean(tmp_path: Path) -> None:
+    clone = init_clone(tmp_path)
+    git.refresh_detached(clone, git.worktree_path(clone, "planning"), "HEAD")
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=clone, capture_output=True, text=True)
+    assert status.stdout == ""

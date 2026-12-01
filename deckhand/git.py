@@ -94,6 +94,7 @@ def is_worktree(clone: Path, path: Path, runner: Runner = run) -> bool:
 
 
 def refresh_detached(clone: Path, path: Path, ref: str, runner: Runner = run) -> str:
+    exclude_worktrees(clone, runner)
     if is_worktree(clone, path, runner):
         call(["git", "checkout", "--detach", ref], path, runner)
         return head(path, runner)
