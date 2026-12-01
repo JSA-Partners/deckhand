@@ -293,3 +293,13 @@ def test_a_lead_with_no_name_reads_as_a_teammate_in_the_facts():
     store.set_project_lead(create_id("ACME:Alpha", "feature"), "viewer-2")
     store._projects[create_id("ACME:Alpha", "feature")]["lead_name"] = None
     assert [f["owner"] for f in read(store).facts["features"]] == ["a teammate"]
+
+
+def test_a_started_feature_with_every_story_finished_is_not_named_in_the_over_limit_note():
+    store = setup()
+    store.set_project_lead(create_id("ACME:Alpha", "feature"), ME)
+    opened_next(store)
+    store.set_issue_state("s3", "Done")
+    found = read(store)
+    assert found.notes == [] and found.facts["feature"] == "Alpha"
+    assert [f["name"] for f in found.facts["features"]] == ["Alpha"]
