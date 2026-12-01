@@ -12,6 +12,7 @@ from deckhand.store.fake import FakeStore
 from tests.conftest import CountingStore
 
 P1 = create_id("ACME:Alpha", "feature")
+LATER = "9999-12-31T00:00:00.000Z"
 
 
 def open_feature(store: FakeStore) -> features.Feature:
@@ -121,14 +122,25 @@ def test_provenance_is_not_part_of_the_version():
         planning.save_section(store, feature, name, f"The {name}.", drafted=name != "Frame")
     version = versions.feature_version(store, feature)
     store.writes.clear()
-    planning.mark_approved(store, feature, "Ada")
+    planning.mark_project(store, P1, "Ada", LATER)
     assert len(store.writes) == len(planning.SECTIONS) - 1
     assert planning.provenance(store, feature, "Shape") == "Drafted by an agent; approved by Ada with the feature."
     assert planning.provenance(store, feature, "Frame") == planning.WRITTEN
     assert versions.feature_version(store, feature) == version
     store.writes.clear()
-    planning.mark_approved(store, feature, "Bea")
+    planning.mark_project(store, P1, "Bea", LATER)
     assert store.writes == []
     store.put_document(create_id(P1, "section:Facts"), P1, "Facts", f"{planning.LEGACY}\n\nThe Facts.", True)
     assert planning.provenance(store, feature, "Facts") == planning.LEGACY
     assert versions.feature_version(store, feature) == version
+
+
+def test_a_section_saved_after_the_approval_stays_drafted():
+    store = FakeStore()
+    feature = open_feature(store)
+    planning.save_section(store, feature, "Frame", "The frame.", drafted=True)
+    found = store.project_documents(P1)[0]
+    planning.save_section(store, feature, "Shape", "The shape.", drafted=True)
+    planning.mark_project(store, P1, "Ada", found["at"])
+    assert planning.provenance(store, feature, "Frame") == planning.APPROVED.format(name="Ada")
+    assert planning.provenance(store, feature, "Shape") == planning.DRAFTED

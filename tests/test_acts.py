@@ -38,6 +38,7 @@ from tests.conftest import CountingStore
 from tests.shell import Shell, World, row
 from tests.test_feature_approval import P1
 from tests.test_mirror import CONTRACT, named
+from tests.test_planning import LATER
 from tests.test_reconcile import story
 from tests.test_shared import PROJECT, STORY, A, Flaky, approval, creates, legacy, team
 from tests.test_step_hand import ME, building, clone, state
@@ -713,7 +714,7 @@ def test_a_mark_reads_once_rewrites_only_drafted_sections_then_its_digest(rows: 
     app.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
     drafted_sections(app)
     app.writes.clear()
-    mark = MarkApproved(f"mirror:{P1}", f"mirror:{P1}:approved", "d1", P1, "Ada")
+    mark = MarkApproved(f"mirror:{P1}", f"mirror:{P1}:approved", "d1", P1, "Ada", LATER)
     counting = CountingStore(app)
     assert Acts(rows, LocalRecords(db), lambda: app, Shell(), app=lambda: counting).run(mark) is None
     assert counting.calls == {"project_documents": 1, "put_document": 1}
@@ -721,6 +722,27 @@ def test_a_mark_reads_once_rewrites_only_drafted_sections_then_its_digest(rows: 
     assert planning.provenance(app, feature, "Frame") == planning.APPROVED.format(name="Ada")
     assert planning.provenance(app, feature, "Contract") == planning.WRITTEN
     assert rows.keyed(mirror.PREFIX) == {mark.key: {"digest": "d1"}}
+
+
+def test_a_section_redrafted_between_the_read_and_the_mark_stays_drafted(rows: LocalState, db: Path):
+    from tests.test_feature_approval import approve_everything, setup
+    from tests.test_mirror import led_by
+    from tests.test_sections import sample
+
+    store = setup()
+    feature = features.load(store, store.project(P1))
+    for name in planning.SECTIONS:
+        planning.save_section(store, feature, name, sample(name), True)
+    approve_everything(store)
+    led_by(named(store), ME)
+    [mark] = mirror.marks(features.load(store, store.project(P1)), {}, ME)
+    planning.save_section(store, feature, "Contract", "POST /orders returns 202.", True)
+    assert Acts(rows, LocalRecords(db), lambda: store, Shell(), app=lambda: store).run(mark) is None
+    assert planning.provenance(store, feature, "Contract") == planning.DRAFTED
+    assert planning.provenance(store, feature, "Frame") == planning.APPROVED.format(name="Ada")
+    done = {key: body["digest"] for key, body in rows.keyed(mirror.PREFIX).items()}
+    assert mirror.marks(features.load(store, store.project(P1)), done, ME) == []
+    assert mirror.marks(features.load(store, store.project(P1)), {}, ME) == []
 
 
 def test_a_failed_mark_leaves_no_digest(rows: LocalState, db: Path, monkeypatch: pytest.MonkeyPatch):
@@ -731,7 +753,7 @@ def test_a_failed_mark_leaves_no_digest(rows: LocalState, db: Path, monkeypatch:
     app.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
     drafted_sections(app)
     monkeypatch.setattr(app, "put_document", down)
-    mark = MarkApproved(f"mirror:{P1}", f"mirror:{P1}:approved", "d1", P1, "Ada")
+    mark = MarkApproved(f"mirror:{P1}", f"mirror:{P1}:approved", "d1", P1, "Ada", LATER)
     line = Acts(rows, LocalRecords(db), lambda: app, Shell(), app=lambda: app).run(mark)
     assert line == f"mirror:{P1}: network: Linear is unreachable"
     assert rows.keyed(mirror.PREFIX) == {}

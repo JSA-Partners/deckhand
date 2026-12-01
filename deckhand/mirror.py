@@ -86,7 +86,9 @@ def marks(feature: features.Feature, mirrored: Mapping[str, str], me: str) -> li
     project, name = feature.project["id"], str(record.data["name"])
     digest = content_hash(json.dumps([record.version, name]))
     key = f"{PREFIX}{project}:approved"
-    return [] if mirrored.get(key) == digest else [MarkApproved(f"{PREFIX}{project}", key, digest, project, name)]
+    if mirrored.get(key) == digest:
+        return []
+    return [MarkApproved(f"{PREFIX}{project}", key, digest, project, name, record.at)]
 
 
 # A fresh state folder holds no map records, so it never overwrites the map with an empty one.

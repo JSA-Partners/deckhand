@@ -195,7 +195,7 @@ class Decide(StoryStep):
                 with LocalState(default_path()) as rows:
                     rows.drop(watch.HOLD)
                 try:
-                    planning.mark_project(store, pending.subject, name)
+                    _mark(store, pending, name)
                 except LinearError:
                     print(UNMARKED)
             print(f"done: recorded {pending.kind} for {pending.subject} on {_where(pending)}")
@@ -218,6 +218,14 @@ def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> 
     elif kind in dialogs.KINDS:
         return features.owning(store, team, subject)
     return features.open_feature(store, team, claims.local_me())
+
+
+def _mark(store: Store, pending: decisions.Pending, name: str) -> None:
+    held = [
+        r for r in store.records(pending.stories[0]) if r.kind == features.APPROVAL and r.subject == pending.subject
+    ]
+    if held:
+        planning.mark_project(store, pending.subject, name, max(r.at for r in held))
 
 
 def _no_flags(kind: str, parsed: dict) -> None:

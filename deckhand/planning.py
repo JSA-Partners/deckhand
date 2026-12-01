@@ -73,15 +73,12 @@ def next_section(store: Store, feature: Feature) -> str | None:
     return None if feature.stories else STORY_MAP
 
 
-def mark_approved(store: Store, feature: Feature, name: str) -> None:
-    mark_project(store, feature.project["id"], name)
-
-
-def mark_project(store: Store, project: str, name: str) -> None:
+# A section saved after the approval is left drafted: the approval did not see it.
+def mark_project(store: Store, project: str, name: str, approved_at: str) -> None:
     held = {d["id"]: d for d in store.project_documents(project)}
     for section_name in SECTIONS:
         id = ops.create_id(project, "section:" + section_name)
         found = held.get(id)
         line, rest = _split(found["body"]) if found else (None, "")
-        if line == DRAFTED:
+        if line == DRAFTED and found is not None and found["at"] <= approved_at:
             store.put_document(id, project, section_name, f"{APPROVED.format(name=name)}\n\n{rest}", True)

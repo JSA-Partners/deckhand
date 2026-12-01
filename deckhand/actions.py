@@ -99,6 +99,7 @@ class MarkApproved:
     digest: str
     project: str
     approver: str
+    approved_at: str
 
 
 @dataclass(frozen=True)

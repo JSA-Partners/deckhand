@@ -125,7 +125,7 @@ class Acts:
             self._app().put_document(action.id, action.parent, action.title, action.body, project=True)
             self._state.put(action.key, {"digest": action.digest})
         elif isinstance(action, MarkApproved):
-            planning.mark_project(self._app(), action.project, action.approver)
+            planning.mark_project(self._app(), action.project, action.approver, action.approved_at)
             self._state.put(action.key, {"digest": action.digest})
 
     # The lead goes first, since a landed flush deletes the legacy approvals it is read from.
