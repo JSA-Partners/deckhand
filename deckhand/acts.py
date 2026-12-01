@@ -115,7 +115,10 @@ class Acts:
     # The lead goes first, since a landed flush deletes the legacy approvals it is read from.
     def _flush(self, action: Flush) -> str | None:
         store = self._person()
-        lines = store.lead_missing(action.projects) + store.flush()
+        lines = store.lead_missing(action.projects)
+        for issue, record in action.shares:
+            ops.ensure_record(store, issue, record)
+        lines += store.flush()
         return "; ".join(lines) or None
 
     def _require_claude(self) -> None:

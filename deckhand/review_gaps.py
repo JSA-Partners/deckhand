@@ -127,7 +127,7 @@ class Outcome:
     accepted: tuple[str, ...] = ()
 
     def data(self) -> dict:
-        return asdict(self)
+        return json.loads(json.dumps(asdict(self)))
 
     @classmethod
     def read(cls, data: dict) -> Outcome | None:
@@ -221,7 +221,3 @@ def outcome_gaps(found: Outcome, at: str, ref: str) -> list[Gap]:
     held = {item.id for item in found.p1}
     p1 = [_p1_gap(found, item, ref) for item in found.p1]
     return p1 + [_delivery_gap(item, ref) for item in found.delivery if item.id not in held]
-
-
-def feature_gaps(project: str, records: list[Record], at: str, ref: str) -> list[Gap]:
-    return outcome_gaps(outcome(project, records), at, ref)

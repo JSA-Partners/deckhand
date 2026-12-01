@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, sandbox, stalls, wakes
+from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, review_gaps, sandbox, stalls, wakes
 from deckhand.actions import Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
@@ -749,3 +749,14 @@ def test_a_failed_flush_returns_its_lines_as_the_engine_line(rows: LocalState, d
     line = "Linear did not take the records for ACME-1 yet: network: Linear is unreachable"
     assert executor.run(Flush()) == line
     assert executor.run(Flush()) is None and store.waiting() == 0
+
+
+def test_flush_writes_each_review_outcome_it_carries(rows: LocalState, db: Path):
+    fake = team()
+    client = Flaky(fake)
+    store = LinearStore(client, LocalRecords(db))
+    outcome = review_gaps.shared(PROJECT, [])
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell())
+    assert executor.run(Flush(shares=((STORY, outcome),))) is None
+    assert [r for r in store.records(STORY) if r.kind == review_gaps.KIND] == [outcome]
+    assert len(creates(client)) == 1 and store.waiting() == 0

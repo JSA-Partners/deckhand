@@ -17,9 +17,11 @@ from deckhand import (
     fleet,
     implplan,
     mirror,
+    ops,
     planning,
     queue,
     reading,
+    review_gaps,
     spikes,
     stalls,
     wakes,
@@ -1310,8 +1312,25 @@ def test_reconcile_emits_flush_only_when_something_waits(clone: Path):
     assert flushes(reconcile(facts(store, cap=0, outbox=2), store)) == [leadless]
     assert flushes(reconcile(facts(store, cap=0, outbox=2, readable=False), store)) == []
     assert flushes(reconcile(facts(store, cap=0, outbox=2, busy=frozenset({"outbox"})), store)) == []
-    store.set_project_lead(feature.project["id"], ME)
+    store.set_project_lead(feature.project["id"], BEA)
     assert flushes(reconcile(facts(store, cap=0, outbox=2), store)) == [Flush()]
+
+
+def test_flush_shares_the_review_outcome_of_an_owned_feature_that_has_none(clone: Path):
+    store = building()
+    feature = features.current(store, "ACME")
+    assert feature is not None
+    project = feature.project["id"]
+    assert flushes(reconcile(facts(store, cap=0), store)) == []
+    store.set_project_lead(project, ME)
+    records = [r for s in feature.live for r in store.records(s["id"])]
+    share = ("s1", review_gaps.shared(project, records))
+    assert flushes(reconcile(facts(store, cap=0), store)) == [Flush(shares=(share,))]
+    store.set_project_lead(project, BEA)
+    assert flushes(reconcile(facts(store, cap=0), store)) == []
+    store.set_project_lead(project, ME)
+    ops.ensure_record(store, *share)
+    assert flushes(reconcile(facts(store, cap=0), store)) == []
 
 
 def test_flush_names_every_held_leadless_feature(clone: Path):

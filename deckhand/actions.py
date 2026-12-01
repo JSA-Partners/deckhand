@@ -96,6 +96,7 @@ class PutDocument:
 class Flush:
     name: str = "outbox"
     projects: tuple[tuple[str, str], ...] = ()
+    shares: tuple[tuple[str, Record], ...] = ()
 
 
 Mirror = Attach | PutDocument

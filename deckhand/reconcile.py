@@ -4,7 +4,23 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from deckhand import asks, chores, crew, delivery, fleet, mirror, order, queue, spikes, stalls, startable, turns, wakes
+from deckhand import (
+    asks,
+    chores,
+    crew,
+    delivery,
+    features,
+    fleet,
+    mirror,
+    order,
+    queue,
+    review_gaps,
+    spikes,
+    stalls,
+    startable,
+    turns,
+    wakes,
+)
 from deckhand.actions import Action, Adopt, Flush, Launch, Leave, Post, Remove, Resume, Stop
 from deckhand.features import Feature, Phase, phase
 from deckhand.launch import SPIKE
@@ -96,7 +112,7 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
     if facts.read.note:
         return []
     removed, sessions = _copies(facts)
-    found: list[Action] = [*removed, *_adopt(facts, sessions), *_flush(facts)]
+    found: list[Action] = [*removed, *_adopt(facts, sessions), *_flush(facts, store)]
     reading = facts.reading
     if reading is not None and reading.me is not None:
         tick = _Tick(facts, sessions, reading.me, used(facts), set(facts.busy), set(reserved(facts)))
@@ -121,12 +137,30 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
     return [action for action in found if action.name not in facts.busy]
 
 
-def _flush(facts: Facts) -> list[Flush]:
-    if not facts.outbox or not facts.readable:
+def _flush(facts: Facts, store: Store) -> list[Flush]:
+    if not facts.readable:
         return []
-    held = facts.reading.held if facts.reading is not None else []
+    reading = facts.reading
+    held = reading.held if reading is not None else []
+    me = reading.me if reading is not None else None
+    shares = tuple(found for f in held if (found := _unshared(store, f, me)) is not None)
+    if not facts.outbox and not shares:
+        return []
     leadless = [f for f in held if not f.project["lead"] and phase(f) is not Phase.RELEASED]
-    return [Flush(projects=tuple((f.project["id"], f.project["name"]) for f in leadless))]
+    return [Flush(projects=tuple((f.project["id"], f.project["name"]) for f in leadless), shares=shares)]
+
+
+# A feature reviewed before its outcome was shared gets it from its owner's machine, the one holding the rounds.
+def _unshared(store: Store, feature: Feature, me: str | None) -> tuple[str, Record] | None:
+    project = feature.project["id"]
+    if me is None or features.owner(feature)[0] != me or phase(feature) is Phase.RELEASED:
+        return None
+    if (review_gaps.KIND, project) in feature.shared:
+        return None
+    records = [r for s in feature.live for r in feature.records.get(s["id"], [])]
+    if not feature.live or not review_gaps.outcome(project, records).reviewed:
+        return None
+    return features.anchor(store, feature)["id"], review_gaps.shared(project, records)
 
 
 # The link reads only the current feature's Contract, so an older feature's approvals are not resent.
