@@ -19,6 +19,7 @@ from deckhand.steps.stories import Stories
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
+from tests.test_sections import SAMPLES
 from tests.test_skills import named_commands, split
 from tests.test_step_feature import Git
 
@@ -26,6 +27,10 @@ TEAM: list[str] = []
 NOW = datetime(2026, 11, 20, 9, 15, tzinfo=UTC)
 ITEM = "Keep orders in one table"
 DECISION = {"item": ITEM, "draft": "Yes"}
+
+
+def written(section: str) -> str:
+    return json.dumps(SAMPLES[section]) if section in SAMPLES else f"The {section} of Alpha."
 
 
 class Session:
@@ -106,7 +111,7 @@ def test_a_feature_is_planned_approved_and_voided_by_a_contract_change(
     session.decide("budget", alpha, "Two weeks")
 
     for section in planning.SECTIONS:
-        session.save(section, f"The {section} of Alpha.")
+        session.save(section, written(section))
     assert "next: story map" in session.run("plan", "context", *TEAM)
 
     stories = [
@@ -193,7 +198,7 @@ def test_planning_flow_from_new_to_approval(tmp_path: Path, monkeypatch: pytest.
     session.decide("budget", alpha, "Two weeks")
     for section in planning.SECTIONS:
         if section != "Contract":
-            session.run("plan", "apply", section, *TEAM, "--drafted", "--file", session.write("s.md", section))
+            session.run("plan", "apply", section, *TEAM, "--drafted", "--file", session.write("s.md", written(section)))
     entry = {"key": "queue", "title": "Queue orders", "outcome": "Queued once.", "repository": "api"}
     entry |= {"depends_on": [], "unknowns": [], "new_here": [], "tier": "none", "decisions": [DECISION]}
     session.run("stories", "apply", *TEAM, "--file", session.write("map.json", json.dumps([entry])))
@@ -287,7 +292,7 @@ def test_the_feature_skill_alone_reaches_building(tmp_path: Path, monkeypatch: p
     [alpha] = (p["id"] for p in store.team_projects("ACME"))
     for section in planning.SECTIONS:
         assert section in session.skill("plan", "context", *TEAM)
-        path = session.write(f"{section}.md", f"The {section} of Alpha.")
+        path = session.write(f"{section}.md", written(section))
         session.skill("plan", "apply", section, *TEAM, "--file", path, "--drafted")
 
     assert "decisions: " in session.skill("stories", "context", *TEAM)

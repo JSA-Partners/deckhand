@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from deckhand import launch, planning, versions
+from deckhand import launch, planning, sections, versions
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.store import Store
@@ -103,7 +103,8 @@ def text(spec: Spec) -> str:
 
 
 def planning_text(store: Store, feature: Feature, names: tuple[str, ...]) -> str:
-    return _blocks([(name, planning.section(store, feature, name)) for name in names])
+    shown = [(name, planning.section(store, feature, name)) for name in names]
+    return _blocks([(name, None if body is None else sections.markdown(body)) for name, body in shown])
 
 
 def pointer(ref: str) -> str:

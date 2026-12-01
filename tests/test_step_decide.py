@@ -42,6 +42,7 @@ from tests.test_clock import budgeted
 from tests.test_feature_approval import approve_everything, mapped, reviewed, setup
 from tests.test_implplan import manifest
 from tests.test_queue import alpha, started
+from tests.test_sections import sample
 
 P1 = create_id("ACME:Alpha", "feature")
 
@@ -727,7 +728,7 @@ def test_a_feature_decision_acts_on_the_feature_its_subject_names(state: Path, c
     store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
     beta_feature = features.of_project(store, "ACME", beta)
     for name in planning.SECTIONS:
-        planning.save_section(store, beta_feature, name, f"The {name} of Beta.", False)
+        planning.save_section(store, beta_feature, name, sample(name, "Beta"), False)
     mapped(store, "s3")
     target = content_hash(features.review_text(store, features.of_project(store, "ACME", beta)))
     clean = review.round_record(beta, "feature", review.RoundPlan(1, scoped=False, base_hash=""), target, [])
@@ -867,3 +868,36 @@ def test_the_budget_refuses_flags_it_does_not_take(state: Path, extra: list[str]
     with pytest.raises(Refusal, match=f"{named} does not apply to budget"):
         Decide(store, now=lambda: STARTED).context(["budget", P1, *extra, *TEAM])
     assert store.writes == []
+
+
+def drafted_again(store: FakeStore) -> None:
+    feature = features.of_project(store, "ACME", P1)
+    for name in planning.SECTIONS:
+        planning.save_section(store, feature, name, sample(name), True)
+
+
+def approved_names(store: FakeStore) -> set[str | None]:
+    feature = features.of_project(store, "ACME", P1)
+    return {planning.provenance(store, feature, name) for name in planning.SECTIONS}
+
+
+def test_approval_marks_drafted_sections_approved_and_stays_current(state: Path, tmp_path: Path, capsys):
+    store = approved_ready()
+    drafted_again(store)
+    assert approved_names(store) == {planning.DRAFTED}
+    asked_approval(store, capsys, state, "Approve")
+    assert approved_names(store) == {planning.APPROVED.format(name="viewer-1")}
+    feature = features.of_project(store, "ACME", P1)
+    assert (features.phase(feature), feature.reapproval_due) == (features.Phase.BUILDING, False)
+
+    store, other = crewed()
+    drafted_again(store)
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed_on_the_owners_machine(store, tmp_path)
+    capsys.readouterr()
+    nonce = asked_as(other, capsys, state, ["feature-approval", P1], "Approve")
+    Decide(other).apply([nonce, *TEAM])
+    for held in (store, other):
+        assert approved_names(held) == {planning.APPROVED.format(name="Bea")}
+        feature = features.of_project(held, "ACME", P1)
+        assert (features.phase(feature), feature.reapproval_due) == (features.Phase.BUILDING, False)

@@ -5,7 +5,7 @@ from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.store import Store
 
-SECTIONS = ("Contract", "Examples", "Invariants")
+SECTIONS = ("Contract", "Examples", "Invariants", "Pre-mortem", "Facts")
 
 
 def item_answer(records: list[Record], item: str, draft: str) -> str:

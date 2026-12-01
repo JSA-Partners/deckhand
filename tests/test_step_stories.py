@@ -285,9 +285,8 @@ def test_plan_saves_and_prints_a_section(tmp_path: Path, capsys: pytest.CaptureF
     plan.apply(["Frame", *TEAM, "--file", str(path), "--drafted"])
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    saved = planning.section(store, feature, "Frame")
-    assert saved is not None
-    assert saved.startswith("Drafted by an agent, accepted by the person.")
+    assert planning.section(store, feature, "Frame") == "Why we plan."
+    assert planning.provenance(store, feature, "Frame") == planning.DRAFTED
     capsys.readouterr()
     plan.context(["Frame", *TEAM])
     assert "Why we plan." in capsys.readouterr().out

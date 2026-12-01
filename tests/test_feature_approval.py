@@ -5,7 +5,21 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, approval, asks, features, ops, planning, queue, review, settings, stalls, versions
+from deckhand import (
+    answers,
+    approval,
+    asks,
+    decisions,
+    features,
+    ops,
+    planning,
+    queue,
+    review,
+    sections,
+    settings,
+    stalls,
+    versions,
+)
 from deckhand.features import FEATURE_LABEL, Phase
 from deckhand.ops import create_id
 from deckhand.records import Record, content_hash
@@ -15,6 +29,7 @@ from deckhand.steps.feature import Feature
 from deckhand.steps.stories import map_records
 from deckhand.store.fake import FakeStore
 from tests.test_clock import budgeted, started
+from tests.test_sections import sample
 
 P1 = create_id("ACME:Alpha", "feature")
 
@@ -30,7 +45,7 @@ def setup(store: FakeStore | None = None, unsaved: tuple[str, ...] = ()) -> Fake
     budgeted(store, P1)
     feature = load(store)
     for name in (n for n in planning.SECTIONS if n not in unsaved):
-        planning.save_section(store, feature, name, f"The {name} of Alpha.", False)
+        planning.save_section(store, feature, name, sample(name), False)
     store.create_issue("s1", "ACME", "Orders", "Outcome: an order is placed.", P1, ["widgets"])
     store.create_issue("s2", "ACME", "Receipts", "Outcome: a receipt is sent.", P1, ["widgets"])
     return store
@@ -121,7 +136,7 @@ def test_approval_gaps_name_each_unsaved_section_first():
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
     store.create_issue("s1", "ACME", "Orders", "Outcome.", P1, [])
-    planning.save_section(store, load(store), "Shape", "The shape.", False)
+    planning.save_section(store, load(store), "Shape", sample("Shape"), False)
     planning.save_section(store, load(store), "Contract", "The contract.", False)
     gaps = features.approval_gaps(store, "ACME", load(store))
     assert gaps[:7] == [
@@ -302,6 +317,20 @@ def test_decide_context_refuses_feature_approval_with_gaps(state: Path):
     with pytest.raises(Refusal, match="not ready for approval: the Invariants section is not saved"):
         Decide(store).context(["feature-approval", P1, *TEAM])
     assert store.records("s1") == []
+
+
+def test_approval_refuses_while_a_pre_mortem_item_is_open(state: Path):
+    store = setup()
+    mapped(store, "s1")
+    mapped(store, "s2")
+    open_item = {"failures": [{"failure": "the queue drops a message", "closed_by": None}]}
+    planning.save_section(store, load(store), "Pre-mortem", sections.render("Pre-mortem", open_item), False)
+    reviewed(store)
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^the feature is not ready for approval: Pre-mortem item 1 is open: the queue"):
+        Decide(store).context(["feature-approval", P1, *TEAM])
+    assert not (state / decisions.PENDING).exists()
+    assert store.writes == []
 
 
 def test_feature_approval_through_the_dialog_reaches_building(state: Path, capsys: pytest.CaptureFixture[str]):

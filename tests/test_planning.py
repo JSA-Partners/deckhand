@@ -27,11 +27,11 @@ def test_section_records_who_wrote_it():
     feature = open_feature(store)
     planning.save_section(store, feature, "Frame", "The problem.", drafted=False)
     planning.save_section(store, feature, "Shape", "The shape.", drafted=True)
-    assert planning.section(store, feature, "Frame") == "Written by the person.\n\nThe problem."
-    shape = planning.section(store, feature, "Shape")
-    assert shape is not None
-    assert shape.splitlines()[0] == "Drafted by an agent, accepted by the person."
+    assert planning.section(store, feature, "Frame") == "The problem."
+    assert planning.provenance(store, feature, "Frame") == "Written by the person."
+    assert planning.provenance(store, feature, "Shape") == planning.DRAFTED
     assert planning.section(store, feature, "Facts") is None
+    assert planning.provenance(store, feature, "Facts") is None
 
 
 def test_saving_a_section_twice_writes_once():
@@ -94,6 +94,41 @@ def test_a_saved_section_reads_back_through_the_cache_in_the_same_command():
     store = CachedStore(fake)
     assert planning.section(store, feature, "Frame") is None
     planning.save_section(store, feature, "Frame", "First.", drafted=False)
-    assert planning.section(store, feature, "Frame") == "Written by the person.\n\nFirst."
+    assert planning.section(store, feature, "Frame") == "First."
     planning.save_section(store, feature, "Frame", "Second.", drafted=True)
-    assert planning.section(store, feature, "Frame") == f"{planning.DRAFTED}\n\nSecond."
+    assert planning.section(store, feature, "Frame") == "Second."
+    assert planning.provenance(store, feature, "Frame") == planning.DRAFTED
+
+
+def body(store: FakeStore, name: str) -> str:
+    found = store.document(create_id(P1, "section:" + name))
+    assert found is not None
+    return found["body"]
+
+
+def test_a_drafted_section_reads_as_not_yet_approved():
+    store = FakeStore()
+    feature = open_feature(store)
+    planning.save_section(store, feature, "Shape", "The shape.", drafted=True)
+    assert body(store, "Shape") == "Drafted by an agent; the person has not approved it yet.\n\nThe shape."
+    assert planning.section(store, feature, "Shape") == "The shape."
+
+
+def test_provenance_is_not_part_of_the_version():
+    store = FakeStore()
+    feature = open_feature(store)
+    for name in planning.SECTIONS:
+        planning.save_section(store, feature, name, f"The {name}.", drafted=name != "Frame")
+    version = versions.feature_version(store, feature)
+    store.writes.clear()
+    planning.mark_approved(store, feature, "Ada")
+    assert len(store.writes) == len(planning.SECTIONS) - 1
+    assert planning.provenance(store, feature, "Shape") == "Drafted by an agent; approved by Ada with the feature."
+    assert planning.provenance(store, feature, "Frame") == planning.WRITTEN
+    assert versions.feature_version(store, feature) == version
+    store.writes.clear()
+    planning.mark_approved(store, feature, "Bea")
+    assert store.writes == []
+    store.put_document(create_id(P1, "section:Facts"), P1, "Facts", f"{planning.LEGACY}\n\nThe Facts.", True)
+    assert planning.provenance(store, feature, "Facts") == planning.LEGACY
+    assert versions.feature_version(store, feature) == version

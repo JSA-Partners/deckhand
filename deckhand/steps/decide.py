@@ -19,6 +19,7 @@ from deckhand import (
     gh,
     git,
     pins,
+    planning,
     queue,
     review,
     signoff,
@@ -185,9 +186,11 @@ class Decide(StoryStep):
             return
         store = self._store_for_run()
         made = partial(_made, store, pending, team_key(parsed))
-        if decisions.decide(store, pending, state, *self._viewer(), made=made):
+        by, name = self._viewer()
+        if decisions.decide(store, pending, state, by, name, made=made):
             decisions.pending_path(nonce, state).unlink(missing_ok=True)
             if pending.kind == features.APPROVAL:
+                planning.mark_approved(store, features.of_project(store, team_key(parsed), pending.subject), name)
                 with LocalState(default_path()) as rows:
                     rows.drop(watch.HOLD)
             print(f"done: recorded {pending.kind} for {pending.subject} on {_where(pending)}")

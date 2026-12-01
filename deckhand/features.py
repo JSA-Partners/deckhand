@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from enum import Enum
 
-from deckhand import implplan, ops, planning, review_gaps, signoff, versions
+from deckhand import implplan, ops, planning, review_gaps, sections, signoff, versions
 from deckhand.records import Record, content_hash, epoch
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
@@ -108,6 +108,7 @@ def plain_gaps(store: Store, team: str, feature: Feature) -> list[str]:
         for name in planning.SECTIONS
         if planning.section(store, feature, name) is None
     ] + clock.gaps(store, team, feature)
+    gaps += sections.gaps(store, feature, set())
     live = feature.live
     if not live:
         return [*gaps, "the feature has no stories"]
