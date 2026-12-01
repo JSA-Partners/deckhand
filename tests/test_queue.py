@@ -9,6 +9,7 @@ import pytest
 from deckhand import (
     asks,
     chores,
+    cuts,
     deadline,
     features,
     fleet,
@@ -756,3 +757,15 @@ def test_a_draft_hands_question_leaves_the_queue_once_its_feature_no_longer_repl
     assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == []
     store.relate("s1", "s2")
     assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == [asks.ANSWER]
+
+
+def test_a_reshaped_story_starts_fresh_after_approval():
+    def record(kind: str, at: str) -> Record:
+        return Record(kind, "s1", at, HAND, {"kind": queue.STORY_HAND}, at=at)
+
+    old = record(asks.HAND_START, "2026-11-20T00:00:00.000Z")
+    moved = record(cuts.RESHAPED, "2026-11-21T00:00:00.000Z")
+    fresh = record(asks.HAND_START, "2026-11-22T00:00:00.000Z")
+    assert queue.last_start([old]) == old
+    assert queue.last_start([old, moved]) is None
+    assert queue.last_start([old, moved, fresh], queue.STORY_HAND) == fresh

@@ -4,13 +4,15 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, claims, cuts, features, settings, startable, strays
+from deckhand import asks, claims, cuts, features, fleet, settings, startable, strays
+from deckhand.actions import ClosePull, Stop
 from deckhand.features import FEATURE_LABEL, Phase
 from deckhand.ops import create_id
 from deckhand.records import Record
 from deckhand.store.fake import FakeStore
+from tests.shell import Shell, row
 from tests.test_feature_approval import P1
-from tests.test_queue import ME, alpha
+from tests.test_queue import ME, OTHER, alpha
 
 SETTINGS = settings.issue_id("ACME")
 NEW = create_id(f"ACME:reshaped:{P1}:n1", features.PURPOSE)
@@ -56,6 +58,7 @@ def test_a_cut_records_each_open_story_and_drops_it():
     assert held.data == {
         "ref": "ACME-2",
         "title": "Receipts",
+        "feature": "Alpha",
         "cause": "deadline",
         "missed_by": "",
         "for": "",
@@ -139,3 +142,45 @@ def test_cutting_the_anchor_story_keeps_the_approval(tmp_path: Path):
     assert (heal.left, heal.anchor, heal.record.kind) == ("s1", "s2", features.APPROVAL)
     works = [startable.Work(store.issue("s2"), startable.DRAFT, tmp_path)]
     assert strays.guarded(store, after, works) == []
+
+
+LATER = 2999000000000
+
+
+def team(store: FakeStore) -> dict:
+    return {(r.kind, r.subject): r for r in store.records(SETTINGS)}
+
+
+def live(at: int = 1795000000000) -> dict:
+    return fleet.hands(fleet.sessions(Shell(row("ACME-2", "working", "busy", at=at))).sessions)
+
+
+def test_the_owners_engine_stops_a_cut_storys_hand_and_closes_its_pull_request(tmp_path: Path):
+    store = building()
+    store.set_issue_state("s1", "Done")
+    cuts.cut(store, "ACME", feature(store), "deadline", ME, "n1")
+    clones = {"widgets": tmp_path}
+    line = "ACME-2 was cut from Alpha"
+    stop = Stop("hand-ACME-2", "id-ACME-2", line, say=line)
+    close = ClosePull("hand-ACME-2", "s2", "ACME-2", tmp_path, "acme-2-receipts")
+    assert cuts.actions(team(store), ME, live(), clones, frozenset()) == [stop, close]
+    assert cuts.actions(team(store), ME, live(), clones, frozenset({"s2"})) == [stop]
+    assert cuts.actions(team(store), ME, live(LATER), clones, frozenset()) == [close]
+    assert cuts.actions(team(store), ME, {}, {}, frozenset()) == []
+
+
+def test_another_operators_engine_closes_nothing(tmp_path: Path):
+    store = building()
+    store.set_issue_state("s1", "Done")
+    cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1")
+    assert cuts.actions(team(store), OTHER, {}, {"widgets": tmp_path}, frozenset()) == []
+
+
+def test_a_reshaped_storys_hand_stops_and_its_pull_request_stays(tmp_path: Path):
+    store = building()
+    store.set_issue_state("s1", "Done")
+    cuts.reshape(store, "ACME", feature(store), ME, "n1")
+    line = "ACME-2 moved to Alpha (reshaped)"
+    found = cuts.actions(team(store), ME, live(), {"widgets": tmp_path}, frozenset())
+    assert found == [Stop("hand-ACME-2", "id-ACME-2", line, say=line)]
+    assert cuts.actions(team(store), ME, live(LATER), {"widgets": tmp_path}, frozenset()) == []

@@ -11,6 +11,7 @@ from deckhand import (
     clock,
     config,
     crew,
+    cuts,
     drafts,
     features,
     fleet,
@@ -43,6 +44,8 @@ class Reading:
     crewed: list[Feature] = field(default_factory=list)
     others: list[Feature] = field(default_factory=list)
     assigned: list[Feature] = field(default_factory=list)
+    team_records: dict[tuple[str, str], Record] = field(default_factory=dict)
+    closed_pulls: frozenset[str] = frozenset()
 
     @property
     def worked(self) -> list[Feature]:
@@ -99,7 +102,10 @@ def read(
     held = (team, now)
     facts = _facts(store, held, feature, opened, elsewhere, waiting, fleet_read, me, local, notes)
     groups = {"crewed": crewed, "others": others, "assigned": assigned}
-    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=limits, **groups)
+    team_records = {(r.kind, r.subject): r for r in store.records(settings.issue_id(team))}
+    closed = frozenset(store.recorded(cuts.PULL_CLOSED))
+    held = {"team_records": team_records, "closed_pulls": closed}
+    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=limits, **groups, **held)
 
 
 def _open(store: Store, team: str, me: str | None, limit: int, notes: list[str]) -> list[Feature]:

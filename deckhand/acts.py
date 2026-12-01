@@ -4,11 +4,29 @@ import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from deckhand import answers, asks, claims, config, features, fleet, git, launch, ops, planning, queue, strays, wakes
+from deckhand import (
+    answers,
+    asks,
+    chores,
+    claims,
+    config,
+    cuts,
+    features,
+    fleet,
+    gh,
+    git,
+    launch,
+    ops,
+    planning,
+    queue,
+    strays,
+    wakes,
+)
 from deckhand.actions import (
     Action,
     Adopt,
     Attach,
+    ClosePull,
     Flush,
     Launch,
     Leave,
@@ -21,6 +39,7 @@ from deckhand.actions import (
 )
 from deckhand.linear.client import LinearError
 from deckhand.policy import Policy
+from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.build import DEFAULT_BASE, fetch_origin, make_worktree, worktree_branch
 from deckhand.store import Store
@@ -127,6 +146,10 @@ class Acts:
         elif isinstance(action, MarkApproved):
             planning.mark_project(self._app(), action.project, action.approver, action.approved_at)
             self._state.put(action.key, {"digest": action.digest})
+        elif isinstance(action, ClosePull):
+            gh.close_pr(action.branch, gh.repo_name(action.clone, self._runner), self._runner)
+            closed = Record(cuts.PULL_CLOSED, action.branch, action.branch, chores.ENGINE, {})
+            ops.ensure_record(self._records, action.story, closed)
 
     # The lead goes first, since a landed flush deletes the legacy approvals it is read from.
     def _flush(self, action: Flush) -> str | None:

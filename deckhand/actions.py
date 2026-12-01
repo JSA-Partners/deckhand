@@ -103,6 +103,15 @@ class MarkApproved:
 
 
 @dataclass(frozen=True)
+class ClosePull:
+    name: str
+    story: str
+    ref: str
+    clone: Path
+    branch: str
+
+
+@dataclass(frozen=True)
 class Heal:
     project: str
     feature: str
@@ -122,4 +131,6 @@ class Flush:
 
 
 Mirror = Attach | PutDocument | MarkApproved
-Action = Launch | Resume | Post | Stop | Remove | Adopt | Leave | Attach | PutDocument | MarkApproved | Flush
+Action = (
+    Launch | Resume | Post | Stop | Remove | Adopt | Leave | Attach | PutDocument | MarkApproved | ClosePull | Flush
+)

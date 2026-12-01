@@ -13,6 +13,7 @@ from deckhand import (
     claims,
     config,
     crew,
+    cuts,
     features,
     fleet,
     implplan,
@@ -26,7 +27,7 @@ from deckhand import (
     stalls,
     wakes,
 )
-from deckhand.actions import Action, Adopt, Flush, Launch, Leave, MarkApproved, Post, Remove, Resume, Stop
+from deckhand.actions import Action, Adopt, ClosePull, Flush, Launch, Leave, MarkApproved, Post, Remove, Resume, Stop
 from deckhand.idle import IDLE_AFTER
 from deckhand.policy import Policy
 from deckhand.reading import Reading
@@ -34,7 +35,7 @@ from deckhand.reassign import IN_PROGRESS
 from deckhand.reconcile import Facts, reconcile, reserved
 from deckhand.records import HAND, Record, content_hash, epoch, iso
 from deckhand.steps.after import After
-from deckhand.steps.build import Build
+from deckhand.steps.build import WORKTREE, Build, worktree_branch
 from deckhand.steps.decide import Decide
 from deckhand.steps.draft import Draft
 from deckhand.steps.plan import Plan
@@ -44,6 +45,7 @@ from deckhand.store.state import HandRow, Message
 from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
 from tests.test_crew import joined
+from tests.test_cuts import building as cut_building
 from tests.test_feature_approval import P1, TEAM, approve_everything, mapped, reapprove, setup
 from tests.test_feature_approval import approved_while_drafting as drafting_approved
 from tests.test_implplan import manifest, repo
@@ -1443,3 +1445,33 @@ def test_the_owners_engine_marks_an_approved_feature_until_its_digest_is_kept(cl
     kept = {mark.key: mark.digest}
     assert [a for a in reconcile(facts(store, cap=0, mirrored=kept), store) if isinstance(a, MarkApproved)] == []
     assert [a for a in reconcile(facts(store, cap=0, me="viewer-3"), store) if isinstance(a, MarkApproved)] == []
+
+
+def test_a_cut_is_carried_out_once(clone: Path):
+    store = cut_building()
+    store.set_issue_state("s1", "Done")
+    cuts.cut(store, "ACME", features.of_project(store, "ACME", P1), "deadline", ME, "n1")
+    _, seen = seen_by(store, ME, row("ACME-2", "working", "busy"))
+    line = "ACME-2 was cut from Alpha"
+    carried = [Stop("hand-ACME-2", "id-ACME-2", line, say=line)]
+    carried += [ClosePull("hand-ACME-2", "s2", "ACME-2", clone, "acme-2-receipts")]
+    assert [a for a in reconcile(seen, store) if isinstance(a, Stop | ClosePull)] == carried
+    store.put_record("s2", Record(cuts.PULL_CLOSED, "acme-2-receipts", "acme-2-receipts", chores.ENGINE, {}))
+    _, seen = seen_by(store, ME, row("ACME-2", "stopped"))
+    assert [a for a in reconcile(seen, store) if isinstance(a, Stop | ClosePull)] == []
+
+
+def test_a_reshaped_story_starts_a_fresh_hand_in_its_kept_worktree(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    store.set_issue_state("s1", IN_PROGRESS)
+    claim = {"by": ME, "name": ME, "branch": "acme-1-orders", "launch": queue.STORY_HAND}
+    store.put_record("s1", Record(claims.KIND, "s1", ME, claims.AUTHOR, claim))
+    store.put_record("s1", Record(WORKTREE, "s1", "acme-1-orders", "agent:build", {"branch": "acme-1-orders"}))
+    started(store)
+    stopped = (row("ACME-1", "stopped"),)
+    assert reconcile(facts(store, *stopped, hands=(held(),)), store) == [nudge(store)]
+    store.put_record("s1", Record(cuts.RESHAPED, P1, "n1", cuts.AUTHOR, {"from": P1, "by": ME}))
+    assert queue.last_start(store.records("s1")) is None
+    assert reconcile(facts(store, *stopped, hands=(held(),)), store) == [launch(store, clone)]
+    assert worktree_branch(story(store, "ACME-1"), store.records("s1")) == "acme-1-orders"

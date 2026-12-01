@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from deckhand import features, git, implplan, reading, settings, signoff
+from deckhand import cuts, features, git, implplan, reading, settings, signoff
 from deckhand.config import LocalConfig
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
@@ -19,12 +20,13 @@ from deckhand.store.fake import FakeStore
 from tests.origin import publish
 from tests.test_chores import opened_next, released
 from tests.test_crew import joined
-from tests.test_feature_approval import TEAM, approve_everything, setup
+from tests.test_feature_approval import P1, TEAM, approve_everything, setup
 from tests.test_implplan import manifest
 from tests.test_queue import ME, Clock, alpha, hand, started
+from tests.test_read_budget import Serve, engine_read, linear, queries
 from tests.test_step_build import state
 
-__all__ = ["state"]
+__all__ = ["linear", "state"]
 
 DAY = datetime(2026, 11, 17, 12, tzinfo=UTC)
 BUDGET = {"feature": "Alpha", "project": create_id("ACME:Alpha", "feature"), "days_used": 1, "budget_days": 7}
@@ -317,3 +319,19 @@ def test_a_released_feature_has_no_budget():
         store.set_issue_state(story, "Done")
     found = reading.read(store, lambda: store, "ACME", Fleet([]), LOCAL, datetime(2026, 12, 1, tzinfo=UTC))
     assert found.facts["feature"] == "Alpha" and found.facts["budget"] is None
+
+
+def test_team_records_cost_no_request(linear: Serve):
+    store = building()
+    served = linear(store)
+    before = Counter(queries(served))
+    engine_read()
+    plain = Counter(queries(served)) - before
+    store.set_issue_state("s1", "Done")
+    cuts.cut(store, "ACME", features.of_project(store, "ACME", P1), "deadline", "viewer-1", "n1")
+    store.put_record("s2", Record(cuts.PULL_CLOSED, "acme-2-orders", "acme-2-orders", "agent:engine", {}))
+    before = Counter(queries(served))
+    found = engine_read()
+    assert (Counter(queries(served)) - before) - plain == Counter()
+    assert [key for key in found.team_records if key[0] == cuts.KIND] == [(cuts.KIND, f"{P1}:s2")]
+    assert found.closed_pulls == frozenset({"s2"})

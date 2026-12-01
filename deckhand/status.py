@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from deckhand import fleet, standing
-from deckhand.queue import Item
 from deckhand.records import content_hash
 from deckhand.step import Refusal
 from deckhand.store.state import LocalState
+
+if TYPE_CHECKING:
+    from deckhand.queue import Item
 
 SNAPSHOT = "snapshot"
 SHAPE = 2

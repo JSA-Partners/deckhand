@@ -8,6 +8,7 @@ from pathlib import Path
 from deckhand import (
     asks,
     chores,
+    cuts,
     features,
     fleet,
     gaps,
@@ -207,7 +208,8 @@ def for_person(story: dict, records: list[Record], rank: int, replanning: bool =
 
 
 def last_start(records: list[Record], launch: str | None = None) -> Record | None:
-    start = max((r for r in records if r.kind == asks.HAND_START), key=lambda r: r.at, default=None)
+    starts = (r for r in cuts.after_reshape(records) if r.kind == asks.HAND_START)
+    start = max(starts, key=lambda r: r.at, default=None)
     return start if start is None or launch is None or start.data.get("kind") == launch else None
 
 

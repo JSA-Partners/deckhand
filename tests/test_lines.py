@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from deckhand import fleet
-from deckhand.actions import Attach, Flush, Launch, Resume, Stop
+from deckhand.actions import Attach, ClosePull, Flush, Launch, Resume, Stop
 from deckhand.lines import Lines, Stories
 from deckhand.retry import RETRY_AFTER
 
@@ -78,3 +78,13 @@ def test_a_landed_stop_shows_its_line_a_while_and_a_plain_stop_shows_nothing():
     assert lines.newest() == said
     lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER)
     assert lines.newest() == ""
+
+
+def test_a_failed_pull_close_backs_off_across_a_settle_until_it_lands():
+    close = ClosePull("hand-ACME-2", "s2", "ACME-2", Path("/clone"), "acme-2-receipts")
+    lines = Lines()
+    lines.heard(close, "ACME-2: gh pr failed: HTTP 502", 100.0)
+    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()))
+    assert lines.backing_off(close, 110.0)
+    lines.heard(close, None, 200.0)
+    assert not lines.backing_off(close, 201.0)

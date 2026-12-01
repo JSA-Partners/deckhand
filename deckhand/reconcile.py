@@ -8,6 +8,7 @@ from deckhand import (
     asks,
     chores,
     crew,
+    cuts,
     delivery,
     features,
     fleet,
@@ -116,7 +117,9 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
     reading = facts.reading
     if reading is not None and reading.me is not None:
         tick = _Tick(facts, sessions, reading.me, used(facts), set(facts.busy), set(reserved(facts)))
-        stopped = [s for held in reading.held for s in stops(held, tick.me, fleet.hands(sessions))]
+        hands = fleet.hands(sessions)
+        stopped = [s for held in reading.held for s in stops(held, tick.me, hands)]
+        stopped += cuts.actions(reading.team_records, tick.me, hands, facts.clones, reading.closed_pulls)
         tick.acted.update(stop.name for stop in stopped)
         found += stopped
         for feature in reading.worked:
@@ -290,7 +293,15 @@ def _start(tick: _Tick, feature: Feature, works: list[startable.Work]) -> list[A
         restart = queue.last_start(records, launch) is not None
         if tick.backing_off(name):
             continue
-        if not chore and row is not None and row.session and row.kind == launch and tick.listed(row.session):
+        # A story reshaped since its last hand starts a fresh one, so its old session is never resumed.
+        if (
+            not chore
+            and restart
+            and row is not None
+            and row.session
+            and row.kind == launch
+            and tick.listed(row.session)
+        ):
             start = asks.hand_start(story, records, launch)
             nudge = Resume(name, row.session, row.cwd, wakes.nudge_body(), (), start, restart)
             found.append(tick.take(nudge, slot=True))

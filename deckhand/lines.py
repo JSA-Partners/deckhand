@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from deckhand import fleet
-from deckhand.actions import Action, Attach, Flush, Launch, MarkApproved, PutDocument, Remove, Resume, Stop
+from deckhand.actions import Action, Attach, ClosePull, Flush, Launch, MarkApproved, PutDocument, Remove, Resume, Stop
 from deckhand.retry import RETRY_AFTER, wait
 
 START, STOP, REMOVE, FINISHED_STOP = "start", "Stop", "Remove", "Stop:finished"
@@ -12,6 +12,7 @@ LAUNCH = f"{START}:Launch"
 # Only a write that lands clears a failed mirror. A flush backs off per issue inside the store.
 MIRRORS = (Attach.__name__, PutDocument.__name__, MarkApproved.__name__)
 FLUSH = Flush.__name__
+CLOSE = ClosePull.__name__
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,7 @@ class Lines:
         return found
 
     def backing_off(self, action: Action, now: float) -> bool:
-        if not isinstance(action, Stop | Remove | Attach | PutDocument | MarkApproved):
+        if not isinstance(action, Stop | Remove | Attach | PutDocument | MarkApproved | ClosePull):
             return False
         tries, last = self._tries.get(_key(action), (0, now))
         return bool(tries) and now - last < wait(tries)
@@ -112,6 +113,6 @@ def _settled(kind: str, name: str, stories: Stories) -> bool:
         return name in stories.finished
     if kind == FINISHED_STOP:
         return name not in stories.finished
-    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, *MIRRORS):
+    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, CLOSE, *MIRRORS):
         return False
     return name in stories.finished or name not in stories.wanted

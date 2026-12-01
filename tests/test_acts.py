@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -11,6 +12,7 @@ from deckhand import (
     asks,
     chores,
     config,
+    cuts,
     features,
     fleet,
     launch,
@@ -22,7 +24,20 @@ from deckhand import (
     stalls,
     wakes,
 )
-from deckhand.actions import Adopt, Attach, Flush, Launch, Leave, MarkApproved, Post, PutDocument, Remove, Resume, Stop
+from deckhand.actions import (
+    Adopt,
+    Attach,
+    ClosePull,
+    Flush,
+    Launch,
+    Leave,
+    MarkApproved,
+    Post,
+    PutDocument,
+    Remove,
+    Resume,
+    Stop,
+)
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
 from deckhand.policy import Policy
@@ -836,3 +851,30 @@ def test_flush_writes_each_review_outcome_it_carries(rows: LocalState, db: Path)
     assert executor.run(Flush(shares=((STORY, outcome),))) is None
     assert [r for r in store.records(STORY) if r.kind == review_gaps.KIND] == [outcome]
     assert len(creates(client)) == 1 and store.waiting() == 0
+
+
+class Gh(Shell):
+    def __init__(self, open: bool) -> None:
+        super().__init__()
+        self.open = open
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:3] == ["gh", "repo", "view"]:
+            self.calls.append((argv, cwd))
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"nameWithOwner": "acme/widgets"}), "")
+        if argv[:3] == ["gh", "pr", "list"]:
+            self.calls.append((argv, cwd))
+            return subprocess.CompletedProcess(argv, 0, json.dumps([{"number": 7}] if self.open else []), "")
+        return super().__call__(argv, cwd, stdin)
+
+
+@pytest.mark.parametrize("open", [True, False])
+def test_close_pull_closes_and_records(rows: LocalState, db: Path, tmp_path: Path, open: bool):
+    shell = Gh(open)
+    action = ClosePull("hand-ACME-2", "s2", "ACME-2", tmp_path, "acme-2-receipts")
+    assert acts(rows, db, shell).run(action) is None
+    listed = ["gh", "pr", "list", "--repo", "acme/widgets", "--head", "acme-2-receipts", "--state", "open"]
+    listed += ["--json", "number,url,isDraft,headRefOid,mergeable", "--limit", "1"]
+    closed = [["gh", "pr", "close", "acme-2-receipts", "--repo", "acme/widgets"]] if open else []
+    assert argvs(shell) == [["gh", "repo", "view", "--json", "nameWithOwner"], listed, *closed]
+    assert [(r.kind, r.subject) for r in LocalRecords(db).records("s2")] == [(cuts.PULL_CLOSED, "acme-2-receipts")]

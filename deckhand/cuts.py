@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from deckhand import asks, claims, features, ops, settings
+from collections.abc import Mapping
+from pathlib import Path
+
+from deckhand import asks, claims, features, fleet, ops, settings
+from deckhand.actions import ClosePull, Stop
 from deckhand.features import Feature
 from deckhand.records import Record, epoch
 from deckhand.store import Store
@@ -9,6 +13,7 @@ KIND = "story-cut"
 RESHAPED = "reshaped"
 AUTHOR = "person:cut"
 WHY = ("missed_by", "for", "into")
+PULL_CLOSED = "pull-closed"
 
 
 def subject(project: str, story: str) -> str:
@@ -37,6 +42,7 @@ def note(store: Store, team: str, feature: Feature, story: dict, cause: str, by:
     data = {
         "ref": story["identifier"],
         "title": story["title"],
+        "feature": feature.project["name"],
         "cause": cause,
         **{name: why.get(name, "") for name in WHY},
         "branch": str(claim.data.get("branch", "")) if claim is not None else "",
@@ -69,6 +75,10 @@ def cut(store: Store, team: str, feature: Feature, cause: str, by: str, nonce: s
     return held
 
 
+def reshaped_name(name: str) -> str:
+    return f"{name} (reshaped)"
+
+
 def reshape(store: Store, team: str, feature: Feature, by: str, nonce: str) -> tuple[str, list[dict]]:
     held = open_stories(feature)
     if not held:
@@ -77,7 +87,7 @@ def reshape(store: Store, team: str, feature: Feature, by: str, nonce: str) -> t
     description = f"Reference (not a decision):\n- {features.describe(feature.project)}"
     key = f"{team}:reshaped:{project}:{nonce}"
     into = ops.ensure_project(
-        store, key, features.PURPOSE, team, f"{name} (reshaped)", description, [features.FEATURE_LABEL]
+        store, key, features.PURPOSE, team, reshaped_name(name), description, [features.FEATURE_LABEL]
     )
     for story in held:
         note(store, team, feature, story, "reshaped", by, nonce, into=into)
@@ -100,3 +110,31 @@ def since_reshape(records: list[Record], kinds: frozenset[str]) -> list[Record]:
 
 def after_reshape(records: list[Record]) -> list[Record]:
     return since_reshape(records, frozenset({asks.HAND_START}))
+
+
+def actions(
+    team_records: Mapping[tuple[str, str], Record],
+    me: str,
+    hands: Mapping[str, fleet.Session],
+    clones: Mapping[str, Path],
+    closed: frozenset[str],
+) -> list[Stop | ClosePull]:
+    stops: dict[str, Stop] = {}
+    pulls: dict[str, ClosePull] = {}
+    for record in sorted((r for r in team_records.values() if r.kind == KIND), key=_at):
+        data, story = record.data, record.subject.partition(":")[2]
+        ref, name = str(data.get("ref", "")), str(data.get("feature", ""))
+        reshaped = data.get("cause") == RESHAPED
+        session = hands.get(ref)
+        if session is not None and fleet.alive(session) and _before(session, record):
+            line = f"{ref} moved to {reshaped_name(name)}" if reshaped else f"{ref} was cut from {name}"
+            stops[ref] = Stop(fleet.hand_name(ref), session.id, line, say=line)
+        branch, clone = str(data.get("branch", "")), clones.get(str(data.get("label", "")))
+        if not reshaped and data.get("assignee") == me and branch and story not in closed and clone is not None:
+            pulls[story] = ClosePull(fleet.hand_name(ref), story, ref, clone, branch)
+    return [*stops.values(), *pulls.values()]
+
+
+# A hand started after the record is the fresh one its story was given, so it is left running.
+def _before(session: fleet.Session, record: Record) -> bool:
+    return not session.started_at or epoch(session.started_at) < _at(record)
