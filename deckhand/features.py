@@ -299,6 +299,11 @@ def owner(feature: Feature) -> tuple[str | None, str | None]:
     return None, None
 
 
+def owner_name(feature: Feature) -> str | None:
+    lead, named = owner(feature)
+    return named or ("a teammate" if lead else None)
+
+
 def anchor(store: Store, feature: Feature) -> dict:
     from deckhand import order
 

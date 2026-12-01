@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from deckhand import crew, features, ops, startable
 from deckhand.records import Record
+from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
 from tests.test_feature_approval import P1, approve_everything, load, reapprove, setup
 from tests.test_queue import ME, Clock
@@ -123,3 +126,16 @@ def test_a_story_assigned_to_me_reaches_me_whoever_crews_the_feature():
     works = [work(store, "s1", startable.BUILD), work(store, "s1", startable.DRAFT), work(store, "s2", startable.BUILD)]
     assert crew.reach(feature, CY, works) == works[:1]
     assert crew.reach(feature, ME, works) == works
+
+
+def test_a_lead_with_no_name_reads_as_a_teammate_wherever_the_owner_is_named():
+    store = owned()
+    store._projects[P1]["lead_name"] = None
+    [item] = crew.join_items(store, [load(store)], BEA)
+    assert item.lines == ["Join Alpha?", "owned by a teammate"]
+    joined(store, BEA)
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    assert crew.waiting_on(load(store), CY) == "a teammate"
+    with pytest.raises(Refusal) as refusal:
+        crew.planned(store, "ACME", BEA)
+    assert refusal.value.rule == "only a teammate, who owns Alpha, plans it"

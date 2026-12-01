@@ -286,3 +286,10 @@ def test_only_an_operator_outside_the_crew_waits_on_the_owner_for_an_approval_du
     assert [f["waiting_on"] for f in read(store).facts["features"]] == ["viewer-2"]
     joined(store, ME)
     assert [f["waiting_on"] for f in read(store).facts["features"]] == [None]
+
+
+def test_a_lead_with_no_name_reads_as_a_teammate_in_the_facts():
+    store = building()
+    store.set_project_lead(create_id("ACME:Alpha", "feature"), "viewer-2")
+    store._projects[create_id("ACME:Alpha", "feature")]["lead_name"] = None
+    assert [f["owner"] for f in read(store).facts["features"]] == ["a teammate"]

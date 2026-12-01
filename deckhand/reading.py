@@ -249,10 +249,9 @@ def _waiting(
 
 
 def _listed(feature: Feature, me: str | None) -> dict:
-    lead, named = features.owner(feature)
     return {
         "name": feature.project["name"],
-        "owner": named or lead,
+        "owner": features.owner_name(feature),
         "phase": features.phase(feature).value,
         "mine": crew.crews(feature, me),
         "waiting_on": crew.waiting_on(feature, me),

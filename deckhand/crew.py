@@ -51,8 +51,7 @@ def planned(store: Store, team: str, me: str) -> Feature:
     if feature is None:
         raise Refusal("no feature is open")
     if not plans(feature, me):
-        lead, name = features.owner(feature)
-        raise Refusal(f"only {name or lead}, who owns {feature.project['name']}, plans it")
+        raise Refusal(f"only {features.owner_name(feature)}, who owns {feature.project['name']}, plans it")
     return feature
 
 
@@ -120,8 +119,7 @@ def join_items(store: Store, others: list[Feature], me: str) -> list[Item]:
             continue
         project, name = feature.project["id"], feature.project["name"]
         title = f"Join {name}?"
-        lead, named = features.owner(feature)
-        lines = [title, f"owned by {named or lead}"]
+        lines = [title, f"owned by {features.owner_name(feature)}"]
         found.append(Item(JOIN, JOIN_RANK, name, title, "", 0, lines, [f"decide context {JOIN} {project}"]))
     return found
 
@@ -129,5 +127,4 @@ def join_items(store: Store, others: list[Feature], me: str) -> list[Item]:
 def waiting_on(feature: Feature, me: str | None) -> str | None:
     if crews(feature, me) or not features.replanning(feature):
         return None
-    lead, name = features.owner(feature)
-    return name or lead
+    return features.owner_name(feature)
