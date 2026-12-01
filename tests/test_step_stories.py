@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, decisions, features, ops, planning, spikes, tiers, versions
+from deckhand import answers, decisions, dialogs, features, ops, planning, spikes, tiers, versions
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
 from deckhand.records import Record
@@ -441,7 +441,7 @@ def test_the_map_records_tier_and_chart_without_a_dialog(tmp_path: Path, monkeyp
     assert tiers.from_record(held["tier"].data) == tiers.TIERS[1]
     assert held["state-chart"].data == {"chart": chart}
     assert {r.author for r in held.values()} == {"agent:stories"}
-    assert {"tier", "state-chart"}.isdisjoint(decisions.KINDS)
+    assert {"tier", "state-chart"}.isdisjoint(dialogs.KINDS)
     assert not (tmp_path / "state" / decisions.PENDING).exists()
 
 

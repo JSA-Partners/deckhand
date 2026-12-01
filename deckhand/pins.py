@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, crew, features, queue, review, signoff, stalls, startable, versions
-from deckhand.decisions import KINDS, Pin
+from deckhand import asks, chores, crew, dialogs, features, queue, review, signoff, stalls, startable, versions
+from deckhand.decisions import Pin
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
@@ -181,8 +181,8 @@ def pin(
     stage: str = "",
     head: str = "",
 ) -> Pin:
-    if kind not in KINDS:
-        raise Refusal(f"unknown decision kind {kind!r}, one of: {', '.join(KINDS)}")
+    if kind not in dialogs.KINDS:
+        raise Refusal(f"unknown decision kind {kind!r}, one of: {', '.join(dialogs.KINDS)}")
     if (kind == "finding") != bool(finding):
         raise Refusal("finding needs --finding ID, and --finding applies only to finding")
     if kind in ITEM_KINDS and item is None:

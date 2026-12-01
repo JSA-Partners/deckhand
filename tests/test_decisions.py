@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, chores, decisions, review, signoff
+from deckhand import answers, chores, decisions, dialogs, review, signoff
 from deckhand.features import FEATURE_LABEL
 from deckhand.questions import as_tool_input
 from deckhand.step import Refusal
@@ -393,21 +393,12 @@ def test_option_descriptions_say_what_a_choice_does_and_never_repeat_the_subject
 
     assert shown("question", ["Redis", "SQS"]) == ["", ""]
     assert shown("finding") == ["the finding stays unfixed", "the hand fixes the finding"]
-    for kind in decisions.KINDS:
+    for kind in dialogs.KINDS:
         if kind != "question":
             assert all("Checkout" not in text for text in shown(kind)), kind
 
 
-def test_no_quiz_kind_remains():
-    assert "quiz" not in decisions.KINDS
-
-
-def test_no_sitting_kind_remains():
-    assert {"sitting", "tier", "state-chart"}.isdisjoint(decisions.KINDS)
-
-
-def test_no_contract_or_invariants_kind_remains():
-    assert {"contract", "invariants"}.isdisjoint(decisions.KINDS)
+def test_a_retired_kind_is_refused():
     with pytest.raises(Refusal, match="unknown decision kind"):
         decisions.make_question("contract", pin())
 

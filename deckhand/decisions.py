@@ -6,138 +6,12 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from deckhand import answers, asks, chores, crew, drafts, features, ops, queue, review, signoff, stalls
+from deckhand import answers, chores, crew, dialogs, drafts, features, ops, review, signoff, stalls
 from deckhand.answers import Answer
 from deckhand.questions import Question, as_tool_input, build
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
-
-ITEM = "decision-item"
-
-KINDS = (
-    ITEM,
-    "lean",
-    "feature-approval",
-    "finding",
-    review.CAP_DECISION,
-    signoff.KIND,
-    signoff.SECOND,
-    signoff.IN_TUICR,
-    chores.AFTER,
-    asks.ANSWER,
-    asks.EDIT,
-    stalls.STALLED,
-    queue.PROMPT,
-    crew.JOIN,
-)
-
-_PIN_OPTIONS = (asks.ANSWER, signoff.KIND)
-
-_OPTIONS = {
-    "feature-approval": ["Approve", "Change"],
-    ITEM: ["Yes", "Change"],
-    "lean": ["Prove it in Lean", "Not needed"],
-    "finding": [review.DECLINE, review.ACCEPT],
-    review.CAP_DECISION: [review.PROCEED, review.REWORK],
-    signoff.KIND: [signoff.SIGN, signoff.NOT_YET],
-    signoff.SECOND: [signoff.SIGN, signoff.NOT_YET],
-    signoff.IN_TUICR: [signoff.DONE, signoff.LATER],
-    chores.AFTER: [signoff.DONE, chores.DROP, chores.MAKE_STORY],
-    asks.EDIT: asks.EDIT_OPTIONS,
-    stalls.STALLED: [stalls.RESTART, stalls.LEAVE],
-    queue.PROMPT: [signoff.DONE, signoff.LATER],
-    crew.JOIN: crew.OPTIONS,
-}
-
-_SIGN_OFF = {
-    signoff.SIGN: "the hand merges it, pinned to this head",
-    signoff.NOT_YET: "type what the hand should change; Not yet alone holds the story until you do",
-    signoff.BACK: "nothing is recorded",
-}
-
-_DESCRIPTIONS = {
-    ITEM: ["the draft is the answer", "type the answer in your own words"],
-    "feature-approval": ["the feature moves to the build", "type what to change in your own words"],
-    "finding": ["the finding stays unfixed", "the hand fixes the finding"],
-    review.CAP_DECISION: [
-        "carry on with those P1s open; every later change is still reviewed",
-        "the hand reworks it and the rounds count again",
-    ],
-    signoff.SECOND: [
-        "the hand merges it, pinned to the signed head",
-        "type what to change; the story waits for a new sign-off",
-    ],
-    signoff.IN_TUICR: ["your tuicr comments are read now", "nothing is recorded; you are asked again"],
-    chores.AFTER: [
-        "the item is done",
-        "type why instead of picking this; the item is dropped with your words",
-        "the item becomes its own parked feature, planned later",
-    ],
-    asks.EDIT: ["you made the change", "the hand carries on without it"],
-    stalls.STALLED: ["the hand is woken, or started again if it stopped", "the hand is stopped"],
-    queue.PROMPT: ["you answered its prompt; the hand is woken once it clears", "you are asked again later"],
-    crew.JOIN: crew.DESCRIPTIONS,
-}
-_FEATURE_DESCRIPTIONS = {
-    "finding": ["the finding stays unfixed", "the captain fixes the finding"],
-    review.CAP_DECISION: [
-        "carry on with those P1s open; every later change is still reviewed",
-        "the captain reworks the feature and the rounds count again",
-    ],
-}
-
-_ASKS = {
-    "feature-approval": "Approve the feature",
-    "lean": "Is a Lean proof needed for",
-    "finding": "Decline or accept the review finding on",
-    review.CAP_DECISION: "Three review rounds left a P1 open. Proceed to the build or rework the plan for",
-    signoff.KIND: "Sign off",
-    signoff.SECOND: "Second sign-off on",
-    signoff.IN_TUICR: "Done in tuicr with",
-    chores.AFTER: "What happens to this after-merge item of",
-    asks.ANSWER: "A hand asks on",
-    asks.EDIT: "Make this change to Claude Code's own config for",
-    stalls.STALLED: "",
-    queue.PROMPT: "Done at the prompt of",
-    crew.JOIN: "Join",
-}
-_STAGE_CAP = {
-    "branch": "Three review rounds left a P1 open. Proceed to sign-off or rework the branch for",
-    "feature": "Three review rounds left a P1 open. Proceed to approval or rework the feature",
-}
-_RECORDED = (
-    "finding",
-    review.CAP_DECISION,
-    signoff.KIND,
-    signoff.SECOND,
-    chores.AFTER,
-    asks.ANSWER,
-    asks.EDIT,
-    stalls.STALLED,
-    crew.JOIN,
-)
-_CHOSEN = (
-    "finding",
-    review.CAP_DECISION,
-    signoff.KIND,
-    signoff.SECOND,
-    chores.AFTER,
-    asks.EDIT,
-    stalls.STALLED,
-    queue.PROMPT,
-    crew.JOIN,
-)
-
-_OWN_WORDS = {signoff.KIND: signoff.NOT_YET, signoff.SECOND: signoff.NOT_YET, chores.AFTER: chores.DROP}
-_MIRRORED = ("feature-approval", signoff.KIND)
-_SIGN_OFF_LABELS = [signoff.SIGN, signoff.NOT_YET, signoff.BACK]
-
-_POSITIVE = {
-    "feature-approval": "Approve",
-    "lean": "Prove it in Lean",
-    signoff.IN_TUICR: signoff.DONE,
-}
 
 PENDING = "pending"
 
@@ -176,23 +50,24 @@ class Pin:
 
 
 def make_question(kind: str, pin: Pin) -> Question:
-    if kind not in KINDS:
-        raise Refusal(f"unknown decision kind {kind!r}, one of: {', '.join(KINDS)}")
+    if kind not in dialogs.KINDS:
+        raise Refusal(f"unknown decision kind {kind!r}, one of: {', '.join(dialogs.KINDS)}")
     if not pin.subject.strip():
         raise Refusal("a decision needs a subject")
-    options = (pin.options or _OPTIONS.get(kind, [])) if kind in _PIN_OPTIONS else _OPTIONS[kind]
-    held = (_FEATURE_DESCRIPTIONS.get(kind) if pin.stage == "feature" else None) or _DESCRIPTIONS.get(kind)
-    descriptions = [_SIGN_OFF.get(o, "") for o in options] if kind == signoff.KIND else held
+    options = (pin.options or dialogs.OPTIONS.get(kind, [])) if kind in dialogs.PIN_OPTIONS else dialogs.OPTIONS[kind]
+    featured = dialogs.FEATURE_DESCRIPTIONS.get(kind) if pin.stage == "feature" else None
+    held = featured or dialogs.DESCRIPTIONS.get(kind)
+    descriptions = [dialogs.SIGN_OFF.get(o, "") for o in options] if kind == signoff.KIND else held
     return build(kind, pin.label or pin.subject, question_text(kind, pin), options, descriptions)
 
 
 def question_text(kind: str, pin: Pin) -> str:
     fields = {"kind": kind, **asdict(pin)}
     check = content_hash(json.dumps(fields, sort_keys=True))[:12]
-    if kind == ITEM:
+    if kind == dialogs.ITEM:
         return f"{pin.detail}: {pin.draft}? [{check}]"
     stage = review.cap_prefix(pin.subject).rpartition(":")[2] if kind == review.CAP_DECISION else ""
-    ask = _STAGE_CAP.get(stage, _ASKS[kind])
+    ask = dialogs.STAGE_CAP.get(stage, dialogs.ASKS[kind])
     shown = " ".join(part for part in (ask, pin.label) if part)
     if pin.detail:
         shown += f": {pin.detail}"
@@ -247,13 +122,13 @@ def load_pending(nonce: str, state: Path) -> Pending:
 def _creates_record(pending: Pending, answer: str, note: str | None) -> bool:
     if pending.kind == chores.AFTER and answer == chores.DROP:
         return note is not None
-    if pending.kind == ITEM:
+    if pending.kind == dialogs.ITEM:
         return bool(answer.strip()) and answer != "Change"
     if pending.kind == signoff.KIND and answer == signoff.BACK:
         return False
-    if pending.kind in _RECORDED:
+    if pending.kind in dialogs.RECORDED:
         return True
-    return answer == _POSITIVE[pending.kind]
+    return answer == dialogs.POSITIVE[pending.kind]
 
 
 def _saw_the_options(pending: Pending, found: Answer) -> bool:
@@ -265,16 +140,17 @@ def _saw_the_options(pending: Pending, found: Answer) -> bool:
 
 
 def in_own_words(pending: Pending, answer: str) -> bool:
-    if pending.kind not in _OWN_WORDS or not answer.strip() or answer in pending.options:
+    if pending.kind not in dialogs.OWN_WORDS or not answer.strip() or answer in pending.options:
         return False
-    return not answers.only_labels(answer, [*_SIGN_OFF_LABELS, *pending.options])
+    return not answers.only_labels(answer, [*dialogs.SIGN_OFF_LABELS, *pending.options])
 
 
 def check(pending: Pending, state: Path) -> Answer:
     found = answers.find(pending.nonce, pending.question, state)
     if found is None:
         raise Refusal(f"no recorded answer for {pending.nonce} in {state / answers.FILE}")
-    options = pending.options if pending.kind in _PIN_OPTIONS and pending.options != _OPTIONS.get(pending.kind) else []
+    own = pending.options != dialogs.OPTIONS.get(pending.kind)
+    options = pending.options if pending.kind in dialogs.PIN_OPTIONS and own else []
     pin = Pin(
         pending.subject,
         pending.version,
@@ -298,7 +174,8 @@ def check(pending: Pending, state: Path) -> Answer:
         raise Refusal(f"the answer for {pending.nonce} is copied from recent agent output")
     said = found.answer.strip().casefold()
     found = replace(found, answer=next((o for o in pending.options if o.casefold() == said), found.answer))
-    if pending.kind in _CHOSEN and found.answer not in pending.options and not in_own_words(pending, found.answer):
+    chosen = pending.kind in dialogs.CHOSEN and found.answer not in pending.options
+    if chosen and not in_own_words(pending, found.answer):
         raise Refusal(f"the answer for {pending.nonce} is not one of {', '.join(pending.options)}")
     if found.answer in pending.descriptions:
         raise Refusal(f"the answer for {pending.nonce} is an option description, not a choice")
@@ -347,10 +224,10 @@ def decide(
 ) -> bool:
     found = check(pending, state)
     note = found.answer if in_own_words(pending, found.answer) else None
-    answer = _OWN_WORDS[pending.kind] if note is not None else found.answer
+    answer = dialogs.OWN_WORDS[pending.kind] if note is not None else found.answer
     if not _creates_record(pending, answer, note):
         return False
-    if pending.kind == ITEM and answer == "Yes":
+    if pending.kind == dialogs.ITEM and answer == "Yes":
         answer = pending.draft
     if pending.kind == signoff.KIND:
         _owner_signs(store, pending, by)
@@ -373,8 +250,8 @@ def decide(
         f"person:{found.session_id}",
         {"answer": answer, "question": pending.question, "nonce": pending.nonce, "by": by, "via": answers.role()}
         | ({"note": note} if note is not None else {})
-        | ({"item": pending.detail} if pending.kind == ITEM else {})
-        | ({"name": name} if name and pending.kind in _MIRRORED else {})
+        | ({"item": pending.detail} if pending.kind == dialogs.ITEM else {})
+        | ({"name": name} if name and pending.kind in dialogs.MIRRORED else {})
         | ({"repo": pending.repo} if pending.repo and pending.kind == signoff.KIND else {})
         | (made(answer) if made is not None else {})
         | kept,

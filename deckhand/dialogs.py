@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+from deckhand import asks, chores, crew, queue, review, signoff, stalls
+
+ITEM = "decision-item"
+
+KINDS = (
+    ITEM,
+    "lean",
+    "feature-approval",
+    "finding",
+    review.CAP_DECISION,
+    signoff.KIND,
+    signoff.SECOND,
+    signoff.IN_TUICR,
+    chores.AFTER,
+    asks.ANSWER,
+    asks.EDIT,
+    stalls.STALLED,
+    queue.PROMPT,
+    crew.JOIN,
+)
+
+PIN_OPTIONS = (asks.ANSWER, signoff.KIND)
+
+OPTIONS = {
+    "feature-approval": ["Approve", "Change"],
+    ITEM: ["Yes", "Change"],
+    "lean": ["Prove it in Lean", "Not needed"],
+    "finding": [review.DECLINE, review.ACCEPT],
+    review.CAP_DECISION: [review.PROCEED, review.REWORK],
+    signoff.KIND: [signoff.SIGN, signoff.NOT_YET],
+    signoff.SECOND: [signoff.SIGN, signoff.NOT_YET],
+    signoff.IN_TUICR: [signoff.DONE, signoff.LATER],
+    chores.AFTER: [signoff.DONE, chores.DROP, chores.MAKE_STORY],
+    asks.EDIT: asks.EDIT_OPTIONS,
+    stalls.STALLED: [stalls.RESTART, stalls.LEAVE],
+    queue.PROMPT: [signoff.DONE, signoff.LATER],
+    crew.JOIN: crew.OPTIONS,
+}
+
+SIGN_OFF = {
+    signoff.SIGN: "the hand merges it, pinned to this head",
+    signoff.NOT_YET: "type what the hand should change; Not yet alone holds the story until you do",
+    signoff.BACK: "nothing is recorded",
+}
+
+DESCRIPTIONS = {
+    ITEM: ["the draft is the answer", "type the answer in your own words"],
+    "feature-approval": ["the feature moves to the build", "type what to change in your own words"],
+    "finding": ["the finding stays unfixed", "the hand fixes the finding"],
+    review.CAP_DECISION: [
+        "carry on with those P1s open; every later change is still reviewed",
+        "the hand reworks it and the rounds count again",
+    ],
+    signoff.SECOND: [
+        "the hand merges it, pinned to the signed head",
+        "type what to change; the story waits for a new sign-off",
+    ],
+    signoff.IN_TUICR: ["your tuicr comments are read now", "nothing is recorded; you are asked again"],
+    chores.AFTER: [
+        "the item is done",
+        "type why instead of picking this; the item is dropped with your words",
+        "the item becomes its own parked feature, planned later",
+    ],
+    asks.EDIT: ["you made the change", "the hand carries on without it"],
+    stalls.STALLED: ["the hand is woken, or started again if it stopped", "the hand is stopped"],
+    queue.PROMPT: ["you answered its prompt; the hand is woken once it clears", "you are asked again later"],
+    crew.JOIN: crew.DESCRIPTIONS,
+}
+FEATURE_DESCRIPTIONS = {
+    "finding": ["the finding stays unfixed", "the captain fixes the finding"],
+    review.CAP_DECISION: [
+        "carry on with those P1s open; every later change is still reviewed",
+        "the captain reworks the feature and the rounds count again",
+    ],
+}
+
+ASKS = {
+    "feature-approval": "Approve the feature",
+    "lean": "Is a Lean proof needed for",
+    "finding": "Decline or accept the review finding on",
+    review.CAP_DECISION: "Three review rounds left a P1 open. Proceed to the build or rework the plan for",
+    signoff.KIND: "Sign off",
+    signoff.SECOND: "Second sign-off on",
+    signoff.IN_TUICR: "Done in tuicr with",
+    chores.AFTER: "What happens to this after-merge item of",
+    asks.ANSWER: "A hand asks on",
+    asks.EDIT: "Make this change to Claude Code's own config for",
+    stalls.STALLED: "",
+    queue.PROMPT: "Done at the prompt of",
+    crew.JOIN: "Join",
+}
+STAGE_CAP = {
+    "branch": "Three review rounds left a P1 open. Proceed to sign-off or rework the branch for",
+    "feature": "Three review rounds left a P1 open. Proceed to approval or rework the feature",
+}
+RECORDED = (
+    "finding",
+    review.CAP_DECISION,
+    signoff.KIND,
+    signoff.SECOND,
+    chores.AFTER,
+    asks.ANSWER,
+    asks.EDIT,
+    stalls.STALLED,
+    crew.JOIN,
+)
+CHOSEN = (
+    "finding",
+    review.CAP_DECISION,
+    signoff.KIND,
+    signoff.SECOND,
+    chores.AFTER,
+    asks.EDIT,
+    stalls.STALLED,
+    queue.PROMPT,
+    crew.JOIN,
+)
+
+OWN_WORDS = {signoff.KIND: signoff.NOT_YET, signoff.SECOND: signoff.NOT_YET, chores.AFTER: chores.DROP}
+MIRRORED = ("feature-approval", signoff.KIND)
+SIGN_OFF_LABELS = [signoff.SIGN, signoff.NOT_YET, signoff.BACK]
+
+POSITIVE = {
+    "feature-approval": "Approve",
+    "lean": "Prove it in Lean",
+    signoff.IN_TUICR: signoff.DONE,
+}

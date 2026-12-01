@@ -11,6 +11,7 @@ from deckhand import (
     claims,
     crew,
     decisions,
+    dialogs,
     features,
     gh,
     pins,
@@ -175,7 +176,7 @@ def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> 
     if kind in pins.STORY_ARGUMENT:
         if parsed["stories"]:
             return features.owning(store, team, parsed["stories"][0])
-    elif kind in decisions.KINDS:
+    elif kind in dialogs.KINDS:
         return features.owning(store, team, subject)
     return features.open_feature(store, team, claims.local_me())
 
