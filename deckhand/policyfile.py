@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import shutil
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -129,9 +127,7 @@ def propose(clone: Path, text: str, repo: str, runner: git.Runner = git.run) -> 
     # A branch left by an earlier run is reopened as it stands, since a second push is not a fast-forward.
     if git.remote_branch(clone, BRANCH, runner):
         return gh.ensure_pr(BRANCH, repo, TITLE, BODY, False, runner)["url"]
-    scratch = Path(tempfile.mkdtemp(prefix="deckhand-"))
-    try:
-        git.call(["git", "worktree", "add", "--detach", str(scratch), policy.ORIGIN], clone, runner)
+    with git.detached(clone, policy.ORIGIN, runner) as scratch:
         target = scratch / policy.FILE
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
@@ -139,6 +135,3 @@ def propose(clone: Path, text: str, repo: str, runner: git.Runner = git.run) -> 
         git.call(["git", "commit", "-m", TITLE, "--", policy.FILE], scratch, runner)
         git.push_head(scratch, BRANCH, runner)
         return gh.ensure_pr(BRANCH, repo, TITLE, BODY, False, runner)["url"]
-    finally:
-        runner(["git", "worktree", "remove", "--force", str(scratch)], clone, None)
-        shutil.rmtree(scratch, ignore_errors=True)

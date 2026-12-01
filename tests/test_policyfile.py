@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -116,7 +117,7 @@ class Recorder:
 def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "scratch"
     path.mkdir()
-    monkeypatch.setattr(policyfile.tempfile, "mkdtemp", lambda prefix="": str(path))
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda prefix="": str(path))
     return path
 
 

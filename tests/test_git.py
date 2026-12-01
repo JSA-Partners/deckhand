@@ -444,3 +444,24 @@ def test_refresh_detached_leaves_the_clone_status_clean(tmp_path: Path) -> None:
     git.refresh_detached(clone, git.worktree_path(clone, "planning"), "HEAD")
     status = subprocess.run(["git", "status", "--porcelain"], cwd=clone, capture_output=True, text=True)
     assert status.stdout == ""
+
+
+def test_detached_removes_its_worktree_when_the_body_raises() -> None:
+    fake = Fake()
+    with pytest.raises(RuntimeError, match="body"), git.detached(Path("/clone"), "origin/HEAD", fake) as scratch:
+        assert scratch.is_dir()
+        raise RuntimeError("body")
+    assert fake.calls == [
+        (["git", "worktree", "add", "--detach", str(scratch), "origin/HEAD"], Path("/clone"), None),
+        (["git", "worktree", "remove", "--force", str(scratch)], Path("/clone"), None),
+    ]
+    assert not scratch.exists()
+
+
+def test_detached_removes_its_folder_when_the_add_fails() -> None:
+    fake = Fake((128, "", "fatal: invalid reference"))
+    with pytest.raises(git.GitError), git.detached(Path("/clone"), "origin/HEAD", fake):
+        pass
+    [add, remove] = fake.argvs
+    assert remove == ["git", "worktree", "remove", "--force", add[4]]
+    assert not Path(add[4]).exists()

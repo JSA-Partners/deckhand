@@ -291,16 +291,22 @@ def push_head(worktree: Path, branch: str, runner: Runner = run) -> None:
     call(["git", "push", "origin", f"HEAD:refs/heads/{branch}"], worktree, runner)
 
 
-def apply_hunks(clone: Path, base: str, patch: str, message: str, ref: str, runner: Runner = run) -> str:
+@contextmanager
+def detached(clone: Path, ref: str, runner: Runner = run) -> Iterator[Path]:
     scratch = Path(tempfile.mkdtemp(prefix="deckhand-"))
     try:
-        call(["git", "worktree", "add", "--detach", str(scratch), base], clone, runner)
+        call(["git", "worktree", "add", "--detach", str(scratch), ref], clone, runner)
+        yield scratch
+    finally:
+        runner(["git", "worktree", "remove", "--force", str(scratch)], clone, None)
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def apply_hunks(clone: Path, base: str, patch: str, message: str, ref: str, runner: Runner = run) -> str:
+    with detached(clone, base, runner) as scratch:
         call(["git", "apply", "-"], scratch, runner, stdin=patch)
         call(["git", "add", "-A"], scratch, runner)
         call(["git", "commit", "-m", message], scratch, runner)
         sha = head(scratch, runner)
         call(["git", "update-ref", ref, sha], clone, runner)
         return sha
-    finally:
-        runner(["git", "worktree", "remove", "--force", str(scratch)], clone, None)
-        shutil.rmtree(scratch, ignore_errors=True)
