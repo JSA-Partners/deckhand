@@ -468,6 +468,18 @@ def test_a_hand_input_folder_is_made_private_and_a_planted_link_refuses(tmp_path
         launch.make_hand_input("ACME-9", "draft")
 
 
+def test_a_launch_clears_the_files_a_last_run_left_and_a_resume_keeps_them(tmp_path: Path) -> None:
+    folder = launch.make_hand_input("ACME-7", "draft")
+    (folder / "DRAFT.md").write_text("Outcome: stale.")
+    (folder / "notes").symlink_to(tmp_path)
+    (folder / "kept").mkdir()
+    assert launch.make_hand_input("ACME-7", "draft") == folder
+    assert sorted(entry.name for entry in folder.iterdir()) == ["DRAFT.md", "kept", "notes"]
+    assert launch.make_hand_input("ACME-7", "draft", fresh=True) == folder
+    assert [entry.name for entry in folder.iterdir()] == ["kept"]
+    assert tmp_path.is_dir()
+
+
 TOOL_CONFIGS = (".npmrc", ".docker/config.json", ".kube/config", ".config/doctl/config.yaml")
 TOOL_CONFIGS += ("Library/Application Support/doctl/config.yaml", ".claude.json", ".claude/.credentials.json")
 TOOL_CONFIGS += (".claude/settings.json", ".claude/settings.local.json", ".claude/history.jsonl")
