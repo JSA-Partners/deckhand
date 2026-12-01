@@ -39,6 +39,7 @@ class LinearStore(Store):
         self._looked_up: set[str] = set()
         self._archived: dict[str, list[str]] = {}
         self._canceled = CanceledStates(client)
+        self._viewer: dict | None = None
 
     def _paged(self, query: str, variables: dict[str, Any], path: tuple[str, str], keep: Keep = None) -> list[dict]:
         entity, connection = path
@@ -378,5 +379,7 @@ class LinearStore(Store):
         self._client.query(queries.ISSUE_UPDATE, {"id": node["id"], "input": {"stateId": state}})
 
     def viewer(self) -> dict:
-        node = self._client.query(queries.VIEWER, {})["viewer"]
-        return {"id": node["id"], "name": node["name"]}
+        if self._viewer is None:
+            node = self._client.query(queries.VIEWER, {})["viewer"]
+            self._viewer = {"id": node["id"], "name": node["name"]}
+        return dict(self._viewer)

@@ -67,8 +67,8 @@ def read(
     if notes is None:
         notes = [fleet_read.note] if fleet_read.note else []
     me = _me(person, notes)
-    held = _settings(store, team, notes)
-    found = _open(store, team, me, held.features_in_progress, notes)
+    limits = _settings(store, team, notes)
+    found = _open(store, team, me, limits.features_in_progress, notes)
     crewed = crew.ordered(found, me)
     opened = [*crewed, *[f for f in found if f not in crewed]]
     others = [f for f in found if not any(f is held for held in crewed)]
@@ -79,10 +79,10 @@ def read(
     elsewhere = _elsewhere(store, team, [*found, *crewed], fleet_read, notes)
     counts = (restarts, failures)
     worked = ([*crewed, *assigned], others, elsewhere)
-    waiting = _waiting(store, team, worked, me, fleet_read, local, notes, quiet, counts, idle, held)
+    waiting = _waiting(store, team, worked, me, fleet_read, local, notes, quiet, counts, idle, limits)
     facts = _facts(store, feature, opened, elsewhere, waiting, fleet_read, me, local, today, notes)
     groups = {"crewed": crewed, "others": others, "assigned": assigned}
-    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=held, **groups)
+    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=limits, **groups)
 
 
 def _open(store: Store, team: str, me: str | None, limit: int, notes: list[str]) -> list[Feature]:

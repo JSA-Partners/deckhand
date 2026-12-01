@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, implplan, ops, reading, settings, signoff
+from deckhand import answers, implplan, reading, settings, signoff
 from deckhand.config import LocalConfig
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
@@ -25,6 +25,7 @@ from deckhand.steps.stories import Stories
 from deckhand.store import open as store_open
 from deckhand.store.cached import READS, CachedStore
 from deckhand.store.fake import FakeStore
+from deckhand.store.linear import LinearStore
 from deckhand.store.local import LocalRecords
 from tests.conftest import CountingStore
 from tests.fake_graphql import FakeGraphQL
@@ -222,36 +223,53 @@ def test_chore_features_cost_no_request_of_their_own(linear: Serve):
     assert counts[0]["ProjectIssues"] == 1
 
 
-def _join(store: FakeStore, user: str) -> None:
+def _operator(store: FakeStore, tmp_path: Path, user: str, stories: list[str]) -> None:
     approval = load(store).approval
     assert approval is not None
-    data = {"answer": "Join", "by": user}
-    record = Record("crew-join", f"{P1}:{user}", approval.version, "person:s", data)
-    ops.ensure_record(store.operator(user, user), "s1", record)
+    other = store.operator(user, user)
+    written = LinearStore(FakeGraphQL(other), LocalRecords(tmp_path / f"{user}.db"))
+    written.issue("s1")
+    join = {"answer": "Join", "by": user}
+    written.put_record("s1", Record("crew-join", f"{P1}:{user}", approval.version, "person:s", join))
+    for id in stories:
+        claim = {"by": user, "name": user, "branch": f"{user}-{id}"}
+        written.put_record(id, Record("claim", id, f"c-{user}", "agent:claim", claim))
+    assert [a["creator"] for a in other.attachments_of("s1")].count(user) == 1
 
 
-def test_engine_read_with_records_on_ten_stories_stays_under_ten_requests(linear: Serve):
+def _joined(found: reading.Reading, users: tuple[str, ...]) -> None:
+    assert found.feature is not None
+    assert {s for (kind, s) in found.feature.shared if kind == "crew-join"} == {f"{P1}:{u}" for u in users}
+
+
+def test_engine_read_with_records_on_ten_stories_stays_under_ten_requests(tmp_path: Path, linear: Serve):
     store = alpha(10)
-    _join(store, "bea")
+    _operator(store, tmp_path, "bea", [f"s{n}" for n in range(1, 11)])
     served = linear(store)
-    assert len(engine_read().facts["order"]) == 10
+    found = engine_read()
+    assert len(found.facts["order"]) == 10
+    _joined(found, ("bea",))
     assert len(queries(served)) < BOUND, Counter(queries(served))
 
 
-def test_request_count_is_constant_in_operator_count(linear: Serve):
+def test_request_count_is_constant_in_operator_count(tmp_path: Path, linear: Serve):
     counts = []
     for operators in (("bea",), ("bea", "cy")):
         store = alpha(4)
+        folder = tmp_path / str(len(operators))
+        folder.mkdir()
         for user in operators:
-            _join(store, user)
-            store.put_record("s2", Record("claim", "s2", "c", "agent:claim", {"by": user, "name": user, "branch": "b"}))
+            _operator(store, folder, user, ["s1", "s2", "s3", "s4"])
         served = linear(store)
-        assert len(engine_read().facts["order"]) == 4
-        counts.append(queries(served))
-    assert len(counts[0]) == len(counts[1]) < BOUND
+        found = engine_read()
+        assert len(found.facts["order"]) == 4
+        _joined(found, operators)
+        counts.append(Counter(queries(served)))
+    assert counts[0] == counts[1]
+    assert sum(counts[0].values()) < BOUND
 
 
-def test_two_open_features_add_one_request_each(linear: Serve):
+def test_each_open_feature_adds_a_project_issues_and_a_project_documents_request(linear: Serve):
     store = alpha(2)
     settings.put(store, "ACME", settings.Settings(features_in_progress=2))
     served = linear(store)
@@ -348,7 +366,7 @@ def test_shared_writes_in_decide_add_only_the_attachment_and_viewer_requests(
     served = linear(store)
     run()
     assert served["app"].names == []
-    assert served["person"].names == ["Viewer", "Issue", "Viewer", "AttachmentCreate"]
+    assert served["person"].names == ["Viewer", "Issue", "AttachmentCreate"]
     [(_, sent)] = [call for call in served["person"].calls if call[0] == "AttachmentCreate"]
     assert sent["input"]["issueId"] == "s1"
     assert sent["input"]["url"].split("?")[1].startswith("deckhand=records&writer=")
