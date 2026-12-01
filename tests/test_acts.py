@@ -303,6 +303,14 @@ def test_a_resume_of_a_live_session_runs_nothing(rows: LocalState, db: Path, hel
     assert rows.pending()[0].delivered is None and rows.hands()[NAME].restarts == 0
 
 
+def test_a_resume_while_a_fresh_session_lists_with_no_status_runs_nothing(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
+    shell = Shell(row("ACME-1", "working", at=int(time.time() * 1000)))
+    assert acts(rows, db, shell).run(a_resume(held, restart=True)) is None
+    assert argvs(shell) == [["claude", "--version"], ["claude", "agents", "--json", "--all"]]
+    assert rows.pending()[0].delivered is None and rows.hands()[NAME].restarts == 0
+
+
 TITLED = {"id": "07fc8010", "name": "acme-1 plan", "sessionId": "07fc8010-uuid", "state": "working", "status": "busy"}
 
 

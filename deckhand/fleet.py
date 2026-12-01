@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 
 from deckhand import git
@@ -17,6 +18,7 @@ WORKING = "working"
 LIVE = (WORKING, "blocked")
 FAILED = ("failed", "stopped")
 PERMISSION = "permission prompt"
+LAUNCH_GRACE = 60.0
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,7 @@ class Session:
     state: str
     status: str | None
     waiting_for: str | None
+    starting: bool = False
 
 
 @dataclass(frozen=True)
@@ -47,21 +50,25 @@ def _optional(row: dict, name: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _session(row: dict) -> Session:
+# A launched or resumed session lists as working with no status until it attaches.
+def _session(row: dict, read_at: float) -> Session:
     started = row.get("startedAt")
+    stamped = isinstance(started, int) and not isinstance(started, bool)
+    status, state = _optional(row, "status"), _text(row, "state")
     return Session(
         id=_text(row, "id"),
         name=_text(row, "name"),
         session_id=_text(row, "sessionId"),
         cwd=_text(row, "cwd"),
-        started_at=iso(started) if isinstance(started, int) and not isinstance(started, bool) else "",
-        state=_text(row, "state"),
-        status=_optional(row, "status"),
+        started_at=iso(started) if stamped else "",
+        state=state,
+        status=status,
         waiting_for=_optional(row, "waitingFor"),
+        starting=stamped and status is None and state == WORKING and read_at - started / 1000 < LAUNCH_GRACE,
     )
 
 
-def sessions(runner: git.Runner = git.run) -> Fleet:
+def sessions(runner: git.Runner = git.run, clock: Callable[[], float] = time.time) -> Fleet:
     try:
         rows = json.loads(git.call(COMMAND, None, runner))
     except git.GitError as error:
@@ -70,7 +77,8 @@ def sessions(runner: git.Runner = git.run) -> Fleet:
         return Fleet([], "the fleet read failed: claude agents printed no JSON")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         return Fleet([], "the fleet read failed: claude agents printed no list of sessions")
-    return Fleet([_session(row) for row in rows])
+    read_at = clock()
+    return Fleet([_session(row, read_at) for row in rows])
 
 
 # A resumed session lists under a new id and a title of its own, so the hand rows say whose it is.
@@ -85,8 +93,8 @@ def read_with(runner: git.Runner, rows: Mapping[str, HandRow]) -> Fleet:
     return claimed(sessions(runner), rows)
 
 
-def read(runner: git.Runner = git.run) -> Fleet:
-    found = sessions(runner)
+def read(runner: git.Runner = git.run, clock: Callable[[], float] = time.time) -> Fleet:
+    found = sessions(runner, clock)
     if found.note:
         return found
     try:
@@ -113,7 +121,7 @@ def ref_of(name: str) -> str:
 
 
 def _rank(session: Session) -> tuple[bool, str]:
-    return session.status is not None, session.started_at
+    return alive(session), session.started_at
 
 
 def _newest(sessions: list[Session], prefix: str) -> dict[str, Session]:
@@ -141,11 +149,11 @@ def captain(sessions: list[Session]) -> Session | None:
 
 
 def alive(session: Session) -> bool:
-    return session.status is not None
+    return session.status is not None or session.starting
 
 
 def live(session: Session) -> bool:
-    return session.status is not None and session.state in LIVE
+    return alive(session) and session.state in LIVE
 
 
 def failed(session: Session) -> bool:

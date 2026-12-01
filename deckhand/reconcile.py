@@ -15,7 +15,6 @@ from deckhand.store import Store
 from deckhand.store.state import HandRow, Message
 
 RETRY_AFTER, RETRY_CAP = 60.0, 900.0
-LAUNCH_GRACE = 60.0
 IN_PROGRESS = "In Progress"
 
 
@@ -203,7 +202,7 @@ def _since_merge(story: dict, records: list[Record]) -> bool:
 # A launched session lists with no status until it attaches, so a hand not yet adopted counts as starting.
 def _starting(tick: _Tick, row: HandRow | None, records: list[Record]) -> bool:
     start = queue.last_start(records)
-    if row is None or start is None or tick.facts.now - epoch(start.at) >= LAUNCH_GRACE:
+    if row is None or start is None or tick.facts.now - epoch(start.at) >= fleet.LAUNCH_GRACE:
         return False
     if not row.short:
         return True

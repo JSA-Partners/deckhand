@@ -168,6 +168,28 @@ def test_alive_is_any_status_and_live_needs_a_working_state():
     assert fleet.live(session("hand-A", "blocked", "waiting"))
 
 
+def attaching(state: str = "working", started: int | None = 1795000000000) -> list[dict]:
+    found = {"id": "bbbb0001", "name": "hand-ACME-1", "sessionId": "bbbb0001-uuid", "state": state}
+    return [found | ({"startedAt": started} if started is not None else {})]
+
+
+def test_a_session_working_with_no_status_is_alive_only_within_the_launch_grace():
+    started = 1795000000.0
+    soon = fleet.sessions(Agents(json.dumps(attaching())), lambda: started + fleet.LAUNCH_GRACE - 1).sessions
+    assert fleet.alive(soon[0]) and fleet.live(soon[0]) and fleet.slots_used(soon) == 1
+    late = fleet.sessions(Agents(json.dumps(attaching())), lambda: started + fleet.LAUNCH_GRACE).sessions
+    assert not fleet.alive(late[0]) and fleet.slots_used(late) == 0
+    for rows in (attaching("stopped"), attaching(started=None)):
+        [found] = fleet.sessions(Agents(json.dumps(rows)), lambda: started + 1).sessions
+        assert not fleet.alive(found)
+
+
+def test_an_attaching_session_wins_over_an_older_stopped_one():
+    stopped = Session("a1", "hand-ACME-1", "sid-a", "/w", "2026-11-18T11:00:00.000Z", "stopped", None, None)
+    fresh = Session("a2", "hand-ACME-1", "sid-b", "/w", "2026-11-18T10:00:00.000Z", "working", None, None, True)
+    assert fleet.hands([stopped, fresh])["ACME-1"].id == "a2"
+
+
 def test_an_alive_session_wins_over_a_newer_stopped_one():
     working = Session("a1", "hand-ACME-1", "sid-a", "/w", "2026-11-18T10:00:00.000Z", "working", "busy", None)
     stopped = Session("a2", "hand-ACME-1", "sid-b", "/w", "2026-11-18T11:00:00.000Z", "stopped", None, None)

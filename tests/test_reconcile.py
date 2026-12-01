@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from deckhand.actions import Action, Adopt, Launch, Leave, Post, Remove, Resume,
 from deckhand.idle import IDLE_AFTER
 from deckhand.policy import Policy
 from deckhand.reading import Reading
-from deckhand.reconcile import IN_PROGRESS, LAUNCH_GRACE, Facts, reconcile, reserved
+from deckhand.reconcile import IN_PROGRESS, Facts, reconcile, reserved
 from deckhand.records import HAND, Record, content_hash, epoch, iso
 from deckhand.steps.after import After
 from deckhand.steps.build import Build
@@ -189,7 +190,7 @@ def test_a_fresh_chore_hand_listed_before_it_attaches_is_neither_handed_over_nor
     fresh = held(short="id-new")
     assert reconcile(facts(store, old, attaching, hands=(fresh,), now=launched + 1), store) == []
     assert reconcile(facts(store, old, hands=(fresh,), now=launched + 1), store) == []
-    late = reconcile(facts(store, old, attaching, hands=(fresh,), now=launched + LAUNCH_GRACE + 1), store)
+    late = reconcile(facts(store, old, attaching, hands=(fresh,), now=launched + fleet.LAUNCH_GRACE + 1), store)
     assert [type(action).__name__ for action in late] == ["Leave"]
 
 
@@ -201,7 +202,7 @@ def test_a_chore_launch_with_no_parsed_id_does_not_leave_within_the_grace(clone:
     launched = epoch(start.at)
     fresh = held(short="")
     assert reconcile(facts(store, hands=(fresh,), now=launched + 1), store) == []
-    late = reconcile(facts(store, hands=(fresh,), now=launched + LAUNCH_GRACE + 1), store)
+    late = reconcile(facts(store, hands=(fresh,), now=launched + fleet.LAUNCH_GRACE + 1), store)
     assert [type(action).__name__ for action in late] == ["Leave"]
 
 
@@ -517,6 +518,50 @@ def test_a_restart_answer_resumes_once_across_ticks_then_asks_again(clone: Path)
     assert reconcile(facts(store, working, hands=(hand,)), store) == []
     assert reconcile(facts(store, stopped, hands=(hand,)), store) == []
     assert stalled_items(store, stopped, hand.restarts) == [(stalls.STALLED, "ACME-1")]
+
+
+# The resumed session lists as working with no status until it attaches, so it is not read as gone.
+def test_a_hand_resumed_moments_ago_is_neither_stalled_nor_restarted(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    stopped = row("ACME-1", "stopped")
+    [first] = reconcile(facts(store, stopped, hands=(held(),)), store)
+    hand = replace(acted(store, first, held()), short="id-new")
+    fresh = row("ACME-1", "working", at=int(time.time() * 1000)) | {"id": "id-new", "sessionId": "sid-new"}
+    read = fleet.claimed(fleet.sessions(Shell(stopped, fresh)), {hand.name: hand})
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": hand.restarts})
+    assert [(item.kind, item.ref) for item in found] == []
+    assert fleet.slots_used(read.sessions) == 1
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.RESTART}))
+    acting = reconcile(facts(store, stopped, fresh, hands=(hand,), pending=(mail(),)), store)
+    assert acting == [Adopt("hand-ACME-1", "id-new", "sid-new")]
+
+
+def test_a_hand_still_with_no_status_past_the_launch_grace_is_stalled(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hand = held(short="id-new", restarts=1)
+    fresh = row("ACME-1", "working", at=int(T * 1000)) | {"id": "id-new", "sessionId": "sid-new"}
+    listed = fleet.sessions(Shell(row("ACME-1", "stopped"), fresh), lambda: T + fleet.LAUNCH_GRACE)
+    read = fleet.claimed(listed, {hand.name: hand})
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": hand.restarts})
+    assert [(item.kind, item.ref) for item in found] == [(stalls.STALLED, "ACME-1")]
+
+
+def test_a_second_attaching_session_of_a_hand_is_stopped_and_removed(clone: Path):
+    store = alone()
+    started(store)
+    now = int(time.time() * 1000)
+    kept = row("ACME-1", "working", at=now) | {"id": "id-new", "sessionId": "sid-new"}
+    other = row("ACME-1", "working", at=now) | {"id": "id-copy", "sessionId": "sid-copy"}
+    found = reconcile(facts(store, kept, other, hands=(held(short="id-new", session="sid-gone"),)), store)
+    assert found == [Remove("hand-ACME-1", "id-copy"), Adopt("hand-ACME-1", "id-new", "sid-new")]
 
 
 def test_a_relaunched_session_is_adopted_over_the_recorded_one(clone: Path):
