@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import acts as acts_module
 from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, sandbox, stalls
 from deckhand.actions import Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.acts import Acts, unheard
@@ -213,49 +212,42 @@ def test_a_resume_runs_by_full_id_in_the_saved_folder_and_marks_delivered(rows: 
     wanted(rows, held)
     shell = Shell(row("ACME-1", "stopped"))
     assert acts(rows, db, shell).run(a_resume(held)) is None
-    [(argv, cwd)] = shell.launches()
-    assert argv[:6] == ["claude", "--bg", "--name", NAME, "--resume", "sid-ACME-1"] and argv[-1] == "Mail for you."
-    assert cwd == held
+    assert shell.launches() == [(["claude", "--bg", "--resume", "sid-ACME-1", "Mail for you."], held)]
     [message] = rows.pending()
     assert message.delivered is not None
-    assert rows.hands()[NAME].short == "1444880d"
 
 
-def test_a_resume_keeps_the_hands_settings_mode_and_plugin(
-    tmp_path: Path, clone: Path, rows: LocalState, db: Path, held: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_resume_of_a_stopped_hand_continues_its_session_and_removes_nothing(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held, short="7c0cf5f1")
+    rows.adopt(NAME, "7c0cf5f1", "sid-ACME-1")
+    shell = Shell(row("ACME-1", "stopped") | {"id": "7c0cf5f1"})
+    start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
+    assert acts(rows, db, shell).run(a_resume(held, start, restart=True)) is None
+    assert shell.launches() == [(["claude", "--bg", "--resume", "sid-ACME-1", "Mail for you."], held)]
+    assert not [argv for argv in argvs(shell) if argv[:2] in (["claude", "stop"], ["claude", "rm"])]
+    found = rows.hands()[NAME]
+    assert (found.short, found.session, found.restarts) == ("7c0cf5f1", "sid-ACME-1", 1)
+    assert rows.pending()[0].delivered is not None and kinds(db) == [asks.HAND_START]
+
+
+def test_a_resume_passes_no_flag_and_keeps_the_hands_input_folder(
+    tmp_path: Path, rows: LocalState, db: Path, held: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    plugin = tmp_path / "plugin"
-    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(plugin))
+    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(tmp_path / "plugin"))
     wanted(rows, held)
     shell = Shell(row("ACME-1", "stopped"))
     written = launch.make_hand_input("ACME-1", queue.STORY_HAND) / "QUESTION.json"
     written.write_text("{}")
     assert acts(rows, db, shell).run(a_resume(held)) is None
     assert written.exists()
-    [(argv, _)] = shell.launches()
-    rebuilt = acts_module.settings("ACME-1", clone, held, queue.STORY_HAND, Shell())
-    assert argv == [
-        "claude", "--bg", "--name", NAME, "--resume", "sid-ACME-1", "--permission-mode", "auto",
-        "--settings", json.dumps(rebuilt), "--plugin-dir", str(plugin), "Mail for you.",
-    ]  # fmt: skip
-    assert (rebuilt["env"]["DECKHAND_ROLE"], rebuilt["env"]["DECKHAND_STORY"]) == ("hand", "ACME-1")
-    assert rebuilt["permissions"]["blockReadsOutsideWorkingDirectories"] is True
+    assert [argv for argv, _ in shell.launches()] == [["claude", "--bg", "--resume", "sid-ACME-1", "Mail for you."]]
 
 
 def test_a_resume_with_no_hand_row_runs_nothing(rows: LocalState, db: Path, held: Path):
     shell = Shell(row("ACME-1", "stopped"))
     line = acts(rows, db, shell).run(a_resume(held))
-    assert line == "ACME-1: hand-ACME-1 has no hand row, so its settings cannot be rebuilt for a resume"
+    assert line == "ACME-1: hand-ACME-1 has no hand row, so it cannot be resumed"
     assert shell.launches() == [] and rows.hands() == {}
-
-
-def test_a_resume_outside_every_clone_runs_nothing(tmp_path: Path, rows: LocalState, db: Path, clone: Path):
-    elsewhere = tmp_path / "elsewhere" / ".worktrees" / "acme-1-orders"
-    wanted(rows, elsewhere)
-    shell = Shell(row("ACME-1", "stopped"))
-    line = acts(rows, db, shell).run(a_resume(elsewhere))
-    assert line == f"ACME-1: {elsewhere} is in no clone of {config.config_dir() / config.FILE}; it cannot resume"
-    assert shell.launches() == [] and rows.pending()[0].delivered is None
 
 
 OLD_CLAUDE = "Claude Code {} is older than 2.1.257, which a hand needs to keep your home unreadable; update Claude Code"
@@ -328,7 +320,7 @@ def test_a_resume_while_the_hand_runs_under_a_title_of_its_own_runs_nothing(
 
 
 @pytest.mark.parametrize("noted", ["stderr", "stdout"])
-def test_a_resume_that_made_a_copy_stops_and_removes_the_copy(rows: LocalState, db: Path, held: Path, noted: str):
+def test_a_resume_that_finds_the_session_running_removes_its_copy(rows: LocalState, db: Path, held: Path, noted: str):
     wanted(rows, held)
     shell = Shell(row("ACME-1", "stopped"), copy="4a65b4bd", noted=noted)
     start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
@@ -528,24 +520,16 @@ def test_a_resumed_hand_under_a_title_of_its_own_is_never_resumed_again(clone: P
     assert [found["id"] for found in loop.world.rows if "status" in found] == [rows.hands()[NAME].short]
 
 
-def test_a_silent_resume_under_a_title_of_its_own_records_the_new_session(rows: LocalState, db: Path, held: Path):
+@pytest.mark.parametrize("titled", [False, True])
+def test_a_silent_resume_keeps_the_rows_session(rows: LocalState, db: Path, held: Path, titled: bool):
     wanted(rows, held)
+    rows.adopt(NAME, "old1", "sid-ACME-1")
     world = World()
     world.rows.append({"id": "old1", "name": NAME, "sessionId": "sid-ACME-1", "cwd": str(held), "state": "stopped"})
-    world.rows.append({"id": "else1", "name": "other work", "sessionId": "s-else", "cwd": "/w", "status": "busy"})
-    world.titled = world.silent = True
+    world.titled, world.silent = titled, True
     assert Acts(rows, LocalRecords(db), building, world).run(a_resume(held)) is None
-    [fresh] = [found for found in world.rows if found["id"] not in ("old1", "else1")]
-    assert rows.hands()[NAME].short == fresh["id"]
-
-
-def test_a_silent_resume_reads_its_short_id_from_the_fleet(rows: LocalState, db: Path, held: Path):
-    wanted(rows, held)
-    world = World()
-    world.rows.append({"id": "old1", "name": NAME, "sessionId": "sid-ACME-1", "cwd": "/w", "state": "stopped"})
-    world.silent = True
-    assert Acts(rows, LocalRecords(db), building, world).run(a_resume(held)) is None
-    assert rows.hands()[NAME].short == world.rows[-1]["id"] != "old1"
+    assert [found["id"] for found in world.rows] == ["old1"]
+    assert (rows.hands()[NAME].short, rows.hands()[NAME].session) == ("old1", "sid-ACME-1")
 
 
 def test_a_failed_resume_delivers_nothing_writes_nothing_and_counts_nothing(rows: LocalState, db: Path, held: Path):

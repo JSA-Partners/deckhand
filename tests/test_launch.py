@@ -569,17 +569,8 @@ def test_backgrounded_reads_the_short_id_and_a_copy() -> None:
     assert launch.backgrounded("") == (None, None)
 
 
-def test_a_resume_names_the_session_its_mode_settings_plugin_and_the_text() -> None:
-    settings = {"env": {"DECKHAND_ROLE": "hand"}}
-    argv = launch.resume_argv("hand-ACME-1", "sid-1", "Mail.", settings, None)
-    shown = json.dumps(settings)
-    named = ["claude", "--bg", "--name", "hand-ACME-1", "--resume", "sid-1"]
-    assert argv == [*named, "--permission-mode", "auto", "--settings", shown, "Mail."]
-    argv = launch.resume_argv("hand-ACME-1", "sid-1", "Mail.", settings, Path("/plugin"))
-    assert argv == [
-        *named, "--permission-mode", "auto",
-        "--settings", shown, "--plugin-dir", "/plugin", "Mail.",
-    ]  # fmt: skip
+def test_a_resume_names_only_the_session_and_the_text() -> None:
+    assert launch.resume_argv("sid-1", "Mail.") == ["claude", "--bg", "--resume", "sid-1", "Mail."]
 
 
 def test_the_input_folder_is_made_private_under_the_temporary_directory(

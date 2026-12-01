@@ -26,26 +26,13 @@ def _protected() -> launch.Protected:
     return launch.protected(config.config_dir(), answers.state_dir())
 
 
-def settings(ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner, fresh: bool = False) -> dict:
-    policy = Policy.load(clone, runner)
-    hand = launch.hand_settings(ref, clone, worktree, policy, config.local(), _protected(), kind=kind)
-    launch.make_hand_input(ref, kind, fresh)
-    return hand
-
-
 def argv(name: str, ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> list[str]:
     plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
     prompt = launch.PROMPTS[kind].format(ref)
-    hand = settings(ref, clone, worktree, kind, runner, fresh=True)
+    policy = Policy.load(clone, runner)
+    hand = launch.hand_settings(ref, clone, worktree, policy, config.local(), _protected(), kind=kind)
+    launch.make_hand_input(ref, kind, fresh=True)
     return launch.hand_argv(name, hand, prompt, Path(plugin) if plugin else None)
-
-
-def _clone_of(worktree: Path) -> Path:
-    clones = config.local().clones.values()
-    found = next((clone for clone in clones if worktree.is_relative_to(git.worktree_path(clone, ""))), None)
-    if found is None:
-        raise Refusal(f"{worktree} is in no clone of {config.config_dir() / config.FILE}; it cannot resume")
-    return found
 
 
 def _one_line(text: str) -> str:
@@ -133,13 +120,6 @@ class Acts:
         found = [s for s in (read or self._read()).sessions if s.name == name and fleet.alive(s)]
         return max(found, key=lambda s: s.started_at, default=None)
 
-    # Silent output names no id, and the session may list under a title of its own, so it is the new one in its folder.
-    def _resumed(self, name: str, before: fleet.Fleet, cwd: Path | None) -> str | None:
-        listed, folders = {s.id for s in before.sessions}, {str(cwd), str(cwd.resolve())} if cwd else set()
-        fresh = [s for s in self._read().sessions if fleet.alive(s) and s.id not in listed]
-        found = [s for s in fresh if s.name == name or s.cwd in folders]
-        return max(found, key=lambda s: s.started_at).id if found else None
-
     def _short(self, name: str, output: str) -> str | None:
         short, _ = launch.backgrounded(output)
         if short is None:
@@ -184,21 +164,17 @@ class Acts:
         if short is not None:
             self._state.launched(action.name, short)
 
-    # A resumed session keeps none of its launch settings, so they are rebuilt from the hand row.
+    # A resumed session keeps the settings, mode and plugin it was launched with.
     def _resume(self, action: Resume) -> None:
         self._require_claude()
-        before = self._read()
-        if self._alive(action.name, before) is not None:
+        if self._alive(action.name) is not None:
             return
         row = self._state.hands().get(action.name)
-        if row is None or not row.cwd:
-            raise Refusal(f"{action.name} has no hand row, so its settings cannot be rebuilt for a resume")
-        worktree = Path(row.cwd)
-        hand = settings(row.ref, _clone_of(worktree), worktree, row.kind, self._runner)
+        if row is None:
+            raise Refusal(f"{action.name} has no hand row, so it cannot be resumed")
+        launch.make_hand_input(row.ref, row.kind)
         cwd = Path(action.cwd) if action.cwd else None
-        plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
-        argv = launch.resume_argv(action.name, action.session, action.text, hand, Path(plugin) if plugin else None)
-        output, note = git.streams(argv, cwd, self._runner)
+        output, note = git.streams(launch.resume_argv(action.session, action.text), cwd, self._runner)
         copy = launch.backgrounded(note)[1] or launch.backgrounded(output)[1]
         if copy is not None:
             self._claude("stop", copy)
@@ -209,7 +185,7 @@ class Acts:
             ops.ensure_record(self._records, action.record.subject, action.record)
         if action.restart:
             self._state.restarted(action.name)
-        short = launch.backgrounded(output)[0] or self._resumed(action.name, before, cwd)
+        short = launch.backgrounded(output)[0]
         if short is not None:
             self._state.launched(action.name, short)
 

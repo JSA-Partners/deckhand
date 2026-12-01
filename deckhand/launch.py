@@ -267,17 +267,15 @@ def captain_current(installed: object, protected: Protected, clones: Iterable[Pa
     return any(installed == captain_settings(protected, temp, clones) for temp in temps)
 
 
-def _hand_run(settings: dict[str, Any], prompt: str, plugin_dir: Path | None) -> list[str]:
-    plugin = ["--plugin-dir", str(plugin_dir)] if plugin_dir is not None else []
-    return ["--permission-mode", "auto", "--settings", json.dumps(settings), *plugin, prompt]
-
-
 def hand_argv(name: str, settings: dict[str, Any], prompt: str, plugin_dir: Path | None) -> list[str]:
-    return ["claude", "--bg", "--name", name, *_hand_run(settings, prompt, plugin_dir)]
+    plugin = ["--plugin-dir", str(plugin_dir)] if plugin_dir is not None else []
+    run = ["--permission-mode", "auto", "--settings", json.dumps(settings), *plugin, prompt]
+    return ["claude", "--bg", "--name", name, *run]
 
 
-def resume_argv(name: str, session: str, prompt: str, settings: dict[str, Any], plugin_dir: Path | None) -> list[str]:
-    return ["claude", "--bg", "--name", name, "--resume", session, *_hand_run(settings, prompt, plugin_dir)]
+# Any flag on a resume starts a copy; without flags the session continues with its saved options.
+def resume_argv(session: str, prompt: str) -> list[str]:
+    return ["claude", "--bg", "--resume", session, prompt]
 
 
 def backgrounded(output: str) -> tuple[str | None, str | None]:

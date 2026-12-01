@@ -15,6 +15,10 @@ COPY_NOTE = (
     "note: session {short} is already running in the background, so this started a copy as {copy}."
     " `claude attach {short}` opens the original.\n"
 )
+SAVED_NOTE = (
+    "note: background session {short} keeps its own saved options, so the flags you passed started a copy as {copy}."
+    " Without flags, the same command continues {short} itself.\n"
+)
 
 
 def row(ref: str, state: str, status: str | None = None, at: int = 1795000000000) -> dict:
@@ -62,13 +66,23 @@ class Shell:
 
     def _backgrounded(self, argv: list[str]) -> tuple[str, str]:
         name = argv[argv.index("--name") + 1] if "--name" in argv else "probe-c"
-        if self.copy is not None:
-            note, out = (
-                COPY_NOTE.format(short=self.short, copy=self.copy),
-                LAUNCHED.format(dot=DOT, short=self.copy, name=name),
-            )
-            return (out, note) if self.noted == "stderr" else (note + out, "")
+        if "--resume" in argv:
+            return self._resumed(argv)
         return LAUNCHED.format(dot=DOT, short=self.short, name=name), ""
+
+    # A live session resumed starts a copy; a stopped one continues itself unless flags are passed.
+    def _resumed(self, argv: list[str]) -> tuple[str, str]:
+        session = argv[argv.index("--resume") + 1]
+        found = next((found for found in self.rows if found["sessionId"] == session), None)
+        short, name = (found["id"], found["name"]) if found else (self.short, "probe-c")
+        if self.copy is not None:
+            note, copy = COPY_NOTE.format(short=short, copy=self.copy), self.copy
+        elif len(argv) != 5:
+            note, copy = SAVED_NOTE.format(short=short, copy=self.short), self.short
+        else:
+            return LAUNCHED.format(dot=DOT, short=short, name=name), ""
+        out = LAUNCHED.format(dot=DOT, short=copy, name=name)
+        return (out, note) if self.noted == "stderr" else (note + out, "")
 
     def launches(self) -> list[tuple[list[str], Path | None]]:
         return [(argv, cwd) for argv, cwd in self.calls if argv[:2] == ["claude", "--bg"]]
@@ -122,19 +136,16 @@ class World:
             return LAUNCHED.format(dot=DOT, short=self._new(name, cwd)["id"], name=name), ""
         session = argv[argv.index("--resume") + 1]
         original = next(found for found in self.rows if found["sessionId"] == session)
-        # Claude Code resumes into a new id and session under a title of its own, a live original kept running.
-        if self.titled:
-            if "status" not in original:
-                self.rows.remove(original)
-            fresh = self._new(f"{original['name'].removeprefix('hand-').lower()} plan", cwd)
-            return LAUNCHED.format(dot=DOT, short=fresh["id"], name=fresh["name"]), ""
-        if "status" in original:
+        live, flagged = "status" in original, len(argv) != 5
+        if live or flagged:
             copy = self._new(original["name"], cwd)["id"]
-            note = COPY_NOTE.format(short=original["id"], copy=copy)
+            note = (COPY_NOTE if live else SAVED_NOTE).format(short=original["id"], copy=copy)
             return LAUNCHED.format(dot=DOT, short=copy, name=original["name"]), note
-        self.rows.remove(original)
-        fresh = self._new(original["name"], cwd, session)
-        return LAUNCHED.format(dot=DOT, short=fresh["id"], name=fresh["name"]), ""
+        original.update(state="working", status="busy")
+        # A continued session may list under a title of its own.
+        if self.titled:
+            original["name"] = f"{original['name'].removeprefix('hand-').lower()} plan"
+        return LAUNCHED.format(dot=DOT, short=original["id"], name=original["name"]), ""
 
     def _stop(self, chosen) -> None:
         for found in self.rows:
