@@ -69,7 +69,7 @@ def _parse(args: list[str]) -> dict:
 
 
 PROJECT_KINDS = (clock.BUDGET,)
-UNMARKED = "the drafted sections still read as not approved; they are marked the next time the feature is read"
+UNMARKED = "the drafted sections still read as not approved; the owner's engine marks them on its next read"
 
 
 def _made(store: Store, pending: decisions.Pending, team: str, answer: str) -> dict:
@@ -195,7 +195,7 @@ class Decide(StoryStep):
                 with LocalState(default_path()) as rows:
                     rows.drop(watch.HOLD)
                 try:
-                    planning.mark_current(store, features.of_project(store, team_key(parsed), pending.subject))
+                    planning.mark_project(store, pending.subject, name)
                 except LinearError:
                     print(UNMARKED)
             print(f"done: recorded {pending.kind} for {pending.subject} on {_where(pending)}")

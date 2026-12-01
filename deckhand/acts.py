@@ -4,8 +4,21 @@ import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from deckhand import answers, asks, claims, config, features, fleet, git, launch, ops, queue, strays, wakes
-from deckhand.actions import Action, Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
+from deckhand import answers, asks, claims, config, features, fleet, git, launch, ops, planning, queue, strays, wakes
+from deckhand.actions import (
+    Action,
+    Adopt,
+    Attach,
+    Flush,
+    Launch,
+    Leave,
+    MarkApproved,
+    Post,
+    PutDocument,
+    Remove,
+    Resume,
+    Stop,
+)
 from deckhand.linear.client import LinearError
 from deckhand.policy import Policy
 from deckhand.step import Refusal
@@ -110,6 +123,9 @@ class Acts:
             self._state.put(action.key, {"digest": action.digest})
         elif isinstance(action, PutDocument):
             self._app().put_document(action.id, action.parent, action.title, action.body, project=True)
+            self._state.put(action.key, {"digest": action.digest})
+        elif isinstance(action, MarkApproved):
+            planning.mark_project(self._app(), action.project, action.approver)
             self._state.put(action.key, {"digest": action.digest})
 
     # The lead goes first, since a landed flush deletes the legacy approvals it is read from.

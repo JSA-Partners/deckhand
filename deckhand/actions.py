@@ -93,6 +93,15 @@ class PutDocument:
 
 
 @dataclass(frozen=True)
+class MarkApproved:
+    name: str
+    key: str
+    digest: str
+    project: str
+    approver: str
+
+
+@dataclass(frozen=True)
 class Heal:
     project: str
     feature: str
@@ -111,5 +120,5 @@ class Flush:
     heals: tuple[Heal, ...] = ()
 
 
-Mirror = Attach | PutDocument
-Action = Launch | Resume | Post | Stop | Remove | Adopt | Leave | Attach | PutDocument | Flush
+Mirror = Attach | PutDocument | MarkApproved
+Action = Launch | Resume | Post | Stop | Remove | Adopt | Leave | Attach | PutDocument | MarkApproved | Flush

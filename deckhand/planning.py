@@ -74,19 +74,14 @@ def next_section(store: Store, feature: Feature) -> str | None:
 
 
 def mark_approved(store: Store, feature: Feature, name: str) -> None:
+    mark_project(store, feature.project["id"], name)
+
+
+def mark_project(store: Store, project: str, name: str) -> None:
+    held = {d["id"]: d for d in store.project_documents(project)}
     for section_name in SECTIONS:
-        found = document(store, feature, section_name)
-        if found is None:
-            continue
-        line, rest = _split(found["body"])
+        id = ops.create_id(project, "section:" + section_name)
+        found = held.get(id)
+        line, rest = _split(found["body"]) if found else (None, "")
         if line == DRAFTED:
-            key, purpose = _id(feature, section_name)
-            text = f"{APPROVED.format(name=name)}\n\n{rest}"
-            ops.ensure_document(store, key, purpose, key, section_name, text, project=True)
-
-
-# Retried on every read of an approved feature, so a mark lost to a failed write lands later.
-def mark_current(store: Store, feature: Feature) -> None:
-    held = feature.approval
-    if held is not None and not feature.reapproval_due and held.data.get("name"):
-        mark_approved(store, feature, str(held.data["name"]))
+            store.put_document(id, project, section_name, f"{APPROVED.format(name=name)}\n\n{rest}", True)

@@ -26,7 +26,7 @@ from deckhand import (
     stalls,
     wakes,
 )
-from deckhand.actions import Action, Adopt, Flush, Launch, Leave, Post, Remove, Resume, Stop
+from deckhand.actions import Action, Adopt, Flush, Launch, Leave, MarkApproved, Post, Remove, Resume, Stop
 from deckhand.idle import IDLE_AFTER
 from deckhand.policy import Policy
 from deckhand.reading import Reading
@@ -1434,3 +1434,12 @@ def test_a_question_on_a_story_assigned_here_reaches_this_queue_without_a_join(c
     _, seen = seen_by(other, BEA)
     assert seen.reading is not None
     assert [(i.kind, i.ref) for i in seen.reading.waiting] == [("question", "ACME-1"), (crew.JOIN, "Alpha")]
+
+
+def test_the_owners_engine_marks_an_approved_feature_until_its_digest_is_kept(clone: Path):
+    store = named(building())
+    store.set_project_lead(P1, ME)
+    [mark] = [a for a in reconcile(facts(store, cap=0), store) if isinstance(a, MarkApproved)]
+    kept = {mark.key: mark.digest}
+    assert [a for a in reconcile(facts(store, cap=0, mirrored=kept), store) if isinstance(a, MarkApproved)] == []
+    assert [a for a in reconcile(facts(store, cap=0, me="viewer-3"), store) if isinstance(a, MarkApproved)] == []

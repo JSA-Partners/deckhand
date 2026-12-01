@@ -210,3 +210,14 @@ def test_only_the_assignees_engine_mirrors_a_sign_off():
     assert [a for a in mirror.wanted(feature, "", ME) if isinstance(a, Attach)] == []
     [found] = [a for a in mirror.wanted(feature, "", "viewer-2") if isinstance(a, Attach)]
     assert found.url == COMMIT
+
+
+def test_only_the_owners_engine_marks_the_sections_once_per_current_approval():
+    store = led_by(named(building()), ME)
+    feature = load(store)
+    [mark] = mirror.marks(feature, {}, ME)
+    assert (mark.name, mark.key, mark.project, mark.approver) == (f"mirror:{P1}", f"mirror:{P1}:approved", P1, "Ada")
+    assert mirror.marks(feature, {mark.key: mark.digest}, ME) == []
+    assert mirror.marks(feature, {}, "viewer-3") == []
+    planning.save_section(store, feature, "Contract", "POST /orders, then GET /orders.", False)
+    assert load(store).reapproval_due and mirror.marks(load(store), {}, ME) == []

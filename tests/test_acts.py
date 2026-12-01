@@ -7,8 +7,22 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, review_gaps, sandbox, stalls, wakes
-from deckhand.actions import Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
+from deckhand import (
+    asks,
+    chores,
+    config,
+    features,
+    fleet,
+    launch,
+    mirror,
+    planning,
+    queue,
+    review_gaps,
+    sandbox,
+    stalls,
+    wakes,
+)
+from deckhand.actions import Adopt, Attach, Flush, Launch, Leave, MarkApproved, Post, PutDocument, Remove, Resume, Stop
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
 from deckhand.policy import Policy
@@ -20,7 +34,9 @@ from deckhand.store.fake import FakeStore
 from deckhand.store.linear import LinearStore
 from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
+from tests.conftest import CountingStore
 from tests.shell import Shell, World, row
+from tests.test_feature_approval import P1
 from tests.test_mirror import CONTRACT, named
 from tests.test_reconcile import story
 from tests.test_shared import PROJECT, STORY, A, Flaky, approval, creates, legacy, team
@@ -684,6 +700,41 @@ def test_a_failed_attach_leaves_no_digest_and_is_due_next_read(rows: LocalState,
     assert feature is not None
     done = {key: body["digest"] for key, body in rows.keyed(mirror.PREFIX).items()}
     assert first in mirror.due(feature, CONTRACT, done, ME)
+
+
+def drafted_sections(store: FakeStore) -> None:
+    feature = features.load(store, store.project(P1))
+    for name in ("Frame", "Contract"):
+        planning.save_section(store, feature, name, f"The {name}.", name == "Frame")
+
+
+def test_a_mark_reads_once_rewrites_only_drafted_sections_then_its_digest(rows: LocalState, db: Path):
+    app = FakeStore()
+    app.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
+    drafted_sections(app)
+    app.writes.clear()
+    mark = MarkApproved(f"mirror:{P1}", f"mirror:{P1}:approved", "d1", P1, "Ada")
+    counting = CountingStore(app)
+    assert Acts(rows, LocalRecords(db), lambda: app, Shell(), app=lambda: counting).run(mark) is None
+    assert counting.calls == {"project_documents": 1, "put_document": 1}
+    feature = features.load(app, app.project(P1))
+    assert planning.provenance(app, feature, "Frame") == planning.APPROVED.format(name="Ada")
+    assert planning.provenance(app, feature, "Contract") == planning.WRITTEN
+    assert rows.keyed(mirror.PREFIX) == {mark.key: {"digest": "d1"}}
+
+
+def test_a_failed_mark_leaves_no_digest(rows: LocalState, db: Path, monkeypatch: pytest.MonkeyPatch):
+    def down(*args: object, **kwargs: object) -> None:
+        raise LinearError("network", "Linear is unreachable")
+
+    app = FakeStore()
+    app.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
+    drafted_sections(app)
+    monkeypatch.setattr(app, "put_document", down)
+    mark = MarkApproved(f"mirror:{P1}", f"mirror:{P1}:approved", "d1", P1, "Ada")
+    line = Acts(rows, LocalRecords(db), lambda: app, Shell(), app=lambda: app).run(mark)
+    assert line == f"mirror:{P1}: network: Linear is unreachable"
+    assert rows.keyed(mirror.PREFIX) == {}
 
 
 def test_a_prompt_nudge_drops_the_answer_it_carries_and_keeps_a_newer_one(rows: LocalState, db: Path):

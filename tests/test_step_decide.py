@@ -903,16 +903,21 @@ def test_approval_marks_drafted_sections_approved_and_stays_current(state: Path,
         assert (features.phase(feature), feature.reapproval_due) == (features.Phase.BUILDING, False)
 
 
-def test_a_failed_mark_keeps_the_approval_drops_the_hold_and_marks_on_the_next_read(
-    state: Path, capsys, monkeypatch: pytest.MonkeyPatch
+def test_a_failed_mark_keeps_the_approval_drops_the_hold_and_the_owners_engine_marks_later(
+    state: Path, tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
 ):
+    from deckhand import mirror
+    from deckhand.acts import Acts
     from deckhand.linear.client import LinearError
-    from deckhand.steps.feature import Feature
+    from deckhand.steps.decide import UNMARKED
+    from deckhand.store.local import LocalRecords
+    from tests.shell import Shell
 
     def down(*args: object, **kwargs: object) -> None:
         raise LinearError("INTERNAL_ERROR", "the document write failed")
 
     store = approved_ready()
+    store.set_project_lead(P1, "viewer-1")
     drafted_again(store)
     with LocalState(default_path()) as rows:
         rows.put(watch.HOLD, {})
@@ -921,17 +926,23 @@ def test_a_failed_mark_keeps_the_approval_drops_the_hold_and_marks_on_the_next_r
     monkeypatch.setattr(store, "put_document", down)
     Decide(store).apply([nonce, *TEAM])
     assert capsys.readouterr().out.splitlines() == [
-        "the drafted sections still read as not approved; they are marked the next time the feature is read",
+        UNMARKED,
         f"done: recorded feature-approval for {P1} on ACME-1 Orders",
     ]
     assert features.phase(features.of_project(store, "ACME", P1)) is features.Phase.BUILDING
-    with LocalState(default_path()) as rows:
-        assert rows.get(watch.HOLD) is None
-    assert approved_names(store) == {planning.DRAFTED}
-    Feature(store).context([*TEAM, "--json"])
     assert approved_names(store) == {planning.DRAFTED}
     monkeypatch.setattr(store, "put_document", working)
-    Feature(store).context([*TEAM, "--json"])
-    assert approved_names(store) == {planning.APPROVED.format(name="viewer-1")}
-    feature = features.of_project(store, "ACME", P1)
-    assert not feature.reapproval_due
+
+    with LocalState(tmp_path / "engine.db") as rows:
+        engine = Acts(rows, LocalRecords(tmp_path / "engine.db"), lambda: store, Shell())
+
+        def read(me: str) -> list:
+            done = {key: body["digest"] for key, body in rows.keyed(mirror.PREFIX).items()}
+            return mirror.marks(features.of_project(store, "ACME", P1), done, me)
+
+        assert read("viewer-2") == []
+        [mark] = read("viewer-1")
+        assert engine.run(mark) is None
+        assert approved_names(store) == {planning.APPROVED.format(name="viewer-1")}
+        assert read("viewer-1") == []
+    assert not features.of_project(store, "ACME", P1).reapproval_due

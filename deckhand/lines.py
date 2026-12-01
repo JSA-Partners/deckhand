@@ -3,14 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from deckhand import fleet
-from deckhand.actions import Action, Attach, Flush, Launch, PutDocument, Remove, Resume, Stop
+from deckhand.actions import Action, Attach, Flush, Launch, MarkApproved, PutDocument, Remove, Resume, Stop
 from deckhand.retry import RETRY_AFTER, wait
 
 START, STOP, REMOVE, FINISHED_STOP = "start", "Stop", "Remove", "Stop:finished"
 SAID = "said"
 LAUNCH = f"{START}:Launch"
 # Only a write that lands clears a failed mirror. A flush backs off per issue inside the store.
-MIRRORS = (Attach.__name__, PutDocument.__name__)
+MIRRORS = (Attach.__name__, PutDocument.__name__, MarkApproved.__name__)
 FLUSH = Flush.__name__
 
 
@@ -28,7 +28,7 @@ def _key(action: Action) -> tuple[str, str, str]:
         return f"{STOP}:{action.why}", action.name, action.short
     if isinstance(action, Remove):
         return REMOVE, action.name, action.short
-    if isinstance(action, Attach | PutDocument):
+    if isinstance(action, Attach | PutDocument | MarkApproved):
         return type(action).__name__, action.name, action.key
     return type(action).__name__, action.name, ""
 
@@ -69,7 +69,7 @@ class Lines:
         return found
 
     def backing_off(self, action: Action, now: float) -> bool:
-        if not isinstance(action, Stop | Remove | Attach | PutDocument):
+        if not isinstance(action, Stop | Remove | Attach | PutDocument | MarkApproved):
             return False
         tries, last = self._tries.get(_key(action), (0, now))
         return bool(tries) and now - last < wait(tries)
