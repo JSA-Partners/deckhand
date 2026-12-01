@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, claims, features, git, inputs, ops, spikes
+from deckhand import answers, claims, crew, git, inputs, ops, spikes
 from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
 from deckhand.store.local import default_path
@@ -46,7 +46,7 @@ def _parse(args: list[str]) -> dict:
 @register("spike")
 class Spike:
     def __init__(self, store: Store | None = None, runner: git.Runner = git.run) -> None:
-        self._stores = Stores(app=store)
+        self._stores = Stores(app=store, person=store)
         self._runner = runner
 
     def _store_for_run(self) -> Store:
@@ -78,9 +78,7 @@ class Spike:
         if not text.strip():
             raise Refusal("the answer is empty")
         store = self._store_for_run()
-        feature = features.open_feature(store, team_key(parsed), claims.local_me())
-        if feature is None:
-            raise Refusal("no feature is open")
+        feature = crew.planned(store, team_key(parsed), claims.here(self._stores.person))
         project = feature.project["id"]
         if key not in spikes.keys(answers.state_dir(), project):
             raise Refusal(f"no spike {key} was asked in {feature.project['name']}")

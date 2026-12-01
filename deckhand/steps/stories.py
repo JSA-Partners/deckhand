@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, claims, features, fleet, git, inputs, ops, planning, spikes, tiers, versions
+from deckhand import answers, claims, crew, features, fleet, git, inputs, ops, planning, spikes, tiers, versions
 from deckhand.linear.client import LinearError
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal, register, team_key
@@ -194,7 +194,7 @@ def _discovery(entry: dict) -> dict:
 @register("stories")
 class Stories:
     def __init__(self, store: Store | None = None, runner: git.Runner = git.run) -> None:
-        self._stores = Stores(app=store)
+        self._stores = Stores(app=store, person=store)
         self._runner = runner
 
     def _store_for_run(self) -> Store:
@@ -217,9 +217,7 @@ class Stories:
     def context(self, args: list[str]) -> None:
         parsed = _parse(args)
         store = self._store_for_run()
-        feature = features.open_feature(store, team_key(parsed), claims.local_me())
-        if feature is None:
-            raise Refusal("no feature is open")
+        feature = crew.planned(store, team_key(parsed), claims.here(self._stores.person))
         facts = {
             "feature": feature.project["name"],
             "stories": len(feature.stories),
@@ -247,9 +245,7 @@ class Stories:
         _check_graph(entries)
         store = self._store_for_run()
         team = team_key(parsed)
-        feature = features.open_feature(store, team, claims.local_me())
-        if feature is None:
-            raise Refusal("no feature is open")
+        feature = crew.planned(store, team, claims.here(self._stores.person))
         self._refuse_running_spike(store, feature)
         known = store.repository_labels(team)
         for entry in entries:

@@ -385,4 +385,5 @@ def test_stories_apply_reads_a_fixed_six_plus_three_per_new_story_and_the_writer
     assert "IssueRelations" not in queries(served)
     served = linear(store)
     Stories(None).apply([*TEAM, "--file", str(path)])
-    assert len(queries(served)) <= 6 + len(keys)
+    assert queries(served).count("Viewer") == 1
+    assert len([name for name in queries(served) if name != "Viewer"]) <= 6 + len(keys)

@@ -461,3 +461,12 @@ def test_the_map_refuses_a_bad_tier_chart_or_after_merge_before_any_write(tmp_pa
     with pytest.raises(Refusal, match=match):
         run(store, tmp_path, [entry("api", **over)])
     assert store.writes == []
+
+
+def test_only_the_owner_maps_the_stories(tmp_path: Path):
+    store = setup()
+    store.set_project_lead(P1, "viewer-2")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
+        run(store, tmp_path, [entry("a")])
+    assert store.writes == []

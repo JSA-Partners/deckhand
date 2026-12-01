@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import features, planning, spikes, status
+from deckhand.step import Refusal
 from deckhand.steps.plan import Plan
 from deckhand.store.state import LocalState
 from tests.test_chores import opened_next
@@ -61,3 +62,14 @@ def test_open_feature_uses_the_engines_me_for_a_hand(
         status.put(rows, status.snapshot(AT, KEY, FACTS | {"me": "viewer-2"}, [], []))
     Plan(store).context(["Contract", "--team-key", KEY])
     assert capsys.readouterr().out == f"{planning.WRITTEN}\n\nPOST /refunds.\n"
+
+
+def test_only_the_owner_saves_a_section(tmp_path: Path):
+    store = feature_store()
+    store.set_project_lead(P1, "viewer-2")
+    path = tmp_path / "contract.md"
+    path.write_text("POST /refunds.")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
+        Plan(store).apply(["Contract", "--file", str(path), "--team-key", KEY])
+    assert store.writes == []

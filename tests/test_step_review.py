@@ -736,3 +736,12 @@ def test_feature_review_has_no_spec(capsys: pytest.CaptureFixture[str]):
     assert (facts["round"], facts["spec"]) == (1, None)
     step.context([*TEAM])
     assert "spec:" not in capsys.readouterr().out
+
+
+def test_only_the_owner_records_a_feature_round(tmp_path: Path):
+    store = feature_ready()
+    store.set_project_lead(P1, "viewer-2")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
+        FeatureReview(store).apply(["round", *TEAM, "--findings", findings_file(tmp_path), "--target", "x"])
+    assert store.writes == []

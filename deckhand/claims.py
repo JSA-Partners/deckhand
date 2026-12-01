@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from deckhand import answers, ops, status
@@ -13,6 +14,10 @@ AUTHOR = "agent:engine"
 
 def me(person: Store) -> str:
     return person.viewer()["id"]
+
+
+def here(person: Callable[[], Store]) -> str:
+    return local_me() or me(person())
 
 
 def owned(story: dict, me: str) -> None:

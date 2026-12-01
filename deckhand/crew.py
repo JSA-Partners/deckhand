@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from deckhand import features, order
 from deckhand.features import Feature, Phase
+from deckhand.step import Refusal
 from deckhand.store import Store
 
 if TYPE_CHECKING:
@@ -44,6 +45,16 @@ def crews(feature: Feature, me: str | None) -> bool:
 def plans(feature: Feature, me: str | None) -> bool:
     lead = features.owner(feature)[0]
     return me is not None and lead in (None, me)
+
+
+def planned(store: Store, team: str, me: str) -> Feature:
+    feature = features.open_feature(store, team, me)
+    if feature is None:
+        raise Refusal("no feature is open")
+    if not plans(feature, me):
+        lead, name = features.owner(feature)
+        raise Refusal(f"only {name or lead}, who owns {feature.project['name']}, plans it")
+    return feature
 
 
 def role(feature: Feature, me: str | None) -> str:

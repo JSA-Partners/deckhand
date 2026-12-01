@@ -126,3 +126,12 @@ def test_spike_context_json_prints_the_same_facts(capsys: pytest.CaptureFixture[
 def test_spike_context_json_names_a_missing_question(capsys: pytest.CaptureFixture[str]):
     Spike(FakeStore()).context(["nokey", "--json"])
     assert json.loads(capsys.readouterr().out)["question"] == "no question is saved for this key"
+
+
+def test_only_the_owner_saves_a_spike_answer(tmp_path: Path):
+    store, key = setup(), asked()
+    store.set_project_lead(P1, "viewer-2")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
+        Spike(store).apply([key, "--file", answer_file(tmp_path), *TEAM])
+    assert store.writes == []
