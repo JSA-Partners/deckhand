@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from deckhand import asks, chores, fleet, order, queue, stalls, startable, wakes
+from deckhand import asks, chores, features, fleet, order, queue, stalls, startable, wakes
 from deckhand.actions import Action, Post, Stop
 from deckhand.features import Feature
 from deckhand.idle import over
@@ -16,7 +16,7 @@ def records_of(feature: Feature, story: dict) -> list[Record]:
     return feature.records.get(story["id"], [])
 
 
-# A saved draft ends a draft hand's work, so it stops whatever state the fleet reports.
+# A saved draft ends a draft hand's work, and so does a feature no longer replanning, since no draft can be saved.
 def finished(tick: _Tick, feature: Feature) -> list[Action]:
     found = []
     for story in feature.live:
@@ -24,9 +24,10 @@ def finished(tick: _Tick, feature: Feature) -> list[Action]:
         session, start = tick.alive(name), queue.last_start(records)
         if session is None or start is None:
             continue
-        if not over(session, tick.facts.hands.get(name)) and start.data.get("kind") != queue.DRAFT_HAND:
+        drafting = start.data.get("kind") == queue.DRAFT_HAND
+        if not over(session, tick.facts.hands.get(name)) and not drafting:
             continue
-        if chores.finished(story, records, start):
+        if (drafting and not features.replanning(feature)) or chores.finished(story, records, start):
             found.append(tick.take(Stop(name, session.id, "finished"), slot=False))
     return found
 
@@ -34,14 +35,14 @@ def finished(tick: _Tick, feature: Feature) -> list[Action]:
 def answers(tick: _Tick, feature: Feature) -> list[Action]:
     found: list[Action] = []
     for story in feature.live:
-        name = fleet.hand_name(story["identifier"])
-        decisions = startable.wakes_due(feature, story, tick.alive(name)) if story["assignee"] == tick.me else []
+        decisions = startable.wakes_due(feature, story) if story["assignee"] == tick.me else []
         if not decisions:
             continue
         due = decisions[-1]
         version = str(due.data.get("nonce") or due.version)
         wake = Record(asks.WAKE, story["id"], version, HAND, {"decision": due.kind})
         body = wakes.body(story, decisions, records_of(feature, story))
+        name = fleet.hand_name(story["identifier"])
         found.append(Post(name, f"wake:{story['id']}:{version}", due.kind, body, story["id"], wake))
     return found
 
@@ -61,7 +62,7 @@ def nudges(tick: _Tick, feature: Feature) -> list[Action]:
         row, session = tick.facts.hands.get(name), tick.alive(name)
         if name not in tick.facts.idle or row is None or not row.turn_ended or session is None:
             continue
-        launch = startable.own_launch(records, startable.launch_of(startable.kind(feature, story)), session)
+        launch = startable.launch_of(startable.kind(feature, story))
         known = startable.clone_of(story, tick.facts.clones) in tick.facts.policies
         second = known and queue.second_due(story, records, tick.policy_for) is not None
         if story["assignee"] != tick.me or not stalls.stalled(story, records, session, launch, second, idle=True):

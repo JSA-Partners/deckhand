@@ -190,11 +190,13 @@ def _subject_id(record: Record) -> str:
     return record.subject.rsplit(":", 1)[1]
 
 
-def _questions(story: dict, records: list[Record], rank: int) -> list[Item]:
+# A draft hand's question is moot once its feature no longer replans, since no draft can be saved.
+def _questions(story: dict, records: list[Record], rank: int, replanning: bool) -> list[Item]:
     found = []
     for held in records:
         qid = _subject_id(held) if held.kind == asks.QUESTION else ""
-        if not qid or asks.answer_of(records, qid, asks.ANSWER) is not None:
+        moot = not replanning and last_start([r for r in records if r.at <= held.at], DRAFT_HAND) is not None
+        if not qid or moot or asks.answer_of(records, qid, asks.ANSWER) is not None:
             continue
         lines = [str(held.data.get("question", "")), "options: " + ", ".join(map(str, held.data.get("options", [])))]
         next = [f"decide context question {qid} --story {story['identifier']}"]
@@ -225,10 +227,10 @@ def _prompt(story: dict, records: list[Record], session: fleet.Session | None, r
     return [story_item("prompt", rank, story, at, lines, [f"claude attach {session.id}"])]
 
 
-def for_person(story: dict, records: list[Record], rank: int) -> list[Item]:
+def for_person(story: dict, records: list[Record], rank: int, replanning: bool = True) -> list[Item]:
     findings = _findings(story, records)
     found = ([] if findings else _signoff(story, records)) + findings
-    return found + _questions(story, records, rank) + _edits(story, records, rank)
+    return found + _questions(story, records, rank, replanning) + _edits(story, records, rank)
 
 
 def last_start(records: list[Record], launch: str | None = None) -> Record | None:
@@ -356,7 +358,7 @@ def _feature_items(
     counts: tuple[Mapping[str, int], Mapping[str, int]],
     idle: frozenset[str],
 ) -> list[Item]:
-    from deckhand import stalls, startable
+    from deckhand import stalls
 
     restarts, failures = counts
     building = features.phase(feature) is Phase.BUILDING
@@ -369,12 +371,12 @@ def _feature_items(
     for story in feature.live:
         records = feature.records.get(story["id"], [])
         if story["assignee"] == me:
-            found += for_person(story, records, rank)
+            found += for_person(story, records, rank, features.replanning(feature))
             if not read.note:
                 session = hands.get(story["identifier"])
                 second = second_due(story, records, policy_for) is not None
                 drafting = not building and story["state"] != order.DONE or features.needs_draft(feature, story)
-                launch = startable.own_launch(records, DRAFT_HAND if drafting else STORY_HAND, session)
+                launch = DRAFT_HAND if drafting else STORY_HAND
                 found += _prompt(story, records, session, rank)
                 ref = story["identifier"]
                 if ref not in quiet:

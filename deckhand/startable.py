@@ -124,19 +124,16 @@ def due(
     return stalls.auto_restart(records, launch, restarts) or stalls.stall_answer(records, launch) == stalls.RESTART
 
 
-# A live hand keeps the rules of the kind it started as, though its feature has moved on since.
-def own_launch(records: list[Record], launch: str, session: fleet.Session | None) -> str:
-    start = queue.last_start(records)
-    live = start is not None and session is not None and fleet.alive(session)
-    return str(start.data.get("kind")) if live else launch
-
-
-def wakes_due(feature: Feature, story: dict, session: fleet.Session | None) -> list[Record]:
+def wakes_due(feature: Feature, story: dict) -> list[Record]:
     records = feature.records.get(story["id"], [])
     due = asks.wakes_due(records, story["id"], queue.merged_at(story))
-    launch = own_launch(records, launch_of(kind(feature, story)), session)
+    launch = launch_of(kind(feature, story))
     if not due or queue.last_start(records, launch) is None:
         return []
     if launch == queue.DRAFT_HAND and any(r.kind in (queue.DRAFT, *queue.TAKEN_KINDS) for r in records):
         return []
     return due
+
+
+def wake_due(feature: Feature, story: dict) -> Record | None:
+    return next(iter(reversed(wakes_due(feature, story))), None)

@@ -1152,30 +1152,22 @@ def approved_while_drafting() -> FakeStore:
     return store
 
 
-def test_a_draft_hand_still_alive_once_its_feature_builds_hears_its_answer(clone: Path):
+def test_a_live_draft_hand_of_a_feature_no_longer_replanning_is_stopped_then_the_story_hand_starts(clone: Path):
     store = approved_while_drafting()
     decided(store, "s1", "n1")
-    records = store.records("s1")
-    due = next(r for r in records if r.kind == asks.ANSWER)
-    wake = Record(asks.WAKE, "s1", "n1", HAND, {"decision": asks.ANSWER})
-    body = wakes.body(story(store, "ACME-1"), [due], records)
-    found = reconcile(facts(store, row("ACME-1", "blocked", "busy"), hands=(held(kind=queue.DRAFT_HAND),)), store)
-    assert found == [Post("hand-ACME-1", "wake:s1:n1", asks.ANSWER, body, "s1", wake)]
+    hand = held(kind=queue.DRAFT_HAND)
+    found = reconcile(facts(store, row("ACME-1", "blocked", "busy"), hands=(hand,)), store)
+    assert found == [Stop("hand-ACME-1", "id-ACME-1", "finished")]
+    assert reconcile(facts(store, row("ACME-1", "stopped"), hands=(hand,)), store) == [launch(store, clone)]
 
 
-def test_an_idle_draft_hand_of_a_building_feature_is_nudged_then_stopped_for_the_story_hand(clone: Path):
+def test_a_live_draft_hand_is_kept_while_its_feature_waits_for_approval_again(clone: Path):
     store = approved_while_drafting()
-    found = reconcile(idle_facts(store, held(kind=queue.DRAFT_HAND, turn_ended=ENDED)), store)
-    start = asks.hand_start(story(store, "ACME-1"), store.records("s1"), queue.DRAFT_HAND)
-    assert found == [Post("hand-ACME-1", f"nudge:s1:{ENDED}", wakes.NUDGE, wakes.nudge_body(), "s1", start, True)]
-    store.put_record("s1", start)
-    spent = held(kind=queue.DRAFT_HAND, turn_ended=ENDED, restarts=1)
-    assert reconcile(idle_facts(store, spent), store) == []
-    restarted = queue.last_start(store.records("s1"), queue.DRAFT_HAND)
-    assert restarted is not None
-    store.put_record("s1", Record(stalls.STALLED, "s1", restarted.at, "person:session-1", {"answer": stalls.LEAVE}))
-    assert reconcile(idle_facts(store, spent), store) == [Stop("hand-ACME-1", "id-ACME-1", "idle")]
-    assert reconcile(facts(store, row("ACME-1", "stopped"), hands=(spent,)), store) == [launch(store, clone)]
+    store.relate("s1", "s2")
+    feature = features.current(store, "ACME")
+    assert feature is not None and feature.reapproval_due
+    found = reconcile(facts(store, row("ACME-1", "blocked", "busy"), hands=(held(kind=queue.DRAFT_HAND),)), store)
+    assert [a for a in found if isinstance(a, Stop)] == []
 
 
 def test_a_stopped_draft_hand_of_a_building_feature_gives_way_to_the_story_hand(clone: Path):

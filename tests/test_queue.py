@@ -688,13 +688,10 @@ def test_rewording_the_person_text_does_not_change_which_gap_is_dropped(monkeypa
     assert [i.kind for i in waiting(store)] == [review.DECISION]
 
 
-def test_an_idle_draft_hand_of_a_building_feature_past_its_restart_reaches_the_person():
+def test_a_draft_hands_question_leaves_the_queue_once_its_feature_no_longer_replans():
     store = approved_while_drafting()
     store.assign("s1", ME)
-    story = features.story(store, features.open_feature(store, "ACME"), "ACME-1")
-    store.put_record("s1", asks.hand_start(story, store.records("s1"), queue.DRAFT_HAND))
-    idle = hand("ACME-1", "blocked", "busy")
-    feature, policy = features.open_feature(store, "ACME"), Policy("widgets")
-    counts = {"restarts": {"ACME-1": 1}, "idle": frozenset({"ACME-1"})}
-    found = queue.items(store, "ACME", feature, ME, Fleet([idle]), lambda _: policy, **counts)
-    assert [(i.kind, i.ref) for i in found if i.kind == "stalled"] == [("stalled", "ACME-1")]
+    asked(store, "s1")
+    assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == []
+    store.relate("s1", "s2")
+    assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == [asks.ANSWER]
