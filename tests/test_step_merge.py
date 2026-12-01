@@ -559,3 +559,26 @@ def test_a_pull_request_already_ready_merges_on_its_first_pass(
     ]
     [merged] = gh.ran("gh", "pr", "merge")
     assert merged == ["gh", "pr", "merge", "7", "--repo", "acme/widgets", "--squash", "--match-head-commit", "c2"]
+
+
+class Slow(Gh):
+    def __init__(self, clock: Clock, slow: str) -> None:
+        super().__init__()
+        self.clock, self.slow = clock, slow
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:3] == ["gh", "pr", self.slow]:
+            self.clock.now += 20
+        return super().__call__(argv, cwd, stdin)
+
+
+@pytest.mark.parametrize("slow", ["ready", "checks"])
+def test_the_settle_window_runs_from_the_ready_call_returning_to_the_checks_read(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], slow: str
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    clock = Clock()
+    gh = Slow(clock, slow)
+    merge(store, repo, gh, clock)
+    assert after_ready(gh) == SETTLED and clock.slept == [15]
