@@ -23,6 +23,7 @@ from deckhand import (
     shown,
     spikes,
     status,
+    timebox,
     upgrade,
     wakes,
     watch,
@@ -249,6 +250,7 @@ class Engine:
             mirrored=self._mirrored(),
             asked=_asked(self._reading),
             prompted=self._state.keyed(wakes.PROMPTED),
+            boxes=timebox.read(self._state),
             outbox=good.stores("app").waiting() if good is not None and good.stores is not None else 0,
         )
 

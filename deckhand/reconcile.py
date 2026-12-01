@@ -21,6 +21,7 @@ from deckhand import (
     stalls,
     startable,
     strays,
+    timebox,
     turns,
     wakes,
 )
@@ -60,6 +61,7 @@ class Facts:
     contract: str = ""
     configured: bool = True
     outbox: int = 0
+    boxes: Mapping[str, dict] = field(default_factory=dict)
 
 
 @dataclass
@@ -120,6 +122,7 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         hands = fleet.hands(sessions)
         stopped = [s for held in reading.held for s in stops(held, tick.me, hands)]
         stopped += cuts.actions(reading.team_records, tick.me, hands, facts.clones, reading.closed_pulls)
+        stopped += timebox.stops(facts.boxes, fleet.spikes(sessions))
         tick.acted.update(stop.name for stop in stopped)
         found += stopped
         for feature in reading.worked:
@@ -340,7 +343,8 @@ def _spikes(tick: _Tick) -> list[Action]:
 def _stalled_spikes(tick: _Tick, store: Store, feature: Feature | None) -> list[Action]:
     asked, hands = tick.facts.asked, tick.facts.hands.values()
     due = (r for r in hands if not r.restarts or turns.failed_turn(r.turn_failures))
-    rows = [r for r in due if r.kind == SPIKE and r.short and r.ref in asked]
+    boxed = timebox.stopped(tick.facts.boxes)
+    rows = [r for r in due if r.kind == SPIKE and r.short and r.ref in asked and r.ref not in boxed]
     if feature is None or feature.stories or not tick.facts.readable or not rows:
         return []
     project = feature.project["id"]

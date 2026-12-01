@@ -93,7 +93,7 @@ def question_text(kind: str, pin: Pin) -> str:
     if pin.detail:
         shown += f": {pin.detail}"
     stories = pin.story_labels or pin.stories
-    if stories != [pin.label]:
+    if stories and stories != [pin.label]:
         shown += f" (stories {', '.join(stories)})"
     asked = f"{shown.rstrip('?')}? [{check}]"
     return f"{pin.screens}\n\n{asked}" if pin.screens else asked

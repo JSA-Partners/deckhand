@@ -1475,3 +1475,15 @@ def test_a_reshaped_story_starts_a_fresh_hand_in_its_kept_worktree(clone: Path):
     assert queue.last_start(store.records("s1")) is None
     assert reconcile(facts(store, *stopped, hands=(held(),)), store) == [launch(store, clone)]
     assert worktree_branch(story(store, "ACME-1"), store.records("s1")) == "acme-1-orders"
+
+
+def test_a_stopped_spike_is_stopped_once(clone: Path):
+    store, hand = empty_feature(), spike_hand(clone)
+    box = {"minutes": 120, "asked_at": "2026-12-01T09:00:00Z", "boxes": 1, "stopped": True}
+    line = f"spike {hand.ref} was stopped at its box; a fact resting on it reads unverified"
+    live = spike_row(hand.ref, "idle", "idle")
+    found = reconcile(facts(store, live, hands=(hand,), boxes={hand.ref: box}), store)
+    assert found == [Stop(hand.name, "id-x", line, say=line)]
+    gone = spike_row(hand.ref, "stopped")
+    assert reconcile(facts(store, gone, hands=(hand,), boxes={hand.ref: box}), store) == []
+    assert reconcile(facts(store, live, hands=(hand,), boxes={hand.ref: box | {"stopped": False}}), store) == []

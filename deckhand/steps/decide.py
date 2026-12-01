@@ -26,6 +26,7 @@ from deckhand import (
     queue,
     review,
     signoff,
+    timebox,
     wakes,
     watch,
 )
@@ -48,7 +49,7 @@ USAGE = (
     " config-edit takes a story and --item ID, stalled takes a story,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
     " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as,"
-    " crew-join, budget and cut take the feature id;"
+    " crew-join, budget and cut take the feature id, spike-box takes the spike's key;"
     " apply NONCE"
 )
 
@@ -87,6 +88,11 @@ def _made(store: Store, pending: decisions.Pending, team: str, by: str, now: dat
         feature = features.of_project(store, team, pending.subject)
         clock.settable(feature)
         return clock.set_weeks(store, team, feature.project, clock.WEEKS[answer])
+    if pending.kind == timebox.KIND:
+        crew.planned(store, team, by)
+        with LocalState(default_path()) as rows:
+            timebox.made(rows, pending.subject, answer)
+        return {}
     if pending.kind != chores.AFTER:
         return {}
     story = store.issue(pending.stories[0])
@@ -133,7 +139,10 @@ class Decide(StoryStep):
             feature = features.of_project(store, team_key(parsed), subject)
             self._ask(kind, pins.join_pin(store, feature, self.viewer()), parsed["json"])
             return
-        feature = _feature(store, team_key(parsed), kind, subject, parsed)
+        if kind == timebox.KIND:
+            feature = crew.planned(store, team_key(parsed), self.viewer())
+        else:
+            feature = _feature(store, team_key(parsed), kind, subject, parsed)
         if feature is None:
             raise Refusal("no feature is open")
         if kind == clock.BUDGET:
@@ -252,6 +261,8 @@ def _no_flags(kind: str, parsed: dict) -> None:
 
 
 def _where(pending: decisions.Pending) -> str:
+    if pending.kind == timebox.KIND:
+        return "the spike's time box"
     if pending.kind in shared.TEAM_KINDS:
         return "the team's settings issue"
     if pending.kind in shared.FEATURE_KINDS:

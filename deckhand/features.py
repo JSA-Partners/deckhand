@@ -101,14 +101,14 @@ def approval_gaps(store: Store, team: str, feature: Feature, captain: bool = Fal
 
 
 def plain_gaps(store: Store, team: str, feature: Feature) -> list[str]:
-    from deckhand import clock
+    from deckhand import clock, timebox
 
     gaps = [
         f"the {name} section is not saved"
         for name in planning.SECTIONS
         if planning.section(store, feature, name) is None
     ] + clock.gaps(store, team, feature)
-    gaps += sections.gaps(store, feature, set())
+    gaps += sections.gaps(store, feature, timebox.stopped(timebox.held()))
     live = feature.live
     if not live:
         return [*gaps, "the feature has no stories"]

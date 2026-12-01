@@ -1222,3 +1222,57 @@ def test_a_prompt_answer_is_still_timed_when_two_features_are_open(state: Path, 
     Decide(store).apply([shown["nonce"], *TEAM])
     [held] = store.records(learning.QUEUE_TIME)
     assert held.data["project"] == ""
+
+
+def box_row(key: str, **changes: object) -> dict:
+    return {"minutes": 120, "asked_at": "2026-12-01T09:00:00Z", "boxes": 1, "stopped": False} | changes
+
+
+def boxed(state: Path, capsys, answer: str, **changes: object) -> tuple[FakeStore, str]:
+    store = feature_store()
+    with LocalState(default_path()) as rows:
+        rows.put("spike-box:k1", box_row("k1", **changes))
+    nonce = asked_as(store, capsys, state, ["spike-box", "k1"], answer)
+    return store, nonce
+
+
+def test_another_box_moves_the_end(state: Path, capsys):
+    store = feature_store()
+    with LocalState(default_path()) as rows:
+        rows.put("spike-box:k1", box_row("k1"))
+    Decide(store).context(["spike-box", "k1", *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    asked = shown["tool_input"]["questions"][0]
+    assert [o["label"] for o in asked["options"]] == ["Another box", "Stop it"]
+    assert [o["description"] for o in asked["options"]] == [
+        "the spike runs for one more box",
+        "the spike stops; a fact resting on it reads unverified",
+    ]
+    assert asked["question"].startswith("This spike ran past its box: spike k1? [")
+    record_answer(state, asked, "Another box")
+    store.writes.clear()
+    Decide(store).apply([shown["nonce"], *TEAM])
+    with LocalState(default_path()) as rows:
+        assert rows.get("spike-box:k1") == box_row("k1", boxes=2)
+    [timed] = store.records(learning.QUEUE_TIME)
+    assert (timed.data["kind"], timed.data["answer"], timed.data["project"]) == ("spike-box", "Another box", P1)
+    assert [w for w in store.writes if w[0] == "put_record" and w[2] != learning.QUEUE_TIME] == []
+
+
+def test_stop_it_marks_the_spike_stopped(state: Path, capsys):
+    store, nonce = boxed(state, capsys, "Stop it")
+    Decide(store).apply([nonce, *TEAM])
+    with LocalState(default_path()) as rows:
+        assert rows.get("spike-box:k1") == box_row("k1", stopped=True)
+    assert "done: recorded spike-box for k1 on the spike's time box" in capsys.readouterr().out
+
+
+def test_a_box_of_a_stopped_spike_is_refused(state: Path, capsys):
+    store = feature_store()
+    with LocalState(default_path()) as rows:
+        rows.put("spike-box:k1", box_row("k1", stopped=True))
+        rows.put("spike-box:k3", box_row("k3"))
+    with pytest.raises(Refusal, match="^spike k1 is already stopped$"):
+        Decide(store).context(["spike-box", "k1", *TEAM])
+    with pytest.raises(Refusal, match="^no time box is recorded for spike k2$"):
+        Decide(store).context(["spike-box", "k2", *TEAM])

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, crew, dialogs, features, queue, review, signoff, stalls, startable, versions
+from deckhand import asks, chores, crew, dialogs, features, queue, review, signoff, stalls, startable, timebox, versions
 from deckhand.decisions import Pin
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -171,6 +171,15 @@ def _stalled_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
     return Pin(story["id"], start.at, [story["id"]], detail, story["identifier"], [story["identifier"]])
 
 
+def _box_pin(key: str) -> Pin:
+    body = timebox.held().get(key)
+    if body is None:
+        raise Refusal(f"no time box is recorded for spike {key}")
+    if body.get("stopped"):
+        raise Refusal(f"spike {key} is already stopped")
+    return Pin(key, f"{key}:{body['boxes']}", [], "", f"spike {key}", [])
+
+
 def pin(
     store: Store,
     team: str,
@@ -205,6 +214,8 @@ def pin(
         return _signoff_pin(store, feature, subject, head)
     if kind == signoff.IN_TUICR:
         return _tuicr_pin(store, feature, subject, head)
+    if kind == timebox.KIND:
+        return _box_pin(subject)
     if kind == signoff.SECOND:
         return _second_pin(store, feature, subject)
     if kind == chores.AFTER:

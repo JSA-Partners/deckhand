@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -280,3 +281,37 @@ def test_a_draft_hand_waits_until_each_decision_item_of_its_story_is_answered(cl
     assert feature is not None
     found = startable.startable(store, feature, ME, clones)
     assert [(w.story["identifier"], w.kind) for w in found] == [("ACME-1", "draft"), ("ACME-2", "draft")]
+
+
+def test_a_spike_records_its_box(clone: Path, tmp_path: Path):
+    store, shell = empty_feature(), Shell()
+    asked = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM]
+    moment = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    Hand(store, shell, now=lambda: moment).apply([*asked, "--box", "45"])
+    key = spikes.key(P1, QUESTION)
+    with LocalState(default_path()) as rows:
+        assert rows.get(f"spike-box:{key}") == {
+            "minutes": 45,
+            "asked_at": "2026-12-01T09:00:00Z",
+            "boxes": 1,
+            "stopped": False,
+        }
+
+
+def test_a_spike_without_a_box_gets_the_default(clone: Path, tmp_path: Path):
+    store, shell = empty_feature(), Shell()
+    asked = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM]
+    Hand(store, shell, now=lambda: datetime(2026, 12, 1, 9, 0, tzinfo=UTC)).apply(asked)
+    with LocalState(default_path()) as rows:
+        assert rows.get(f"spike-box:{spikes.key(P1, QUESTION)}")["minutes"] == 120
+
+
+@pytest.mark.parametrize("minutes", ["14", "481", "0", "-5", "ten"])
+def test_a_box_outside_the_limits_refuses(clone: Path, tmp_path: Path, minutes: str):
+    store, shell = empty_feature(), Shell()
+    asked = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM, "--box", minutes]
+    with pytest.raises(Refusal, match="^--box takes 15 to 480 minutes$"):
+        Hand(store, shell).apply(asked)
+    assert wanted() == {}
+    with LocalState(default_path()) as rows:
+        assert rows.keyed("spike-box:") == {}

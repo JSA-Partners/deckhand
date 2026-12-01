@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 
 from deckhand import (
     answers,
@@ -15,6 +16,7 @@ from deckhand import (
     review_gaps,
     spikes,
     stalls,
+    timebox,
     turns,
 )
 from deckhand.features import Feature, Phase
@@ -32,6 +34,7 @@ def items(
     idle: frozenset[str],
     quiet: frozenset[str],
     role: str,
+    now: datetime | None = None,
 ) -> list[queue.Item]:
     if role not in (crew.CREWS, crew.PLANS):
         return []
@@ -44,7 +47,7 @@ def items(
     if features.phase(feature) is Phase.BUILDING:
         return found
     restarts, failures = counts
-    return found + _spikes(store, feature, read, restarts, failures, idle, quiet)
+    return found + _spikes(store, feature, read, restarts, failures, idle, quiet, now)
 
 
 def _decisions(feature: Feature, at: str) -> list[queue.Item]:
@@ -110,6 +113,7 @@ def _spikes(
     failures: Mapping[str, int],
     idle: frozenset[str],
     quiet: frozenset[str],
+    now: datetime | None,
 ) -> list[queue.Item]:
     if feature.stories:
         return []
@@ -123,6 +127,10 @@ def _spikes(
             continue
         lines = [f"spike answered, read it: {document['title']}"]
         found.append(queue.Item(queue.SPIKE, 3, key, document["title"], document["at"], 0, lines, [document["url"]]))
+    boxes = timebox.held()
+    waiting = timebox.items(boxes, feature, answered, now) if now is not None else []
+    found += waiting
+    held = {i.ref for i in waiting} | timebox.stopped(boxes)
     if read.note:
         return found
     asked = spikes.keys(answers.state_dir(), project)
@@ -134,7 +142,7 @@ def _spikes(
             lines = [f"{session.name} waits on {session.waiting_for}", *next]
             ask = [f"decide context {queue.PROMPT} {session.id}"]
             found.append(queue.Item(queue.PROMPT, 4, key, session.name, session.started_at, 0, lines, ask))
-        elif key in answered or key in quiet or restarts.get(key) == 0:
+        elif key in answered or key in held or key in quiet or restarts.get(key) == 0:
             continue
         elif key in idle and turns.failed_turn(failures.get(key, 0)):
             continue
