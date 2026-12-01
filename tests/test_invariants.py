@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -149,3 +150,24 @@ def test_a_dumped_history_loads_back_with_its_feature_and_time():
     assert invariants.dump(loaded) == text
     broken = invariants.load(invariants.dump(history(BROKEN["OneClaimWins"][0](clean()))))
     assert invariants.check(broken) == [f"OneClaimWins: {BROKEN['OneClaimWins'][1]}"]
+
+
+REPLAYS = sorted((Path(__file__).parent / "replays").glob("*.jsonl"))
+REPLAYED = {name: holds for name, holds in invariants.ALL.items() if holds is not invariants.reruns_converge}
+
+
+def test_there_is_a_replay():
+    assert REPLAYS
+
+
+@pytest.mark.parametrize("replay", REPLAYS, ids=lambda path: path.stem)
+def test_every_replay_holds_every_invariant(replay: Path):
+    found = invariants.load(replay.read_text())
+    assert [f"{name}: {line}" for name, holds in REPLAYED.items() for line in holds(found)] == []
+
+
+def test_a_broken_replay_fails():
+    found = invariants.load(REPLAYS[0].read_text())
+    issue, entry = next((i, e) for i, es in found.items() for e in es if e.record.kind == features.APPROVAL)
+    found[issue].remove(entry)
+    assert invariants.approved_before_build(found)
