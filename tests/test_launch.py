@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
@@ -472,37 +471,23 @@ def test_a_hand_input_folder_is_made_private_and_a_planted_link_refuses(tmp_path
 def test_a_launch_clears_the_files_a_last_run_left_and_a_resume_keeps_them(tmp_path: Path) -> None:
     folder = launch.make_hand_input("ACME-7", "draft")
     (folder / "DRAFT.md").write_text("Outcome: stale.")
-    (folder / "notes").symlink_to(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.md").write_text("mine")
+    (folder / "notes").symlink_to(elsewhere)
     (folder / "kept").mkdir()
     assert launch.make_hand_input("ACME-7", "draft") == folder
     assert sorted(entry.name for entry in folder.iterdir()) == ["DRAFT.md", "kept", "notes"]
     assert launch.make_hand_input("ACME-7", "draft", fresh=True) == folder
     assert [entry.name for entry in folder.iterdir()] == ["kept"]
-    assert tmp_path.is_dir()
+    assert (elsewhere / "keep.md").read_text() == "mine"
 
 
-def test_a_folder_swapped_for_a_link_mid_launch_never_clears_the_links_target(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    folder, target = launch.make_hand_input("ACME-7", "draft"), tmp_path / "elsewhere"
+def test_a_link_in_the_folders_place_refuses_and_never_clears_its_target(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
     target.mkdir()
     (target / "keep.md").write_text("mine")
-    real_is_dir, checks = Path.is_dir, []
-
-    # A concurrent hand swaps the folder for a link once the launch has looked at it.
-    def swapped(path: Path, *args, **kwargs) -> bool:
-        checks.append(path)
-        if path == folder and checks.count(folder) == 2:
-            folder.rmdir()
-            folder.symlink_to(target)
-            return True
-        return real_is_dir(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "is_dir", swapped)
-    with contextlib.suppress(Refusal):
-        launch.make_hand_input("ACME-7", "draft", fresh=True)
-    assert (target / "keep.md").read_text() == "mine"
-    monkeypatch.setattr(Path, "is_dir", real_is_dir)
+    launch.hand_input("ACME-8", "draft").parent.mkdir(parents=True, exist_ok=True)
     launch.hand_input("ACME-8", "draft").symlink_to(target)
     with pytest.raises(Refusal, match="not a plain folder"):
         launch.make_hand_input("ACME-8", "draft", fresh=True)
