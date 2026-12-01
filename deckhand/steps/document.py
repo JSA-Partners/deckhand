@@ -84,7 +84,11 @@ class Audit:
     def changed(self) -> set[Path]:
         try:
             base = git.merge_base(self.root, "HEAD", BASE, self.runner)
-            names = git.call(["git", "diff", "--name-only", "--relative", f"{base}..HEAD"], self.root, self.runner)
+            names = git.call(
+                ["git", "-c", "core.quotePath=false", "diff", "--name-only", "--relative", f"{base}..HEAD"],
+                self.root,
+                self.runner,
+            )
         except git.GitError:
             return set()
         return {(self.root / name).resolve() for name in names.splitlines() if name}

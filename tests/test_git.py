@@ -56,8 +56,8 @@ def test_changed_files_and_ls_files_split_lines() -> None:
     assert git.changed_files(WT, "main", fake) == ["a.py", "b.py"]
     assert git.ls_files(Path("/clone"), "main", fake) == ["x", "y"]
     assert fake.argvs == [
-        ["git", "diff", "--name-only", "--no-renames", "main...HEAD"],
-        ["git", "ls-tree", "-r", "--name-only", "main"],
+        ["git", "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "main...HEAD"],
+        ["git", "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", "main"],
     ]
 
 
@@ -93,6 +93,16 @@ def test_a_renamed_file_names_its_old_path(tmp_path: Path, monkeypatch: pytest.M
     subprocess.run(["git", "mv", "CLAUDE.md", "notes.md"], cwd=clone, check=True)
     subprocess.run(["git", "commit", "-q", "-m", "move"], cwd=clone, check=True)
     assert sorted(git.changed_files(clone, base, head=git.head(clone))) == ["CLAUDE.md", "notes.md"]
+
+
+def test_a_non_ascii_path_is_named_as_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone = repo_with_story(tmp_path, monkeypatch)
+    base = git.head(clone)
+    (clone / "caf\u00e9.py").write_text("x = 1\n")
+    subprocess.run(["git", "add", "caf\u00e9.py"], cwd=clone, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "cafe"], cwd=clone, check=True)
+    assert git.changed_files(clone, base) == ["caf\u00e9.py"]
+    assert git.ls_files(clone, "HEAD") == ["a.txt", "caf\u00e9.py"]
 
 
 def test_apply_hunks_builds_in_a_scratch_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

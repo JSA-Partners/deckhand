@@ -147,7 +147,11 @@ def commits_between(path: Path, base: str, head: str, runner: Runner = run) -> l
 
 # Without --no-renames a renamed file shows only its new path, so a moved instruction file would go unnamed.
 def changed_files(worktree: Path, base: str, runner: Runner = run, *, head: str = "HEAD") -> list[str]:
-    out = call(["git", "diff", "--name-only", "--no-renames", f"{base}...{head}"], worktree, runner)
+    out = call(
+        ["git", "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", f"{base}...{head}"],
+        worktree,
+        runner,
+    )
     return out.splitlines()
 
 
@@ -156,7 +160,7 @@ def show(repo: Path, ref: str, path: str, runner: Runner = run) -> str:
 
 
 def ls_files(repo: Path, ref: str, runner: Runner = run) -> list[str]:
-    return call(["git", "ls-tree", "-r", "--name-only", ref], repo, runner).splitlines()
+    return call(["git", "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", ref], repo, runner).splitlines()
 
 
 def merge_base(repo: Path, a: str, b: str, runner: Runner = run) -> str:

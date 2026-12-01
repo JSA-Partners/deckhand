@@ -119,7 +119,7 @@ def test_plan_saved_with_manifest_record(tmp_path: Path, repo: Path):
     assert record.version == implplan.version((tmp_path / "plan.md").read_bytes(), record.data)
     assert review.saved_text(tmp_path / "state", "s1", record.version) == "# Plan\n\n- [ ] one\n"
     assert ["git", "merge-base", "HEAD", "origin/HEAD"] in git.argvs
-    assert ["git", "ls-tree", "-r", "--name-only", "base1"] in git.argvs
+    assert ["git", "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", "base1"] in git.argvs
 
 
 def test_version_changes_with_plan_or_manifest():

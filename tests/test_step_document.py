@@ -95,6 +95,17 @@ def test_docs_naming_a_file_this_branch_changed_are_listed(repo: Path, capsys: p
     assert "Docs naming a file this branch changed:\n  docs/claude/a.md: `app.py`" in out
 
 
+def test_a_changed_non_ascii_path_lists_the_docs_naming_it(repo: Path, capsys: pytest.CaptureFixture[str]):
+    (repo / "caf\u00e9.py").write_text("x = 1\n")
+    docs(repo, a="See `caf\u00e9.py`.\n")
+    commit(repo, "docs")
+    git(repo, "update-ref", "refs/remotes/origin/HEAD", git(repo, "rev-parse", "HEAD"))
+    (repo / "caf\u00e9.py").write_text("x = 2\n")
+    commit(repo, "change cafe")
+    out = shown(repo, capsys)
+    assert "Docs naming a file this branch changed:\n  docs/claude/a.md: `caf\u00e9.py`" in out
+
+
 def test_a_hand_audits_only_from_a_listed_worktree(repo: Path, monkeypatch, capsys: pytest.CaptureFixture[str]):
     worktree, nested = nested_in_a_hand_worktree(repo, monkeypatch)
     monkeypatch.chdir(nested)

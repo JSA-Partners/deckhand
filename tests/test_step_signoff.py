@@ -29,6 +29,7 @@ from tests.test_step_review import submit as submit_plan
 
 __all__ = ["repo", "state"]
 
+QUOTED = ("git", "-c", "core.quotePath=false")
 SOURCE = "".join(f"line {n}\n" for n in range(1, 31))
 QUEUE_HUNK = "diff --git a/src/queue.py b/src/queue.py\n--- a/src/queue.py\n+++ b/src/queue.py\n@@ -10,3 +10,4 @@\n"
 QUEUE_HUNK += " line 10\n line 11\n+line 12\n line 13\n"
@@ -228,7 +229,7 @@ def test_screen_four_shows_each_line_to_check_with_its_code(
 
 class Changed(Showing):
     def __call__(self, argv, cwd=None, stdin=None):
-        if argv[:3] == ["git", "diff", "--name-only"]:
+        if argv[:5] == [*QUOTED, "diff", "--name-only"]:
             self.argvs.append(argv)
             return subprocess.CompletedProcess(argv, 0, "src/queue.py\nCLAUDE.md\n.claude/rules/x.md\n", "")
         return super().__call__(argv, cwd, stdin)
@@ -247,7 +248,9 @@ def test_what_to_check_names_each_changed_instruction_file(
         "instruction file changed: .claude/rules/x.md",
         "src/queue.py:12: a retry reuses the key",
     ]
-    assert shell.ran("git", "diff", "--name-only") == [["git", "diff", "--name-only", "--no-renames", f"{ORIGIN}...c2"]]
+    assert shell.ran(*QUOTED, "diff", "--name-only") == [
+        [*QUOTED, "diff", "--name-only", "--no-renames", f"{ORIGIN}...c2"]
+    ]
 
 
 def test_an_instruction_file_shows_when_nothing_else_is_to_check(
@@ -266,7 +269,7 @@ def test_an_instruction_file_shows_when_nothing_else_is_to_check(
 
 class PolicyChanged(Showing):
     def __call__(self, argv, cwd=None, stdin=None):
-        if argv[:3] == ["git", "diff", "--name-only"]:
+        if argv[:5] == [*QUOTED, "diff", "--name-only"]:
             self.argvs.append(argv)
             out = "CLAUDE.md\n.claude/deckhand.toml\n.claude/deckhand/lenses/perf.md\n"
             return subprocess.CompletedProcess(argv, 0, out, "")
