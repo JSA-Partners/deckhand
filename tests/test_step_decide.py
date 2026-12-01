@@ -251,7 +251,7 @@ def test_an_item_outside_the_map_or_with_two_drafts_is_refused(state: Path):
     [
         (["feature-approval", "p9"], "^p9 is not a feature of ACME$"),
         (["feature-approval", P1, "--story", "s1"], "--story applies only to decision-item"),
-        (["lean", "ACME-3"], "ACME-3 is not a story of Alpha"),
+        (["lean", "ACME-3"], "^ACME-3 is not a story of any feature of ACME$"),
         (["decision-item", "Keep it"], "decision-item needs at least one --story"),
         (["feature-approval", P1, "--version", "v1"], "unknown argument --version"),
     ],
@@ -646,3 +646,37 @@ def test_join_is_recorded_once_on_the_anchor_for_the_viewer(state: Path, capsys)
     assert feature is not None and crew.members(feature) == frozenset({"viewer-1", BEA})
     with pytest.raises(Refusal, match="already crews"):
         Decide(other).context(["crew-join", P1, *TEAM])
+
+
+def beta_beside_owned_alpha(lead: str | None) -> FakeStore:
+    store = approved_ready()
+    approve_everything(store)
+    store.set_project_lead(P1, "viewer-1")
+    beta = create_id("ACME:Beta", "feature")
+    store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
+    if lead is not None:
+        store.set_project_lead(beta, lead)
+    return store
+
+
+@pytest.mark.parametrize("lead", [None, "viewer-2"])
+def test_a_story_decision_acts_on_the_feature_its_story_belongs_to(
+    state: Path, capsys, monkeypatch: pytest.MonkeyPatch, lead: str | None
+):
+    store = beta_beside_owned_alpha(lead)
+    monkeypatch.setattr("deckhand.claims.local_me", lambda state_dir=None: "viewer-1")
+    with pytest.raises(Refusal, match="^ACME-3 has no current sign-off to second: the person has not signed off$"):
+        Decide(store).context(["second-sign-off", "ACME-3", *TEAM])
+    with pytest.raises(Refusal, match="^the branch review of ACME-3 has not reached its cap with a P1 open$"):
+        Decide(store).context(["review-cap", "ACME-3", "--stage", "branch", *TEAM])
+    beta = create_id("ACME:Beta", "feature")
+    with pytest.raises(Refusal, match="^the feature review of Beta has not reached its cap with a P1 open$"):
+        Decide(store).context(["review-cap", beta, "--stage", "feature", *TEAM])
+    with pytest.raises(Refusal, match="^f1 is not a finding of the feature review of Beta"):
+        Decide(store).context(["finding", beta, "--finding", "f1", *TEAM])
+    mapped_item(store, stories=("s3",))
+    Decide(store).context(["decision-item", "Greeting wording", "--story", "ACME-3", *TEAM, "--json"])
+    nonce = json.loads(capsys.readouterr().out)["nonce"]
+    assert decisions.load_pending(nonce, answers.state_dir()).stories == ["s3"]

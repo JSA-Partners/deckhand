@@ -6,7 +6,6 @@ from pathlib import Path
 
 from deckhand import (
     answers,
-    asks,
     chores,
     claims,
     crew,
@@ -15,8 +14,8 @@ from deckhand import (
     gh,
     pins,
     queue,
+    review,
     signoff,
-    stalls,
     wakes,
     watch,
 )
@@ -93,18 +92,11 @@ class Decide(StoryStep):
             feature = features.of_project(store, team_key(parsed), subject)
             self._ask(kind, pins.join_pin(store, feature, self.viewer()), parsed["json"])
             return
-        if kind in shared.FEATURE_KINDS:
-            feature = features.of_project(store, team_key(parsed), subject)
-            if kind == features.APPROVAL:
-                decisions.owner_approves(feature, self.viewer())
-        elif kind in (chores.AFTER, asks.EDIT, stalls.STALLED):
-            feature = features.owning(store, team_key(parsed), subject)
-        elif kind == asks.ANSWER and len(parsed["stories"]) == 1:
-            feature = features.owning(store, team_key(parsed), parsed["stories"][0])
-        else:
-            feature = features.open_feature(store, team_key(parsed), claims.local_me())
+        feature = _feature(store, team_key(parsed), kind, subject, parsed)
         if feature is None:
             raise Refusal("no feature is open")
+        if kind == features.APPROVAL:
+            decisions.owner_approves(feature, self.viewer())
         at_head = kind in (signoff.KIND, signoff.IN_TUICR)
         head, repo = self._head(subject, team_key(parsed), kind == signoff.KIND) if at_head else ("", "")
         pin = pins.pin(
@@ -169,6 +161,19 @@ class Decide(StoryStep):
         decisions.pending_path(nonce, state).unlink(missing_ok=True)
         found = answers.find(nonce, pending.question, state)
         print(f"done: answered {found.answer if found else ''}, no {pending.kind} recorded")
+
+
+def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> features.Feature | None:
+    if kind in shared.FEATURE_KINDS or (kind == review.CAP_DECISION and parsed.get("stage") == "feature"):
+        return features.of_project(store, team, subject)
+    if kind == "finding" and subject in {p["id"] for p in features.team_features(store, team)}:
+        return features.of_project(store, team, subject)
+    if kind in pins.STORY_ARGUMENT:
+        if parsed["stories"]:
+            return features.owning(store, team, parsed["stories"][0])
+    elif kind in decisions.KINDS:
+        return features.owning(store, team, subject)
+    return features.open_feature(store, team, claims.local_me())
 
 
 def _where(pending: decisions.Pending) -> str:
