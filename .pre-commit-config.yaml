@@ -25,7 +25,7 @@ repos:
         name: pymarkdown
         entry: uv run pymarkdown scan
         language: system
-        files: '^((skills|agents)/.*\.md|README\.md|CONTRIBUTING\.md|CLAUDE\.md)$'
+        files: '^((skills|agents)/.*\.md|\.claude/skills/.*\.md|README\.md|CONTRIBUTING\.md|CLAUDE\.md)$'
         stages: [pre-commit]
       - id: gitlint
         name: gitlint
