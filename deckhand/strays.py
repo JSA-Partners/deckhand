@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 from deckhand import features, ops, startable
 from deckhand.actions import Heal
-from deckhand.features import Feature
+from deckhand.features import Feature, Phase
+from deckhand.linear.client import LinearError
 from deckhand.store import Store, shared
 from deckhand.store.shared import Shared
 
@@ -21,41 +24,61 @@ def _covered(feature: Feature, row: Shared) -> bool:
     return held is not None and held.seq >= row.version
 
 
+# A heal waiting in the outbox already outranks the record that left, so it is not written again each tick.
 def heals(store: Store, feature: Feature, me: str | None) -> list[Heal]:
-    own = [row for row in found(store, feature) if me is not None and row.by == me]
+    if me is None or features.phase(feature) is Phase.RELEASED:
+        return []
+    queued = store.project_queued(feature.project["id"])
+    own = [
+        row
+        for row in found(store, feature)
+        if row.by == me and queued.get((row.record.kind, row.record.subject), 0) < row.version
+    ]
     if not own:
         return []
     anchor = features.anchor(store, feature)
     project, name = feature.project["id"], feature.project["name"]
-    return [Heal(project, name, row.issue, anchor["id"], anchor["identifier"], row.record) for row in own]
+    return [
+        Heal(project, name, row.issue, _ref(row.url), anchor["id"], anchor["identifier"], row.record) for row in own
+    ]
 
 
 def notes(store: Store, feature: Feature, me: str | None) -> list[str]:
     name = feature.project["name"]
     return [
-        f"{name}'s {NOUNS[row.record.kind]} was on {_ref(store.issue(row.issue))}, which left the feature; "
+        f"{name}'s {NOUNS[row.record.kind]} was on {_ref(row.url)}, which left the feature; "
         "only its writer's engine writes it again"
         for row in found(store, feature)
         if me is not None and row.by != me
     ]
 
 
-# Until the record that left is written again, the feature only looks like it is planning.
+# Only an approval decides the phase, and a fresh approval by any crew member outranks the one that left.
 def guarded(store: Store, feature: Feature, works: list[startable.Work]) -> list[startable.Work]:
-    if not found(store, feature):
+    if not any(row.record.kind == features.APPROVAL for row in found(store, feature)):
         return works
     return [work for work in works if work.kind != startable.DRAFT]
 
 
-# A captain's write since the read can make a story look gone, so the story is read again before the write.
+# A trashed story keeps its project but is gone from the read, so only a live story back in the feature is skipped.
 def heal(store: Store, held: Heal) -> str | None:
-    story = store.issue(held.left)
-    if story is not None and story["project"] == held.project:
-        return None
-    ops.ensure_record(store, held.anchor, held.record)
     named = f"{held.feature}'s {NOUNS[held.record.kind]}"
-    return f"{named} was on {_ref(story)}, which left the feature; it is written again on {held.anchor_ref}"
+    try:
+        story = store.issue(held.left)
+    except LinearError as error:
+        return (
+            f"Linear did not read {held.left_ref} yet, so {named} is not written again: {error.code}: {error.message}"
+        )
+    if story is not None and story["project"] == held.project and not story["archived"]:
+        return f"{named} is on {held.left_ref}, which is in the feature again; it is not written again"
+    ops.ensure_record(store, held.anchor, held.record)
+    left = f"{named} was on {held.left_ref}, which left the feature"
+    if (held.record.kind, held.record.subject) in store.project_queued(held.project):
+        return f"{left}; it is queued for {held.anchor_ref} until Linear takes it"
+    return f"{left}; it is written again on {held.anchor_ref}"
 
 
-def _ref(story: dict | None) -> str:
-    return story["identifier"] if story is not None else "a deleted story"
+# The snapshot's URL is the story's own Linear URL, so naming the story costs no read.
+def _ref(url: str) -> str:
+    parts = urlparse(url).path.split("/")
+    return parts[parts.index("issue") + 1] if "issue" in parts[:-1] else "a story that left"

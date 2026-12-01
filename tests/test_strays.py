@@ -8,8 +8,10 @@ from deckhand import crew, features, review_gaps, startable, strays
 from deckhand.actions import Flush, Heal, Launch
 from deckhand.acts import Acts
 from deckhand.features import FEATURE_LABEL, Phase
+from deckhand.linear.client import LinearError
 from deckhand.reconcile import reconcile
 from deckhand.records import Record
+from deckhand.retry import RETRY_AFTER
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
@@ -17,7 +19,7 @@ from tests.shell import Shell
 from tests.test_crew import joined
 from tests.test_feature_approval import P1
 from tests.test_reconcile import BEA, seen_by
-from tests.test_shared import PROJECT, STORY, A, creates, opened, two_stories
+from tests.test_shared import PROJECT, STORY, A, creates, down, opened, two_stories
 from tests.test_step_hand import ME, building, clone
 
 __all__ = ["clone"]
@@ -143,7 +145,7 @@ def test_a_healed_record_takes_a_version_above_the_one_that_left(tmp_path: Path)
     [stray] = strays.found(store, features.load(store, project))
     assert (stray.issue, stray.version, stray.by) == (STORY, 2, A)
     [heal] = strays.heals(store, features.load(store, project), A)
-    assert heal == Heal(PROJECT, "Alpha", STORY, "s2", "ACME-2", stray.record)
+    assert heal == Heal(PROJECT, "Alpha", STORY, "ACME-1", "s2", "ACME-2", stray.record)
     assert strays.heal(store, heal) == LEFT
     sent = creates(client)[-1]
     assert sent["issueId"] == "s2"
@@ -163,3 +165,123 @@ def test_a_review_outcome_that_left_is_written_once(clone: Path):
     moved_away(store)
     [flush] = flushed(store, ME)
     assert [h.record.kind for h in flush.heals] == [features.APPROVAL, review_gaps.KIND] and flush.shares == ()
+
+
+def alpha(store: FakeStore) -> features.Feature:
+    project = store.project(P1)
+    assert project is not None
+    return features.load(store, project)
+
+
+def test_a_join_that_left_holds_no_draft(clone: Path):
+    store = building()
+    store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
+    approval = alpha(store).approval
+    assert approval is not None
+    store.put_record("s2", approval)
+    store.operator(BEA, BEA).put_record("s1", Record(crew.JOIN, f"{P1}:{BEA}", "v1", "person:s", {"answer": crew.YES}))
+    moved_away(store)
+    feature = alpha(store)
+    assert [row.record.kind for row in strays.found(store, feature)] == [crew.JOIN]
+    works = startable.startable(store, feature, ME, {"widgets": clone})
+    assert [(w.story["identifier"], w.kind) for w in works] == [("ACME-3", startable.DRAFT)]
+    assert strays.guarded(store, feature, works) == works
+
+
+def test_a_heal_linear_did_not_take_says_queued_and_is_not_repeated(tmp_path: Path):
+    fake = two_stories()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, Record(features.APPROVAL, PROJECT, "fv1", "person:sess", {"by": A}))
+    fake.move_issue(STORY, None)
+    project = store.project(PROJECT)
+    assert project is not None
+    [heal] = strays.heals(store, features.load(store, project), A)
+    client.fail = [down()]
+    queued = "Alpha's approval was on ACME-1, which left the feature; it is queued for ACME-2 until Linear takes it"
+    assert strays.heal(store, heal) == queued
+    feature = features.load(store, project)
+    assert strays.heals(store, feature, A) == [] and [r.record.kind for r in strays.found(store, feature)] == [
+        features.APPROVAL
+    ]
+    client.clock.later(RETRY_AFTER)
+    assert store.flush() == []
+    assert strays.found(store, features.load(store, project)) == []
+
+
+def test_a_heal_that_cannot_read_its_story_still_flushes(tmp_path: Path):
+    store = building()
+    moved_away(store)
+    [flush] = flushed(store, ME)
+    flushes: list[str] = []
+
+    def unread(id: str) -> dict:
+        raise LinearError("network", "Linear is unreachable")
+
+    def flushing(home: object = None) -> list[str]:
+        flushes.append("flush")
+        return ["Linear did not take the records for ACME-2 yet: network: Linear is unreachable"]
+
+    store.issue = unread  # type: ignore[method-assign]
+    store.flush = flushing  # type: ignore[method-assign]
+    assert run(tmp_path, store, flush) == (
+        "Linear did not take the records for ACME-2 yet: network: Linear is unreachable; "
+        "Linear did not read ACME-1 yet, so Alpha's approval is not written again: network: Linear is unreachable"
+    )
+    assert flushes == ["flush"]
+
+
+def test_a_note_on_another_writers_record_reads_no_issue(clone: Path):
+    store = building()
+    store.set_project_lead(P1, ME)
+    joined(store, BEA)
+    moved_away(store)
+    feature = alpha(store)
+    reads: list[str] = []
+    issue = store.issue
+
+    def counted(id: str) -> dict | None:
+        reads.append(id)
+        return issue(id)
+
+    store.issue = counted  # type: ignore[method-assign]
+    left = "Alpha's crew join was on ACME-1, which left the feature; only its writer's engine writes it again"
+    assert strays.notes(store, feature, ME) == [left] and reads == []
+
+
+def test_a_released_feature_heals_nothing(clone: Path):
+    store = building()
+    moved_away(store)
+    store.set_issue_state("s2", "Done")
+    feature = alpha(store)
+    assert features.phase(feature) is Phase.RELEASED
+    assert strays.heals(store, feature, ME) == []
+
+
+def test_a_story_back_in_the_feature_is_not_written_again_and_says_so(clone: Path):
+    store = building()
+    approval = alpha(store).approval
+    assert approval is not None
+    heal = Heal(P1, "Alpha", "s1", "ACME-1", "s2", "ACME-2", approval)
+    store.writes.clear()
+    back = "Alpha's approval is on ACME-1, which is in the feature again; it is not written again"
+    assert strays.heal(store, heal) == back
+    assert store.writes == []
+    store.archive_issue("s1")
+    assert strays.heal(store, heal) == LEFT
+    assert store.writes == [("put_record", "s2", features.APPROVAL, P1)]
+
+
+def test_a_feature_over_the_team_limit_heals_nothing(clone: Path):
+    store = building()
+    store.set_project_lead(P1, ME)
+    store.create_project("p3", "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates("p3", "2026-11-16", "2026-11-23")
+    for id in ("t1", "t2"):
+        store.create_issue(id, "ACME", f"Beta {id}", "Outcome: paid.", "p3", ["widgets"])
+    store.put_record("t1", Record(features.APPROVAL, "p3", "bv1", "person:s", {"answer": "Approve", "by": ME}))
+    store.create_project("p4", "ACME", "Gamma", "", [])
+    store.move_issue("t1", "p4")
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None
+    assert "more features are open than the team's limit of 1: Beta" in seen.reading.notes
+    assert [h for f in flushed(store, ME) for h in f.heals] == []

@@ -118,8 +118,8 @@ class Acts:
         lines = store.lead_missing(action.projects)
         for issue, record in action.shares:
             ops.ensure_record(store, issue, record)
-        lines += [line for heal in action.heals if (line := strays.heal(store, heal)) is not None]
         lines += store.flush(lambda project: features.home(store, project))
+        lines += [line for heal in action.heals if (line := strays.heal(store, heal)) is not None]
         return "; ".join(lines) or None
 
     def _require_claude(self) -> None:

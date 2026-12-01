@@ -97,6 +97,7 @@ class Heal:
     project: str
     feature: str
     left: str
+    left_ref: str
     anchor: str
     anchor_ref: str
     record: Record

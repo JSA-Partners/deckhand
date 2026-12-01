@@ -118,6 +118,9 @@ class FakeWorker:
         return False
 
 
+LOCAL = ("records", "put_record", "recorded", "waiting", "archived_issues", "project_records", "project_queued")
+
+
 class Down:
     def __init__(self, inner: FakeStore) -> None:
         self.inner, self.down, self.calls = inner, False, 0
@@ -127,7 +130,7 @@ class Down:
         method = getattr(self.inner, name)
 
         def called(*args: Any, **kwargs: Any) -> Any:
-            if name not in ("records", "put_record", "recorded", "waiting", "archived_issues", "project_records"):
+            if name not in LOCAL:
                 self.calls += 1
                 if self.down:
                     raise self.error

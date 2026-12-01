@@ -218,11 +218,17 @@ class FakeStore(Store):
 
     def project_records(self, project: str) -> list[Shared]:
         return [
-            Shared("", issue, record, record.seq, self._writers.get((issue, record.kind, record.subject), ""))
+            Shared("", issue, record, record.seq, self._writer(issue, record), self._issues[issue]["url"])
             for issue, held in sorted(self._shared.items())
             for record in held
-            if project_of(record) == project
+            if project_of(record.kind, record.subject) == project
         ]
+
+    def _writer(self, issue: str, record: Record) -> str:
+        return self._writers.get((issue, record.kind, record.subject), "")
+
+    def project_queued(self, project: str) -> dict[tuple[str, str], int]:
+        return {}
 
     def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]:
         return []

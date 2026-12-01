@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import urlencode
 
@@ -46,14 +46,15 @@ class Shared:
     record: Record
     version: int
     by: str
+    url: str = field(default="", compare=False)
 
 
 def is_shared(kind: str) -> bool:
     return kind in SHARED_KINDS
 
 
-def project_of(record: Record) -> str | None:
-    return record.subject.partition(":")[0] if record.kind in FEATURE_KINDS else None
+def project_of(kind: str, subject: str) -> str | None:
+    return subject.partition(":")[0] if kind in FEATURE_KINDS else None
 
 
 def _version(value: Any) -> bool:
@@ -123,7 +124,7 @@ def decoded(issue: str, attachment: dict) -> list[Shared]:
         if not _version(entry.get("version")):
             continue
         record = Record(entry["kind"], entry["subject"], entry["content"], entry["author"], entry["data"], entry["at"])
-        found.append(Shared(attachment["id"], issue, record, entry["version"], by))
+        found.append(Shared(attachment["id"], issue, record, entry["version"], by, str(attachment.get("url", ""))))
     return found
 
 

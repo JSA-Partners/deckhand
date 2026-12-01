@@ -244,6 +244,9 @@ class LinearStore(Store):
     def project_records(self, project: str) -> list[shared.Shared]:
         return self._cache.project_records(project)
 
+    def project_queued(self, project: str) -> dict[tuple[str, str], int]:
+        return self._cache.project_queued(project)
+
     def flush(self, home: Callable[[str], str | None] | None = None) -> list[str]:
         return self._snapshots.flush(home)
 

@@ -152,7 +152,14 @@ class SharedCache:
     def project_records(self, project: str) -> list[Shared]:
         with opened(self._path) as db:
             held = self._held(db)
-        return [s for s in held if shared.project_of(s.record) == project]
+        return [s for s in held if shared.project_of(s.record.kind, s.record.subject) == project]
+
+    def project_queued(self, project: str) -> dict[tuple[str, str], int]:
+        with opened(self._path) as db:
+            rows = db.execute("SELECT kind, subject, max(version) FROM outbox GROUP BY kind, subject").fetchall()
+        return {
+            (kind, subject): version for kind, subject, version in rows if shared.project_of(kind, subject) == project
+        }
 
     def next_version(self, kind: str, subject: str) -> int:
         with opened(self._path) as db:
