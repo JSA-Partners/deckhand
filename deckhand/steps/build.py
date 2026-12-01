@@ -225,7 +225,7 @@ class Build(StoryStep):
         elif message is not None:
             self._commit(at, message)
         elif action == "sync":
-            sync(_worktree_of(at), story["identifier"], self._runner)
+            sync(_worktree_of(at), story["identifier"], self._runner, branch=branch_of(at.records, story))
         else:
             self._push(feature, story, clone)
 
@@ -268,18 +268,26 @@ class Build(StoryStep):
         print(f"done: pushed {branch} and opened the draft pull request {found['url']}")
 
 
-def sync(path: Path, ref: str, runner: git.Runner, leave: str | None = None) -> None:
+def sync(path: Path, ref: str, runner: git.Runner, leave: str | None = None, branch: str | None = None) -> None:
     if git.dirty(path, runner):
         raise Refusal(
             f"{path} has uncommitted changes; {leave or f'run build apply {ref} commit --message FILE first'}"
         )
-    conflicts = git.merge_from(path, DEFAULT_BASE, runner)
+    git.fetch_unnested(path, runner)
+    moved = f"origin/{branch}" if branch and git.remote_branch(path, branch, runner) else None
+    if moved and not git.is_ancestor(path, moved, "HEAD", runner):
+        _merge(path, ref, moved, runner, leave, f", then run build apply {ref} sync again")
+    _merge(path, ref, DEFAULT_BASE, runner, leave)
+
+
+def _merge(path: Path, ref: str, source: str, runner: git.Runner, leave: str | None, then: str = "") -> None:
+    conflicts = git.merge_from(path, source, runner)
     if conflicts and leave:
         git.abort_merge(path, runner)
     if conflicts:
-        fix = leave or f"resolve the markers, then run build apply {ref} commit --message FILE"
-        raise Refusal(f"merging {DEFAULT_BASE} into {ref} conflicts in {', '.join(conflicts)}; {fix}")
-    print(f"done: merged {DEFAULT_BASE} into {ref} at {git.head(path, runner)}")
+        fix = leave or f"resolve the markers, then run build apply {ref} commit --message FILE{then}"
+        raise Refusal(f"merging {source} into {ref} conflicts in {', '.join(conflicts)}; {fix}")
+    print(f"done: merged {source} into {ref} at {git.head(path, runner)}")
 
 
 def require_base(clone: Path, runner: git.Runner) -> None:

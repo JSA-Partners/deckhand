@@ -256,9 +256,12 @@ def _locked(worktree: Path, runner: Runner) -> Iterator[None]:
         yield
 
 
-def merge_from(worktree: Path, base: str, runner: Runner = run) -> list[str]:
+def fetch_unnested(worktree: Path, runner: Runner = run) -> None:
     call(["git", "fetch", "--no-recurse-submodules", "origin"], worktree, runner)
-    done = runner(["git", "merge", "--no-edit", base], worktree, None)
+
+
+def merge_from(worktree: Path, base: str, runner: Runner = run) -> list[str]:
+    done = runner(["git", "merge", "--no-edit", "--ff", base], worktree, None)
     if done.returncode == 0:
         return []
     conflicts = unmerged(worktree, runner)

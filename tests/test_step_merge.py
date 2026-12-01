@@ -87,6 +87,17 @@ def test_merge_refuses_when_head_moved(tmp_path: Path, repo: Path, state: Path, 
         merge(store, repo, Gh())
 
 
+@pytest.mark.parametrize("gh", [Gh(pr_head="c3"), Gh(moved=True)], ids=["pull-request-head", "pinned-merge"])
+def test_a_head_moved_on_origin_names_the_way_back(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], gh: Gh
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    with pytest.raises(Refusal, match="needs a new sign-off: run build apply ACME-1 sync") as refused:
+        merge(store, repo, gh)
+    assert "review" in str(refused.value) and "summary" in str(refused.value)
+
+
 def test_a_fresh_sign_off_after_a_void_is_current(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
@@ -274,8 +285,9 @@ def test_a_local_head_move_is_voided_when_github_cannot_be_reached(
     clock = Clock()
     unreachable = Failing(("view",))
     unreachable.head = "c3"
-    with pytest.raises(Refusal, match="void, head moved: the worktree is at c3.*may still be ready"):
+    with pytest.raises(Refusal, match="void, head moved: the worktree is at c3.*may still be ready") as refused:
         Merge(store, unreachable, repo, clock.sleep, clock).apply(["s1", *TEAM])
+    assert "sync" not in str(refused.value)
     assert [(v.data["head"], v.data["cause"]) for v in voids(store)] == [("c2", "head-moved")]
 
 

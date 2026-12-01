@@ -580,6 +580,75 @@ def test_sync_merges_main_into_the_branch(tmp_path: Path, repo: Path, monkeypatc
         Build(store, git.run, repo).apply(["s1", "sync", *TEAM])
 
 
+def pushed_then_moved(tmp_path: Path, worktree: Path, store: FakeStore, repo: Path, text: str) -> str:
+    (worktree / "a.txt").write_text("story\n")
+    commit(store, repo, tmp_path, "feat: story side\n")
+    sh(worktree, "push", "-q", "origin", BRANCH)
+    outside = tmp_path / "outside"
+    sh(tmp_path, "clone", "-q", "-b", BRANCH, str(tmp_path / "origin.git"), str(outside))
+    (outside / "a.txt").write_text(text)
+    sh(outside, "commit", "-qam", "fix: outside side")
+    sh(outside, "push", "-q", "origin", BRANCH)
+    return sh(outside, "rev-parse", "HEAD")
+
+
+def test_sync_fast_forwards_a_branch_moved_on_origin(tmp_path: Path, repo: Path, monkeypatch):
+    store, worktree = real(tmp_path, repo, monkeypatch)
+    moved = pushed_then_moved(tmp_path, worktree, store, repo, "story\noutside\n")
+    Build(store, git.run, repo).apply(["s1", "sync", *TEAM])
+    assert sh(worktree, "rev-parse", "HEAD") == moved
+    git.push(worktree, BRANCH)
+
+
+def test_sync_merges_a_moved_branch_with_new_local_work(tmp_path: Path, repo: Path, monkeypatch):
+    store, worktree = real(tmp_path, repo, monkeypatch)
+    moved = pushed_then_moved(tmp_path, worktree, store, repo, "story\noutside\n")
+    (worktree / "b.txt").write_text("local\n")
+    commit(store, repo, tmp_path, "feat: local side\n")
+    local = sh(worktree, "rev-parse", "HEAD")
+    Build(store, git.run, repo).apply(["s1", "sync", *TEAM])
+    assert sh(worktree, "log", "-1", "--format=%P").split() == [local, moved]
+    assert (worktree / "a.txt").read_text() == "story\noutside\n" and (worktree / "b.txt").read_text() == "local\n"
+    git.push(worktree, BRANCH)
+
+
+def test_sync_refuses_a_moved_branch_that_conflicts(tmp_path: Path, repo: Path, monkeypatch):
+    store, worktree = real(tmp_path, repo, monkeypatch)
+    moved = pushed_then_moved(tmp_path, worktree, store, repo, "outside\n")
+    (worktree / "a.txt").write_text("local\n")
+    commit(store, repo, tmp_path, "feat: local side\n")
+    local, before = sh(worktree, "rev-parse", "HEAD"), list(store.writes)
+    with pytest.raises(Refusal, match=rf"merging origin/{BRANCH} into ACME-1 conflicts in a\.txt"):
+        Build(store, git.run, repo).apply(["s1", "sync", *TEAM])
+    assert store.writes == before and sh(worktree, "rev-parse", "HEAD") == local
+    assert not git.is_ancestor(worktree, moved, "HEAD")
+
+
+def test_sync_reads_origin_once_and_skips_a_branch_it_already_holds(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    shell = Shell()
+    written = list(store.writes)
+    Build(store, shell, repo).apply(["s1", "sync", *TEAM])
+    assert shell.argvs[-6:] == [
+        ["git", "status", "--porcelain", "--ignore-submodules=all"],
+        ["git", "fetch", "--no-recurse-submodules", "origin"],
+        ["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{BRANCH}"],
+        ["git", "merge-base", "--is-ancestor", f"origin/{BRANCH}", "HEAD"],
+        ["git", "merge", "--no-edit", "--ff", "origin/HEAD"],
+        ["git", "rev-parse", "HEAD"],
+    ]
+    assert store.writes == written
+
+
+def test_sync_of_a_branch_never_pushed_merges_only_main(tmp_path: Path, repo: Path, monkeypatch):
+    store, worktree = real(tmp_path, repo, monkeypatch)
+    (worktree / "b.txt").write_text("local\n")
+    commit(store, repo, tmp_path, "feat: local side\n")
+    local = sh(worktree, "rev-parse", "HEAD")
+    Build(store, git.run, repo).apply(["s1", "sync", *TEAM])
+    assert sh(worktree, "rev-parse", "HEAD") == local
+
+
 def test_hand_role_ignores_working_directory_clone(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch):
     store = labeled(tmp_path, repo)
     monkeypatch.setenv("DECKHAND_ROLE", "hand")

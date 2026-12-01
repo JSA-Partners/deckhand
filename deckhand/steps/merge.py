@@ -17,6 +17,9 @@ INTERVAL = 15
 STILL_READY = "; the pull request may still be ready, run merge apply again to return it to draft"
 CONFLICTING, UNKNOWN = "CONFLICTING", "UNKNOWN"
 CONFLICT = "merge conflict with the default branch"
+TAKE_MOVED = (
+    ": run build apply {} sync to bring the moved branch in, then review the branch and save a new change summary"
+)
 
 
 def _parse(args: list[str]) -> dict:
@@ -97,7 +100,7 @@ class Merge(StoryStep):
             if git.is_ancestor(at.clone, pr["headRefOid"], head, self._runner):
                 raise Refusal(f"the pull request is at {pr['headRefOid']}, behind {head}; push the signed head first")
             moved_to = f"head moved: the pull request is at {pr['headRefOid']}"
-            self._void(at.story, held, moved_to, signoff.HEAD_MOVED, pr, repo)
+            self._void(at.story, held, moved_to, signoff.HEAD_MOVED, pr, repo, TAKE_MOVED.format(ref))
         mergeable = pr["mergeable"]
         if mergeable == CONFLICTING:
             self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
@@ -124,20 +127,23 @@ class Merge(StoryStep):
             gh.merge_pinned(pr["number"], repo, head, self._runner)
         except gh.HeadMoved:
             refused = "head moved: GitHub refused the merge pinned to the signed head"
-            self._void(at.story, held, refused, signoff.HEAD_MOVED, pr, repo)
+            self._void(at.story, held, refused, signoff.HEAD_MOVED, pr, repo, TAKE_MOVED.format(ref))
         except gh.Conflict:
             if self._mergeable(branch, repo) == CONFLICTING:
                 self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
             raise
         print(f"done: merged {ref} at {head}")
 
-    def _void(self, story: dict, sign: Record, reason: str, cause: str, pr: dict | None, repo: str) -> None:
+    def _void(
+        self, story: dict, sign: Record, reason: str, cause: str, pr: dict | None, repo: str, then: str = ""
+    ) -> None:
         ops.ensure_record(self._store_for_run(), story["id"], signoff.void_record(story["id"], sign, reason, cause))
         head = signoff.signed_head(sign)
         note = "" if pr is not None or repo else STILL_READY
         if pr is not None:
             note = self._draft(pr["number"], repo)
-        raise Refusal(f"the sign-off at {head} is void, {reason}; {story['identifier']} needs a new sign-off{note}")
+        ref = story["identifier"]
+        raise Refusal(f"the sign-off at {head} is void, {reason}; {ref} needs a new sign-off{then}{note}")
 
     def _mergeable(self, branch: str | None, repo: str) -> str:
         pr = gh.pr_for(branch, repo, self._runner) if branch else None
