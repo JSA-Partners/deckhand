@@ -20,6 +20,7 @@ def named(store: FakeStore, name: str = "Ada") -> FakeStore:
 
 
 def signed(store: FakeStore, answer: str = signoff.SIGN) -> Record:
+    store.assign("s1", ME)
     data = {"answer": answer, "by": ME, "name": "Ada", "repo": "acme/widgets", "nonce": "n1"}
     store.put_record("s1", Record(signoff.KIND, "s1", "c2:digest", "person:sess", data))
     [held] = [r for r in store.records("s1") if r.kind == signoff.KIND]
@@ -27,7 +28,7 @@ def signed(store: FakeStore, answer: str = signoff.SIGN) -> Record:
 
 
 def attachments(store: FakeStore) -> list[Attach]:
-    return [a for a in mirror.wanted(load(store), CONTRACT) if isinstance(a, Attach)]
+    return [a for a in mirror.wanted(load(store), CONTRACT, ME) if isinstance(a, Attach)]
 
 
 def test_an_approval_wants_one_attachment_per_live_story_at_the_contract_url():
@@ -47,7 +48,7 @@ def test_an_approval_without_a_name_wants_nothing():
 
 
 def test_an_approval_waits_for_a_link_that_read_the_contract():
-    assert mirror.wanted(load(named(building())), "") == []
+    assert mirror.wanted(load(named(building())), "", ME) == []
 
 
 def test_a_second_approval_rewrites_the_same_url():
@@ -90,10 +91,10 @@ def test_written_mirrors_are_not_due_again():
     store = named(building())
     signed(store)
     feature = load(store)
-    wanted = mirror.wanted(feature, CONTRACT)
+    wanted = mirror.wanted(feature, CONTRACT, ME)
     assert len(wanted) == 3
-    assert mirror.due(feature, CONTRACT, {}) == wanted
-    assert mirror.due(feature, CONTRACT, {a.key: a.digest for a in wanted}) == []
+    assert mirror.due(feature, CONTRACT, {}, ME) == wanted
+    assert mirror.due(feature, CONTRACT, {a.key: a.digest for a in wanted}, ME) == []
 
 
 def mapped_stub(store: FakeStore, story: str, decisions: list[dict], after: list[str]) -> None:
@@ -110,7 +111,7 @@ def test_the_story_map_body_lists_tier_answers_and_chores():
     store.put_record("s1", Record(implplan.PURPOSE, "s1", "p1", "agent:hand", plan))
     store.put_record("s1", chores.after_record(chores.AFTER_DONE, "s1", 1, "Run the backfill", {"note": "ran"}))
     feature = load(store)
-    [document] = [a for a in mirror.wanted(feature, CONTRACT) if isinstance(a, PutDocument)]
+    [document] = [a for a in mirror.wanted(feature, CONTRACT, ME) if isinstance(a, PutDocument)]
     assert (document.name, document.key) == (f"mirror:{P1}", f"mirror:{P1}:story-map")
     assert (document.id, document.parent, document.title) == (ops.create_id(P1, "story-map"), P1, "Story map")
     assert document.body == (
@@ -131,19 +132,19 @@ def test_the_story_map_body_lists_tier_answers_and_chores():
 def test_no_story_map_is_wanted_without_local_map_records():
     store = building()
     mapped_stub(store, "s1", [], [])
-    assert not [a for a in mirror.wanted(load(store), CONTRACT) if isinstance(a, PutDocument)]
+    assert not [a for a in mirror.wanted(load(store), CONTRACT, ME) if isinstance(a, PutDocument)]
     for story in ("s1", "s2"):
         store.set_issue_state(story, "Done")
     released = features.current(store, "ACME")
     assert released is not None and features.phase(released) is features.Phase.RELEASED
-    assert mirror.wanted(replace(released, records={}), CONTRACT) == []
+    assert mirror.wanted(replace(released, records={}), CONTRACT, ME) == []
 
 
 def test_before_a_plan_the_story_map_lists_the_maps_after_merge_items_as_open():
     store = building()
     mapped_stub(store, "s1", [], ["Run the backfill"])
     mapped_stub(store, "s2", [], [])
-    [document] = [a for a in mirror.wanted(load(store), CONTRACT) if isinstance(a, PutDocument)]
+    [document] = [a for a in mirror.wanted(load(store), CONTRACT, ME) if isinstance(a, PutDocument)]
     assert "- After merge: Run the backfill (open)\n" in document.body
 
 
@@ -163,3 +164,48 @@ def test_a_re_sign_at_the_voided_head_shows_signed():
     store.put_record("s1", signoff.void_record("s1", held, "checks failed: lint", signoff.CHECKS_FAILED))
     store.put_record("s1", Record(signoff.KIND, "s1", "c2:digest2", "person:sess", held.data | {"nonce": "n2"}))
     assert [(a.url, a.title) for a in attachments(store)] == [(COMMIT, "Signed off by Ada")]
+
+
+def led_by(store: FakeStore, user: str) -> FakeStore:
+    store.set_project_lead(P1, user)
+    return store
+
+
+def test_the_approval_mirror_comes_from_the_shared_approval():
+    store = named(building())
+    [held] = [r for r in store.records("s1") if r.kind == features.APPROVAL]
+    feature = load(store)
+    assert feature.approval == held
+    assert [(a.issue, a.title) for a in attachments(store)] == [
+        ("s1", "Plan approved by Ada"),
+        ("s2", "Plan approved by Ada"),
+    ]
+
+
+def test_only_the_owners_engine_mirrors_the_approval_and_the_story_map():
+    store = led_by(named(building()), "viewer-2")
+    feature = load(store)
+    assert mirror.wanted(feature, CONTRACT, ME) == []
+    assert mirror.wanted(feature, CONTRACT, "viewer-3") == []
+    owned = mirror.wanted(feature, CONTRACT, "viewer-2")
+    assert len([a for a in owned if isinstance(a, Attach)]) == 2
+    assert mirror.due(feature, CONTRACT, {}, ME) == []
+    assert mirror.needs_contract(feature, ME) is False
+    assert mirror.needs_contract(feature, "viewer-2") is True
+
+
+def test_a_feature_with_no_owner_is_mirrored_by_every_operator():
+    feature = load(named(building()))
+    assert features.owner(feature) == (None, None)
+    assert mirror.needs_contract(feature, "anyone") is True
+    assert len(mirror.wanted(feature, CONTRACT, "anyone")) == 2
+
+
+def test_only_the_assignees_engine_mirrors_a_sign_off():
+    store = building()
+    signed(store)
+    store.assign("s1", "viewer-2")
+    feature = load(store)
+    assert [a for a in mirror.wanted(feature, "", ME) if isinstance(a, Attach)] == []
+    [found] = [a for a in mirror.wanted(feature, "", "viewer-2") if isinstance(a, Attach)]
+    assert found.url == COMMIT

@@ -626,7 +626,7 @@ class Refusing(FakeStore):
 def mirrors(store: FakeStore) -> list[Attach | PutDocument]:
     feature = features.current(named(store), "ACME")
     assert feature is not None
-    return mirror.wanted(feature, CONTRACT)
+    return mirror.wanted(feature, CONTRACT, ME)
 
 
 def test_an_attach_writes_through_the_app_store_then_its_digest(rows: LocalState, db: Path):
@@ -657,7 +657,7 @@ def test_a_failed_attach_leaves_no_digest_and_is_due_next_read(rows: LocalState,
     feature = features.current(store, "ACME")
     assert feature is not None
     done = {key: body["digest"] for key, body in rows.keyed(mirror.PREFIX).items()}
-    assert first in mirror.due(feature, CONTRACT, done)
+    assert first in mirror.due(feature, CONTRACT, done, ME)
 
 
 def test_a_prompt_nudge_drops_the_answer_it_carries_and_keeps_a_newer_one(rows: LocalState, db: Path):

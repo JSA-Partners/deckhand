@@ -270,7 +270,7 @@ def test_an_older_feature_keeps_its_story_map_and_sign_offs_mirrored(clone: Path
     current = features.current(store, "ACME")
     assert current is not None
     [alpha] = chores.elsewhere(store, "ACME", {s["id"] for s in current.stories})
-    wanted = mirror.wanted(alpha, "")
+    wanted = mirror.wanted(alpha, "", ME)
     assert {type(a).__name__ for a in wanted} == {"Attach", "PutDocument"}
     assert reconcile(facts(store, cap=0, contract=CONTRACT), store) == wanted
     assert reconcile(facts(store, cap=0, contract=CONTRACT, readable=False), store) == []
@@ -1061,7 +1061,7 @@ def test_reconcile_wants_each_mirror_not_yet_written_and_none_when_unreadable(cl
     store = named(building())
     feature = features.current(store, "ACME")
     assert feature is not None
-    wanted = mirror.wanted(feature, CONTRACT)
+    wanted = mirror.wanted(feature, CONTRACT, ME)
     assert reconcile(facts(store, cap=0, contract=CONTRACT), store) == wanted
     written = {a.key: a.digest for a in wanted}
     assert reconcile(facts(store, cap=0, contract=CONTRACT, mirrored=written), store) == []

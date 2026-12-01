@@ -16,6 +16,9 @@ from deckhand.store.fake import FakeStore
 from deckhand.store.open import Stores
 from tests.conftest import CountingStore, Wire
 from tests.origin import commit, publish
+from tests.test_feature_approval import P1
+from tests.test_mirror import named
+from tests.test_step_hand import building
 
 DAY = date(2026, 11, 17)
 T = 1_763_546_400.0
@@ -175,3 +178,16 @@ def test_a_refused_policy_is_fetched_again_on_the_next_read(monkeypatch: pytest.
     commit(clone, {".claude/deckhand.toml": 'repository_label = "widgets"\n'})
     found = linked_now()
     assert found.problems == () and found.policies[clone].repository_label == "widgets"
+
+
+def document_reads(lead: str) -> list[tuple[str, tuple, tuple]]:
+    store = building()
+    store.set_project_lead(P1, lead)
+    counted = CountingStore(named(store))
+    linked(counted, T, linker.Kept())
+    return [call for call in counted.log if call[0] == "project_documents"]
+
+
+def test_a_crew_members_link_makes_no_contract_read() -> None:
+    crew, owner = document_reads("viewer-2"), document_reads("viewer-1")
+    assert owner == [*crew, ("project_documents", (P1,), ())]

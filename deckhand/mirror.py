@@ -89,21 +89,30 @@ def _story_map(feature: features.Feature) -> PutDocument | None:
     return PutDocument(f"{PREFIX}{project}", f"{PREFIX}{project}:story-map", content_hash(json.dumps(fields)), *fields)
 
 
-def needs_contract(feature: features.Feature) -> bool:
-    return bool(feature.live) and _approval(feature) is not None
+def _owns(feature: features.Feature, me: str) -> bool:
+    owner, _ = features.owner(feature)
+    return owner is None or owner == me
+
+
+def needs_contract(feature: features.Feature, me: str) -> bool:
+    return bool(feature.live) and _approval(feature) is not None and _owns(feature, me)
 
 
 # The Contract URL comes from the last link, so an approval named since then waits for the next one.
-def wanted(feature: features.Feature, contract: str) -> list[Mirror]:
-    found: list[Mirror] = list(_approvals(feature, contract))
+def wanted(feature: features.Feature, contract: str, me: str) -> list[Mirror]:
+    found: list[Mirror] = []
+    owned = _owns(feature, me)
+    if owned:
+        found += _approvals(feature, contract)
     for story in feature.live:
-        found += _sign_offs(feature.records.get(story["id"], []), story["id"])
-    document = _story_map(feature)
+        if story.get("assignee") == me:
+            found += _sign_offs(feature.records.get(story["id"], []), story["id"])
+    document = _story_map(feature) if owned else None
     return found + ([document] if document is not None else [])
 
 
-def due(feature: features.Feature, contract: str, mirrored: Mapping[str, str]) -> list[Mirror]:
-    return [action for action in wanted(feature, contract) if mirrored.get(action.key) != action.digest]
+def due(feature: features.Feature, contract: str, mirrored: Mapping[str, str], me: str) -> list[Mirror]:
+    return [action for action in wanted(feature, contract, me) if mirrored.get(action.key) != action.digest]
 
 
 # The answer that settles a feature's last chore drops it from the read, so it stays held until that answer is mirrored.
@@ -112,8 +121,9 @@ def leaving(
     after: list[features.Feature],
     records: Callable[[str], list[Record]],
     mirrored: Mapping[str, str],
+    me: str,
 ) -> list[features.Feature]:
     kept = {f.project["id"] for f in after}
     gone = [f for f in before if f.project["id"] not in kept]
     fresh = [features.refreshed(f, {s["id"]: records(s["id"]) for s in f.stories}) for f in gone]
-    return [f for f in fresh if due(f, "", mirrored)]
+    return [f for f in fresh if due(f, "", mirrored, me)]

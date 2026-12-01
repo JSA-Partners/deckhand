@@ -259,11 +259,11 @@ class Engine:
 
     def _held(self, found: Reading | None, good: Linked) -> Reading | None:
         before = self._reading
-        if found is None or before is None or good.stores is None:
+        if found is None or before is None or good.stores is None or found.me is None:
             return found
         try:
             kept = mirror.leaving(
-                [*before.held, *before.leaving], found.held, good.stores("app").records, self._mirrored()
+                [*before.held, *before.leaving], found.held, good.stores("app").records, self._mirrored(), found.me
             )
         except Refusal:
             return found

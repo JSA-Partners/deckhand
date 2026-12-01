@@ -108,7 +108,7 @@ def link(
         labels = {name: kept.labels[name] for name in teams}
         # Reads the Contract here, so the engine's mirrors never make a Linear read of their own.
         held_contract = None
-        if found.feature is not None and mirror.needs_contract(found.feature):
+        if found.feature is not None and found.me is not None and mirror.needs_contract(found.feature, found.me):
             held_contract = planning.document(held("app"), found.feature, "Contract")
     except (LinearError, Refusal) as error:
         return Linked(

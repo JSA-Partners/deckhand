@@ -128,8 +128,12 @@ def _flush(facts: Facts) -> list[Flush]:
 
 # The link reads only the current feature's Contract, so an older feature's approvals are not resent.
 def _mirrors(facts: Facts, reading: Reading) -> list[Action]:
+    if reading.me is None:
+        return []
     held = [(f, facts.contract if f is reading.feature else "") for f in [*reading.held, *reading.leaving]]
-    return [action for feature, contract in held for action in mirror.due(feature, contract, facts.mirrored)]
+    return [
+        action for feature, contract in held for action in mirror.due(feature, contract, facts.mirrored, reading.me)
+    ]
 
 
 def _holding(facts: Facts) -> set[str]:
