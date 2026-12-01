@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, checks, config, fleet, launch, reading, status, wakes, watch
+from deckhand import answers, checks, config, fleet, launch, reading, status, watch
 from deckhand.git import GitError
 from deckhand.records import HAND, Record, iso
 from deckhand.step import REGISTRY, Refusal
@@ -69,8 +69,8 @@ def paragraphs(text: str) -> list[str]:
     return text.rstrip("\n").split("\n\n")
 
 
-@pytest.mark.parametrize("args", [[], ["park"], ["hold", "release"], ["--json"], ["done"], ["hold", "id-x"]])
-def test_captain_apply_takes_hold_release_or_done_short(state: Path, args: list[str]):
+@pytest.mark.parametrize("args", [[], ["park"], ["hold", "release"], ["--json"]])
+def test_captain_apply_takes_hold_or_release(state: Path, args: list[str]):
     with pytest.raises(Refusal):
         REGISTRY["captain"].apply(args)
     with LocalState(state / "deckhand.db") as rows:
@@ -86,26 +86,6 @@ def test_hold_and_release_set_and_clear_the_row(state: Path, capsys: pytest.Capt
     assert capsys.readouterr().out == "done\n"
     with LocalState(state / "deckhand.db") as rows:
         assert rows.get(watch.HOLD) is None
-
-
-def test_done_on_a_prompt_records_the_answer_for_the_hand_running_that_session(state: Path, capsys):
-    with LocalState(state / "deckhand.db") as rows:
-        rows.want("spike-k1", "k1", "", "spike", "/w/.worktrees/spike-k1")
-        rows.adopt("spike-k1", "1c8696c0", "sid-1")
-    Captain(Shell(), clock=lambda: NOW).apply(["done", "1c8696c0"])
-    assert capsys.readouterr().out == "done\n"
-    with LocalState(state / "deckhand.db") as rows:
-        assert rows.keyed(wakes.PROMPTED) == {"prompted:spike-k1": {"short": "1c8696c0", "at": iso(int(NOW * 1000))}}
-
-
-def test_done_for_a_session_no_hand_runs_refuses_and_records_nothing(state: Path):
-    with LocalState(state / "deckhand.db") as rows:
-        rows.want("spike-k1", "k1", "", "spike", "/w/.worktrees/spike-k1")
-        rows.adopt("spike-k1", "1c8696c0", "sid-1")
-    with pytest.raises(Refusal, match="no hand runs as session 0000aaaa"):
-        Captain(Shell(), clock=lambda: NOW).apply(["done", "0000aaaa"])
-    with LocalState(state / "deckhand.db") as rows:
-        assert rows.keyed(wakes.PROMPTED) == {}
 
 
 def test_captain_context_takes_no_words(state: Path):

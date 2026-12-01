@@ -150,7 +150,7 @@ def test_question_and_stalled_rank_with_blocked_hands_in_build():
     blocked = hand("ACME-1", "blocked", "waiting", fleet.PERMISSION, iso(1795000999000))
     found = waiting(store, sessions=(blocked, hand("ACME-2", "failed", None)))
     assert kinds(found) == [("stalled", 2, "ACME-2"), ("question", 2, "ACME-1"), ("prompt", 2, "ACME-1")]
-    assert found[2].next == ["claude attach id-ACME-1"]
+    assert found[2].next == ["decide context prompt id-ACME-1"]
     assert found[1].next[0].startswith("decide context question ")
 
 
@@ -278,11 +278,11 @@ def test_a_sandbox_request_on_a_hand_is_an_item_with_the_attach_command():
     store.put_record("s1", gaps.record("s1", "PermissionRequest", "Bash", "npm ci", "not allowed"))
     asking = hand("ACME-1", "blocked", "waiting", "sandbox request", iso(1795000000500))
     [item] = waiting(store, sessions=(asking,))
-    assert (item.kind, item.next) == ("prompt", ["claude attach id-ACME-1"])
-    assert item.lines == ["ACME-1 Orders", "hand-ACME-1 waits on sandbox request"]
+    assert (item.kind, item.next) == ("prompt", ["decide context prompt id-ACME-1"])
+    assert item.lines == ["ACME-1 Orders", "hand-ACME-1 waits on sandbox request", "claude attach id-ACME-1"]
     idle = hand("ACME-1", "idle", "idle", "input needed", iso(1795000000500))
     [item] = waiting(store, sessions=(idle,))
-    assert item.lines[1:] == ["hand-ACME-1 waits on input needed"]
+    assert item.lines[1:] == ["hand-ACME-1 waits on input needed", "claude attach id-ACME-1"]
     assert waiting(store, sessions=(hand("ACME-1", "failed", None, "input needed"),)) == []
 
 
@@ -291,7 +291,7 @@ def test_input_needed_on_a_spike_is_an_item_too(state: Path):
     asking = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "idle", "idle", "input needed")
     found = [i for i in waiting(store, me=OTHER, sessions=(asking,)) if i.kind == "prompt"]
     assert [(i.ref, i.lines, i.next) for i in found] == [
-        (key, [f"{fleet.spike_name(key)} waits on input needed"], ["claude attach id-s"])
+        (key, [f"{fleet.spike_name(key)} waits on input needed", "claude attach id-s"], ["decide context prompt id-s"])
     ]
 
 
@@ -539,7 +539,7 @@ def test_prompt_shows_the_latest_gap():
     [gap] = [r for r in store.records("s1") if r.data.get("command") == "npm test"]
     blocked = hand("ACME-1", "blocked", "waiting", fleet.PERMISSION, iso(1795000000500))
     [item] = waiting(store, sessions=(blocked,))
-    assert (item.kind, item.at, item.lines[-1]) == ("prompt", gap.at, "Bash: npm test")
+    assert (item.kind, item.at, item.lines[-2]) == ("prompt", gap.at, "Bash: npm test")
 
 
 def test_spike_hand_on_a_prompt_is_shown(state: Path):
@@ -548,7 +548,7 @@ def test_spike_hand_on_a_prompt_is_shown(state: Path):
         "id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "waiting", fleet.PERMISSION
     )
     found = [i for i in waiting(store, me=OTHER, sessions=(blocked,)) if i.kind == "prompt"]
-    assert [(i.rank, i.ref, i.next) for i in found] == [(4, key, ["claude attach id-s"])]
+    assert [(i.rank, i.ref, i.next) for i in found] == [(4, key, ["decide context prompt id-s"])]
 
 
 def test_a_broken_clone_is_one_item_for_the_clones_its_stories_use(tmp_path: Path):

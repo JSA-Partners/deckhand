@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -37,7 +38,7 @@ from deckhand.reconcile import RETRY_AFTER
 from deckhand.records import Record, iso
 from deckhand.step import Refusal
 from deckhand.steps.after import After
-from deckhand.steps.captain import Captain
+from deckhand.steps.decide import Decide
 from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import default_path
@@ -51,6 +52,7 @@ from tests.test_feature_approval import P1, TEAM
 from tests.test_mirror import mapped_stub, named
 from tests.test_queue import asked, started
 from tests.test_step_after import CHORES
+from tests.test_step_decide import record_answer
 from tests.test_step_hand import building, clone, configure, state
 from tests.test_step_stories import setup as empty_feature
 from tests.test_upgrade import five_x_clone, installed
@@ -1237,7 +1239,9 @@ def test_an_outdated_engine_still_stops_a_hand(clone: Path, tmp_path: Path, monk
     assert rig.engine.note() == f"{line}; ACME-1: claude stop failed"
 
 
-def test_the_persons_done_on_a_prompt_wakes_the_hand_once_the_prompt_clears(clone: Path):
+def test_the_persons_done_on_a_prompt_wakes_the_hand_once_the_prompt_clears(
+    clone: Path, capsys: pytest.CaptureFixture[str]
+):
     configure(clone, 1)
     store = building()
     started(store, "s1")
@@ -1245,7 +1249,11 @@ def test_the_persons_done_on_a_prompt_wakes_the_hand_once_the_prompt_clears(clon
     rig = Rig(store, asking)
     held_hand(rig)
     rig.state.turn_started(NAME)
-    Captain(clock=rig.clock).apply(["done", "id-ACME-1"])
+    capsys.readouterr()
+    Decide(FakeStore()).context(["prompt", "id-ACME-1", "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(answers.state_dir(), shown["tool_input"]["questions"][0], "Done")
+    Decide(FakeStore()).apply([shown["nonce"]])
     rig.ready()
     assert [a for a in rig.worker.submitted if isinstance(a, Post)] == []
     rig.sessions(row("ACME-1", "working", "busy"))

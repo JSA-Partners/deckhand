@@ -17,12 +17,13 @@ from deckhand import (
     spec,
     stalls,
     versions,
+    wakes,
     watch,
 )
 from deckhand.credentials import Credentials
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
-from deckhand.records import HAND, Record
+from deckhand.records import HAND, Record, iso
 from deckhand.step import Refusal
 from deckhand.steps.after import After
 from deckhand.steps.decide import Decide
@@ -496,3 +497,49 @@ def test_a_drop_keeps_a_made_story_that_has_issues(state: Path, capsys):
     chores.unmake_story(store, "ACME", {"id": "s1"}, 1)
     assert store.log == ["project", "project_issues"]
     assert store.project(id) is not None
+
+
+def prompting_spike() -> None:
+    with LocalState(default_path()) as rows:
+        rows.want("spike-k1", "k1", "", "spike", "/w/.worktrees/spike-k1")
+        rows.adopt("spike-k1", "1c8696c0", "sid-1")
+
+
+def ask_prompt(capsys: pytest.CaptureFixture[str]) -> dict:
+    capsys.readouterr()
+    Decide(FakeStore()).context(["prompt", "1c8696c0", "--json"])
+    return json.loads(capsys.readouterr().out)
+
+
+def test_done_on_a_hands_prompt_is_recorded_for_the_engine_with_no_open_feature(state: Path, capsys):
+    prompting_spike()
+    shown = ask_prompt(capsys)
+    asked = shown["tool_input"]["questions"][0]
+    assert "claude attach 1c8696c0" in asked["question"]
+    assert [o["label"] for o in asked["options"]] == ["Done", "Later"]
+    record_answer(state, asked, "Done")
+    Decide(FakeStore()).apply([shown["nonce"]])
+    found = answers.find(shown["nonce"], asked["question"], state)
+    assert found is not None
+    with LocalState(default_path()) as rows:
+        assert rows.keyed(wakes.PROMPTED) == {
+            "prompted:spike-k1": {"short": "1c8696c0", "at": iso(int(found.at * 1000))}
+        }
+    assert not decisions.pending_path(shown["nonce"], state).exists()
+
+
+def test_later_on_a_hands_prompt_records_nothing(state: Path, capsys):
+    prompting_spike()
+    shown = ask_prompt(capsys)
+    record_answer(state, shown["tool_input"]["questions"][0], "Later")
+    Decide(FakeStore()).apply([shown["nonce"]])
+    with LocalState(default_path()) as rows:
+        assert rows.keyed(wakes.PROMPTED) == {}
+    assert not decisions.pending_path(shown["nonce"], state).exists()
+
+
+def test_a_prompt_for_a_session_no_hand_runs_refuses_and_asks_nothing(state: Path):
+    prompting_spike()
+    with pytest.raises(Refusal, match="no hand runs as session 0000aaaa"):
+        Decide(FakeStore()).context(["prompt", "0000aaaa", "--json"])
+    assert not (state / decisions.PENDING).exists()

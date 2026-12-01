@@ -34,7 +34,7 @@ READY = "the feature is ready for approval"
 REAPPROVE = "the plan changed since approval; approve it again"
 SIGNOFF_SKILL = "/deckhand:signoff"
 STAGES = ("plan", "branch")
-SPIKE = "spike"
+SPIKE, PROMPT = "spike", "prompt"
 POLICY = "policy"
 # Below every story's item, so a policy the person puts off never holds back work already in flight.
 POLICY_RANK = 5
@@ -228,7 +228,8 @@ def _prompt(story: dict, records: list[Record], session: fleet.Session | None, r
     if gap is not None:
         lines.append(f"{gap.data.get('tool')}: {gap.data.get('command')}")
     at = gap.at if gap is not None else session.started_at
-    return [story_item("prompt", rank, story, at, lines, [f"claude attach {session.id}"])]
+    lines.append(f"claude attach {session.id}")
+    return [story_item(PROMPT, rank, story, at, lines, [f"decide context {PROMPT} {session.id}"])]
 
 
 def for_person(story: dict, records: list[Record], rank: int, replanning: bool = True) -> list[Item]:
@@ -304,8 +305,9 @@ def _spikes(
         if key not in asked:
             continue
         if fleet.alive(session) and session.waiting_for:
-            lines = [f"{session.name} waits on {session.waiting_for}"]
-            found.append(Item("prompt", 4, key, session.name, session.started_at, 0, lines, next))
+            lines = [f"{session.name} waits on {session.waiting_for}", *next]
+            ask = [f"decide context {PROMPT} {session.id}"]
+            found.append(Item(PROMPT, 4, key, session.name, session.started_at, 0, lines, ask))
         elif key in answered or key in quiet or restarts.get(key) == 0:
             continue
         elif key in idle and turns.failed_turn(failures.get(key, 0)):

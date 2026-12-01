@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 from functools import partial
+from pathlib import Path
 
-from deckhand import answers, asks, chores, decisions, features, gh, pins, signoff, stalls, watch
+from deckhand import answers, asks, chores, decisions, features, gh, pins, queue, signoff, stalls, wakes, watch
 from deckhand.questions import as_tool_input
+from deckhand.records import iso
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import StoryStep
 from deckhand.store import Store
@@ -18,7 +20,7 @@ USAGE = (
     " after-merge takes a story and --item N, question takes its id and one --story,"
     " config-edit takes a story and --item ID, stalled takes a story,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
-    " sign-off, second-sign-off and tuicr take a story;"
+    " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as;"
     " apply NONCE"
 )
 
@@ -67,6 +69,9 @@ class Decide(StoryStep):
         if len(parsed["words"]) != 2:
             raise Refusal(f"context takes KIND and SUBJECT; {USAGE}")
         kind, subject = parsed["words"]
+        if kind == queue.PROMPT:
+            self._ask(kind, _prompt_pin(subject), parsed["json"])
+            return
         store = self._store_for_run()
         if kind in (chores.AFTER, asks.EDIT, stalls.STALLED):
             feature = features.owning(store, team_key(parsed), subject)
@@ -89,10 +94,13 @@ class Decide(StoryStep):
             parsed.get("stage", ""),
             head,
         )
+        self._ask(kind, pin, parsed["json"], repo)
+
+    def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
         question = decisions.make_question(kind, pin)
         decisions.save_pending(question, pin, answers.state_dir(), repo)
         tool_input = as_tool_input(question)
-        if parsed["json"]:
+        if as_json:
             print(json.dumps({"nonce": question.nonce, "tool_input": tool_input}, indent=2))
             return
         print(f"nonce: {question.nonce}")
@@ -122,6 +130,9 @@ class Decide(StoryStep):
         nonce = parsed["words"][0]
         state = answers.state_dir()
         pending = decisions.load_pending(nonce, state)
+        if pending.kind == queue.PROMPT:
+            _prompted(pending, state)
+            return
         store = self._store_for_run()
         made = partial(_made, store, pending, team_key(parsed))
         if decisions.decide(store, pending, state, *self._viewer(), made=made):
@@ -134,3 +145,21 @@ class Decide(StoryStep):
         decisions.pending_path(nonce, state).unlink(missing_ok=True)
         found = answers.find(nonce, pending.question, state)
         print(f"done: answered {found.answer if found else ''}, no {pending.kind} recorded")
+
+
+def _prompt_pin(short: str) -> decisions.Pin:
+    with LocalState(default_path()) as rows:
+        hand = next((row for row in rows.hands().values() if row.short == short), None)
+    if hand is None:
+        raise Refusal(f"no hand runs as session {short}; {USAGE}")
+    return decisions.Pin(hand.name, short, [], f"claude attach {short}", hand.ref, [hand.ref])
+
+
+# The engine posts the hand its nudge from this row once the prompt clears, since an interrupted turn runs no Stop hook.
+def _prompted(pending: decisions.Pending, state: Path) -> None:
+    found = decisions.check(pending, state)
+    if found.answer == signoff.DONE:
+        with LocalState(default_path()) as rows:
+            rows.put(f"{wakes.PROMPTED}{pending.subject}", {"short": pending.version, "at": iso(int(found.at * 1000))})
+    decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
+    print(f"done: answered {found.answer} for {pending.label}")
