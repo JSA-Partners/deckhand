@@ -84,7 +84,8 @@ def _signoff(story: dict, records: list[Record]) -> list[Item]:
     if sign is not None and sign.version == version:
         found = [story_item(signoff.KIND, 0, story, sign.at, [signoff.WORDS], next, head)]
         return found if signoff.wants_words(sign) else []
-    return [story_item(signoff.KIND, 0, story, summary.at, [f"ready to sign off at {head[:12]}"], next, head)]
+    ready = [story_item(signoff.KIND, 0, story, summary.at, [f"ready to sign off at {head[:12]}"], next, head)]
+    return [] if signoff.hand_gaps(records, story["id"], head) else ready
 
 
 def second_due(story: dict, records: list[Record], policy_for: Callable[[dict], Policy]) -> Record | None:
