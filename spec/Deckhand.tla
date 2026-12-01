@@ -1,5 +1,5 @@
 ---- MODULE Deckhand ----
-EXTENDS Naturals, FiniteSets
+EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS Stories, Engines, Cap, MaxHead, Broken
 
@@ -167,6 +167,8 @@ Next == \/ Plan
         \/ Retry
 
 Spec == Init /\ [][Next]_vars
+
+Symmetry == Permutations(Stories) \cup Permutations(Engines)
 
 ApprovedBeforeBuild == \A s \in Stories : hand[s] <= approval
 ReadyOnlySignedReviewed == \A s \in Stories : ready[s] # 0 => signed[s] = ready[s] /\ reviewed[s] = ready[s] /\ checked[s] = ready[s]

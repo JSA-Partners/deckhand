@@ -36,15 +36,27 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jar", required=True, type=Path, help="the TLA+ tools jar")
     parser.add_argument("--java", default="java", help="the java to run TLC with")
+    parser.add_argument("--config", help="another clean config in spec/ to check in place of the mutant runs")
     args = parser.parse_args(argv)
     if not args.jar.is_file():
         print(f"no TLA+ tools jar at {args.jar}", file=sys.stderr)
         return 1
-    named, broken = invariants(SPEC / MAIN), mutants()
-    if named != broken:
-        print(f"{MAIN} names {sorted(named)} but spec/mutants holds {sorted(broken)}", file=sys.stderr)
-        return 1
-    runs = [(MAIN, MAIN, CLEAN)] + [(name, f"mutants/{name}.cfg", VIOLATED) for name in sorted(broken)]
+    named = invariants(SPEC / MAIN)
+    if args.config:
+        other = SPEC / args.config
+        if not other.is_file():
+            print(f"no config at {other}", file=sys.stderr)
+            return 1
+        if invariants(other) != named:
+            print(f"{args.config} names {sorted(invariants(other))} but {MAIN} names {sorted(named)}", file=sys.stderr)
+            return 1
+        runs = [(args.config, args.config, CLEAN)]
+    else:
+        broken = mutants()
+        if named != broken:
+            print(f"{MAIN} names {sorted(named)} but spec/mutants holds {sorted(broken)}", file=sys.stderr)
+            return 1
+        runs = [(MAIN, MAIN, CLEAN)] + [(name, f"mutants/{name}.cfg", VIOLATED) for name in sorted(broken)]
     for name, config, expected in runs:
         code, output = tlc(args.java, args.jar.resolve(), config)
         if code != expected:
