@@ -39,6 +39,7 @@ class Facts:
     posted: frozenset[str] = frozenset()
     mirrored: Mapping[str, str] = field(default_factory=dict)
     asked: frozenset[str] = frozenset()
+    prompted: Mapping[str, dict] = field(default_factory=dict)
     contract: str = ""
     configured: bool = True
 
@@ -104,7 +105,7 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
             found += turns.nudges(tick, feature) + turns.sync(tick, feature)
         for chore in reading.chores:
             found += turns.finished(tick, chore) + turns.answers(tick, chore) + turns.nudges(tick, chore)
-        found += delivery.deliver(tick, reading.held)
+        found += turns.prompted(tick) + delivery.deliver(tick, reading.held)
         if feature is not None:
             found += _start(tick, feature, startable.startable(store, feature, tick.me, facts.clones))
         for chore in reading.chores:

@@ -26,6 +26,7 @@ from deckhand import (
     stalls,
     status,
     upgrade,
+    wakes,
     watch,
 )
 from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
@@ -36,6 +37,7 @@ from deckhand.reconcile import RETRY_AFTER
 from deckhand.records import Record, iso
 from deckhand.step import Refusal
 from deckhand.steps.after import After
+from deckhand.steps.captain import Captain
 from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import default_path
@@ -1233,3 +1235,26 @@ def test_an_outdated_engine_still_stops_a_hand(clone: Path, tmp_path: Path, monk
     rig.worker.finish(stop, "ACME-1: claude stop failed")
     rig.step()
     assert rig.engine.note() == f"{line}; ACME-1: claude stop failed"
+
+
+def test_the_persons_done_on_a_prompt_wakes_the_hand_once_the_prompt_clears(clone: Path):
+    configure(clone, 1)
+    store = building()
+    started(store, "s1")
+    asking = row("ACME-1", "working", "busy") | {"waitingFor": fleet.PERMISSION}
+    rig = Rig(store, asking)
+    held_hand(rig)
+    rig.state.turn_started(NAME)
+    Captain(clock=rig.clock).apply(["done", "id-ACME-1"])
+    rig.ready()
+    assert [a for a in rig.worker.submitted if isinstance(a, Post)] == []
+    rig.sessions(row("ACME-1", "working", "busy"))
+    rig.linear.at = rig.clock()
+    rig.step()
+    [nudge] = [a for a in rig.worker.submitted if isinstance(a, Post)]
+    assert (nudge.name, nudge.kind, nudge.restart) == (NAME, wakes.NUDGE, False)
+    rig.state.post(nudge.key, nudge.name, nudge.kind, nudge.body)
+    rig.worker.finish(nudge)
+    rig.landed()
+    rig.step(2)
+    assert [a for a in rig.worker.submitted if isinstance(a, Post)] == [nudge]

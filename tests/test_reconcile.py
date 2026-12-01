@@ -1192,3 +1192,75 @@ def test_a_stopped_draft_hand_of_a_building_feature_gives_way_to_the_story_hand(
     stopped, hand = row("ACME-1", "stopped"), held(kind=queue.DRAFT_HAND)
     assert reconcile(facts(store, stopped, hands=(hand,)), store) == [launch(store, clone)]
     assert stalled_items(store, stopped, 1) == []
+
+
+ANSWERED = "2026-12-01T10:23:00.000Z"
+
+
+def prompted(hand: HandRow, short: str | None = None) -> dict[str, dict]:
+    return {f"{wakes.PROMPTED}{hand.name}": {"short": short or hand.short, "at": ANSWERED}}
+
+
+def answer_nudge(hand: HandRow) -> Post:
+    return Post(hand.name, f"{wakes.PROMPTED}{hand.name}:{ANSWERED}", wakes.NUDGE, wakes.nudge_body(), hand.issue, None)
+
+
+def test_a_spike_interrupted_at_its_prompt_after_the_person_said_done_gets_one_nudge(clone: Path):
+    store = empty_feature()
+    spike = spike_hand(clone, turn_started="2026-12-01T10:21:18.792Z")
+    busy = spike_row(spike.ref, "working", "busy")
+    asking = busy | {"waitingFor": fleet.PERMISSION}
+    answers = prompted(spike)
+    assert reconcile(facts(store, asking, hands=(spike,), prompted=answers), store) == []
+    assert reconcile(facts(store, busy, hands=(spike,), prompted=answers), store) == [answer_nudge(spike)]
+    posted = frozenset({answer_nudge(spike).key})
+    assert reconcile(facts(store, busy, hands=(spike,), prompted=answers, posted=posted), store) == []
+
+
+def test_a_prompt_put_off_or_answered_for_an_earlier_session_posts_nothing(clone: Path):
+    store = empty_feature()
+    spike = spike_hand(clone, turn_started="2026-12-01T10:21:18.792Z")
+    busy = spike_row(spike.ref, "working", "busy")
+    assert reconcile(facts(store, busy, hands=(spike,)), store) == []
+    earlier = prompted(spike, short="id-old")
+    assert reconcile(facts(store, busy, hands=(spike,), prompted=earlier), store) == []
+
+
+@pytest.mark.parametrize("kind", [queue.STORY_HAND, queue.DRAFT_HAND])
+def test_a_story_or_draft_hand_gets_the_nudge_once_its_prompt_clears(clone: Path, kind: str):
+    store = alone()
+    started(store, kind=kind)
+    hand = held(kind=kind, turn_started=at(T - 60))
+    busy = row("ACME-1", "working", "busy")
+    found = reconcile(facts(store, busy, hands=(hand,), prompted=prompted(hand)), store)
+    assert [a for a in found if isinstance(a, Post)] == [answer_nudge(hand)]
+
+
+def test_a_chore_hand_gets_the_nudge_once_its_prompt_clears(clone: Path):
+    store = released(CHORES[:1])
+    started(store)
+    hand = held(turn_started=at(T - 60))
+    busy = row("ACME-1", "working", "busy")
+    found = reconcile(facts(store, busy, hands=(hand,), prompted=prompted(hand)), store)
+    assert [a for a in found if isinstance(a, Post)] == [answer_nudge(hand)]
+
+
+def test_a_second_done_in_the_same_session_posts_its_own_nudge(clone: Path):
+    store = empty_feature()
+    spike = spike_hand(clone, turn_started="2026-12-01T10:21:18.792Z")
+    busy = spike_row(spike.ref, "working", "busy")
+    posted = frozenset({answer_nudge(spike).key})
+    later = {f"{wakes.PROMPTED}{spike.name}": {"short": spike.short, "at": "2026-12-01T10:40:00.000Z"}}
+    expected = Post(
+        spike.name, f"{wakes.PROMPTED}{spike.name}:2026-12-01T10:40:00.000Z", wakes.NUDGE, wakes.nudge_body(), "", None
+    )
+    assert reconcile(facts(store, busy, hands=(spike,), prompted=later, posted=posted), store) == [expected]
+
+
+def test_done_on_a_stalled_spike_with_its_restart_spent_posts_one_nudge_that_keeps_it_spent(clone: Path):
+    store = empty_feature()
+    spent = spike_hand(clone, turn_ended=at(T - 700), restarts=1)
+    idle_row, quiet = spike_row(spent.ref, "idle", "idle"), frozenset({spent.name})
+    assert reconcile(facts(store, idle_row, hands=(spent,), idle=quiet), store) == []
+    found = reconcile(facts(store, idle_row, hands=(spent,), idle=quiet, prompted=prompted(spent)), store)
+    assert found == [answer_nudge(spent)] and not found[0].restart

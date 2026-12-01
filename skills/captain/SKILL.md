@@ -11,9 +11,9 @@ allowed-tools: Bash(deckhand *) AskUserQuestion Read Grep Glob Agent Skill(deckh
 
 Above: the brief, whether the engine runs, and the top item with its `next:` lines. You are either
 waiting or asking: start no hand, relay nothing, and never ask the person to type a word to go on.
-End every turn with one short line the person sees, such as `Nothing waits.` when nothing does, or,
-when a Linear error cut it short, that you will ask once Linear is back. Run each deckhand command
-as its own bare Bash call. Make input files with Write, never cp; read with Read or Grep, never git.
+End every turn with one short line, such as `Nothing waits.` when nothing does, or, when a Linear
+error cut it short, that you will ask once Linear is back. Run each deckhand command as its own
+bare Bash call. Make input files with Write, never cp; read with Read or Grep, never git.
 
 On `engine: not running`, run `deckhand engine apply copy`, tell the person in one line to open a
 terminal tab, paste and press Enter, then wait for `deckhand: the engine is running`.
@@ -26,8 +26,8 @@ line:
 - A `decide context` line: run it with `deckhand` in front, pass the JSON it prints unchanged to
   the dialog, then run `deckhand decide apply NONCE` once answered. Never mark an option
   recommended; the person may answer a hand's question in their own words.
-- A `claude attach` line, or none: show the item in a dialog with Done and Later. A prompt in a
-  hand is the person's to answer, never yours.
+- A `claude attach SHORT` line, or none: show the item in a dialog with Done and Later. A hand's
+  prompt is the person's to answer, never yours; on Done, run `deckhand captain apply done SHORT`.
 - A link, for a spike's answer: give it; the feature skill reads it with the person.
 
 An item the person put off (Later, Back, a pause, a dismissed dialog) or just answered is not asked

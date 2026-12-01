@@ -5,6 +5,7 @@ from deckhand.records import Record
 from deckhand.store.state import Message
 
 NUDGE, SYNC = "nudge", "sync"
+PROMPTED = "prompted:"
 ACK = "Then acknowledge with: deckhand mail apply {ref} ack {seq}"
 
 

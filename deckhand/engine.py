@@ -25,6 +25,7 @@ from deckhand import (
     spikes,
     status,
     upgrade,
+    wakes,
     watch,
 )
 from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Resume, Stop
@@ -249,6 +250,7 @@ class Engine:
             posted=self._state.posted(hands),
             mirrored=self._mirrored(),
             asked=_asked(self._reading),
+            prompted=self._state.keyed(wakes.PROMPTED),
         )
 
     def _mirrored(self) -> dict[str, str]:

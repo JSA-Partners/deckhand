@@ -7,13 +7,17 @@ import sys
 import time
 from collections.abc import Callable
 
-from deckhand import answers, board, brief, config, fleet, frame, git, launch, status, watch
+from deckhand import answers, board, brief, config, fleet, frame, git, launch, status, wakes, watch
+from deckhand.records import iso
 from deckhand.step import Refusal, register
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState, alive
 
-USAGE = "captain takes context [--json] [--line [--color]] [--board [--no-color]], or apply hold|release"
-ACTIONS = ("hold", "release")
+USAGE = (
+    "captain takes context [--json] [--line [--color]] [--board [--no-color]],"
+    " or apply hold|release, or apply done SHORT for a hand's prompt the person answered Done"
+)
+ACTIONS = ("hold", "release", "done")
 FLAGS = ("--json", "--line", "--color", "--board", "--no-color")
 RUNNING, STOPPED = "engine: running", "engine: not running"
 UNREAD = "the engine has not read Linear yet"
@@ -88,14 +92,22 @@ class Captain:
 
     def apply(self, args: list[str]) -> None:
         words = _parse(args)["words"]
-        if words != args or len(words) != 1 or words[0] not in ACTIONS:
-            raise Refusal(f"captain apply takes hold or release; {USAGE}")
+        if words != args or len(words) != (2 if words[:1] == ["done"] else 1) or words[0] not in ACTIONS:
+            raise Refusal(f"captain apply takes hold, release, or done SHORT; {USAGE}")
         with LocalState(default_path()) as rows:
             if args == ["hold"]:
                 rows.put(watch.HOLD, {})
-            else:
+            elif args == ["release"]:
                 rows.drop(watch.HOLD)
+            else:
+                self._done(rows, args[1])
         print("done")
+
+    def _done(self, rows: LocalState, short: str) -> None:
+        hand = next((row for row in rows.hands().values() if row.short == short), None)
+        if hand is None:
+            raise Refusal(f"no hand runs as session {short}; {USAGE}")
+        rows.put(f"{wakes.PROMPTED}{hand.name}", {"short": short, "at": iso(int(self._clock() * 1000))})
 
 
 def _encoding() -> str | None:
