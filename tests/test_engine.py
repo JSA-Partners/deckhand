@@ -30,7 +30,7 @@ from deckhand import (
 )
 from deckhand.actions import Action, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.engine import Engine
-from deckhand.linear.client import LinearError
+from deckhand.linear.client import LinearError, Unauthorized
 from deckhand.linker import Linked
 from deckhand.reconcile import RETRY_AFTER
 from deckhand.records import Record, iso
@@ -117,6 +117,7 @@ class FakeWorker:
 class Down:
     def __init__(self, inner: FakeStore) -> None:
         self.inner, self.down, self.calls = inner, False, 0
+        self.error: Exception = LinearError("network", "Linear is unreachable")
 
     def __getattr__(self, name: str) -> Callable[..., Any]:
         method = getattr(self.inner, name)
@@ -125,7 +126,7 @@ class Down:
             if name not in ("records", "put_record", "recorded"):
                 self.calls += 1
                 if self.down:
-                    raise LinearError("network", "Linear is unreachable")
+                    raise self.error
             return method(*args, **kwargs)
 
         return called
@@ -382,6 +383,26 @@ def test_a_record_written_while_linear_is_down_still_reaches_the_queue(rig: Rig)
     rig.step()
     assert "question" in rig.kinds()
     assert rig.shown()["stale_since"] is not None
+
+
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [
+        (Unauthorized("Linear refused the key"), "unauthorized"),
+        (LinearError("network", "Linear is unreachable"), "unreachable"),
+    ],
+)
+def test_a_failed_link_stores_why_the_snapshot_is_stale(rig: Rig, error: Exception, why: str):
+    rig.store.assign("s1", "viewer-1")
+    rig.ready()
+    rig.down.down, rig.down.error = True, error
+    rig.clock.t += 0.5
+    rig.link()
+    rig.step()
+    assert rig.shown()["stale_why"] == why
+    asked(rig.store, "s1")
+    rig.step()
+    assert "question" in rig.kinds() and rig.shown()["stale_why"] == why
 
 
 def test_no_reconcile_before_the_first_good_link(rig: Rig):

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import answers, config, engine, linker, process, status, tui
+from deckhand.linear.client import LinearError, Unauthorized
 from deckhand.linker import Linked
 from deckhand.poller import Poller
 from deckhand.step import Refusal
@@ -106,6 +107,23 @@ def test_the_engine_reads_the_fleet_every_five_seconds_and_linear_every_minute(m
     with pytest.raises(RuntimeError):
         run(monkeypatch, lambda *args: (_ for _ in ()).throw(RuntimeError("screen")))
     assert intervals == [5.0, 60.0]
+
+
+def test_a_failed_linear_read_says_why_by_its_code(monkeypatch: pytest.MonkeyPatch):
+    failed = []
+
+    class Recording(Poller):
+        def __init__(self, read, every, on_error, *rest):
+            failed.append(on_error)
+            super().__init__(read, every, on_error, *rest)
+
+    monkeypatch.setattr("deckhand.steps.engine.Poller", Recording)
+    with pytest.raises(RuntimeError):
+        run(monkeypatch, lambda *args: (_ for _ in ()).throw(RuntimeError("screen")))
+    linear = failed[1]
+    refused, down = linear(Unauthorized("Linear refused the key")), linear(LinearError("network", "down"))
+    assert (refused.stores, refused.code, refused.at) == (None, "unauthorized", NOW)
+    assert (down.stores, down.code) == (None, "unreachable")
 
 
 def test_run_refuses_without_a_terminal(monkeypatch: pytest.MonkeyPatch):
