@@ -947,6 +947,61 @@ def test_a_second_answer_after_the_first_lands_refuses(state: Path, capsys):
     assert store.writes == [] and other.writes == []
 
 
+def outboxed(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> list[Record]:
+    queued: list[Record] = []
+    put = store.put_record
+
+    def put_record(issue: str, record: Record) -> None:
+        if record.kind in (deadline.KIND, cuts.KIND):
+            queued.append(record)
+        else:
+            put(issue, record)
+
+    monkeypatch.setattr(store, "put_record", put_record)
+    return queued
+
+
+@pytest.mark.parametrize("done", [True, False])
+def test_a_second_answer_while_the_first_waits_in_the_outbox_refuses(state: Path, capsys, monkeypatch, done: bool):
+    store = alpha()
+    if done:
+        store.set_issue_state("s1", "Done")
+    queued = outboxed(store, monkeypatch)
+    first = cut_asked(store, capsys, state, deadline.CUT)
+    other = store.operator("user-2", "Grace")
+    second = cut_asked(other, capsys, state, deadline.RESHAPE)
+    Decide(store, now=lambda: OVER).apply([first, *TEAM])
+    assert [r.kind for r in queued][-1] == deadline.KIND
+    other.writes.clear()
+    with pytest.raises(Refusal, match="^no open story is left in Alpha; it was already cut or reshaped$"):
+        Decide(other, now=lambda: OVER).apply([second, *TEAM])
+    assert other.writes == []
+    assert [p["name"] for p in features.parked(store, "ACME")] == []
+
+
+def test_a_cut_whose_record_failed_finishes_on_the_same_answer(state: Path, capsys, monkeypatch):
+    store = alpha()
+    nonce = cut_asked(store, capsys, state, deadline.CUT)
+    put, fails = store.put_record, [True]
+
+    def failing(issue: str, record: Record) -> None:
+        if record.kind == deadline.KIND and fails and fails.pop():
+            raise WriteFailed("the cut record did not land")
+        put(issue, record)
+
+    monkeypatch.setattr(store, "put_record", failing)
+    with pytest.raises(WriteFailed):
+        Decide(store, now=lambda: OVER).apply([nonce, *TEAM])
+    assert features.team_features(store, "ACME") == []
+    store.writes.clear()
+    Decide(store, now=lambda: OVER).apply([nonce, *TEAM])
+    settled = settings.issue_id("ACME")
+    assert store.writes == [("put_record", settled, deadline.KIND, P1)]
+    [held] = [r for r in store.records(settled) if r.kind == deadline.KIND]
+    assert held.data["stories"] == ["s1", "s2"]
+    assert not decisions.pending_path(nonce, state).exists()
+
+
 def test_only_the_crew_cuts_a_feature(state: Path, capsys):
     store = alpha()
     store.set_project_lead(P1, "viewer-1")

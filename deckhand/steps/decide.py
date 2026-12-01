@@ -74,9 +74,12 @@ UNMARKED = "the drafted sections still read as not approved; the owner's engine 
 
 
 def _made(store: Store, pending: decisions.Pending, team: str, by: str, now: datetime, answer: str) -> dict:
+    # A feature a cut retired keeps its project, so the same answer can finish what a failure left.
     if pending.kind == deadline.KIND:
-        feature = features.of_project(store, team, pending.subject)
-        return deadline.made(store, team, feature, answer, by, pending.nonce, now)
+        project = store.project(pending.subject)
+        if project is None:
+            raise Refusal(f"no feature {pending.subject} is left to cut")
+        return deadline.made(store, team, features.load(store, project), answer, by, pending.nonce, now)
     if pending.kind == clock.BUDGET:
         feature = features.of_project(store, team, pending.subject)
         clock.settable(feature)

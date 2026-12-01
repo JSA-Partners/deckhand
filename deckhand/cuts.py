@@ -50,13 +50,14 @@ def note(store: Store, team: str, feature: Feature, story: dict, cause: str, by:
 
 
 # A feature left with no Done story has nothing to release, so it leaves every read and its documents stay.
-def _retire(store: Store, feature: Feature, gone: list[dict]) -> None:
-    left = {s["id"] for s in gone}
-    if any(s["state"] == "Done" for s in feature.stories if s["id"] not in left):
+def retire(store: Store, feature: Feature) -> None:
+    project = store.project(feature.project["id"])
+    if project is None or any(s["state"] == "Done" for s in store.project_issues(project["id"])):
         return
-    ops.ensure_project_dates(store, feature.project["id"], None, None)
-    labels = sorted(set(feature.project["labels"]) - {features.FEATURE_LABEL})
-    store.set_project_labels(feature.project["id"], labels)
+    ops.ensure_project_dates(store, project["id"], None, None)
+    if features.FEATURE_LABEL in project["labels"]:
+        labels = sorted(set(project["labels"]) - {features.FEATURE_LABEL})
+        store.set_project_labels(project["id"], labels)
 
 
 def cut(store: Store, team: str, feature: Feature, cause: str, by: str, nonce: str, **why: str) -> list[dict]:
@@ -64,23 +65,25 @@ def cut(store: Store, team: str, feature: Feature, cause: str, by: str, nonce: s
     for story in held:
         note(store, team, feature, story, cause, by, nonce, **why)
         drop(store, story)
-    _retire(store, feature, held)
+    retire(store, feature)
     return held
 
 
 def reshape(store: Store, team: str, feature: Feature, by: str, nonce: str) -> tuple[str, list[dict]]:
+    held = open_stories(feature)
+    if not held:
+        return "", []
     project, name = feature.project["id"], feature.project["name"]
     description = f"Reference (not a decision):\n- {features.describe(feature.project)}"
     key = f"{team}:reshaped:{project}:{nonce}"
     into = ops.ensure_project(
         store, key, features.PURPOSE, team, f"{name} (reshaped)", description, [features.FEATURE_LABEL]
     )
-    held = open_stories(feature)
     for story in held:
         note(store, team, feature, story, "reshaped", by, nonce, into=into)
         ops.ensure_record(store, story["id"], Record(RESHAPED, into, nonce, AUTHOR, {"from": project, "by": by}))
         store.set_issue_project(story["id"], into)
-    _retire(store, feature, held)
+    retire(store, feature)
     return into, held
 
 

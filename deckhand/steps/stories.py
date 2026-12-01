@@ -171,7 +171,26 @@ def _story_id(feature: features.Feature, key: str) -> str:
     return ops.create_id(feature.project["id"], "story:" + key)
 
 
-# A rerun of a map whose new story already cut its story finds the cut story gone, which is no fault.
+# A story that already names its cut in its discovered record is a rerun, which may finish the cut.
+def _recut(feature: features.Feature, id: str, cut: str) -> bool:
+    held = feature.records.get(id, [])
+    return any(r.kind == "discovered" and r.data.get("cuts") == cut for r in held)
+
+
+def _check_cut(feature: features.Feature, held: dict[str, dict], key: str, cut: str, new: bool) -> None:
+    if feature.approval is None:
+        raise Refusal(f"{key} cuts {cut}, but a story is cut only after approval")
+    if not new:
+        if _recut(feature, _story_id(feature, key), cut):
+            return
+        raise Refusal(f"{key} cuts {cut}, but only a story new after approval cuts one")
+    gone = held.get(_story_id(feature, cut))
+    if gone is None:
+        raise Refusal(f"{key} cuts {cut}, which is not a story of this feature")
+    if gone["state"] in features.FINISHED:
+        raise Refusal(f"{key} cuts {cut}, which is already {gone['state']}")
+
+
 def _check_discovery(feature: features.Feature, entries: list[dict]) -> None:
     held = {s["id"]: s for s in feature.stories}
     keys = {e["key"] for e in entries}
@@ -186,11 +205,7 @@ def _check_discovery(feature: features.Feature, entries: list[dict]) -> None:
         if cut is not None:
             if cut in keys:
                 raise Refusal(f"{key} cuts {cut}, which is still in the map")
-            gone = held.get(_story_id(feature, cut))
-            if new and gone is None:
-                raise Refusal(f"{key} cuts {cut}, which is not a story of this feature")
-            if new and gone is not None and gone["state"] in features.FINISHED:
-                raise Refusal(f"{key} cuts {cut}, which is already {gone['state']}")
+            _check_cut(feature, held, key, cut, new)
         if approved and new:
             if missed is None:
                 raise Refusal(f"{key} is new after approval; it needs missed_by, one of {', '.join(MISSED_BY)}")

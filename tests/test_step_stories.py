@@ -293,6 +293,21 @@ def test_the_cut_story_carries_the_miss(tmp_path: Path):
     assert store.writes == []
 
 
+def test_cuts_applies_only_to_a_story_new_after_approval(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^b cuts c, but a story is cut only after approval$"):
+        run(store, tmp_path, [entry("a"), entry("b", cuts="c")])
+    assert store.writes == []
+    run(store, tmp_path, [entry("a"), entry("b"), entry("c")])
+    approve(store, "a", "b", "c")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^b cuts c, but only a story new after approval cuts one$"):
+        run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="c")])
+    assert store.writes == []
+
+
 def test_a_reshaped_feature_map_adopts_its_moved_stories(tmp_path: Path):
     store = setup()
     run(store, tmp_path, [entry("a"), entry("b", depends_on=["a"])])

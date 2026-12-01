@@ -42,6 +42,9 @@ def test_the_deadline_raises_one_item_for_each_crew_member():
         assert deadline.items(store, "ACME", feature(store), me, OVER) == [item]
     assert deadline.items(store, "ACME", feature(store), STRANGER, OVER) == []
     assert deadline.items(store, "ACME", feature(store), ME, EARLY) == []
+    store.set_issue_state("s1", "Done")
+    [one] = deadline.items(store, "ACME", feature(store), ME, OVER)
+    assert one.lines[0] == "Alpha passed its 7-day budget with 1 story open"
 
 
 def test_an_answered_deadline_raises_no_item():

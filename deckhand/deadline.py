@@ -48,8 +48,9 @@ def items(store: Store, team: str, feature: Feature, me: str, now: datetime) -> 
     if due is None or answered(store, team, feature.project["id"]) is not None:
         return []
     project, name = feature.project["id"], feature.project["name"]
+    stories = "1 story" if len(held) == 1 else f"{len(held)} stories"
     lines = [
-        f"{name} passed its {due.budget_days}-day budget with {len(held)} stories open",
+        f"{name} passed its {due.budget_days}-day budget with {stories} open",
         "cut them or reshape the rest as a new feature",
     ]
     at = clock.stamp(due.deadline)
@@ -64,15 +65,23 @@ def pin(store: Store, team: str, feature: Feature, now: datetime) -> Pin:
     return Pin(project, clock.stamp(now), [settings.issue_id(team)], "", name, [name], options)
 
 
+# A rerun of the same answer finds its own story-cut records and finishes what an earlier failure left.
 def made(store: Store, team: str, feature: Feature, answer: str, by: str, nonce: str, now: datetime) -> dict:
-    project = feature.project["id"]
+    project, name = feature.project["id"], feature.project["name"]
     held = answered(store, team, project)
     if held is not None:
         raise Refusal(f"already answered by {held.data.get('name') or held.data.get('by')}")
     if not crew.crews(feature, by):
-        raise Refusal(f"only the crew of {feature.project['name']} cuts or reshapes it")
+        raise Refusal(f"only the crew of {name} cuts or reshapes it")
+    prior = [r for r in cuts.of(store.records(settings.issue_id(team)), project) if r.version == nonce]
+    if not prior and not cuts.open_stories(feature):
+        raise Refusal(f"no open story is left in {name}; it was already cut or reshaped")
     if answer == RESHAPE:
         into, moved = cuts.reshape(store, team, feature, by, nonce)
-        return {"stories": [s["id"] for s in moved], "into": into}
-    cause = "deadline" if _over(store, team, feature, now) is not None else "withdrawn"
-    return {"stories": [s["id"] for s in cuts.cut(store, team, feature, cause, by, nonce)], "into": ""}
+    else:
+        cause = "deadline" if _over(store, team, feature, now) is not None else "withdrawn"
+        into, moved = "", cuts.cut(store, team, feature, cause, by, nonce)
+    if not moved:
+        cuts.retire(store, feature)
+    stories = sorted({r.subject.partition(":")[2] for r in prior} | {s["id"] for s in moved})
+    return {"stories": stories, "into": into or next((str(r.data.get("into", "")) for r in prior), "")}
