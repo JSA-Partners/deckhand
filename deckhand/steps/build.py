@@ -187,7 +187,8 @@ class Build(StoryStep):
         at = self.locate(parsed["words"][0], team_key(parsed))
         story, policy, clone, records = at.story, at.policy, at.clone, at.records
         level = versions.tier(records, story["id"])
-        plan = store.document(ops.create_id(story["id"], implplan.PURPOSE))
+        held = implplan.held(records, story) is not None
+        plan = store.document(ops.create_id(story["id"], implplan.PURPOSE)) if held else None
         branch = branch_of(records, story) or reassign.branch(story, records) or story["branch_name"]
         approved = spec.gather(store, at.feature, story)
         facts = {

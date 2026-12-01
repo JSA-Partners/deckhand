@@ -115,7 +115,7 @@ def started(story: dict) -> bool:
 
 
 def _story(story: dict, hand: Hand | None) -> str:
-    if hand is not None:
+    if hand is not None and (hand.holds or story.get("mine") is not False):
         return WORKING if hand.holds else STOPPED
     if story.get("mine") is False:
         return TEAM

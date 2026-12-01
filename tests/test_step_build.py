@@ -153,6 +153,17 @@ def test_push_refuses_when_the_assignee_changed(tmp_path: Path, repo: Path, monk
     assert shell.ran("git", "push") == [] and shell.ran("gh", "pr", "create") == []
 
 
+def test_context_shows_no_plan_a_previous_owner_wrote(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
+    store = labeled(tmp_path, repo)
+    capsys.readouterr()
+    Build(store, Shell(), repo).context(["s1", "--json", *TEAM])
+    assert json.loads(capsys.readouterr().out)["plan"] == PLAN
+    [plan] = [r for r in store.records("s1") if r.kind == implplan.PURPOSE]
+    store.put_record("s1", dataclasses.replace(plan, data=plan.data | {implplan.OWNER: "bob"}))
+    Build(store, Shell(), repo).context(["s1", "--json", *TEAM])
+    assert json.loads(capsys.readouterr().out)["plan"] is None
+
+
 def test_push_without_commits_refuses(tmp_path: Path, repo: Path):
     store = labeled(tmp_path, repo)
     record_round(Review(store, Git(BASE), repo), tmp_path)

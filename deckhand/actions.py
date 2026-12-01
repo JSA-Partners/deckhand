@@ -45,6 +45,7 @@ class Stop:
     short: str
     why: str
     seqs: tuple[int, ...] = ()
+    say: str | None = None
 
 
 @dataclass(frozen=True)

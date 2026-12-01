@@ -181,7 +181,14 @@ def test_a_reassigned_hand_with_mail_is_never_resumed_nor_holds_a_slot(clone: Pa
     found = facts(store, *stopped, hands=(held(),), pending=(mail(),), unheard=frozenset({1}))
     assert reconcile(found, store) == []
     assert reserved(found) == frozenset()
-    started(store)
-    assert reconcile(facts(store, *stopped, hands=(held(),), pending=(mail(),)), store) == []
+
+
+def test_a_reassigned_hand_is_never_restarted_for_its_mail(clone: Path):
+    store = alone()
     store.assign("s1", ME)
-    assert reconcile(facts(store, *stopped, hands=(held(),), pending=(mail(),)), store) == [resume(store, [mail()])]
+    started(store)
+    stopped = (row("ACME-1", "stopped"),)
+    [restart] = reconcile(facts(store, *stopped, hands=(held(),), pending=(mail(),)), store)
+    assert isinstance(restart, Resume) and restart.restart and restart.record is not None
+    store.assign("s1", "bob")
+    assert reconcile(facts(store, *stopped, hands=(held(),), pending=(mail(),)), store) == []

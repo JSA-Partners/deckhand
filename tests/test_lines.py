@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from deckhand import fleet
-from deckhand.actions import Attach, Flush, Launch, Resume
+from deckhand.actions import Attach, Flush, Launch, Resume, Stop
 from deckhand.lines import Lines, Stories
 from deckhand.reconcile import RETRY_AFTER
 
@@ -66,3 +66,15 @@ def test_a_failed_flush_backs_off_and_outlives_a_settle():
     assert lines.newest() == "Linear did not take the records for ACME-1 yet: network: down"
     lines.heard(Flush(), None, 200.0)
     assert not lines.backing_off(Flush(), 200.0) and lines.newest() == ""
+
+
+def test_a_landed_stop_shows_its_line_a_while_and_a_plain_stop_shows_nothing():
+    lines, stories = Lines(), Stories(frozenset(), frozenset(), frozenset({NAME}))
+    lines.heard(Stop(NAME, "abc12345", "unheard", (1,)), None, 100.0)
+    assert lines.newest() == ""
+    said = "ACME-1 now belongs to bob; its hand is stopped"
+    lines.heard(Stop(NAME, "abc12345", said, say=said), None, 100.0)
+    lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER / 2)
+    assert lines.newest() == said
+    lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER)
+    assert lines.newest() == ""

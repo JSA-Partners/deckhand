@@ -33,11 +33,8 @@ def stops(feature: Feature, me: str, hands: Mapping[str, fleet.Session]) -> list
         session = hands.get(ref)
         if session is None or not fleet.alive(session) or not elsewhere_owned(story, me):
             continue
-        found.append(
-            Stop(
-                fleet.hand_name(ref), session.id, f"{ref} now belongs to {story['assignee_name']}; its hand is stopped"
-            )
-        )
+        line = f"{ref} now belongs to {story['assignee_name']}; its hand is stopped"
+        found.append(Stop(fleet.hand_name(ref), session.id, line, say=line))
     return found
 
 

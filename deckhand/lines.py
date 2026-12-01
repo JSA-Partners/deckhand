@@ -7,6 +7,7 @@ from deckhand.actions import Action, Attach, Flush, Launch, PutDocument, Remove,
 from deckhand.reconcile import RETRY_AFTER, RETRY_CAP
 
 START, STOP, REMOVE, FINISHED_STOP = "start", "Stop", "Remove", "Stop:finished"
+SAID = "said"
 LAUNCH = f"{START}:Launch"
 # Only a write that lands clears a failed mirror or flush.
 MIRRORS = (Attach.__name__, PutDocument.__name__)
@@ -48,6 +49,8 @@ class Lines:
         key = _key(action)
         if line is None:
             self._forget(key)
+            if isinstance(action, Stop) and action.say:
+                self._held[(SAID, action.name, action.short)] = (action.say, now)
             return
         self._tries[key] = (self._tries.get(key, (0, now))[0] + 1, now)
         self._held.pop(key, None)
@@ -77,6 +80,9 @@ class Lines:
         tried = self._tries.get(_key(Flush()))
         if not outbox and tried is not None and now - tried[1] >= RETRY_AFTER:
             self._forget(_key(Flush()))
+        for key, (_, said) in list(self._held.items()):
+            if key[0] == SAID and now - said >= RETRY_AFTER:
+                self._held.pop(key)
         if read.note:
             return
         alive = {s.name for s in read.sessions if fleet.alive(s)}

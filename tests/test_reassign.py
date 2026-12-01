@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
-from deckhand import asks, claims, features, fleet, queue, reassign
-from deckhand.actions import Stop
+from deckhand import asks, claims, config, features, fleet, queue, reading, reassign, standing
+from deckhand.actions import Remove, Stop
 from deckhand.acts import Acts
 from deckhand.reconcile import reconcile
 from deckhand.records import HAND, Record
@@ -38,7 +39,8 @@ def in_progress(owner: str, *claims_by: str) -> FakeStore:
 def test_reassigned_story_stops_the_old_owners_hand_with_a_line(clone: Path):
     store = in_progress("bob", ME, "bob")
     live = row("ACME-1", "working", "busy")
-    assert reconcile(facts(store, live, hands=(held(),)), store) == [Stop("hand-ACME-1", "id-ACME-1", STOPPED)]
+    [stop] = reconcile(facts(store, live, hands=(held(),)), store)
+    assert stop == Stop("hand-ACME-1", "id-ACME-1", STOPPED, say=STOPPED)
 
 
 def test_the_race_loser_is_stopped_even_when_its_claim_wins_the_tie(clone: Path):
@@ -50,7 +52,7 @@ def test_the_race_loser_is_stopped_even_when_its_claim_wins_the_tie(clone: Path)
     latest = claims.latest(feature.records["s1"])
     assert latest is not None and latest.data["by"] == ME
     hands = fleet.hands(fleet.sessions(Shell(row("ACME-1", "working", "busy"))).sessions)
-    assert reassign.stops(feature, ME, hands) == [Stop("hand-ACME-1", "id-ACME-1", STOPPED)]
+    assert reassign.stops(feature, ME, hands) == [Stop("hand-ACME-1", "id-ACME-1", STOPPED, say=STOPPED)]
 
 
 def test_a_hand_of_a_story_still_mine_or_unassigned_is_not_stopped(clone: Path):
@@ -98,3 +100,21 @@ def test_the_branch_is_none_while_the_latest_claim_is_the_owners():
     store = in_progress(ME, "bob", ME)
     assert reassign.branch(story(store, "ACME-1"), store.records("s1")) is None
     assert reassign.branch(story(store, "ACME-1"), []) is None
+
+
+def test_a_reassignment_stop_keeps_the_worktree_and_reads_under_team(clone: Path, tmp_path: Path):
+    store = in_progress("bob", ME, "bob")
+    live = row("ACME-1", "working", "busy")
+    [stop] = reconcile(facts(store, live, hands=(held(),)), store)
+    shell = Shell(live)
+    db = tmp_path / "deckhand.db"
+    with LocalState(db) as rows:
+        assert Acts(rows, LocalRecords(db), lambda: store, shell).run(stop) is None
+    assert [argv for argv, _ in shell.calls] == [["claude", "stop", "id-ACME-1"]]
+    stopped = row("ACME-1", "stopped")
+    assert not any(isinstance(a, Remove) for a in reconcile(facts(store, stopped, hands=(held(),)), store))
+    read = fleet.sessions(Shell(stopped))
+    found = reading.read(store, lambda: store, "ACME", read, config.local(), date(2026, 12, 1))
+    hands = standing.live(read.sessions)
+    kinds = [(e.kind, e.ref) for e in standing.classify(found.facts | {"stories": found.facts["order"]}, hands)]
+    assert (standing.TEAM, "ACME-1") in kinds

@@ -53,7 +53,9 @@ def owned_now(store: Store, story: dict, me: str) -> None:
 
 
 def latest(records: list[Record]) -> Record | None:
-    return max((r for r in records if r.kind == KIND), key=lambda r: (r.seq, r.at), default=None)
+    return max(
+        (r for r in records if r.kind == KIND), key=lambda r: (r.seq, r.at, str(r.data.get("by", ""))), default=None
+    )
 
 
 def local_me(state_dir: Path | None = None) -> str | None:

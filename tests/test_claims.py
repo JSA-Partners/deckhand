@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from deckhand import claims, status
+from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.implplan import ImplPlan
 from deckhand.store.fake import FakeStore
@@ -118,3 +120,10 @@ def test_race_loser_next_write_refuses(tmp_path: Path, repo: Path):
         ["s1", *TEAM, "--plan", str(plan), "--manifest", str(found)]
     )
     assert store.writes
+
+
+def test_latest_breaks_a_tie_on_seq_and_at_by_the_writer():
+    first = replace(Record(claims.KIND, "s1", "ann", "agent:engine", {"by": "ann"}), at=AT, seq=2)
+    second = replace(Record(claims.KIND, "s1", "bob", "agent:engine", {"by": "bob"}), at=AT, seq=2)
+    assert claims.latest([second, first]) == second
+    assert claims.latest([first, second]) == second
