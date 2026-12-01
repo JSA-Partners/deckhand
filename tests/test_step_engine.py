@@ -241,8 +241,21 @@ def test_run_prints_what_stopping_the_hands_left_after_the_screen(
 
 
 def test_a_second_ctrl_c_during_close_exits_quietly(monkeypatch: pytest.MonkeyPatch, capsys):
+    stopped = []
+
+    class Recording(Poller):
+        def stop(self) -> None:
+            stopped.append(self)
+            super().stop()
+
+    monkeypatch.setattr("deckhand.steps.engine.Poller", Recording)
+
     def watch(read_status, poller, clock, color, g, running):
+        closing = running.close
+
+        # A poller left running reads whatever state folder the test after this one sets.
         def interrupted() -> None:
+            closing()
             raise KeyboardInterrupt
 
         monkeypatch.setattr(running, "close", interrupted)
@@ -251,6 +264,7 @@ def test_a_second_ctrl_c_during_close_exits_quietly(monkeypatch: pytest.MonkeyPa
     run(monkeypatch, watch)
     assert "Traceback" not in capsys.readouterr().err
     assert engine.lock(answers.state_dir()) is not None
+    assert len(stopped) == 2
 
 
 def test_leaving_says_it_finishes_an_action_in_flight(monkeypatch: pytest.MonkeyPatch, capsys):
