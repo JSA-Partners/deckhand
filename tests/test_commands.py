@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -84,3 +85,27 @@ def test_a_timeout_stops_every_process_the_command_started(tmp_path: Path, monke
     assert (out.code, out.tail) == (-1, "timed out after 1 seconds")
     time.sleep(2.5)
     assert not marker.exists()
+
+
+def test_an_interrupted_caller_stops_every_process_the_command_started(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    marker = tmp_path / "marker"
+
+    def interrupted(self: subprocess.Popen[str], *args: object, **kwargs: object) -> object:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", interrupted)
+    script = f"cd '{tmp_path}' && sh -c 'sleep 0.5 && touch marker' && true"
+    with pytest.raises(KeyboardInterrupt):
+        run(Command("checks", script, tmp_path, scrubbed=False))
+    time.sleep(1)
+    assert not marker.exists()
+
+
+def test_an_interrupt_after_the_command_exited_reaches_the_caller(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def exited_then_interrupted(self: subprocess.Popen[str], *args: object, **kwargs: object) -> object:
+        os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", exited_then_interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run(Command("checks", "exit 0", tmp_path, scrubbed=False))

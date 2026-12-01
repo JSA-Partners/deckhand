@@ -65,11 +65,19 @@ def run(command: Command) -> Outcome:
         try:
             stdout, stderr = proc.communicate(timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.communicate()
+            _stop(proc)
             return Outcome(command, -1, f"timed out after {TIMEOUT} seconds")
+        except BaseException:
+            _stop(proc)
+            raise
     return Outcome(command, proc.returncode, git.stderr_tail(f"{stdout}\n{stderr}", TAIL_LINES))
+
+
+def _stop(proc: subprocess.Popen[str]) -> None:
+    # macOS reports EPERM, not ESRCH, for a group whose members are all zombies.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()
 
 
 def missing_rule(outcome: Outcome, label: str) -> str:
