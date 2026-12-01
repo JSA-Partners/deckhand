@@ -309,3 +309,11 @@ def test_a_started_feature_with_every_story_finished_is_not_named_in_the_over_li
     found = read(store)
     assert found.notes == [] and found.facts["feature"] == "Alpha"
     assert [f["name"] for f in found.facts["features"]] == ["Alpha"]
+
+
+def test_a_released_feature_has_no_budget():
+    store = building()
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    found = reading.read(store, lambda: store, "ACME", Fleet([]), LOCAL, datetime(2026, 12, 1, tzinfo=UTC))
+    assert found.facts["feature"] == "Alpha" and found.facts["budget"] is None

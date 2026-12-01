@@ -81,7 +81,7 @@ def _weeks(store: Store, team: str, project: str, since: datetime | None) -> int
     return weeks if since is None or (answered is not None and answered >= since) else None
 
 
-# A feature started before its clock was recorded starts at midnight UTC of Linear's start date.
+# Without a running clock record the start is midnight UTC of Linear's start date.
 def _started(store: Store, team: str, project: dict) -> tuple[datetime | None, bool]:
     held = _held(store, team, CLOCK, project["id"])
     found = _moment(held.data.get("started")) if held is not None else None
@@ -146,7 +146,7 @@ def settable(feature: features.Feature) -> None:
         raise Refusal(f"{features.describe(feature.project)} is {current.value}; its budget is set only in planning")
 
 
-def budget_pin(store: Store, team: str, feature: features.Feature, now: datetime) -> Pin:
+def budget_pin(team: str, feature: features.Feature, now: datetime) -> Pin:
     from deckhand.decisions import Pin
 
     settable(feature)

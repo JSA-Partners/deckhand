@@ -17,6 +17,7 @@ from deckhand import (
     dialogs,
     features,
     gh,
+    git,
     pins,
     queue,
     review,
@@ -90,8 +91,16 @@ def _made(store: Store, pending: decisions.Pending, team: str, answer: str) -> d
 class Decide(StoryStep):
     role = "person"
 
-    def __init__(self, *args, now: Callable[[], datetime] = lambda: datetime.now(UTC), **kwargs) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        store: Store | None = None,
+        runner: git.Runner = git.run,
+        repo: Path | None = None,
+        *,
+        me: Callable[[], str] | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        super().__init__(store, runner, repo, me=me)
         self._now = now
 
     def context(self, args: list[str]) -> None:
@@ -101,6 +110,8 @@ class Decide(StoryStep):
         if len(parsed["words"]) != 2:
             raise Refusal(f"context takes KIND and SUBJECT; {USAGE}")
         kind, subject = parsed["words"]
+        if kind in PROJECT_KINDS:
+            _no_flags(kind, parsed)
         if kind == queue.PROMPT:
             self._ask(kind, _prompt_pin(subject), parsed["json"])
             return
@@ -113,7 +124,7 @@ class Decide(StoryStep):
         if feature is None:
             raise Refusal("no feature is open")
         if kind == clock.BUDGET:
-            self._ask(kind, clock.budget_pin(store, team_key(parsed), feature, self._now()), parsed["json"])
+            self._ask(kind, clock.budget_pin(team_key(parsed), feature, self._now()), parsed["json"])
             return
         if kind == features.APPROVAL:
             decisions.crew_approves(feature, self.viewer())
@@ -199,6 +210,12 @@ def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> 
     elif kind in dialogs.KINDS:
         return features.owning(store, team, subject)
     return features.open_feature(store, team, claims.local_me())
+
+
+def _no_flags(kind: str, parsed: dict) -> None:
+    given = (["--story"] if parsed["stories"] else []) + [f"--{n}" for n in ("finding", "item", "stage") if n in parsed]
+    if given:
+        raise Refusal(f"{', '.join(given)} does not apply to {kind}, which takes only the feature id")
 
 
 def _where(pending: decisions.Pending) -> str:

@@ -854,3 +854,16 @@ def test_a_budget_answered_after_approval_is_refused(state: Path, capsys):
     with pytest.raises(Refusal, match="its budget is set only in planning"):
         Decide(store).apply([shown["nonce"], *TEAM])
     assert store.writes == []
+
+
+@pytest.mark.parametrize(
+    "extra,named",
+    [(["--story", "ACME-1"], "--story"), (["--item", "1"], "--item"), (["--stage", "plan"], "--stage")],
+)
+def test_the_budget_refuses_flags_it_does_not_take(state: Path, extra: list[str], named: str):
+    store = FakeStore()
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    store.writes.clear()
+    with pytest.raises(Refusal, match=f"{named} does not apply to budget"):
+        Decide(store, now=lambda: STARTED).context(["budget", P1, *extra, *TEAM])
+    assert store.writes == []

@@ -26,7 +26,7 @@ from deckhand.store.state import STALE_AFTER, LocalState
 from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
 from tests.test_clock import started
-from tests.test_feature_approval import P1, TEAM, setup
+from tests.test_feature_approval import P1, TEAM, approve_everything, setup
 from tests.test_queue import asked
 from tests.test_status import write
 from tests.test_step_hand import ME, building, clone, state
@@ -597,3 +597,13 @@ def test_an_unreadable_install_file_still_prints_the_captain_context(
 
 def test_no_installed_captain_settings_add_no_line(state: Path, capsys: pytest.CaptureFixture[str]):
     assert output([], capsys) == "engine: not running\n"
+
+
+def test_a_released_feature_past_its_deadline_shows_no_deadline(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    approve_everything(store)
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    engine_wrote(store, now=datetime(2026, 12, 1, tzinfo=UTC))
+    shown = output([], capsys)
+    assert "past its deadline" not in shown and "day 15 of 7" not in shown

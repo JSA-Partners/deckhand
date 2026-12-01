@@ -172,7 +172,7 @@ def test_the_budget_pin_lands_on_the_settings_issue():
     store = parked()
     clock.start(store, "ACME", project(store), STARTED)
     store.create_issue("s1", "ACME", "Orders", "", P1, [])
-    pin = clock.budget_pin(store, "ACME", features.load(store, project(store)), STARTED)
+    pin = clock.budget_pin("ACME", features.load(store, project(store)), STARTED)
     assert (pin.subject, pin.version, pin.stories) == (P1, "2026-11-30T09:15:00Z", [SETTINGS])
     assert (pin.label, pin.story_labels) == ("Alpha", ["Alpha"])
 
@@ -180,7 +180,7 @@ def test_the_budget_pin_lands_on_the_settings_issue():
 def test_the_budget_is_set_only_in_planning():
     store = parked()
     with pytest.raises(Refusal, match="parked"):
-        clock.budget_pin(store, "ACME", features.load(store, project(store)), STARTED)
+        clock.budget_pin("ACME", features.load(store, project(store)), STARTED)
 
 
 def test_a_budget_from_before_the_clock_restarted_is_not_carried():

@@ -157,7 +157,7 @@ def _me(person: Callable[[], Store], notes: list[str]) -> str | None:
 def _budget(store: Store, held: tuple[str, datetime], feature: Feature) -> dict | None:
     team, now = held
     found = clock.of(store, team, feature.project, now)
-    if found is None:
+    if found is None or features.phase(feature) is Phase.RELEASED:
         return None
     return {
         "feature": feature.project["name"],
