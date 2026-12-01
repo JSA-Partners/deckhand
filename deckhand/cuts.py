@@ -14,6 +14,8 @@ RESHAPED = "reshaped"
 AUTHOR = "person:cut"
 WHY = ("missed_by", "for", "into")
 PULL_CLOSED = "pull-closed"
+DISCOVERED_KIND = "discovered"
+DISCOVERED = frozenset({DISCOVERED_KIND})
 
 
 def subject(project: str, story: str) -> str:
@@ -32,9 +34,15 @@ def drop(store: Store, story: dict) -> None:
     store.set_issue_project(story["id"], None)
 
 
-def _label(store: Store, team: str, story: dict) -> str:
-    group = set(store.repository_labels(team))
+def _label(store: Store, story: dict) -> str:
+    group = set(store.repository_labels(story["team"]))
     return next((label for label in story["labels"] if label in group), "")
+
+
+def missed(records: list[Record]) -> str | None:
+    found = [r for r in since_reshape(records, DISCOVERED) if r.kind == DISCOVERED_KIND]
+    latest = max(found, key=_at, default=None)
+    return str(latest.data.get("missed_by", "")) if latest is not None else None
 
 
 def note(store: Store, team: str, feature: Feature, story: dict, cause: str, by: str, version: str, **why: str) -> None:
@@ -50,8 +58,9 @@ def note(store: Store, team: str, feature: Feature, story: dict, cause: str, by:
         **{name: why.get(name, "") for name in WHY},
         "branch": str(claim.data.get("branch", "")) if claim is not None else "",
         "assignee": story["assignee"] or "",
-        "label": _label(store, team, story),
+        "label": _label(store, story),
         "plannable": learning.lenses(since_reshape(records, frozenset({learning.PLANNABLE}))),
+        "missed": missed(records) or "",
         "by": by,
     }
     record = Record(KIND, subject(feature.project["id"], story["id"]), version, AUTHOR, data)
@@ -129,15 +138,17 @@ def actions(
         ref, name = str(data.get("ref", "")), str(data.get("feature", ""))
         reshaped = data.get("cause") == RESHAPED
         session = hands.get(ref)
-        if session is not None and fleet.alive(session) and _before(session, record):
+        if session is not None and fleet.alive(session) and _before(session, record, reshaped):
             line = f"{ref} moved to {reshaped_name(name)}" if reshaped else f"{ref} was cut from {name}"
             stops[ref] = Stop(fleet.hand_name(ref), session.id, line, say=line)
         branch, clone = str(data.get("branch", "")), clones.get(str(data.get("label", "")))
         if not reshaped and data.get("assignee") == me and branch and story not in closed and clone is not None:
-            pulls[story] = ClosePull(fleet.hand_name(ref), story, ref, clone, branch)
+            pulls[story] = ClosePull(f"pull:{ref}", story, ref, clone, branch)
     return [*stops.values(), *pulls.values()]
 
 
 # A hand started after the record is the fresh one its story was given, so it is left running.
-def _before(session: fleet.Session, record: Record) -> bool:
-    return not session.started_at or epoch(session.started_at) < _at(record)
+def _before(session: fleet.Session, record: Record, reshaped: bool) -> bool:
+    if not session.started_at:
+        return not reshaped
+    return epoch(session.started_at) < _at(record)

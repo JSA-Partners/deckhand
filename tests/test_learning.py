@@ -26,8 +26,8 @@ def feature_of(records: dict[str, list[Record]]) -> Feature:
     return Feature({"id": ALPHA, "name": "Alpha"}, stories, records)
 
 
-def cut_record(story: str, missed_by: str, lenses: list[str]) -> Record:
-    data = {"cause": "reshaped", "missed_by": missed_by, "plannable": lenses}
+def cut_record(story: str, missed: str, lenses: list[str], cause: str = "reshaped", **why: str) -> Record:
+    data = {"cause": cause, "missed_by": "", "for": "", "into": "", "plannable": lenses, "missed": missed} | why
     return Record(CUT, f"{ALPHA}:{story}", "n1", "person:cut", data)
 
 
@@ -61,6 +61,13 @@ def test_a_reshaped_storys_old_misses_count_for_the_old_feature_only():
     cut = [cut_record("s1", "plan", ["correctness"])]
     assert learning.classes(feature_of({}), cut) == {"missed:plan": 1, "lens:correctness": 1}
     assert learning.lenses(story) == ["correctness", "security"]
+
+
+def test_a_discovery_cut_counts_the_cut_storys_own_miss_not_the_new_ones():
+    cut = [cut_record("s1", "", [], "discovered", missed_by="example", **{"for": "refunds"})]
+    assert learning.classes(feature_of({}), cut) == {}
+    cut = [cut_record("s1", "plan", [], "discovered", missed_by="example", **{"for": "refunds"})]
+    assert learning.classes(feature_of({}), cut) == {"missed:plan": 1}
 
 
 def test_a_second_operator_sees_the_plannable_mark():

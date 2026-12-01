@@ -34,7 +34,6 @@ OFFER_DESCRIPTIONS = [
 OFFER_ASK = "Seen in two features; make it a check:"
 CHECKS = "a lint rule, else a type, else a test, else a planning question, else a lens"
 RANK = 3
-_DISCOVERED = frozenset({"discovered"})
 
 
 @dataclass(frozen=True)
@@ -65,21 +64,20 @@ def closing(team_projects: list[dict], team_records: Iterable[Record]) -> list[d
 
 
 def _missed(feature: Feature, story: dict) -> str | None:
-    records = cuts.since_reshape(feature.records.get(story["id"], []), _DISCOVERED)
-    found = next((r for r in records if r.kind == "discovered"), None)
-    return str(found.data.get("missed_by", "")) if found is not None else None
+    return cuts.missed(feature.records.get(story["id"], []))
 
 
 def tally(store: Store, team: str, feature: Feature, team_records: Iterable[Record], now: datetime) -> Tally:
     from deckhand import learning
 
     cut = cuts.of(list(team_records), feature.project["id"])
-    missed = Counter(m for s in feature.live if (m := _missed(feature, s)) is not None)
+    live = Counter(m for s in feature.live if (m := _missed(feature, s)) is not None)
+    missed = live + Counter(str(r.data["missed"]) for r in cut if r.data.get("missed"))
     causes = Counter(str(r.data.get("cause", "")) for r in cut if r.data.get("cause") != cuts.RESHAPED)
     reshaped = sum(r.data.get("cause") == cuts.RESHAPED for r in cut)
     held = clock.of(store, team, feature.project, now)
     return Tally(
-        len(feature.live) - sum(missed.values()),
+        len(feature.live) - sum(live.values()),
         dict(sorted(missed.items())),
         dict(sorted(causes.items())),
         reshaped,

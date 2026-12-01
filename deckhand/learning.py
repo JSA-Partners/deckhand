@@ -12,7 +12,7 @@ FINDING_DESCRIPTIONS = dialogs.FINDING_DESCRIPTIONS
 PLANNABLE = "plannable"
 QUEUE_TIME = "queue-time"
 OWN_WORDS = "own words"
-_KINDS = frozenset({PLANNABLE, "discovered"})
+_KINDS = frozenset({PLANNABLE, cuts.DISCOVERED_KIND})
 
 
 def base(label: str) -> tuple[str, bool]:
@@ -37,11 +37,11 @@ def classes(feature: Feature, cut: list[Record]) -> dict[str, int]:
         for record in cuts.since_reshape(feature.records.get(story["id"], []), _KINDS):
             if record.kind == PLANNABLE and record.data.get("plannable") is True:
                 found[f"lens:{record.data['lens']}"] += 1
-            elif record.kind == "discovered" and record.data.get("missed_by"):
+            elif record.kind == cuts.DISCOVERED_KIND and record.data.get("missed_by"):
                 found[f"missed:{record.data['missed_by']}"] += 1
     for record in cut:
-        if record.data.get("missed_by") and record.data.get("cause") != "discovered":
-            found[f"missed:{record.data['missed_by']}"] += 1
+        if record.data.get("missed"):
+            found[f"missed:{record.data['missed']}"] += 1
         for lens in record.data.get("plannable", []):
             found[f"lens:{lens}"] += 1
     return dict(found)

@@ -870,18 +870,19 @@ class Gh(Shell):
             return subprocess.CompletedProcess(argv, 0, json.dumps({"nameWithOwner": "acme/widgets"}), "")
         if argv[:3] == ["gh", "pr", "list"]:
             self.calls.append((argv, cwd))
-            return subprocess.CompletedProcess(argv, 0, json.dumps([{"number": 7}] if self.open else []), "")
+            found = [{"number": 7, "isDraft": True}] if self.open else []
+            return subprocess.CompletedProcess(argv, 0, json.dumps(found), "")
         return super().__call__(argv, cwd, stdin)
 
 
 @pytest.mark.parametrize("open", [True, False])
 def test_close_pull_closes_and_records(rows: LocalState, db: Path, tmp_path: Path, open: bool):
     shell = Gh(open)
-    action = ClosePull("hand-ACME-2", "s2", "ACME-2", tmp_path, "acme-2-receipts")
+    action = ClosePull("pull:ACME-2", "s2", "ACME-2", tmp_path, "acme-2-receipts")
     assert acts(rows, db, shell).run(action) is None
     listed = ["gh", "pr", "list", "--repo", "acme/widgets", "--head", "acme-2-receipts", "--state", "open"]
     listed += ["--json", "number,url,isDraft,headRefOid,mergeable", "--limit", "1"]
-    closed = [["gh", "pr", "close", "acme-2-receipts", "--repo", "acme/widgets"]] if open else []
+    closed = [["gh", "pr", "close", "7", "--repo", "acme/widgets"]] if open else []
     assert argvs(shell) == [["gh", "repo", "view", "--json", "nameWithOwner"], listed, *closed]
     assert [(r.kind, r.subject) for r in LocalRecords(db).records("s2")] == [(cuts.PULL_CLOSED, "acme-2-receipts")]
 

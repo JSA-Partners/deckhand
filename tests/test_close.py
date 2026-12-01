@@ -80,6 +80,16 @@ def test_the_report_totals_planned_discovered_cut_and_reshaped():
     assert section(report, "Stories") == [f"{stories}, 2 reshaped into Alpha (reshaped)"]
 
 
+def test_a_discovered_story_cut_at_the_deadline_still_counts_as_discovered():
+    store = closed_feature()
+    store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
+    store.put_record("s3", Record("discovered", "refunds", "1", "agent:map", {"missed_by": "example"}))
+    cuts.cut(store, "ACME", alpha(store), "deadline", ME, "n1")
+    held = close.tally(store, "ACME", alpha(store), team_records(store), NOW)
+    assert (held.planned, held.missed, held.causes) == (2, {"example": 1}, {"deadline": 1})
+    assert held.classes == {"missed:example": 1}
+
+
 def mark(story: str, finding: str, lens: str, plannable: bool) -> Record:
     data = {"plannable": plannable, "by": ME, "lens": lens, "severity": "P2", "path": "a.py", "line": 1}
     return Record(learning.PLANNABLE, finding, "r1", "person:s", data | {"summary": "x"})

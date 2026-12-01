@@ -1468,7 +1468,7 @@ def test_a_cut_is_carried_out_once(clone: Path):
     _, seen = seen_by(store, ME, row("ACME-2", "working", "busy"))
     line = "ACME-2 was cut from Alpha"
     carried = [Stop("hand-ACME-2", "id-ACME-2", line, say=line)]
-    carried += [ClosePull("hand-ACME-2", "s2", "ACME-2", clone, "acme-2-receipts")]
+    carried += [ClosePull("pull:ACME-2", "s2", "ACME-2", clone, "acme-2-receipts")]
     assert [a for a in reconcile(seen, store) if isinstance(a, Stop | ClosePull)] == carried
     store.put_record("s2", Record(cuts.PULL_CLOSED, "acme-2-receipts", "acme-2-receipts", chores.ENGINE, {}))
     _, seen = seen_by(store, ME, row("ACME-2", "stopped"))

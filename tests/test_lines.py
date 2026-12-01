@@ -81,7 +81,7 @@ def test_a_landed_stop_shows_its_line_a_while_and_a_plain_stop_shows_nothing():
 
 
 def test_a_failed_pull_close_backs_off_across_a_settle_until_it_lands():
-    close = ClosePull("hand-ACME-2", "s2", "ACME-2", Path("/clone"), "acme-2-receipts")
+    close = ClosePull("pull:ACME-2", "s2", "ACME-2", Path("/clone"), "acme-2-receipts")
     lines = Lines()
     lines.heard(close, "ACME-2: gh pr failed: HTTP 502", 100.0)
     lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()))

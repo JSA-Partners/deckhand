@@ -67,6 +67,7 @@ def test_a_cut_records_each_open_story_and_drops_it():
         "assignee": ME,
         "label": "widgets",
         "plannable": [],
+        "missed": "",
         "by": ME,
     }
     assert features.phase(feature(store)) is Phase.RELEASED
@@ -162,7 +163,7 @@ def test_the_owners_engine_stops_a_cut_storys_hand_and_closes_its_pull_request(t
     clones = {"widgets": tmp_path}
     line = "ACME-2 was cut from Alpha"
     stop = Stop("hand-ACME-2", "id-ACME-2", line, say=line)
-    close = ClosePull("hand-ACME-2", "s2", "ACME-2", tmp_path, "acme-2-receipts")
+    close = ClosePull("pull:ACME-2", "s2", "ACME-2", tmp_path, "acme-2-receipts")
     assert cuts.actions(team(store), ME, live(), clones, frozenset()) == [stop, close]
     assert cuts.actions(team(store), ME, live(), clones, frozenset({"s2"})) == [stop]
     assert cuts.actions(team(store), ME, live(LATER), clones, frozenset()) == [close]
@@ -195,3 +196,56 @@ def test_a_cut_story_carries_the_lenses_its_findings_were_marked_plannable_in():
     cuts.cut(store, "ACME", feature(store), "deadline", ME, "n1")
     [held] = cuts.of(store.records(SETTINGS), P1)
     assert held.data["plannable"] == ["security"]
+
+
+def test_a_cut_keeps_the_storys_own_miss():
+    store = building()
+    store.set_issue_state("s1", "Done")
+    store.put_record("s2", Record("discovered", "receipts", "1", "agent:map", {"missed_by": "example"}))
+    cuts.cut(store, "ACME", feature(store), "deadline", ME, "n1")
+    [held] = cuts.of(store.records(SETTINGS), P1)
+    assert (held.data.get("missed"), held.data["missed_by"]) == ("example", "")
+
+
+def test_a_miss_from_before_a_reshape_is_not_kept():
+    store = building()
+    store.set_issue_state("s1", "Done")
+    old = Record("discovered", "receipts", "1", "agent:map", {"missed_by": "example"}, at="2026-11-20T00:00:00.000Z")
+    moved = Record(cuts.RESHAPED, P1, "n0", cuts.AUTHOR, {"from": P1, "by": ME}, at="2026-11-21T00:00:00.000Z")
+    held = features.of_project(store, "ACME", P1)
+    held.records["s2"] = [*held.records.get("s2", []), old, moved]
+    cuts.note(store, "ACME", held, store.issue("s2"), "deadline", ME, "n1")
+    [record] = cuts.of(store.records(SETTINGS), P1)
+    assert record.data.get("missed") == ""
+
+
+def test_a_cut_story_of_another_team_keeps_its_own_label_and_pull_request(tmp_path: Path):
+    store = building()
+    store.set_issue_state("s1", "Done")
+    store.add_repository_label("BETA", "gadgets")
+    store.create_issue("s3", "BETA", "Gadgets", "Outcome: a gadget works.", P1, ["gadgets"])
+    store.assign("s3", ME)
+    data = {"by": ME, "name": ME, "branch": "beta-1-gadgets", "launch": "story"}
+    store.put_record("s3", Record(claims.KIND, "s3", ME, claims.AUTHOR, data))
+    cuts.cut(store, "ACME", feature(store), "deadline", ME, "n1")
+    labels = {r.data["ref"]: r.data["label"] for r in cuts.of(store.records(SETTINGS), P1)}
+    assert labels == {"ACME-2": "widgets", "BETA-1": "gadgets"}
+    found = cuts.actions(team(store), ME, {}, {"gadgets": tmp_path}, frozenset())
+    assert found == [ClosePull("pull:BETA-1", "s3", "BETA-1", tmp_path, "beta-1-gadgets")]
+
+
+def unstamped() -> dict:
+    return fleet.hands(fleet.sessions(Shell(row("ACME-2", "working", "busy") | {"startedAt": None})).sessions)
+
+
+def test_an_unstamped_hand_is_stopped_for_a_cut_and_left_for_a_reshape(tmp_path: Path):
+    store = building()
+    store.set_issue_state("s1", "Done")
+    cuts.reshape(store, "ACME", feature(store), ME, "n1")
+    assert cuts.actions(team(store), ME, unstamped(), {}, frozenset()) == []
+    store = building()
+    store.set_issue_state("s1", "Done")
+    cuts.cut(store, "ACME", feature(store), "deadline", ME, "n1")
+    line = "ACME-2 was cut from Alpha"
+    stop = Stop("hand-ACME-2", "id-ACME-2", line, say=line)
+    assert cuts.actions(team(store), ME, unstamped(), {}, frozenset()) == [stop]
