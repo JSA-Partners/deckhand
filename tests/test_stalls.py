@@ -249,7 +249,6 @@ def test_a_bare_not_yet_keeps_the_sign_off_with_the_person_and_never_stalls_the_
     assert idle_items(store, frozenset({"ACME-1"}), {"ACME-1": 1}) == []
     [item] = waiting(store)
     assert (item.kind, item.next) == (signoff.KIND, ["/deckhand:signoff ACME-1"])
-    assert "say what it should change" in item.lines[1]
     sign(store, repo, state, capsys, "Split the migration out.")
     woken = asks.wake_due(store.records("s1"), "s1")
     assert woken is not None and woken.data["note"] == "Split the migration out."

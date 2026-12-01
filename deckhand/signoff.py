@@ -18,6 +18,7 @@ TUICR = "tuicr-review"
 IN_TUICR = "tuicr"
 SECOND = "second-sign-off"
 CHECKS_FAILED, HEAD_MOVED, CONFLICT = "checks-failed", "head-moved", "conflict"
+WORDS = "Not yet has no words for the hand; say what it should change"
 
 
 def summary_record(story: str, head: str, summary: ChangeSummary) -> Record:

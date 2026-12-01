@@ -82,8 +82,8 @@ def _signoff(story: dict, records: list[Record]) -> list[Item]:
         line = f"the sign-off at {head[:12]} is void: {void.data.get('reason')}; {again}"
         return [story_item(signoff.KIND, 0, story, void.at, [line], next, head)]
     if sign is not None and sign.version == version:
-        words = ["Not yet has no words for the hand; say what it should change"]
-        return [story_item(signoff.KIND, 0, story, sign.at, words, next, head)] if signoff.wants_words(sign) else []
+        found = [story_item(signoff.KIND, 0, story, sign.at, [signoff.WORDS], next, head)]
+        return found if signoff.wants_words(sign) else []
     return [story_item(signoff.KIND, 0, story, summary.at, [f"ready to sign off at {head[:12]}"], next, head)]
 
 
@@ -102,7 +102,10 @@ def _second(story: dict, records: list[Record], policy_for: Callable[[dict], Pol
     if sign is None:
         return []
     head = signoff.signed_head(sign)
-    lines = [f"signed off at {head[:12]} by {story['assignee_name']}; a second sign-off is due"]
+    held = versions.held(records, signoff.SECOND, story["id"])
+    words = held is not None and held.version == signoff.second_version(sign) and signoff.wants_words(held)
+    due = f"signed off at {head[:12]} by {story['assignee_name']}; a second sign-off is due"
+    lines = [signoff.WORDS if words else due]
     next = [f"decide context second-sign-off {story['identifier']}"]
     return [story_item(signoff.SECOND, 0, story, sign.at, lines, next, head)]
 

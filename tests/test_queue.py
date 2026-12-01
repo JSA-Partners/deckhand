@@ -217,6 +217,19 @@ def test_second_signoff_shown_only_to_others(
     assert kinds(waiting(store, me=OTHER)) == []
 
 
+def test_a_bare_second_not_yet_asks_the_second_signer_for_words(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    held = signoff.signed(store.records("s1"), "s1")
+    assert held is not None
+    data = {"answer": signoff.NOT_YET, "by": OTHER}
+    store.put_record("s1", Record(signoff.SECOND, "s1", signoff.second_version(held), "person:s2", data))
+    [item] = waiting(store, me=OTHER, second=True)
+    assert (item.kind, item.lines[1:]) == (signoff.SECOND, [signoff.WORDS])
+
+
 def signed_at_c2(store: FakeStore, nonce: str = "n1") -> Record:
     version = signoff.version("c2", SUMMARY)
     data = {"answer": "Sign off", "nonce": nonce, "by": ME}
