@@ -8,6 +8,7 @@ import pytest
 from deckhand import asks, chores, decisions, features, implplan, pins, review
 from deckhand.records import Record
 from deckhand.step import Refusal
+from tests.test_feature_approval import approved_while_drafting
 from tests.test_implplan import manifest
 from tests.test_step_decide import feature_store
 
@@ -225,3 +226,12 @@ def test_tuicr_pin_with_no_hunk_selected_says_so():
     assert feature is not None
     with pytest.raises(Refusal, match="^no hunk of ACME-1 is selected for review at c2, so tuicr has nothing to show$"):
         pins.pin(store, feature, "tuicr", "ACME-1", [], head="c2")
+
+
+def test_a_stalled_pin_takes_the_start_of_a_draft_hand_left_from_planning():
+    store = approved_while_drafting()
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    start = max((r for r in store.records("s1") if r.kind == asks.HAND_START), key=lambda r: r.at)
+    found = pins.pin(store, feature, "stalled", "ACME-1", [])
+    assert (found.subject, found.version) == ("s1", start.at)

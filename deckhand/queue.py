@@ -356,7 +356,7 @@ def _feature_items(
     counts: tuple[Mapping[str, int], Mapping[str, int]],
     idle: frozenset[str],
 ) -> list[Item]:
-    from deckhand import stalls
+    from deckhand import stalls, startable
 
     restarts, failures = counts
     building = features.phase(feature) is Phase.BUILDING
@@ -374,7 +374,7 @@ def _feature_items(
                 session = hands.get(story["identifier"])
                 second = second_due(story, records, policy_for) is not None
                 drafting = not building and story["state"] != order.DONE or features.needs_draft(feature, story)
-                launch = DRAFT_HAND if drafting else STORY_HAND
+                launch = startable.own_launch(records, DRAFT_HAND if drafting else STORY_HAND, session)
                 found += _prompt(story, records, session, rank)
                 ref = story["identifier"]
                 if ref not in quiet:

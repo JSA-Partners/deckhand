@@ -84,6 +84,19 @@ def reapprove(store: FakeStore) -> None:
     decided(store, "feature-approval", P1, "Approve", [s["id"] for s in load(store).live])
 
 
+# The person can approve the feature while the engine launches a story's first draft hand.
+def approved_while_drafting() -> FakeStore:
+    store = setup()
+    reviewed(store)
+    mapped(store, "s1")
+    mapped(store, "s2")
+    story = features.story(store, load(store), "ACME-1")
+    store.put_record("s1", asks.hand_start(story, store.records("s1"), queue.DRAFT_HAND))
+    reapprove(store)
+    assert features.phase(load(store)) is Phase.BUILDING
+    return store
+
+
 def test_approval_gaps_lists_each_missing_decision():
     store = setup()
     assert features.approval_gaps(store, load(store)) == [
