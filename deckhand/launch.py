@@ -65,11 +65,6 @@ def hand_input(ref: str, kind: str) -> Path:
     return sandbox_tmp()[0] / f"deckhand-{kind}-{UNSAFE.sub('-', ref)}"
 
 
-# Every hand writes the sandbox temp folder, so each form comes from the parent and never resolves a planted link.
-def _hand_inputs(ref: str, kind: str) -> list[Path]:
-    return [root / hand_input(ref, kind).name for root in sandbox_tmp()]
-
-
 def make_hand_input(ref: str, kind: str) -> Path:
     folder = hand_input(ref, kind)
     try:
@@ -206,11 +201,7 @@ def hand_settings(
     unwritable = [str(path / ".git") for path in clones + worktrees] + [str(path) for path in [*inputs, *fresh]]
     denied = denied_env(os.environ if environ is None else environ)
     guarded = _guarded(protected, deny, unwritable, denied)
-    own = [str(path) for path in _hand_inputs(ref, kind)]
-    filesystem = {
-        "allowWrite": list(local.sandbox_write),
-        "allowRead": [str(p) for p in [*reopened, *writable]] + own,
-    }
+    filesystem = {"allowWrite": list(local.sandbox_write), "allowRead": [str(path) for path in [*reopened, *writable]]}
     filesystem.update(guarded["filesystem"])
     sandbox = _sandbox(HAND_EXEMPT, filesystem, guarded["credentials"])
     sandbox["network"] = {"allowedDomains": list(policy.sandbox_domains), "allowAllUnixSockets": False}
@@ -221,7 +212,7 @@ def hand_settings(
             "deny": guarded["deny"],
             "blockWritesOutsideWorkingDirectories": True,
             "blockReadsOutsideWorkingDirectories": True,
-            "additionalDirectories": [str(path) for path in [*input_roots(), *reopened, *writable]] + own,
+            "additionalDirectories": [str(path) for path in [*input_roots(), *reopened, *writable]],
         },
         "crossSessionInbound": "refuse",
         "disableClaudeAiConnectors": True,

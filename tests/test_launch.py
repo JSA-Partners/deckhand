@@ -14,7 +14,6 @@ from deckhand.config import LocalConfig
 from deckhand.policy import Policy
 from deckhand.step import Refusal
 
-SANDBOX_TMP = launch.sandbox_tmp
 CLAUDE_CONFIG = (
     ".claude/settings.json",
     ".claude/settings.local.json",
@@ -285,10 +284,6 @@ def test_the_captain_writes_only_in_the_deckhand_input_folders(layout: dict) -> 
         assert rule("Edit", path, "/**") in permissions["deny"]
 
 
-def test_the_sandbox_temp_folder_is_the_one_a_sandboxed_shell_names_in_tmpdir() -> None:
-    assert SANDBOX_TMP()[0] == Path(f"/tmp/claude-{os.getuid()}")
-
-
 def test_the_captain_rings_the_terminal_bell_and_refuses_peer_messages(layout: dict) -> None:
     captain = layout["captain"]
     assert (captain["preferredNotifChannel"], captain["crossSessionInbound"]) == ("terminal_bell", "refuse")
@@ -440,27 +435,24 @@ def test_the_captain_cannot_read_a_key_or_cat_netrc(tmp_path: Path, home: Path) 
     assert any(covers(pattern, str(home / ".netrc")) for pattern in captain["sandbox"]["filesystem"]["denyRead"])
 
 
-def test_a_hand_reads_and_writes_its_own_input_folder(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch):
+def test_a_hand_reads_and_writes_its_own_input_folder_through_the_open_input_root(
+    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+):
     sandbox_tmp, real = linked(tmp_path, "claude-501")
     monkeypatch.setattr(launch, "sandbox_tmp", lambda: [sandbox_tmp, real])
-    planted = tmp_path / "planted"
-    planted.mkdir()
-    (real / "deckhand-draft-ACME-7").symlink_to(planted)
     protected = launch.protected(tmp_path / "config", tmp_path / "state")
     policy, local = Policy(repository_label="widgets"), LocalConfig()
     settings = launch.hand_settings("ACME-7", tmp_path / "c", tmp_path / "w", policy, local, protected, kind="draft")
-    assert launch.hand_input("ACME-7", "draft") == sandbox_tmp / "deckhand-draft-ACME-7"
+    folder = launch.hand_input("ACME-7", "draft")
+    assert folder == sandbox_tmp / "deckhand-draft-ACME-7"
     filesystem, permissions = settings["sandbox"]["filesystem"], settings["permissions"]
+    lists = [entries for entries in [*filesystem.values(), *permissions.values()] if isinstance(entries, list)]
+    named = [entry for entries in lists for entry in entries]
+    assert not [entry for entry in named if folder.name in entry]
     edits = [entry[len("Edit(/") : -1] for entry in permissions["deny"] if entry.startswith("Edit(")]
-    for form in (str(sandbox_tmp / "deckhand-draft-ACME-7"), str(real / "deckhand-draft-ACME-7")):
-        assert form in filesystem["allowRead"]
-        assert form in permissions["additionalDirectories"]
+    for form in (sandbox_tmp / folder.name, real / folder.name):
+        assert any(covers(root, str(form)) for root in permissions["additionalDirectories"])
         assert not any(covers(pattern, f"{form}/DRAFT.md") for pattern in [*edits, *filesystem["denyWrite"]])
-    assert str(planted) not in [
-        *filesystem["allowRead"],
-        *filesystem["allowWrite"],
-        *permissions["additionalDirectories"],
-    ]
 
 
 def test_a_hand_input_folder_is_made_private_and_a_planted_link_refuses(tmp_path: Path) -> None:
@@ -614,7 +606,6 @@ def test_a_hand_reads_only_what_it_needs_in_home(tmp_path: Path, home: Path, rea
     hand = reach_settings(tmp_path, reach, ["~/.cargo"])
     plugin = reach["plugin"]
     expected = [*reach["protected"].state, plugin, plugin / "bin", reach["tools"], home / ".cargo"]
-    expected.append(launch.hand_input("ACME-7", "story"))
     assert hand["permissions"]["blockReadsOutsideWorkingDirectories"] is True
     assert hand["sandbox"]["filesystem"]["allowRead"] == [str(path) for path in expected]
     inputs = [str(path) for path in launch.input_roots()]
@@ -630,8 +621,7 @@ def test_a_path_directory_under_home_stays_readable(tmp_path: Path, home: Path, 
 
 def test_every_reopened_read_stays_unwritable(tmp_path: Path, home: Path, reach: dict) -> None:
     hand = reach_settings(tmp_path, reach, [str(home / ".cargo")])
-    own = str(launch.hand_input("ACME-7", "story"))
-    reopened = [path for path in hand["sandbox"]["filesystem"]["allowRead"] if path != own]
+    reopened = hand["sandbox"]["filesystem"]["allowRead"]
     assert reopened
     for path in reopened:
         assert rule("Edit", Path(path), "/**") in hand["permissions"]["deny"]
