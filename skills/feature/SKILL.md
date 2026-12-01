@@ -11,15 +11,16 @@ allowed-tools: Bash(deckhand *) Read Grep Glob Agent AskUserQuestion Skill(super
 
 Above: the feature, its phase, next step, input folder.
 
-Open a feature with `deckhand feature apply new --name N [--park] [--reference REF]` (`--park` parks an idea while a
-feature is open); pick or park one with `deckhand feature apply pick --project ID` or
-`deckhand feature apply park --project ID`. Read code only with Read and Grep in the planning
-worktree; on resuming, `deckhand feature apply fetch`.
+Open a feature with `deckhand feature apply new --name N [--park] [--reference REF]`
+(`--park` parks an idea while a feature is open); pick or park one with
+`deckhand feature apply pick --project ID` or `deckhand feature apply park --project ID`. Read
+code only with Read and Grep in the planning worktree; on resuming, `deckhand feature apply fetch`.
 Shape it with superpowers:brainstorming before its Frame; save what is settled to the Frame
 after each answer. Use impeccable:impeccable for a story a person sees.
 For every decision, run `deckhand decide context KIND SUBJECT`, pass its JSON unchanged to the
 dialog, then `deckhand decide apply NONCE` once answered. At the Frame the person sets one or two
-weeks with `deckhand decide context budget PROJECT`; approval waits for it. feature-approval takes the project id.
+weeks with `deckhand decide context budget PROJECT`; approval waits for it. feature-approval takes
+the project id.
 
 `deckhand plan context` lists the sections and each answered spike's KEY. Draft and save each
 section with `deckhand plan apply SECTION --file PATH --drafted`. Structured sections take the JSON
