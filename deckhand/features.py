@@ -350,7 +350,7 @@ def _last_merge(feature: Feature) -> tuple[str, str]:
 
 def parked(store: Store, team: str) -> list[dict]:
     held = [p for p in team_features(store, team) if not p["start_date"]]
-    return sorted(held, key=lambda p: (p["name"], p["id"]))
+    return sorted(held, key=lambda p: (p["sort_order"], p["name"], p["id"]))
 
 
 def describe(project: dict) -> str:

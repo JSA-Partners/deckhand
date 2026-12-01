@@ -411,6 +411,7 @@ PROJECT_NODE = {
     "description": "about",
     "startDate": "2026-11-01",
     "targetDate": None,
+    "sortOrder": 2.5,
     "lead": {"id": "user-1", "name": "Ada"},
     "labels": {"nodes": [{"name": "deckhand"}], "pageInfo": {"hasNextPage": False}},
     "anyIssue": {"nodes": [{"id": "s1"}]},
@@ -422,12 +423,18 @@ PROJECT = {
     "description": "about",
     "start_date": "2026-11-01",
     "target_date": None,
+    "sort_order": 2.5,
     "lead": "user-1",
     "lead_name": "Ada",
     "labels": ["deckhand"],
     "finished": False,
 }
 FINISHED_NAMES = ["Done", "Canceled", "Duplicate"]
+
+
+def test_projects_carry_their_sort_order(records: LocalRecords) -> None:
+    client = FakeClient(Project={"project": {**PROJECT_NODE, "sortOrder": -3.25}})
+    assert LinearStore(client, records).project("proj-1")["sort_order"] == -3.25
 
 
 def test_create_project_resolves_the_team_and_sends_teamids(records: LocalRecords) -> None:

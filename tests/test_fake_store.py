@@ -178,6 +178,7 @@ def test_project_round_trip() -> None:
         "lead_name": None,
         "start_date": None,
         "target_date": None,
+        "sort_order": 0.0,
         "labels": [],
         "finished": False,
     }

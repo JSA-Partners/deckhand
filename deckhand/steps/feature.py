@@ -14,7 +14,7 @@ from deckhand.store.open import Stores
 
 USAGE = (
     "feature takes [--team-key KEY] on both verbs, --json on context only, and on apply one of:"
-    " new --name N [--reference REF ...], pick --project ID, park --project ID, fetch"
+    " new --name N [--park] [--reference REF ...], pick --project ID, park --project ID, fetch"
 )
 PLANNING = "planning"
 
@@ -25,6 +25,8 @@ def _parse(args: list[str]) -> dict:
     for arg in rest:
         if arg == "--json":
             found["json"] = True
+        elif arg == "--park":
+            found["park"] = True
         elif arg in ("--team-key", "--name", "--project", "--reference"):
             value = next(rest, "")
             if arg == "--reference":
@@ -171,6 +173,12 @@ class Feature:
             raise Refusal(f"--name is required; {USAGE}")
         store, team = self._store_for_run(), team_key(parsed)
         key = features.key(team, name)
+        if parsed.get("park"):
+            id = ops.ensure_project(
+                store, key, features.PURPOSE, team, name, _description(parsed["references"]), [features.FEATURE_LABEL]
+            )
+            print(f"done: parked {name} ({id})")
+            return
         _within_limit(store, team, ops.create_id(key, features.PURPOSE))
         self._refresh()
         id = ops.ensure_project(
