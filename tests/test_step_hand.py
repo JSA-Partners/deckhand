@@ -107,6 +107,15 @@ def test_context_shows_a_resumed_hand_under_a_title_of_its_own(clone: Path, caps
     assert capsys.readouterr().out.splitlines() == ["live: hand-ACME-1 working"]
 
 
+def test_context_says_the_hand_rows_could_not_be_read(clone: Path, capsys: pytest.CaptureFixture[str]):
+    default_path().mkdir(parents=True)
+    hand(building(), Shell(row("ACME-1", "working", "busy"))).context(TEAM)
+    [note, *_] = capsys.readouterr().out.splitlines()
+    assert note == f"the hand rows could not be read: {default_path().name} in the state folder " + (
+        f"{default_path().parent} cannot be opened"
+    )
+
+
 QUESTION = "Does the queue keep order?"
 
 

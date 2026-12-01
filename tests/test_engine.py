@@ -28,7 +28,7 @@ from deckhand import (
     upgrade,
     watch,
 )
-from deckhand.actions import Action, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
+from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.engine import Engine
 from deckhand.linear.client import LinearError, Unauthorized
 from deckhand.linker import Linked
@@ -940,6 +940,19 @@ def test_the_snapshot_counts_a_slot_reserved_for_a_resume(rig: Rig):
     rig.step()
     rig.step()
     assert rig.shown()["slots"]["used"] == 1
+
+
+def test_a_hand_resumed_under_a_title_of_its_own_shows_no_stalled_item_and_starts_nothing(rig: Rig):
+    rig.store.assign("s1", "viewer-1")
+    rig.store.assign("s2", "someone-else")
+    held_hand(rig, restarts=1)
+    started(rig.store, "s1")
+    rig.state.launched(NAME, "07fc8010")
+    rig.sessions(row("ACME-1", "working", "busy") | {"id": "07fc8010", "name": "acme-1 plan", "sessionId": "07fc-uuid"})
+    rig.ready()
+    rig.step()
+    assert stalls.STALLED not in rig.kinds()
+    assert [type(a) for a in rig.worker.submitted] == [Adopt]
 
 
 def test_the_snapshot_names_a_rate_limit_until_it_lifts(rig: Rig):

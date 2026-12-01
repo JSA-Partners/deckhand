@@ -156,6 +156,7 @@ class Engine:
         read, good = self._fleets.latest(), self._good
         if read is None or good is None or good.stores is None:
             return
+        read = fleet.claimed(read, hands)
         due = now - self._reconciled >= RECONCILE_EVERY
         self._idle = idle.idle(read, hands, self._state.pending(), now, self._woke)
         fresh = self._fresh_records(good) if due else None
@@ -341,7 +342,7 @@ class Engine:
         said: list[str] = []
         try:
             self._worker.stop()
-            read = fleet.claimed(fleet.sessions(runner), self._state.hands())
+            read = fleet.read_with(runner, self._state.hands())
             if read.note:
                 said = [f"cannot stop the hands: {read.note}"]
             else:

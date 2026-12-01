@@ -335,6 +335,12 @@ def test_a_copy_under_one_name_is_removed_and_the_recorded_one_kept(clone: Path)
     old = row("ACME-1", "working", "busy", at=1795000000000)
     new = row("ACME-1", "working", "busy", at=1795000060000) | {"id": "id-new", "sessionId": "sid-new"}
     assert reconcile(facts(store, old, new, hands=(held(),)), store) == [Remove("hand-ACME-1", "id-new")]
+
+
+def test_with_no_short_and_another_session_recorded_the_newest_copy_is_kept_and_adopted(clone: Path):
+    store = building()
+    old = row("ACME-1", "working", "busy", at=1795000000000)
+    new = row("ACME-1", "working", "busy", at=1795000060000) | {"id": "id-new", "sessionId": "sid-new"}
     unrecorded = facts(store, old, new, hands=(held(short=None, session="sid-other"),))
     newest = [Remove("hand-ACME-1", "id-ACME-1"), Adopt("hand-ACME-1", "id-new", "sid-new")]
     assert reconcile(unrecorded, store) == newest

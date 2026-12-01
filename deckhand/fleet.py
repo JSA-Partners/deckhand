@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 
 from deckhand import git
 from deckhand.records import iso
+from deckhand.step import Refusal
 from deckhand.store.local import default_path
 from deckhand.store.state import HandRow, LocalState
 
@@ -80,10 +81,19 @@ def claimed(read: Fleet, rows: Mapping[str, HandRow]) -> Fleet:
     return replace(read, sessions=named)
 
 
+def read_with(runner: git.Runner, rows: Mapping[str, HandRow]) -> Fleet:
+    return claimed(sessions(runner), rows)
+
+
 def read(runner: git.Runner = git.run) -> Fleet:
     found = sessions(runner)
-    with LocalState(default_path()) as rows:
-        return claimed(found, rows.hands())
+    if found.note:
+        return found
+    try:
+        with LocalState(default_path()) as rows:
+            return claimed(found, rows.hands())
+    except Refusal as error:
+        return Fleet([], f"the hand rows could not be read: {error.rule}")
 
 
 def hand_name(ref: str) -> str:

@@ -516,6 +516,17 @@ def test_a_resumed_hand_under_a_title_of_its_own_is_never_resumed_again(clone: P
     assert [found["id"] for found in loop.world.rows if "status" in found] == [rows.hands()[NAME].short]
 
 
+def test_a_silent_resume_under_a_title_of_its_own_records_the_new_session(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
+    world = World()
+    world.rows.append({"id": "old1", "name": NAME, "sessionId": "sid-ACME-1", "cwd": str(held), "state": "stopped"})
+    world.rows.append({"id": "else1", "name": "other work", "sessionId": "s-else", "cwd": "/w", "status": "busy"})
+    world.titled = world.silent = True
+    assert Acts(rows, LocalRecords(db), building, world).run(a_resume(held)) is None
+    [fresh] = [found for found in world.rows if found["id"] not in ("old1", "else1")]
+    assert rows.hands()[NAME].short == fresh["id"]
+
+
 def test_a_silent_resume_reads_its_short_id_from_the_fleet(rows: LocalState, db: Path, held: Path):
     wanted(rows, held)
     world = World()

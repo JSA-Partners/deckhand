@@ -121,12 +121,22 @@ class Acts:
     def _claude(self, verb: str, short: str) -> str:
         return git.call(["claude", verb, short], None, self._runner)
 
-    def _alive(self, name: str) -> fleet.Session | None:
-        read = fleet.claimed(fleet.sessions(self._runner), self._state.hands())
+    def _read(self) -> fleet.Fleet:
+        read = fleet.read_with(self._runner, self._state.hands())
         if read.note:
             raise Refusal(read.note)
-        found = [s for s in read.sessions if s.name == name and fleet.alive(s)]
+        return read
+
+    def _alive(self, name: str, read: fleet.Fleet | None = None) -> fleet.Session | None:
+        found = [s for s in (read or self._read()).sessions if s.name == name and fleet.alive(s)]
         return max(found, key=lambda s: s.started_at, default=None)
+
+    # Silent output names no id, and the session may list under a title of its own, so it is the new one in its folder.
+    def _resumed(self, name: str, before: fleet.Fleet, cwd: Path | None) -> str | None:
+        listed, folders = {s.id for s in before.sessions}, {str(cwd), str(cwd.resolve())} if cwd else set()
+        fresh = [s for s in self._read().sessions if fleet.alive(s) and s.id not in listed]
+        found = [s for s in fresh if s.name == name or s.cwd in folders]
+        return max(found, key=lambda s: s.started_at).id if found else None
 
     def _short(self, name: str, output: str) -> str | None:
         short, _ = launch.backgrounded(output)
@@ -175,7 +185,8 @@ class Acts:
     # A resumed session keeps none of its launch settings, so they are rebuilt from the hand row.
     def _resume(self, action: Resume) -> None:
         self._require_claude()
-        if self._alive(action.name) is not None:
+        before = self._read()
+        if self._alive(action.name, before) is not None:
             return
         row = self._state.hands().get(action.name)
         if row is None or not row.cwd:
@@ -196,7 +207,7 @@ class Acts:
             ops.ensure_record(self._records, action.record.subject, action.record)
         if action.restart:
             self._state.restarted(action.name)
-        short = self._short(action.name, output)
+        short = launch.backgrounded(output)[0] or self._resumed(action.name, before, cwd)
         if short is not None:
             self._state.launched(action.name, short)
 
