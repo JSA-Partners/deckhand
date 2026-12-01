@@ -269,7 +269,8 @@ class SharedCache:
             (legacy,) = db.execute(
                 f"SELECT count(*) FROM records WHERE outbox IS NULL AND kind IN ({_KINDS})", _SHARED
             ).fetchone()
-            return queued + legacy
+            (doomed,) = db.execute("SELECT count(*) FROM deletes").fetchone()
+            return queued + legacy + doomed
 
     # A deleted issue takes its own rows along; a feature record it was home to moves to the lowest sibling holding it.
     def drop(self, issue: str) -> list[str]:

@@ -623,3 +623,14 @@ def test_an_own_snapshot_with_no_records_is_deleted(tmp_path: Path) -> None:
     store.put_record(STORY, item("s1:q2"))
     assert store.flush() == []
     assert entries(fake) == [[("decision-item", "s1:q1"), ("decision-item", "s1:q2")]]
+
+
+def test_a_failed_delete_counts_as_waiting_until_it_is_retried(tmp_path: Path) -> None:
+    fake = team()
+    store, client = opened(tmp_path, fake)
+    store.put_record(STORY, item("s1:q1"))
+    client.undeletable = [down()]
+    store.put_record(STORY, item("s1:q2"))
+    assert store.waiting() == 1
+    assert store.flush() == [] and store.waiting() == 0
+    assert len(fake.attachments_of(STORY)) == 1

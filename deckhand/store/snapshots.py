@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from deckhand.features import APPROVAL
@@ -26,7 +26,11 @@ class Linear(Protocol):
     def set_project_lead(self, project: str, user: str) -> None: ...
 
 
-GONE = "no Linear issue has that id"
+@dataclass(frozen=True)
+class Failed:
+    ref: str
+    problem: str
+    gone: bool = False
 
 
 def _problem(error: LinearError) -> str:
@@ -72,7 +76,7 @@ class Snapshots:
         self._cache.queue(issue, replace(record, at=self._now()), version)
         failed = self._send(issue)
         if failed is not None:
-            line = f"Linear did not take the {record.kind} record for {failed[0]} yet; the engine sends it"
+            line = f"Linear did not take the {record.kind} record for {failed.ref} yet; the engine sends it"
             print(line, file=sys.stderr)
 
     def flush(self) -> list[str]:
@@ -82,12 +86,12 @@ class Snapshots:
         lines = []
         for issue in self._cache.queued():
             failed = self._send(issue)
-            if failed is not None and failed[1] == GONE:
+            if failed is not None and failed.gone:
                 kinds = ", ".join(self._cache.drop(issue))
                 if kinds:
                     lines.append(f"the {kinds} records of an issue Linear no longer has are dropped")
             elif failed is not None:
-                lines.append(f"Linear did not take the records for {failed[0]} yet: {failed[1]}")
+                lines.append(f"Linear did not take the records for {failed.ref} yet: {failed.problem}")
         for id in self._cache.doomed():
             problem = self._delete(id)
             if problem is not None:
@@ -114,26 +118,26 @@ class Snapshots:
             self._cache.know(self._me["id"])
         return self._me
 
-    def _send(self, issue: str) -> tuple[str, str] | None:
+    def _send(self, issue: str) -> Failed | None:
         try:
             if issue not in self._places:
                 self._linear.issue(issue)
         except LinearError as error:
-            return "an issue", _problem(error)
+            return Failed("an issue", _problem(error))
         if issue not in self._places:
-            return "an issue", GONE
+            return Failed("an issue", "no Linear issue has that id", gone=True)
         ref, link = self._places[issue]
         try:
             me = self._viewer()
         except LinearError as error:
-            return ref, _problem(error)
+            return Failed(ref, _problem(error))
         while True:
             built = self._cache.build(issue, me["id"])
             if not built[2]:
                 return None
             problem = self._land(issue, ref, link, *built)
             if problem is not None:
-                return (ref, problem)
+                return Failed(ref, problem)
 
     def _land(
         self,
