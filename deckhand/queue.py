@@ -300,7 +300,9 @@ def _spikes(
         if fleet.alive(session) and session.waiting_for:
             lines = [f"{session.name} waits on {session.waiting_for}"]
             found.append(Item("prompt", 4, key, session.name, session.started_at, 0, lines, next))
-        elif key in answered or key in quiet or restarts.get(key) == 0 or turns.failed_turn(failures.get(key, 0)):
+        elif key in answered or key in quiet or restarts.get(key) == 0:
+            continue
+        elif key in idle and turns.failed_turn(failures.get(key, 0)):
             continue
         elif fleet.failed(session) or key in idle:
             lines = [f"{session.name} is {'idle' if key in idle else session.state} with no answer document"]

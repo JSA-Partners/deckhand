@@ -61,7 +61,7 @@ def items(
 
     if story["state"] == order.DONE or not stalled(story, records, session, launch, second, idle):
         return []
-    if auto_restart(records, launch, restarts) or turns.failed_turn(failures):
+    if auto_restart(records, launch, restarts) or (idle and turns.failed_turn(failures)):
         return []
     start = queue.last_start(records, launch)
     if start is None or stall_answer(records, launch) is not None:

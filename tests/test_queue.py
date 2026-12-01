@@ -350,6 +350,21 @@ def test_a_blocked_idle_spike_after_its_nudge_gives_a_stalled_item(state: Path):
     assert spike_items(store, blocked, 1, frozenset({key})) == []
 
 
+def test_a_dead_spike_with_a_failed_turn_and_a_spent_restart_reaches_the_person(state: Path):
+    store, project, key = spiked(state)
+    for status in ("failed", "stopped"):
+        dead = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), status, None, None)
+        found = [("stalled", key, [f"{dead.name} is {status} with no answer document"])]
+        assert spike_items(store, dead, 1, failures={key: 1}) == found
+
+
+def test_an_idle_spike_after_a_failed_turn_is_stalled_only_past_its_failure_nudges(state: Path):
+    store, project, key = spiked(state)
+    blocked = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "idle", None)
+    counts = [len(spike_items(store, blocked, 1, frozenset({key}), failures={key: n})) for n in (0, 1, 2, 3)]
+    assert counts == [1, 0, 0, 1]
+
+
 def test_spike_of_another_feature_never_shows(state: Path):
     store, project, key = spiked(state)
     earlier = spikes.key(create_id("ACME:Alpha", "feature"), QUESTION)

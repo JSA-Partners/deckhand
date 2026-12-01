@@ -191,6 +191,25 @@ def test_an_idle_hand_after_a_failed_turn_is_stalled_only_past_its_failure_nudge
     assert [len(idle_items(store, idle, {"ACME-1": 1}, {"ACME-1": n})) for n in (0, 1, 2, 3)] == [1, 0, 0, 1]
 
 
+def test_a_dead_hand_with_a_failed_turn_and_a_spent_restart_reaches_the_person():
+    store = alpha()
+    started(store, "s1")
+    feature = features.open_feature(store, "ACME")
+    for status in ("failed", "stopped"):
+        dead = Fleet([hand("ACME-1", status, None)])
+        found = queue.items(
+            store,
+            "ACME",
+            feature,
+            ME,
+            dead,
+            lambda story: Policy("widgets"),
+            restarts={"ACME-1": 1},
+            failures={"ACME-1": 1},
+        )
+        assert [i.kind for i in found if i.kind == stalls.STALLED] == [stalls.STALLED]
+
+
 def test_an_idle_hand_waiting_on_the_person_is_not_stalled():
     store = alpha()
     started(store, "s1")
