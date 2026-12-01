@@ -159,3 +159,16 @@ def test_a_hand_that_left_its_chore_to_the_person_is_not_resumed_in_a_released_f
     opened_next(store)
     After(store).apply(["ACME-1", "person", "1", "--why", "the secret lives in the vault", *TEAM])
     assert reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),), pending=(mail(),)), store) == []
+
+
+def test_an_unheard_nudge_for_a_done_prompt_stops_a_working_hand_with_no_turn_end(clone: Path):
+    store = alone()
+    working = row("ACME-1", "working", "busy")
+    unended = held(turn_started=at(T - 60))
+    nudge = Message(1, f"{wakes.PROMPTED}hand-ACME-1:{at(T)}", "hand-ACME-1", wakes.NUDGE, "x", at(T), None, None)
+    early = reconcile(facts(store, working, hands=(unended,), pending=(nudge,), now=T + 599), store)
+    assert [a for a in early if isinstance(a, Stop)] == []
+    found = reconcile(facts(store, working, hands=(unended,), pending=(nudge,), now=T + 601), store)
+    assert found == [Stop("hand-ACME-1", "id-ACME-1", "unheard", (1,))]
+    asking = working | {"waitingFor": "permission prompt"}
+    assert reconcile(facts(store, asking, hands=(unended,), pending=(nudge,), now=T + 601), store) == []

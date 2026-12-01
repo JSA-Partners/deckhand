@@ -1228,7 +1228,7 @@ def test_a_prompt_put_off_or_answered_for_an_earlier_session_posts_nothing(clone
 
 @pytest.mark.parametrize("kind", [queue.STORY_HAND, queue.DRAFT_HAND])
 def test_a_story_or_draft_hand_gets_the_nudge_once_its_prompt_clears(clone: Path, kind: str):
-    store = alone()
+    store = alone() if kind == queue.STORY_HAND else setup()
     started(store, kind=kind)
     hand = held(kind=kind, turn_started=at(T - 60))
     busy = row("ACME-1", "working", "busy")
@@ -1257,10 +1257,19 @@ def test_a_second_done_in_the_same_session_posts_its_own_nudge(clone: Path):
     assert reconcile(facts(store, busy, hands=(spike,), prompted=later, posted=posted), store) == [expected]
 
 
-def test_done_on_a_stalled_spike_with_its_restart_spent_posts_one_nudge_that_keeps_it_spent(clone: Path):
+def test_a_stalled_spikes_done_posts_nothing(clone: Path):
     store = empty_feature()
     spent = spike_hand(clone, turn_ended=at(T - 700), restarts=1)
     idle_row, quiet = spike_row(spent.ref, "idle", "idle"), frozenset({spent.name})
     assert reconcile(facts(store, idle_row, hands=(spent,), idle=quiet), store) == []
-    found = reconcile(facts(store, idle_row, hands=(spent,), idle=quiet, prompted=prompted(spent)), store)
-    assert found == [answer_nudge(spent)] and not found[0].restart
+
+
+def test_a_hand_stopped_this_tick_gets_no_prompt_nudge(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    store.set_issue_state("s1", "Done")
+    working = row("ACME-1", "working", "busy")
+    ended = held(turn_started=at(T - 60), turn_ended=at(T - 30))
+    found = reconcile(facts(store, working, hands=(ended,), prompted=prompted(ended)), store)
+    assert found == [Stop("hand-ACME-1", "id-ACME-1", "finished")]

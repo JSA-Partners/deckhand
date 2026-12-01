@@ -105,7 +105,7 @@ def prompted(tick: _Tick) -> list[Action]:
     for key, answer in sorted(tick.facts.prompted.items()):
         name, posted = key.removeprefix(wakes.PROMPTED), f"{key}:{answer.get('at')}"
         row, session = tick.facts.hands.get(name), tick.alive(name)
-        if row is None or session is None or session.waiting_for or posted in tick.facts.posted:
+        if row is None or session is None or session.waiting_for or posted in tick.facts.posted or name in tick.acted:
             continue
         if answer.get("short") == session.id:
             found.append(Post(name, posted, wakes.NUDGE, wakes.nudge_body(), row.issue, None))

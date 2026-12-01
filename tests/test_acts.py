@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, sandbox, stalls
+from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, sandbox, stalls, wakes
 from deckhand.actions import Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
@@ -655,3 +655,15 @@ def test_a_failed_attach_leaves_no_digest_and_is_due_next_read(rows: LocalState,
     assert feature is not None
     done = {key: body["digest"] for key, body in rows.keyed(mirror.PREFIX).items()}
     assert first in mirror.due(feature, CONTRACT, done)
+
+
+def test_a_prompt_nudge_drops_the_answer_it_carries_and_keeps_a_newer_one(rows: LocalState, db: Path):
+    answered, newer = "2026-12-01T10:23:00.000Z", "2026-12-01T10:40:00.000Z"
+    key = f"{wakes.PROMPTED}{NAME}"
+    rows.put(key, {"short": "id-ACME-1", "at": answered})
+    executor = acts(rows, db, Shell())
+    executor.run(Post(NAME, f"{key}:{answered}", wakes.NUDGE, wakes.nudge_body(), "s1", None))
+    assert [m.key for m in rows.pending()] == [f"{key}:{answered}"] and rows.get(key) is None
+    rows.put(key, {"short": "id-ACME-1", "at": newer})
+    executor.run(Post(NAME, f"{key}:{answered}", wakes.NUDGE, wakes.nudge_body(), "s1", None))
+    assert rows.get(key) == {"short": "id-ACME-1", "at": newer}

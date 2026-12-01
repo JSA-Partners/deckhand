@@ -31,11 +31,18 @@ def deliver(tick: _Tick, held: list[Feature]) -> list[Action]:
             resume = _resume(tick, held, name, messages)
             if resume is not None:
                 found.append(tick.take(resume, slot=True))
-        elif unheard and over(session, row) and not session.waiting_for and _deaf(tick, session, row, unheard):
+        elif (
+            unheard and _over(session, row, unheard) and not session.waiting_for and _deaf(tick, session, row, unheard)
+        ):
             if tick.free() or fleet.holds_slot(session):
                 stop = Stop(name, session.id, "unheard", tuple(m.seq for m in unheard))
                 found.append(tick.take(stop, slot=not fleet.holds_slot(session)))
     return found
+
+
+# The person's recorded Done on a prompt is the typed fact that a turn is over when no Stop hook said so.
+def _over(session: fleet.Session, row: HandRow | None, unheard: list[Message]) -> bool:
+    return over(session, row) or any(m.key.startswith(wakes.PROMPTED) for m in unheard)
 
 
 def _resume(tick: _Tick, held: list[Feature], name: str, messages: list[Message]) -> Resume | None:

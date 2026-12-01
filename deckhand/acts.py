@@ -4,7 +4,7 @@ import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from deckhand import answers, asks, claims, config, fleet, git, launch, ops, queue
+from deckhand import answers, asks, claims, config, fleet, git, launch, ops, queue, wakes
 from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.policy import Policy
@@ -209,5 +209,9 @@ class Acts:
     def _post(self, action: Post) -> None:
         if self._state.post(action.key, action.name, action.kind, action.body) and action.restart:
             self._state.restarted(action.name)
+        answered = f"{wakes.PROMPTED}{action.name}"
+        held = self._state.get(answered) if action.key.startswith(wakes.PROMPTED) else None
+        if held is not None and action.key == f"{answered}:{held.get('at')}":
+            self._state.drop(answered)
         if action.record is not None:
             ops.ensure_record(self._records, action.issue, action.record)
