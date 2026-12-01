@@ -366,4 +366,14 @@ def decide(
     homes = pending.stories[:1] if pending.kind in shared.FEATURE_KINDS else pending.stories
     for story in homes:
         ops.ensure_record(store, story, record)
+    if pending.stage == "feature" and pending.kind in (review.DECISION, review.CAP_DECISION):
+        _share_review(store, pending)
     return True
+
+
+def _share_review(store: Store, pending: Pending) -> None:
+    issue = store.issue(pending.stories[0])
+    project = store.project(issue["project"]) if issue is not None and issue["project"] else None
+    if project is not None:
+        feature = features.load(store, project)
+        features.share_review(store, feature, [r for s in feature.live for r in feature.records.get(s["id"], [])])

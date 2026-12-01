@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from deckhand import asks, review, review_gaps
 from deckhand.records import Record
 from deckhand.review import RoundPlan
@@ -134,3 +136,19 @@ def test_feature_gap_person_text_names_no_action_for_the_person():
     [gap] = review_gaps.feature_gaps("p1", [old], "h1", "p1")
     assert gap.person == "the feature review has not reviewed the current contract and stories; a feature review is due"
     assert gap.hand.endswith("run a feature round")
+
+
+def test_an_outcome_reads_back_from_its_data_and_a_mistyped_one_reads_as_nothing():
+    p1 = raw(severity="P1", changes_delivery=True)
+    records = [
+        review.round_record(
+            "p1", "feature", RoundPlan(1, False, ""), "h1", review.parse_findings(f"[{json.dumps(p1)}]")
+        )
+    ]
+    found = review_gaps.outcome("p1", records)
+    assert review_gaps.Outcome.read(found.data()) == found
+    assert [gap.person for gap in review_gaps.outcome_gaps(found, "h1", "p1")] == [
+        f"{review_gaps.OPEN_P1} {found.p1[0].id}: {p1['summary']}"
+    ]
+    assert review_gaps.Outcome.read(found.data() | {"capped": "yes"}) is None
+    assert review_gaps.Outcome.read({"reviewed": "h1"}) is None

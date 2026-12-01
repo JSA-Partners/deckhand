@@ -165,10 +165,22 @@ def _open_items(feature: Feature) -> list[str]:
 def review_gap_list(store: Store, feature: Feature) -> list[review_gaps.Gap]:
     if not feature.live:
         return []
-    project = feature.project["id"]
-    held = [record for story in feature.live for record in feature.records.get(story["id"], [])]
     text = review_text(store, feature)
-    return review_gaps.feature_gaps(project, held, content_hash(text) if text is not None else "", project)
+    at = content_hash(text) if text is not None else ""
+    return review_gaps.outcome_gaps(review_outcome(feature), at, feature.project["id"])
+
+
+# The planner's machine shares what its feature review rounds hold, so every machine reads that first.
+def review_outcome(feature: Feature) -> review_gaps.Outcome:
+    project = feature.project["id"]
+    held = feature.shared.get((review_gaps.KIND, project))
+    found = review_gaps.Outcome.read(held.data) if held is not None else None
+    records = [r for s in feature.live for r in feature.records.get(s["id"], [])]
+    return found if found is not None else review_gaps.outcome(project, records)
+
+
+def share_review(store: Store, feature: Feature, records: list[Record]) -> None:
+    ops.ensure_record(store, anchor(store, feature)["id"], review_gaps.shared(feature.project["id"], records))
 
 
 def review_text(store: Store, feature: Feature) -> str | None:

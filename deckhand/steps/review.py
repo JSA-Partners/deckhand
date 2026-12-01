@@ -291,6 +291,7 @@ class Review(StoryStep):
             record = review.round_record(owner, subject.stage, plan, target.hash, ordered, target.head, carried)
         for story in subject.stories:
             ops.ensure_record(store, story, record)
+        _share(store, subject)
         held = record.data["findings"]
         p1 = sum(f["severity"] == "P1" for f in held)
         what = "carried the last round forward as" if plan.carry else "recorded"
@@ -317,6 +318,7 @@ class Review(StoryStep):
         for record in found:
             for story in subject.stories:
                 ops.ensure_record(store, story, record)
+        _share(store, subject)
         print(
             f"done: accepted {len(parsed['accept'])} and proposed {len(parsed['propose'])} findings"
             f" on {subject.label} {subject.stage}"
@@ -326,6 +328,11 @@ class Review(StoryStep):
 @register("feature-review")
 class FeatureReview(Review):
     stage_fixed = FEATURE
+
+
+def _share(store: Store, subject: Subject) -> None:
+    if subject.stage == FEATURE and subject.feature is not None:
+        features.share_review(store, subject.feature, [r for s in subject.stories for r in store.records(s)])
 
 
 def _read(path: str) -> str:

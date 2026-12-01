@@ -29,7 +29,7 @@ STORY_KINDS = frozenset(
         "after-merge-person",
     }
 )
-FEATURE_KINDS = frozenset({"feature-approval", "crew-join"})
+FEATURE_KINDS = frozenset({"feature-approval", "crew-join", "feature-review"})
 TEAM_KINDS = frozenset({"team-settings"})
 SHARED_KINDS = STORY_KINDS | FEATURE_KINDS | TEAM_KINDS
 

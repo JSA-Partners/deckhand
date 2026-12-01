@@ -443,7 +443,70 @@ def test_feature_review_p1_is_an_approval_gap(tmp_path: Path, state: Path, capsy
     with pytest.raises(Refusal, match="not ready for approval"):
         Decide(store).context(["feature-approval", P1, *TEAM])
     answer(state, Decide(store), capsys, ["finding", "ACME-2", "--finding", finding_id(p1, "feature")], "Decline")
-    assert features.approval_gaps(store, load(store)) == []
+    assert both_gaps(store) == [[], []]
+
+
+BEA = "viewer-2"
+LATE_P1 = raw(lens="contract", severity="P1", summary="Receipts read a field orders never write.")
+LATE_GAP = f"the feature review holds an open P1 {finding_id(LATE_P1, 'feature')}: {LATE_P1['summary']}"
+
+
+def both_gaps(store: FakeStore) -> list[list[str]]:
+    other = store.operator(BEA, "Bea")
+    return [features.approval_gaps(held, load(held)) for held in (store, other)]
+
+
+def outcomes(store: FakeStore) -> list[tuple[int, list]]:
+    other = store.operator(BEA, "Bea")
+    held = [r for s in ("s1", "s2") for r in other.records(s) if r.kind == review_gaps.KIND]
+    return [(r.seq, [p["id"] for p in r.data["p1"]]) for r in held]
+
+
+def test_the_feature_review_outcome_is_shared_and_versioned(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = feature_ready()
+    step = FeatureReview(store)
+    assert both_gaps(store) == [["the feature review has not run"]] * 2
+    record_round(step, tmp_path, LATE_P1)
+    assert both_gaps(store) == [[LATE_GAP]] * 2
+    assert outcomes(store) == [(1, [finding_id(LATE_P1, "feature")])]
+    planning.save_section(store, load(store), "Contract", "POST /orders returns 202.", False)
+    assert (
+        both_gaps(store)
+        == [["the feature review has not reviewed the current contract and stories; a feature review is due"]] * 2
+    )
+    store.writes.clear()
+    record_round(step, tmp_path)
+    assert store.writes == [
+        ("put_record", "s1", review.KIND, f"{P1}:feature:2"),
+        ("put_record", "s2", review.KIND, f"{P1}:feature:2"),
+        ("put_record", "s1", review_gaps.KIND, P1),
+    ]
+    assert both_gaps(store) == [[], []]
+    assert outcomes(store) == [(2, [])]
+
+
+def test_a_feature_proposal_and_the_cap_answer_reach_every_machine(
+    tmp_path: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = feature_ready()
+    step = FeatureReview(store)
+    for n in (1, 2, 3):
+        planning.save_section(store, load(store), "Contract", f"POST /orders returns 20{n}.", False)
+        record_round(step, tmp_path, LATE_P1)
+    found = finding_id(LATE_P1, "feature")
+    step.apply(["resolve", *TEAM, "--propose-decline", found, "--reason", "Orders write it."])
+    other = store.operator(BEA, "Bea")
+    held = features.review_outcome(load(other))
+    assert (held.capped, [(p.id, p.proposed) for p in held.p1]) == (True, [(found, True)])
+    store.writes.clear()
+    answer(state, Decide(store), capsys, ["review-cap", P1, "--stage", "feature"], "Proceed")
+    assert store.writes == [
+        ("put_record", "s1", review.CAP_DECISION, f"{P1}:feature:3"),
+        ("put_record", "s2", review.CAP_DECISION, f"{P1}:feature:3"),
+        ("put_record", "s1", review_gaps.KIND, P1),
+    ]
+    assert both_gaps(store) == [[], []]
+    assert features.review_outcome(load(other)).cap == review.PROCEED
 
 
 def test_feature_review_refuses_after_approval(tmp_path: Path):
