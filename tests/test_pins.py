@@ -75,6 +75,19 @@ def test_config_edit_pin_takes_an_item_id_and_names_the_edit():
         pins.pin(store, "ACME", feature, "config-edit", "ACME-1", [], item="000000000000")
 
 
+def test_a_customer_data_pin_offers_no_draft():
+    store, feature = asked()
+    story = features.story(store, feature, "ACME-1")
+    stub = {"decisions": [{"item": "Keep email addresses", "customer_data": True}, {"item": "Greeting", "draft": "Hi"}]}
+    store.put_record(story["id"], Record("stub", "api", "1", "map", stub))
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    held = pins.pin(store, "ACME", feature, "decision-item", "Keep email addresses", ["ACME-1"])
+    assert (held.draft, held.options) == ("", ["Discuss first", "Later"])
+    other = pins.pin(store, "ACME", feature, "decision-item", "Greeting", ["ACME-1"])
+    assert (other.draft, other.options) == ("Hi", [])
+
+
 def test_guards_still_hold_for_the_other_kinds():
     store, feature = asked()
     with pytest.raises(Refusal, match="--story applies only to decision-item and question"):

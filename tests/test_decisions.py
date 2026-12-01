@@ -287,6 +287,49 @@ def test_own_words_are_recorded_as_the_answer(tmp_path: Path):
     assert "note" not in record.data
 
 
+def customer_pin() -> decisions.Pin:
+    return decisions.Pin(
+        "abc", "v1", ["s1"], "Keep email addresses", "", ["ACME-1"], list(dialogs.CUSTOMER_OPTIONS), draft=""
+    )
+
+
+def ask_customer(tmp_path: Path):
+    shown = customer_pin()
+    question = decisions.make_question("decision-item", shown)
+    decisions.save_pending(question, shown, tmp_path)
+    return question, decisions.load_pending(question.nonce, tmp_path)
+
+
+def test_a_customer_data_item_is_asked_without_a_draft(tmp_path: Path):
+    question, _ = ask_customer(tmp_path)
+    [asked] = as_tool_input(question)["questions"]
+    assert re.fullmatch(
+        r"Keep email addresses\? Answer in your own words; this is about customer data, so nothing is drafted"
+        r" \[[0-9a-f]{12}\]",
+        asked["question"],
+    )
+    assert [o["label"] for o in asked["options"]] == ["Discuss first", "Later"]
+    assert [o["description"] for o in asked["options"]] == dialogs.CUSTOMER_DESCRIPTIONS
+
+
+@pytest.mark.parametrize("label", ["Discuss first", "Later", "Change"])
+def test_a_customer_data_item_records_only_own_words(tmp_path: Path, label: str):
+    question, pending = ask_customer(tmp_path)
+    answered(tmp_path, question, label)
+    store = store_with("s1")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is False
+    assert store.writes == []
+
+
+def test_typed_words_answer_a_customer_data_item(tmp_path: Path):
+    question, pending = ask_customer(tmp_path)
+    answered(tmp_path, question, "Keep them for 30 days")
+    store = store_with("s1")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    [record] = store.records("s1")
+    assert (record.data["answer"], record.data["item"]) == ("Keep them for 30 days", "Keep email addresses")
+
+
 def test_a_bare_change_records_nothing(tmp_path: Path):
     question, pending = ask(tmp_path, "decision-item")
     answered(tmp_path, question, "Change")

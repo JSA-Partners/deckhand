@@ -119,6 +119,29 @@ def test_map_refuses_a_malformed_decisions_field(tmp_path: Path, bad: object):
     assert store.writes == []
 
 
+def test_a_customer_data_item_with_a_draft_refuses(tmp_path: Path):
+    store = setup()
+    store.writes.clear()
+    both = [{"item": "Keep email addresses", "draft": "Yes", "customer_data": True}]
+    with pytest.raises(Refusal, match="entry 1 decision 0 .*customer_data"):
+        run(store, tmp_path, [entry("api"), entry("ui", decisions=both)])
+    assert store.writes == []
+    bare = [{"item": "Keep email addresses", "customer_data": False}]
+    with pytest.raises(Refusal, match="entry 1 decision 0 .*customer_data"):
+        run(store, tmp_path, [entry("api"), entry("ui", decisions=bare)])
+    assert store.writes == []
+
+
+def test_a_customer_data_item_is_kept_in_the_stub_without_a_draft(tmp_path: Path):
+    store = setup()
+    held = [{"item": "Keep email addresses", "customer_data": True}, {"item": "Greeting", "draft": "Hello"}]
+    run(store, tmp_path, [entry("api", decisions=held)])
+    [stub] = [r for r in store.records(story_id("api")) if r.kind == "stub"]
+    assert stub.data["decisions"] == held
+    assert versions.customer_items(store.records(story_id("api"))) == {"Keep email addresses"}
+    assert versions.drafts(store.records(story_id("api"))) == {"Keep email addresses": "", "Greeting": "Hello"}
+
+
 def test_map_refuses_a_decision_item_named_twice(tmp_path: Path):
     store = setup()
     store.writes.clear()

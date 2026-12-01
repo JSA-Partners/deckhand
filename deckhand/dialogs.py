@@ -22,7 +22,12 @@ KINDS = (
     clock.BUDGET,
 )
 
-PIN_OPTIONS = (asks.ANSWER, signoff.KIND)
+PIN_OPTIONS = (ITEM, asks.ANSWER, signoff.KIND)
+CUSTOMER_OPTIONS = ["Discuss first", "Later"]
+CUSTOMER_DESCRIPTIONS = [
+    "nothing is recorded; talk it through, then answer in your own words",
+    "nothing is recorded; you are asked again",
+]
 
 OPTIONS = {
     "feature-approval": ["Approve", "Change"],

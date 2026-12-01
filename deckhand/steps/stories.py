@@ -29,7 +29,10 @@ SHAPE = {
         "optional, chores to do in the development environment once the story merges, a list of strings; "
         "a release or deploy to production is its own story"
     ),
-    "decisions": 'optional, the decision items, a list of objects {"item": text, "draft": your answer}',
+    "decisions": (
+        'optional, the decision items, a list of objects {"item": text, "draft": your answer}, '
+        'or {"item": text, "customer_data": true} with no draft for anything about customer data'
+    ),
     "missed_by": f"after approval, the planning step that missed this story, one of {', '.join(MISSED_BY)}",
     "cuts": "after approval, the key of a story this one replaces",
     "spends_budget": "after approval, true when the story spends budget instead of cutting one",
@@ -90,16 +93,23 @@ def _check_entry(index: int, entry: object) -> None:
 
 
 def _check_decisions(index: int, value: object) -> None:
-    shape = 'each decision is an object {"item": text, "draft": text}'
+    shape = (
+        'each decision is an object {"item": text, "draft": text}, or {"item": text, "customer_data": true}'
+        " with no draft for anything about customer data"
+    )
     if not isinstance(value, list):
         raise Refusal(f"entry {index} field decisions must be a list; {shape}")
     for number, decision in enumerate(value):
-        if not isinstance(decision, dict) or set(decision) != {"item", "draft"}:
-            raise Refusal(f"entry {index} decision {number} is not an object with item and draft; {shape}")
-        if not all(isinstance(text, str) and text.strip() for text in decision.values()):
-            raise Refusal(f"entry {index} decision {number} needs a non-empty item and draft; {shape}")
+        where = f"entry {index} decision {number}"
+        if not isinstance(decision, dict) or set(decision) not in ({"item", "draft"}, {"item", "customer_data"}):
+            raise Refusal(f"{where} is not an object with item and draft, or item and customer_data; {shape}")
+        if "customer_data" in decision and decision["customer_data"] is not True:
+            raise Refusal(f"{where} has a customer_data that is not true; {shape}")
+        texts = [text for key, text in decision.items() if key != "customer_data"]
+        if not all(isinstance(text, str) and text.strip() for text in texts):
+            raise Refusal(f"{where} needs a non-empty item and draft; {shape}")
         if decision["item"] in (earlier["item"] for earlier in value[:number]):
-            raise Refusal(f"entry {index} decision {number} repeats the item {decision['item']}")
+            raise Refusal(f"{where} repeats the item {decision['item']}")
 
 
 def _check_tier(index: int, entry: dict) -> None:

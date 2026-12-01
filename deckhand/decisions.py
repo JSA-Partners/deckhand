@@ -57,6 +57,8 @@ def make_question(kind: str, pin: Pin) -> Question:
     options = (pin.options or dialogs.OPTIONS.get(kind, [])) if kind in dialogs.PIN_OPTIONS else dialogs.OPTIONS[kind]
     featured = dialogs.FEATURE_DESCRIPTIONS.get(kind) if pin.stage == "feature" else None
     held = featured or dialogs.DESCRIPTIONS.get(kind)
+    if kind == dialogs.ITEM and options == dialogs.CUSTOMER_OPTIONS:
+        held = dialogs.CUSTOMER_DESCRIPTIONS
     descriptions = [dialogs.SIGN_OFF.get(o, "") for o in options] if kind == signoff.KIND else held
     return build(kind, pin.label or pin.subject, question_text(kind, pin), options, descriptions)
 
@@ -64,6 +66,8 @@ def make_question(kind: str, pin: Pin) -> Question:
 def question_text(kind: str, pin: Pin) -> str:
     fields = {"kind": kind, **asdict(pin)}
     check = content_hash(json.dumps(fields, sort_keys=True))[:12]
+    if kind == dialogs.ITEM and pin.options == dialogs.CUSTOMER_OPTIONS:
+        return f"{pin.detail}? Answer in your own words; this is about customer data, so nothing is drafted [{check}]"
     if kind == dialogs.ITEM:
         return f"{pin.detail}: {pin.draft}? [{check}]"
     stage = review.cap_prefix(pin.subject).rpartition(":")[2] if kind == review.CAP_DECISION else ""
@@ -123,7 +127,7 @@ def _creates_record(pending: Pending, answer: str, note: str | None) -> bool:
     if pending.kind == chores.AFTER and answer == chores.DROP:
         return note is not None
     if pending.kind == dialogs.ITEM:
-        return bool(answer.strip()) and answer != "Change"
+        return bool(answer.strip()) and answer not in ("Change", *dialogs.CUSTOMER_OPTIONS)
     if pending.kind == signoff.KIND and answer == signoff.BACK:
         return False
     if pending.kind in dialogs.RECORDED:
@@ -227,7 +231,7 @@ def decide(
     answer = dialogs.OWN_WORDS[pending.kind] if note is not None else found.answer
     if not _creates_record(pending, answer, note):
         return False
-    if pending.kind == dialogs.ITEM and answer == "Yes":
+    if pending.kind == dialogs.ITEM and answer == "Yes" and pending.draft:
         answer = pending.draft
     if pending.kind == signoff.KIND:
         _owner_signs(store, pending, by)
