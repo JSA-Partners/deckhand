@@ -6,6 +6,7 @@ from typing import Any
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from deckhand import invariants
 from deckhand.linear.client import CONFLICT_PREFIX, DuplicateId
 from deckhand.ops import (
     create_id,
@@ -19,6 +20,7 @@ from deckhand.ops import (
 )
 from deckhand.records import Record
 from deckhand.store.fake import FakeStore, WriteFailed
+from tests.test_invariants import Recording
 
 FIELDS: dict[str, Any] = {
     "team": "ACME",
@@ -148,10 +150,10 @@ AT = "2026-11-19T10:00:00.000Z"
 @settings(max_examples=200, deadline=None, derandomize=True)
 @given(operations=st.lists(operation, max_size=8), k=st.integers(min_value=1, max_value=30))
 def test_rerun_converges(operations: list[tuple], k: int) -> None:
-    clean = FakeStore(now=lambda: AT)
+    clean = Recording(now=lambda: AT)
     run(clean, operations)
 
-    broken = FakeStore(now=lambda: AT)
+    broken = Recording(now=lambda: AT)
     broken.fail_after_write(k)
     try:
         run(broken, operations)
@@ -167,6 +169,7 @@ def test_rerun_converges(operations: list[tuple], k: int) -> None:
     assert broken.snapshot() == clean.snapshot()
     relations = broken.snapshot()["relations"]
     assert len(relations) == len({tuple(edge) for edge in relations})
+    assert invariants.reruns_converge(broken.history()) == []
 
 
 def test_ensure_project_twice_writes_once() -> None:

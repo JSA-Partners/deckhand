@@ -1,18 +1,24 @@
 from __future__ import annotations
 
 import json
+import threading
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from deckhand import claims, status
+from deckhand import claims, invariants, signoff, status
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.implplan import ImplPlan
 from deckhand.store.fake import FakeStore
 from deckhand.store.state import LocalState
 from tests.test_implplan import BASE, Git, manifest
+from tests.test_invariants import Recording
 from tests.test_status import AT, FACTS
 from tests.test_step_review import PLAN, TEAM, planned, repo
 
@@ -127,3 +133,86 @@ def test_latest_breaks_a_tie_on_seq_and_at_by_the_writer():
     second = replace(Record(claims.KIND, "s1", "bob", "agent:engine", {"by": "bob"}), at=AT, seq=2)
     assert claims.latest([second, first]) == second
     assert claims.latest([first, second]) == second
+
+
+class Turns:
+    def __init__(self, order: list[str]) -> None:
+        self._order = order
+        self._done: set[str] = set()
+        self._lock = threading.Condition()
+
+    def _mine(self, who: str) -> bool:
+        while self._order and self._order[0] in self._done:
+            self._order.pop(0)
+        return not self._order or self._order[0] == who
+
+    def step(self, who: str, call: Callable[[], Any]) -> Any:
+        with self._lock:
+            self._lock.wait_for(lambda: self._mine(who))
+            try:
+                return call()
+            finally:
+                if self._order:
+                    self._order.pop(0)
+                self._lock.notify_all()
+
+    def free(self, call: Callable[[], Any]) -> Any:
+        with self._lock:
+            return call()
+
+    def finish(self, who: str) -> None:
+        with self._lock:
+            self._done.add(who)
+            self._lock.notify_all()
+
+
+class Gated:
+    def __init__(self, store: Recording, who: str, turns: Turns) -> None:
+        self._store, self._who, self._turns = store, who, turns
+
+    def assignee(self, issue: str) -> str | None:
+        return self._turns.step(self._who, lambda: self._store.assignee(issue))
+
+    def assign(self, issue: str, user: str) -> str | None:
+        return self._turns.step(self._who, lambda: self._store.assign(issue, user))
+
+    def put_record(self, issue: str, record: Record) -> None:
+        self._turns.step(self._who, lambda: self._store.put_record(issue, record))
+
+    def __getattr__(self, name: str) -> Callable[..., Any]:
+        found = getattr(self._store, name)
+        return lambda *args, **kwargs: self._turns.free(lambda: found(*args, **kwargs))
+
+
+@settings(max_examples=200, deadline=None)
+@given(order=st.permutations(["ann", "ann", "ann", "bob", "bob", "bob"]))
+def test_racing_claims_leave_one_owner_who_can_sign(order: list[str]):
+    store = Recording(viewer="ann")
+    store.create_issue("s1", "ACME", "One", "", None, [])
+    seen = store.issue("s1")
+    turns, won = Turns(list(order)), []
+
+    def race(who: str) -> None:
+        try:
+            claims.claim(Gated(store, who, turns), seen, who, who.title(), BRANCH, "story")
+            won.append(who)
+        except Refusal:
+            pass
+        finally:
+            turns.finish(who)
+
+    racers = [threading.Thread(target=race, args=(who,)) for who in ("ann", "bob")]
+    for racer in racers:
+        racer.start()
+    for racer in racers:
+        racer.join(timeout=5)
+    assert not any(racer.is_alive() for racer in racers)
+    owner = store.assignee("s1")
+    assert owner in won
+    if len(set(order[:3])) == 1:
+        assert won == [order[0]]
+    signs = [Record(signoff.KIND, "s1", "c1:d", "person:s", {"answer": signoff.SIGN, "by": who}) for who in won]
+    kept = signoff.by_owner(signs, owner)
+    assert [r.data["by"] for r in kept] == [owner]
+    store.put_record("s1", kept[0])
+    assert invariants.one_claim_wins(store.history()) == []
