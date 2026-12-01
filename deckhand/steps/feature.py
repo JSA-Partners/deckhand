@@ -174,6 +174,7 @@ class Feature:
         store, team = self._store_for_run(), team_key(parsed)
         key = features.key(team, name)
         if parsed.get("park"):
+            _unpicked(store, ops.create_id(key, features.PURPOSE))
             id = ops.ensure_project(
                 store, key, features.PURPOSE, team, name, _description(parsed["references"]), [features.FEATURE_LABEL]
             )
@@ -212,6 +213,17 @@ class Feature:
             raise Refusal(f"{features.describe(project)} is {current.value}, only a feature in planning can be parked")
         clock.stop(store, team, project)
         print(f"done: parked {project['name']}")
+
+
+def _unpicked(store: Store, id: str) -> None:
+    found = store.project(id)
+    if found is None:
+        return
+    current = features.phase(features.load(store, found))
+    if current is not Phase.PARKED:
+        raise Refusal(
+            f"{features.describe(found)} is {current.value}, not parked; a picked feature is not parked by its name"
+        )
 
 
 def _project(store: Store, id: str) -> dict:

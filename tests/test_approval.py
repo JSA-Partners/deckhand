@@ -47,6 +47,11 @@ def test_approval_screen_holds_every_part():
     )
 
 
+def test_an_item_with_no_draft_reads_not_decided_alone():
+    assert approval.item_answer([], "Greeting wording", "") == "(not decided)"
+    assert approval.item_answer([], "Greeting wording", "Yes") == "Yes (not decided)"
+
+
 def test_a_story_without_a_map_says_so():
     store = setup()
     screen = approval.screen(store, load(store))

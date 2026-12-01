@@ -140,6 +140,23 @@ def test_new_park_while_a_feature_is_open(capsys):
     assert capsys.readouterr().out == f"done: parked Beta ({create_id('ACME:Beta', 'feature')})\n"
 
 
+@pytest.mark.parametrize("started", [True, False])
+def test_new_park_refuses_the_name_of_a_feature_already_picked(started: bool):
+    store = FakeStore()
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    if started:
+        store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    store.writes.clear()
+    if not started:
+        step(store, Git()).apply(["new", *TEAM, "--name", "Alpha", "--park"])
+        assert store.writes == []
+        return
+    with pytest.raises(Refusal) as refused:
+        step(store, Git()).apply(["new", *TEAM, "--name", "Alpha", "--park"])
+    assert str(refused.value) == f"Alpha ({P1}) is planning, not parked; a picked feature is not parked by its name"
+    assert store.writes == []
+
+
 LEAD = ("set_project_lead", P1, "viewer-1")
 SETTINGS = settings.issue_id("ACME")
 ENSURED = [("create_issue", SETTINGS), ("cancel_issue", SETTINGS), ("put_record", SETTINGS, "team-settings", "ACME")]

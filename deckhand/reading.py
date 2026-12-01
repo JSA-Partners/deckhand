@@ -108,8 +108,8 @@ def read(
     groups = {"crewed": crewed, "others": others, "assigned": assigned}
     closed = frozenset(store.recorded(cuts.PULL_CLOSED))
     closing = _closing(store, team, feature, me, list(team_records.values()))
-    held = {"team_records": team_records, "closed_pulls": closed, "closing": closing}
-    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=limits, **groups, **held)
+    closes = {"team_records": team_records, "closed_pulls": closed, "closing": closing}
+    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=limits, **groups, **closes)
 
 
 def _closes(team_records: list[Record], me: str | None) -> list[queue.Item]:
