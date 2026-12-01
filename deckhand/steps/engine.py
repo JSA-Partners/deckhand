@@ -120,7 +120,7 @@ class Engine:
         linear = Poller(
             linked,
             engine.LINEAR_EVERY,
-            lambda error: linker.Linked(None, None, clock(), problem(error), linker.code_of(error)),
+            lambda error: linker.Linked(None, None, clock(), problem(error), code=linker.code_of(error)),
             "deckhand-linear",
             clock,
         )

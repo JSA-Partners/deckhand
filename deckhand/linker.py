@@ -116,15 +116,27 @@ def link(
             None,
             at,
             problem(error),
-            code_of(error),
-            local,
-            policies,
-            tuple(problems),
+            code=code_of(error),
+            local=local,
+            policies=policies,
+            problems=tuple(problems),
             broken=broken,
             configured=loaded,
         )
     contract = held_contract["url"] if held_contract else ""
-    return Linked(held, found, at, "", "", local, policies, tuple(problems), labels, broken, contract, loaded)
+    return Linked(
+        held,
+        found,
+        at,
+        error="",
+        local=local,
+        policies=policies,
+        problems=tuple(problems),
+        labels=labels,
+        broken=broken,
+        contract=contract,
+        configured=loaded,
+    )
 
 
 # The poller calls this on its timer, on a poke and on a wake alike, so the budget gates all three.
