@@ -20,6 +20,7 @@ READS = frozenset(
         "project",
         "team_projects",
         "project_issues",
+        "last_merges",
         "project_documents",
         "viewer",
     }
@@ -165,6 +166,9 @@ class CachedStore(Store):
 
     def project_issues(self, project: str) -> list[dict]:
         return self._read("project_issues", project)
+
+    def last_merges(self, projects: tuple[str, ...]) -> dict[str, str]:
+        return self._read("last_merges", projects)
 
     def project_documents(self, project: str) -> list[dict]:
         return self._read("project_documents", project)

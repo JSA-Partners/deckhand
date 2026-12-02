@@ -337,16 +337,14 @@ def released(store: Store, team: str) -> Feature | None:
     held = [p for p in team_features(store, team) if p["start_date"] and p["finished"]]
     latest = max((_dates(p) for p in held), default=None)
     # Features released on the same dates are told apart by their last merge, so only those are loaded.
-    tied = [load(store, p) for p in held if _dates(p) == latest]
-    return max(tied, key=_last_merge, default=None)
+    tied = [p for p in held if _dates(p) == latest]
+    merges = store.last_merges(tuple(p["id"] for p in tied))
+    winner = max(tied, key=lambda p: (merges[p["id"]], p["id"]), default=None)
+    return load(store, winner) if winner is not None else None
 
 
 def _dates(project: dict) -> tuple[str, str]:
     return project["target_date"] or "", project["start_date"]
-
-
-def _last_merge(feature: Feature) -> tuple[str, str]:
-    return max((s.get("completed_at") or "" for s in feature.stories), default=""), feature.project["id"]
 
 
 def parked(store: Store, team: str) -> list[dict]:

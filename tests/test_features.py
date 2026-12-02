@@ -268,7 +268,7 @@ def test_current_with_no_open_feature_loads_only_the_released_ones_on_the_latest
     counting = counting_store(fake)
     found = current(CachedStore(counting), "ACME")
     assert found is not None and found.project["name"] == "Gamma"
-    assert counting.calls["project_issues"] == 2
+    assert counting.calls["project_issues"] == 1
 
 
 def test_open_feature_loads_no_released_project(counting_store: Callable[[FakeStore], CountingStore]):

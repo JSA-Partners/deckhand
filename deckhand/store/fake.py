@@ -299,6 +299,9 @@ class FakeStore(Store):
     def archived_issues(self, project: str) -> list[str]:
         return [i["id"] for i in self._project_issues(project) if i["archived"]]
 
+    def last_merges(self, projects: tuple[str, ...]) -> dict[str, str]:
+        return {p: max((i["completed_at"] or "" for i in self.project_issues(p)), default="") for p in projects}
+
     def viewer(self) -> dict:
         return {"id": self._viewer, "name": self._name}
 
