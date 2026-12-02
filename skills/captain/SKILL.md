@@ -36,9 +36,8 @@ again until the person writes something or another item is on top.
 A `deckhand:` line that names no item is a note; say it once in one line. When the person wants a
 feature stopped, run `deckhand decide context cut PROJECT`.
 
-Before planning a feature, run `deckhand captain apply hold`; while held, a spike or draft that lands
-or asks still rings: take it, plan on. When the person pauses, run
-`deckhand captain apply release`, then read the context.
+Start each planning turn with `deckhand captain apply hold`, which lapses when the turn ends; while
+held, a spike or draft that lands or asks still rings: take it, plan on.
 
 On `deckhand: the engine stopped`, say so once and give the start command.
 

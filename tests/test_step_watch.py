@@ -70,6 +70,27 @@ def test_the_captain_watcher_rings_for_a_new_top_item(db: Path, capsys):
     assert capsys.readouterr().out == watch.QUEUE + "\n"
 
 
+@pytest.mark.parametrize(("ended", "rung"), [(True, watch.QUEUE + "\n"), (False, "")])
+def test_an_item_withheld_by_the_hold_rings_once_the_captains_turn_ends(db: Path, capsys, monkeypatch, ended, rung):
+    from deckhand.steps.hook import Hook
+
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    write(db.parent, snapshot([question("q1")]))
+    with LocalState(db) as rows:
+        rows.put(watch.HOLD, {})
+
+    def newer() -> None:
+        write(db.parent, snapshot([question("q2")]))
+
+    def stop() -> None:
+        if ended:
+            Hook().apply(["stop"])
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: newer, 4: stop}, 6)).apply(["captain"])
+    assert capsys.readouterr().out == rung
+
+
 def test_the_captain_watcher_keeps_its_top_across_a_failed_snapshot_read(db: Path, capsys):
     write(db.parent, snapshot([question("q1")]))
 
