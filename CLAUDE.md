@@ -33,7 +33,8 @@
   injection, `status.py` the snapshot kept in deckhand's local SQLite file, `standing.py` how the
   snapshot and the fleet sort into needs you, working, stopped, queued, team and done today,
   `brief.py` the brief and the status line segment, `board.py` the board's sections and rows,
-  `chores.py` the after-merge chores of a merged story and their answers, `stalls.py` a hand that
+  `chores.py` the after-merge chores of a merged story and their answers, `merged.py` a merge GitHub
+  reports, recorded and read as finished while Linear lags, `stalls.py` a hand that
   stopped before its work was done; `watch.py` when a session's watcher rings and when the
   captain's has gone silent
 - The engine: `reconcile.py` turns the fleet, the local rows and the last Linear read into the
