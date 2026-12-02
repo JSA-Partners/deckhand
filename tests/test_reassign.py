@@ -1,18 +1,23 @@
 from __future__ import annotations
 
+import subprocess
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
-from deckhand import asks, claims, config, features, fleet, queue, reading, reassign, standing
+import pytest
+
+from deckhand import asks, claims, config, features, fleet, git, queue, reading, reassign, standing
 from deckhand.actions import Launch, Remove, Resume, Stop
 from deckhand.acts import Acts
+from deckhand.linear.client import LinearError
 from deckhand.reconcile import reconcile
 from deckhand.records import HAND, Record
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
 from tests.shell import Shell, row
+from tests.test_git import repo_with_story
 from tests.test_reconcile import facts, held, launch, mail, nudge, started, story
 from tests.test_step_hand import ME, building, clone, state
 
@@ -186,9 +191,11 @@ def test_the_fresh_hand_keeps_the_old_work_on_a_ref_and_builds_from_the_pushed_b
         assert (hand.restarts, hand.short, hand.session) == (0, "1444880d", None)
     calls = shell.calls
     aside = [
-        (["git", "stash", "create"], worktree),
-        (["git", "update-ref", BACKUP, "HEAD"], worktree),
+        (["git", "add", "--all"], worktree),
+        (["git", "write-tree"], worktree),
+        (["git", "update-ref", BACKUP, ""], worktree),
         (["git", "reset", "--hard", f"origin/{OLD}"], worktree),
+        (["git", "clean", "-fd"], worktree),
     ]
     assert [call for call in calls if call in aside] == aside
     assert (["claude", "rm", "id-ACME-1"], None) in calls and (["claude", "stop", "id-ACME-1"], None) not in calls
@@ -218,3 +225,60 @@ def test_after_the_fresh_claim_a_stopped_hand_resumes_without_a_reset(clone: Pat
     store.put_record("s1", claimed(ME))
     found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),)), store)
     assert found == [nudge(store)]
+
+
+def out(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+def worked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, str]:
+    clone = repo_with_story(tmp_path, monkeypatch)
+    (clone / ".gitignore").write_text("*.log\n")
+    out(clone, "add", ".gitignore")
+    out(clone, "commit", "-q", "-m", "ignore logs")
+    worktree = git.worktree_path(clone, OLD)
+    out(clone, "worktree", "add", "-q", "-b", OLD, str(worktree))
+    (worktree / "a.txt").write_text("edited\n")
+    (worktree / "new.txt").write_text("new\n")
+    (worktree / "build.log").write_text("log\n")
+    return clone, worktree, out(clone, "rev-parse", "main").strip()
+
+
+def test_set_aside_keeps_edits_and_untracked_files_on_the_ref_and_leaves_ignored_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    clone, worktree, base = worked(tmp_path, monkeypatch)
+    reassign.set_aside(clone, OLD, base, BACKUP, git.run)
+    assert out(clone, "show", f"{BACKUP}:a.txt") == "edited\n"
+    assert out(clone, "show", f"{BACKUP}:new.txt") == "new\n"
+    assert (worktree / "a.txt").read_text() == "one\n" and not (worktree / "new.txt").exists()
+    assert (worktree / "build.log").exists()
+    assert out(worktree, "status", "--porcelain") == ""
+
+
+def test_set_aside_again_never_moves_a_kept_ref(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    clone, worktree, base = worked(tmp_path, monkeypatch)
+    reassign.set_aside(clone, OLD, base, BACKUP, git.run)
+    kept = out(clone, "rev-parse", BACKUP)
+    reassign.set_aside(clone, OLD, base, BACKUP, git.run)
+    assert out(clone, "rev-parse", BACKUP) == kept
+    assert out(clone, "show", f"{BACKUP}:new.txt") == "new\n"
+
+
+class Unreachable(FakeStore):
+    def assignee(self, issue: str) -> None:
+        raise LinearError("unreachable", "Linear did not answer")
+
+
+def test_a_fresh_launch_retried_after_a_linear_error_names_the_same_kept_ref(clone: Path, tmp_path: Path):
+    store = came_back(ME, "bob")
+    store.put_record("s1", reassign.marker("s1"))
+    db = tmp_path / "deckhand.db"
+    with LocalState(db) as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, str(clone / ".worktrees" / OLD))
+        rows.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
+        line = Acts(rows, LocalRecords(db), lambda: Unreachable(), Shell(), lambda: store).run(fresh(store, clone))
+        assert line == "ACME-1: unreachable: Linear did not answer"
+        hands = tuple(rows.hands().values())
+    found = reconcile(facts(store, hands=hands), store)
+    assert [a.backup for a in found if isinstance(a, Launch)] == [BACKUP]

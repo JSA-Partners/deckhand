@@ -74,15 +74,25 @@ def retired(sessions: list[fleet.Session], row: HandRow) -> list[Remove]:
     return [Remove(row.name, s.id, stop=False) for s in sessions if row.session and s.session_id == row.session]
 
 
-# Uncommitted edits go on the kept ref too; untracked files stay in place, since a hard reset leaves them.
+def _exists(clone: Path, ref: str, runner: git.Runner) -> bool:
+    return runner(["git", "show-ref", "--verify", "--quiet", ref], clone, None).returncode == 0
+
+
+# A kept ref is never moved, so a retried fresh start cannot replace the old work with the reset state.
 def set_aside(clone: Path, branch: str, base: str, backup: str, runner: git.Runner) -> None:
-    if runner(["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], clone, None).returncode != 0:
+    if not _exists(clone, f"refs/heads/{branch}", runner):
         return
+    kept = _exists(clone, backup, runner)
     path = git.worktree_path(clone, branch)
     if not path.exists():
-        git.call(["git", "update-ref", backup, f"refs/heads/{branch}"], clone, runner)
+        if not kept:
+            git.call(["git", "update-ref", backup, f"refs/heads/{branch}"], clone, runner)
         git.call(["git", "branch", "-f", branch, base], clone, runner)
         return
-    saved = git.call(["git", "stash", "create"], path, runner).strip()
-    git.call(["git", "update-ref", backup, saved or "HEAD"], path, runner)
+    if not kept:
+        git.call(["git", "add", "--all"], path, runner)
+        tree = git.call(["git", "write-tree"], path, runner).strip()
+        work = git.call(["git", "commit-tree", tree, "-p", "HEAD", "-m", "deckhand: kept work"], path, runner)
+        git.call(["git", "update-ref", backup, work.strip()], path, runner)
     git.call(["git", "reset", "--hard", base], path, runner)
+    git.call(["git", "clean", "-fd"], path, runner)

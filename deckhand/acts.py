@@ -161,8 +161,6 @@ class Acts:
         # A live hand is adopted as it runs; only a new start must pass the sandbox checks.
         if session is None:
             launch.check_hand(action.clone, worktree, config.local(), _protected())
-        if action.backup and session is None:
-            self._state.forget(action.name)
         kept = action.name in self._state.hands()
         self._state.want(action.name, action.ref, story["id"] if story else "", action.kind, str(worktree))
         row = self._state.hands().get(action.name)
@@ -177,6 +175,8 @@ class Acts:
         else:
             start = asks.hand_start(story, records, action.kind)
             command = self._claim(action, story, records, branch, start, kept)
+            if action.backup:
+                self._fresh(action, story["id"], str(worktree))
         output = git.call(command, worktree, self._runner)
         if start is not None:
             ops.ensure_record(self._records, start.subject, start)
@@ -210,9 +210,14 @@ class Acts:
             if added:
                 self._unmake(action.clone, worktree, branch, story["id"], tracked)
             raise
-        if action.backup:
+        if any(r.kind == reassign.STOPPED for r in self._records.records(story["id"])):
             self._records.drop(story["id"], reassign.STOPPED, story["id"])
         return command
+
+    # The old row stays until the claim lands, so a retried start keeps the name of the ref it kept.
+    def _fresh(self, action: Launch, issue: str, worktree: str) -> None:
+        self._state.forget(action.name)
+        self._state.want(action.name, action.ref, issue, action.kind, worktree)
 
     def _branch(self, clone: Path, branch: str) -> bool:
         command = ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"]
