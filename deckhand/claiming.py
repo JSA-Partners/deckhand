@@ -59,9 +59,10 @@ class Claiming:
         worktree, key = git.worktree_path(action.clone, branch), f"{LAUNCHING}{action.name}"
         saved = self._state.get(key)
         queued = saved if saved is not None and saved.get("backup") == action.backup else None
+        # A start from before a reshape still marks this machine as the holder, so only a first start is undone.
         made = queued or {
             "row": not kept,
-            "start": queue.last_start(records) is None,
+            "start": not any(r.kind == asks.HAND_START for r in records),
             "worktree": not worktree.exists() and not self._branch(action.clone, branch),
             "tracked": branch_of(records, story) is not None,
             "backup": action.backup,

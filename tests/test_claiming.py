@@ -302,3 +302,17 @@ def test_a_withdraw_of_a_saved_launch_with_no_place_drops_it_and_touches_nothing
     rows.put("launching:" + NAME, {"row": True, "start": False, "worktree": True, "tracked": False})
     assert acts(rows, db, shell).run(Withdraw(NAME, "s1", False)) is None
     assert (rows.keyed("launching:"), list(rows.hands()), shell.calls) == ({}, [NAME], [])
+
+
+def test_a_failed_claim_after_a_reshape_keeps_the_start_from_before_it(clone: Path, rows: LocalState, db: Path):
+    from deckhand import cuts
+
+    store = building()
+    start = Record(asks.HAND_START, "s1", "", "agent:hand", {"kind": queue.STORY_HAND, "session": NAME})
+    for found in (store, LocalRecords(db)):
+        found.put_record("s1", start)
+    store.put_record("s1", Record(cuts.RESHAPED, "p2", "n1", cuts.AUTHOR, {"from": "p1", "by": ME}))
+    assert queue.last_start(store.records("s1")) is None
+    store.assignee = unreachable
+    assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is not None
+    assert asks.HAND_START in kinds(db)
