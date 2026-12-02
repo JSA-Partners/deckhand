@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, claims, queue, reassign
+from deckhand import asks, claiming, claims, queue, reassign
 from deckhand.actions import Launch, Withdraw
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines, Waiting
@@ -198,8 +198,7 @@ def test_a_queued_claim_lost_to_another_operator_leaves_nothing_of_the_launch(cl
     del store.put_record
     store.assign("s1", "bob")
     bobs(store)
-    waiting = frozenset(key.removeprefix("launching:") for key in rows.keyed("launching:"))
-    seen = facts(store, hands=tuple(rows.hands().values()), launching=waiting)
+    seen = facts(store, hands=tuple(rows.hands().values()), launching=claiming.launching(rows))
     for action in [a for a in reconcile(seen, store) if a.name == NAME]:
         assert acts(rows, db, shell, store).run(action) is None
     assert (rows.hands(), kinds(db), rows.keyed("launching:")) == ({}, [reassign.TRIED], {})
@@ -332,8 +331,7 @@ def test_a_story_that_leaves_while_its_claim_waits_leaves_nothing_of_the_launch(
         store.set_issue_project("s1", "p-reshaped")
     else:
         store.set_issue_state("s1", state)
-    waiting = frozenset(key.removeprefix("launching:") for key in rows.keyed("launching:"))
-    seen = facts(store, hands=tuple(rows.hands().values()), launching=waiting)
+    seen = facts(store, hands=tuple(rows.hands().values()), launching=claiming.launching(rows))
     found = [a for a in reconcile(seen, store) if a.name == NAME]
     assert found == [Withdraw(NAME, "s1", False)]
     assert acts(rows, db, shell, store).run(found[0]) is None
@@ -348,7 +346,7 @@ def test_a_waiting_launch_whose_story_left_is_kept_while_its_hand_lives(clone: P
     assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is Waiting.CLAIM
     store.set_issue_state("s1", "Canceled")
     seen = facts(
-        store, row("ACME-1", "working", "busy"), hands=tuple(rows.hands().values()), launching=frozenset({NAME})
+        store, row("ACME-1", "working", "busy"), hands=tuple(rows.hands().values()), launching=claiming.launching(rows)
     )
     assert not any(isinstance(a, Withdraw) for a in reconcile(seen, store))
 
@@ -367,3 +365,34 @@ def test_a_withdrawn_queued_launch_never_reads_as_held_by_my_other_machine(clone
     [mark] = [r for r in LocalRecords(db).records("s1") if r.kind == reassign.TRIED]
     assert mark.data["seq"] == version
     assert not reassign.held_elsewhere(story(store, "ACME-1"), store.records("s1"), ME)
+
+
+def test_a_waiting_launch_in_a_feature_this_read_skipped_is_kept(clone: Path, rows: LocalState, db: Path):
+    from dataclasses import replace
+
+    store = building()
+    queue_claims(store)
+    assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is Waiting.CLAIM
+    seen = facts(store, hands=tuple(rows.hands().values()), launching=claiming.launching(rows))
+    assert seen.reading is not None
+    skipped = replace(seen, reading=replace(seen.reading, crewed=[]))
+    assert not any(isinstance(a, Withdraw) for a in reconcile(skipped, store))
+
+
+def test_a_waiting_launch_of_a_story_cut_from_a_retired_feature_is_taken_back(clone: Path, rows: LocalState, db: Path):
+    from dataclasses import replace
+
+    from deckhand import cuts, features, settings
+    from tests.test_feature_approval import P1
+
+    store = building()
+    queue_claims(store)
+    assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is Waiting.CLAIM
+    del store.put_record
+    cuts.cut(store, "ACME", features.of_project(store, "ACME", P1), "deadline", ME, "n1")
+    seen = facts(store, hands=tuple(rows.hands().values()), launching=claiming.launching(rows))
+    assert seen.reading is not None and seen.reading.held == []
+    recorded = {(r.kind, r.subject): r for r in store.records(settings.issue_id("ACME"))}
+    assert [a for a in reconcile(seen, store) if isinstance(a, Withdraw)] == []
+    cut = replace(seen, reading=replace(seen.reading, team_records=recorded))
+    assert [a for a in reconcile(cut, store) if isinstance(a, Withdraw)] == [Withdraw(NAME, "s1", False)]

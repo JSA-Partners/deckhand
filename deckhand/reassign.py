@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from deckhand import asks, claims, fleet, git
+from deckhand import asks, claims, cuts, features, fleet, git
 from deckhand.actions import Launch, Leave, Remove, Stop, Withdraw
 from deckhand.records import Record
 from deckhand.store.state import HandRow
@@ -93,7 +93,7 @@ def marks(
     me: str,
     rows: Mapping[str, HandRow],
     hands: Mapping[str, fleet.Session],
-    launching: frozenset[str] = frozenset(),
+    launching: Collection[str] = frozenset(),
 ) -> list[Leave | Withdraw]:
     found: list[Leave | Withdraw] = []
     for story in feature.live:
@@ -108,17 +108,32 @@ def marks(
     return found
 
 
-# A waiting launch whose story left every feature read here (cut, reshaped away, dropped) is taken back, as marks does.
+# A waiting launch is taken back only on evidence its story left: a read feature dropped or lost it, or a cut.
 def gone(
-    held: list[Feature], rows: Mapping[str, HandRow], hands: Mapping[str, fleet.Session], launching: frozenset[str]
+    held: list[Feature],
+    team_records: Mapping[tuple[str, str], Record],
+    rows: Mapping[str, HandRow],
+    hands: Mapping[str, fleet.Session],
+    launching: Mapping[str, Mapping],
 ) -> list[Withdraw]:
     live = {fleet.hand_name(s["identifier"]) for feature in held for s in feature.live}
     found = []
-    for name in sorted(launching - live):
+    for name in sorted(set(launching) - live):
         row, session = rows.get(name), hands.get(fleet.ref_of(name))
-        if row is not None and (session is None or not fleet.alive(session)):
+        if row is None or (session is not None and fleet.alive(session)):
+            continue
+        if _left(row.issue, launching[name].get("project"), held, team_records):
             found.append(Withdraw(name, row.issue, False))
     return found
+
+
+def _left(issue: str, project: object, held: list[Feature], team_records: Mapping[tuple[str, str], Record]) -> bool:
+    if any(s["id"] == issue and s["state"] in features.DROPPED for f in held for s in f.stories):
+        return True
+    if any(f.project["id"] == project and all(s["id"] != issue for s in f.stories) for f in held):
+        return True
+    cut = [subject for kind, subject in team_records if kind == cuts.KIND and subject.endswith(f":{issue}")]
+    return any(subject == cuts.subject(str(project), issue) for subject in cut) if project else bool(cut)
 
 
 def marker(issue: str, backup: str = "", tenure: int | None = None) -> Record:

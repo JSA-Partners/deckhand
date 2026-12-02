@@ -32,8 +32,8 @@ def machine(state: LocalState) -> str:
     return str(found["id"])
 
 
-def launching(state: LocalState) -> frozenset[str]:
-    return frozenset(key.removeprefix(LAUNCHING) for key in state.keyed(LAUNCHING))
+def launching(state: LocalState) -> dict[str, dict]:
+    return {key.removeprefix(LAUNCHING): saved for key, saved in state.keyed(LAUNCHING).items()}
 
 
 class Claiming:
@@ -68,6 +68,7 @@ class Claiming:
             "backup": action.backup,
             "clone": str(action.clone),
             "branch": branch,
+            "project": story["project"],
         }
         tenure = self._tenure(action, story["id"], records, kept and not made["row"])
         owner = True
