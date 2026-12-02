@@ -611,3 +611,28 @@ def test_a_map_with_two_features_open_and_none_named_is_refused(tmp_path: Path):
     with pytest.raises(Refusal, match=many):
         Stories(store).context(TEAM)
     assert store.writes == []
+
+
+APPROVED = (
+    "approved: a map now holds only the new stories, each with missed_by and cuts; a story left out of it is kept"
+)
+
+
+def test_context_names_each_story_and_says_a_map_after_approval_adds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    capsys.readouterr()
+    Stories(store).context([*TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    assert (shown["held"], shown["after_approval"]) == (
+        [{"key": "a", "ref": "ACME-1"}, {"key": "c", "ref": "ACME-2"}],
+        "",
+    )
+    approve(store, "a", "c")
+    Stories(store).context(TEAM)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2:5] == ["held: ACME-1 a", "held: ACME-2 c", APPROVED]
+    Stories(store).context([*TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["after_approval"] == APPROVED

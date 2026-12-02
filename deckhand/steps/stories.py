@@ -262,6 +262,19 @@ def _feature(store: Store, team: str, me: str, project: str, cut: list[str]) -> 
     return crew.planned(store, team, me, project, lambda f: any(_names_cut(f, c) for c in cut), outside)
 
 
+APPROVED = (
+    "approved: a map now holds only the new stories, each with missed_by and cuts; a story left out of it is kept"
+)
+
+
+def _held(feature: features.Feature) -> list[dict]:
+    found = []
+    for story in feature.live:
+        stub = next((r for r in feature.records.get(story["id"], []) if r.kind == "stub"), None)
+        found.append({"key": stub.subject if stub else "", "ref": story["identifier"]})
+    return found
+
+
 @register("stories")
 class Stories:
     def __init__(self, store: Store | None = None, runner: git.Runner = git.run) -> None:
@@ -293,6 +306,8 @@ class Stories:
         facts = {
             "feature": feature.project["name"],
             "stories": len(feature.stories),
+            "held": _held(feature),
+            "after_approval": APPROVED if feature.approval is not None else "",
             "next": planning.STORY_MAP,
             "map": SHAPE,
             "repositories": [],
@@ -307,6 +322,10 @@ class Stories:
             return
         print(f"feature: {facts['feature']}, {facts['stories']} stories")
         print(f"repositories: {known}")
+        for held in facts["held"]:
+            print(f"held: {held['ref']} {held['key']}".rstrip())
+        if facts["after_approval"]:
+            print(facts["after_approval"])
         print("map: a JSON list of objects with these fields")
         for name, meaning in SHAPE.items():
             print(f"  {name}: {meaning}")
