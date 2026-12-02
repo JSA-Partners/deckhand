@@ -4,7 +4,7 @@ from pathlib import Path
 
 from deckhand import fleet
 from deckhand.actions import Attach, Flush, Launch, Resume, Stop
-from deckhand.lines import Lines, Stories
+from deckhand.lines import Lines, Stories, Waiting
 from deckhand.retry import RETRY_AFTER
 
 NAME = "hand-ACME-1"
@@ -31,6 +31,15 @@ def test_a_name_that_failed_once_counts_one_try():
     lines = Lines()
     lines.heard(resume(), "cannot resume", 50.0)
     assert lines.failed() == {NAME: (1, 50.0)}
+
+
+def test_a_wait_keeps_the_first_pace_and_clears_once_the_launch_lands():
+    lines = Lines()
+    lines.heard(launch(), Waiting.CLAIM, 100.0)
+    lines.heard(launch(), Waiting.CLAIM, 160.0)
+    assert (lines.failed(), lines.newest()) == ({NAME: (1, 160.0)}, "")
+    lines.heard(launch(), None, 220.0)
+    assert lines.failed() == {}
 
 
 def attach() -> Attach:

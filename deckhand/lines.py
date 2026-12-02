@@ -15,7 +15,7 @@ MIRRORS = (Attach.__name__, PutDocument.__name__)
 FLUSH = Flush.__name__
 
 
-# A launch whose claim Linear has not taken yet is no failure: it is retried next tick, unshown and with no backoff.
+# A launch whose claim Linear has not taken yet is no failure: it is unshown and retried at the first backoff's pace.
 class Waiting(Enum):
     CLAIM = "claim"
 
@@ -46,6 +46,7 @@ class Lines:
     def __init__(self) -> None:
         self._held: dict[tuple[str, str, str], tuple[str, float]] = {}
         self._tries: dict[tuple[str, str, str], tuple[int, float]] = {}
+        self._waits: dict[str, float] = {}
 
     def say(self, key: str, line: str) -> None:
         self._held.pop((key, "", ""), None)
@@ -56,8 +57,10 @@ class Lines:
 
     def heard(self, action: Action, line: Heard, now: float) -> None:
         key = _key(action)
+        self._waits.pop(action.name, None)
         if isinstance(line, Waiting):
             self._forget(key)
+            self._waits[action.name] = now
             return
         if line is None:
             self._forget(key)
@@ -74,7 +77,7 @@ class Lines:
         self._tries.pop(key, None)
 
     def failed(self) -> dict[str, tuple[int, float]]:
-        found: dict[str, tuple[int, float]] = {}
+        found = {name: (1, at) for name, at in self._waits.items()}
         for (kind, name, _), (tries, last) in self._tries.items():
             if kind.startswith(START):
                 held = found.get(name, (0, last))
@@ -113,6 +116,9 @@ class Lines:
                 gone = kind == REMOVE and short not in listed
             if gone or (stories is not None and _settled(kind, name, stories)):
                 self._forget(key)
+        for name in list(self._waits):
+            if name in alive or (stories is not None and _settled(LAUNCH, name, stories)):
+                del self._waits[name]
 
     def newest(self) -> str:
         return next(reversed(self._held.values()))[0] if self._held else ""

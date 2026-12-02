@@ -17,7 +17,7 @@ from deckhand.store.state import LocalState
 from tests.shell import Shell
 from tests.test_acts import NAME, WORKTREE, a_launch, acts, argvs, db, held, kinds, rows
 from tests.test_reassign import queue_claims
-from tests.test_reconcile import facts, story
+from tests.test_reconcile import T, facts, story
 from tests.test_step_hand import ME, building, clone, state
 
 __all__ = ["clone", "db", "held", "rows", "state"]
@@ -91,7 +91,7 @@ def test_a_launch_whose_claim_is_queued_starts_no_hand_and_keeps_its_start(clone
     assert shell.launches() == [] and NAME in rows.hands() and asks.HAND_START in kinds(db)
 
 
-def test_a_launch_waiting_on_its_queued_claim_shows_no_failure_and_never_backs_off(
+def test_a_launch_waiting_on_its_queued_claim_shows_no_failure_and_never_grows_its_backoff(
     clone: Path, rows: LocalState, db: Path
 ):
     store, lines = building(), Lines()
@@ -99,7 +99,7 @@ def test_a_launch_waiting_on_its_queued_claim_shows_no_failure_and_never_backs_o
     for now in (100.0, 101.0):
         action = a_launch(store, clone)
         lines.heard(action, acts(rows, db, Shell(), store).run(action), now)
-    assert (lines.failed(), lines.newest()) == ({}, "")
+    assert (lines.failed(), lines.newest()) == ({NAME: (1, 101.0)}, "")
 
 
 def test_a_queued_claim_then_taken_leaves_nothing_of_the_launch(clone: Path, rows: LocalState, db: Path):
@@ -274,3 +274,21 @@ def test_a_refused_claim_keeps_what_was_there_before_it(clone: Path, rows: Local
     assert acts(rows, db, shell, store).run(taken(store, clone)) == "ACME-1: ACME-1 was just taken by bob"
     assert NAME in rows.hands() and asks.HAND_START in kinds(db)
     assert not any(argv[:3] in (["git", "worktree", "remove"], ["git", "branch", "-D"]) for argv in argvs(shell))
+
+
+def test_a_waiting_launch_reads_the_assignee_once_a_minute(clone: Path, rows: LocalState, db: Path):
+    store, lines, reads = building(), Lines(), []
+    with_local(store, db)
+    queue_claims(store)
+    assignee = store.assignee
+
+    def counted(issue: str) -> str | None:
+        reads.append(issue)
+        return assignee(issue)
+
+    store.assignee = counted
+    for now in [T + second for second in range(0, 65, 5)]:
+        seen = facts(store, hands=tuple(rows.hands().values()), failed=lines.failed(), now=now)
+        for action in [a for a in reconcile(seen, store) if a.name == NAME]:
+            lines.heard(action, acts(rows, db, Shell(), store).run(action), now)
+    assert len(reads) == 2
