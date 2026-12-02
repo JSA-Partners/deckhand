@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable, Mapping
 
 from deckhand import chores, features, ops, signoff, versions
-from deckhand.actions import Attach, Mirror, PutDocument
+from deckhand.actions import Attach, MarkApproved, Mirror, PutDocument
 from deckhand.records import Record, content_hash
 
 PREFIX = "mirror:"
@@ -76,6 +76,19 @@ def _story_lines(feature: features.Feature, story: dict) -> list[str]:
         status = chores.after_status(records, story["id"], n, text)[0] if planned else chores.OPEN
         items.append(f"- After merge: {text} ({status})")
     return [*lines, *([""] + items if items else [])]
+
+
+# One read per approval version retries a mark that the approver's own write lost.
+def marks(feature: features.Feature, mirrored: Mapping[str, str], me: str) -> list[MarkApproved]:
+    record = _approval(feature)
+    if record is None or feature.reapproval_due or features.owner(feature)[0] != me:
+        return []
+    project, name = feature.project["id"], str(record.data["name"])
+    digest = content_hash(json.dumps([record.version, name]))
+    key = f"{PREFIX}{project}:approved"
+    if mirrored.get(key) == digest:
+        return []
+    return [MarkApproved(f"{PREFIX}{project}", key, digest, project, name, record.at)]
 
 
 # A fresh state folder holds no map records, so it never overwrites the map with an empty one.

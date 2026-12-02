@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from datetime import date
 from enum import Enum
 
-from deckhand import implplan, ops, planning, review_gaps, signoff, versions
+from deckhand import implplan, ops, planning, review_gaps, sections, signoff, versions
 from deckhand.records import Record, content_hash, epoch
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
@@ -96,17 +95,20 @@ def _map_gaps(feature: Feature, story: dict) -> list[str]:
     return found + drafts.gaps(records, ref, needs_draft(feature, story))
 
 
-def approval_gaps(store: Store, feature: Feature, captain: bool = False) -> list[str]:
+def approval_gaps(store: Store, team: str, feature: Feature, captain: bool = False) -> list[str]:
     review = [gap.hand if captain else gap.person for gap in review_gap_list(store, feature)]
-    return [*plain_gaps(store, feature), *review]
+    return [*plain_gaps(store, team, feature), *review]
 
 
-def plain_gaps(store: Store, feature: Feature) -> list[str]:
+def plain_gaps(store: Store, team: str, feature: Feature) -> list[str]:
+    from deckhand import clock, timebox
+
     gaps = [
         f"the {name} section is not saved"
         for name in planning.SECTIONS
         if planning.section(store, feature, name) is None
-    ]
+    ] + clock.gaps(store, team, feature)
+    gaps += sections.gaps(store, feature, timebox.stopped(timebox.held()))
     live = feature.live
     if not live:
         return [*gaps, "the feature has no stories"]
@@ -348,39 +350,8 @@ def _last_merge(feature: Feature) -> tuple[str, str]:
 
 def parked(store: Store, team: str) -> list[dict]:
     held = [p for p in team_features(store, team) if not p["start_date"]]
-    return sorted(held, key=lambda p: (p["name"], p["id"]))
+    return sorted(held, key=lambda p: (p["sort_order"], p["name"], p["id"]))
 
 
 def describe(project: dict) -> str:
     return f"{project['name']} ({project['id']})"
-
-
-@dataclass(frozen=True)
-class Budget:
-    weeks: int
-    start: date
-    today: date
-
-    @property
-    def days_used(self) -> int:
-        return (self.today - self.start).days
-
-    @property
-    def budget_days(self) -> int:
-        return 7 * self.weeks
-
-    @property
-    def planning_note(self) -> bool:
-        return self.days_used > 3.5
-
-    @property
-    def over(self) -> bool:
-        return self.days_used > self.budget_days
-
-
-def budget_of(project: dict, today: date) -> Budget | None:
-    if not project["start_date"] or not project["target_date"]:
-        return None
-    start = date.fromisoformat(project["start_date"])
-    days = (date.fromisoformat(project["target_date"]) - start).days
-    return Budget(days // 7, start, today) if days in (7, 14) else None

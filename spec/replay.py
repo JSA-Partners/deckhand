@@ -15,13 +15,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from deckhand import asks, checks, claims, decisions, features, invariants, queue, review, signoff
+from deckhand import asks, checks, claims, dialogs, features, invariants, queue, review, signoff
 from deckhand.invariants import Entry
 from deckhand.policy import STAGES
 from deckhand.records import Record, epoch
 from deckhand.store import shared
 
-KINDS = {asks.HAND_START, checks.KIND, review.KIND, claims.KIND, *decisions.KINDS}
+KINDS = {asks.HAND_START, checks.KIND, review.KIND, claims.KIND, *dialogs.KINDS}
 LABELS = {
     "Approve",
     "Change",

@@ -10,7 +10,7 @@ from types import ModuleType
 
 import pytest
 
-from deckhand import decisions
+from deckhand import dialogs
 from deckhand.cli import _load_steps
 from deckhand.step import REGISTRY, VERBS, Refusal
 
@@ -83,7 +83,7 @@ def parser(module: ModuleType) -> Callable[[list[str]], dict]:
 
 
 def known_words(name: str, module: ModuleType) -> tuple[str, ...] | None:
-    return decisions.KINDS if name == "decide" else getattr(module, "ACTIONS", None)
+    return dialogs.KINDS if name == "decide" else getattr(module, "ACTIONS", None)
 
 
 @pytest.mark.parametrize("name", STEP_SKILLS)

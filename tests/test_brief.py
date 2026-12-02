@@ -47,12 +47,17 @@ def story(ref: str, state: str = "In Progress", name: str = "planning") -> dict:
     return {"ref": ref, "title": "t", "state": state, "owner": "Pat", "blocked_by": [], "stage": STAGE | {"name": name}}
 
 
+def budget(**changes) -> dict:
+    found = {"feature": "Alpha", "project": "p1", "days_used": 4, "budget_days": 7, "half": True, "over": False}
+    return found | {"recorded": True} | changes
+
+
 def held(items: list[dict], **extra) -> dict:
     stories = [story("ACME-1", name="plan review"), story("ACME-2"), story("ACME-3"), story("ACME-4", "Done")]
     base = {
         "written_at": at(0),
         "feature": "Alpha",
-        "budget": {"feature": "Alpha", "days_used": 4, "budget_days": 7, "planning_note": False},
+        "budget": budget(),
         "slots": {"used": 1, "cap": 2},
         "items": items,
         "stories": stories,
@@ -267,3 +272,13 @@ def test_a_feature_level_item_for_another_operator_reads_waiting_on_name():
 def test_a_lone_unowned_feature_adds_no_line():
     found = brief.text(held([], features=[feature("Alpha", None)]), NOW, brief.UNICODE)
     assert "Alpha, " not in found and lines(found) == lines(brief.text(held([]), NOW, brief.UNICODE))
+
+
+def test_a_feature_past_its_deadline_says_so():
+    found = lines(brief.text(held([], budget=budget(days_used=9, over=True)), NOW, brief.UNICODE))
+    assert found[-1].endswith(" · slots 1/2 · Alpha day 9 of 7, past its deadline")
+
+
+def test_a_budget_read_from_linears_dates_is_noted():
+    found = lines(brief.text(held([], budget=budget(recorded=False)), NOW, brief.UNICODE))
+    assert found[-1] == "the budget of Alpha is not recorded; read from Linear's dates"

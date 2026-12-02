@@ -31,9 +31,9 @@ def test_gather_reads_the_three_sections_and_the_answered_items():
     item(store, "s1", "Ids are UUIDs", {"answer": "Keep", "item": "Ids are UUIDs", "question": "Q?"})
     item(store, "s1", "Refunds wait", {"answer": "Change", "item": "Refunds wait", "question": "Q?"})
     found = spec.gather(store, *loaded(store))
-    assert found.contract == f"{planning.WRITTEN}\n\nPOST /orders."
-    assert found.examples == f"{planning.WRITTEN}\n\nAn order of two."
-    assert found.invariants == f"{planning.DRAFTED}\n\nTotals never go negative."
+    assert found.contract == "POST /orders."
+    assert found.examples == "An order of two."
+    assert found.invariants == "Totals never go negative."
     assert found.scope == "One\n\nOutcome."
     answered = [
         {"item": "Ids are UUIDs", "answer": "Keep", "note": None},
@@ -74,7 +74,7 @@ def test_a_missing_section_is_none_and_prints_as_not_written():
     assert (found.examples, found.invariants, found.decisions) == (None, None, [])
     assert by_heading(spec.text(found)) == [
         ("After merge", "none"),
-        ("Contract", "Written by the person.\n\nPOST /orders."),
+        ("Contract", "POST /orders."),
         ("Decisions", "not written"),
         ("Examples", "not written"),
         ("Invariants", "not written"),
@@ -107,7 +107,7 @@ def test_planning_text_prints_each_named_section_or_not_written():
     store = feature_store()
     feature, _ = loaded(store)
     assert spec.planning_text(store, feature, ("Frame", "Contract")) == (
-        "# Frame\n\nnot written\n\n# Contract\n\nWritten by the person.\n\nPOST /orders.\n"
+        "# Frame\n\nnot written\n\n# Contract\n\nPOST /orders.\n"
     )
 
 
@@ -184,9 +184,9 @@ def test_gather_returns_plain_fields_and_the_saved_section_stays_raw():
     planning.save_section(store, feature, "Examples", raw, False)
     item(store, "s1", "Ids", {"answer": "tests/\\*", "item": "Ids", "question": "Q?"})
     found = spec.gather(store, *loaded(store))
-    assert found.examples == f"{planning.WRITTEN}\n\nSee x.io, a_b."
+    assert found.examples == "See x.io, a_b."
     assert found.decisions[0]["answer"] == "tests/*"
-    assert planning.section(store, feature, "Examples") == f"{planning.WRITTEN}\n\n{raw}"
+    assert planning.section(store, feature, "Examples") == raw
 
 
 def test_the_spec_shows_after_merge_items():

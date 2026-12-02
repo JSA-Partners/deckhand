@@ -5,12 +5,14 @@ from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.store import Store
 
-SECTIONS = ("Contract", "Examples", "Invariants")
+SECTIONS = ("Contract", "Examples", "Invariants", "Pre-mortem", "Facts")
 
 
 def item_answer(records: list[Record], item: str, draft: str) -> str:
     answered = versions.answer(records, item, draft)
-    return answered if answered is not None else f"{draft} (not decided)"
+    if answered is not None:
+        return answered
+    return f"{draft} (not decided)" if draft else "(not decided)"
 
 
 def _listed(name: str, lines: list[str]) -> str:

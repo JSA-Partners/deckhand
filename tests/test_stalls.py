@@ -73,6 +73,13 @@ def test_a_second_stop_without_progress_asks():
     assert item.next == ["decide context stalled ACME-1"]
 
 
+def test_an_unrecorded_answer_after_the_start_is_not_new_work():
+    store = alpha()
+    started(store, "s1")
+    store.put_record("s1", Record("queue-time", "n1", "v", "person:s", {"kind": "lean", "recorded": False}))
+    assert not stalls.auto_restart(store.records("s1"), "story", 1)
+
+
 def test_a_stop_after_progress_restarts_automatically_again():
     store = alpha()
     started(store, "s1")

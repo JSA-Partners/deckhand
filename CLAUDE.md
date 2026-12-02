@@ -54,6 +54,13 @@
   on a story that moved out of its feature, which its writer's engine writes again on the anchor
 - `monitors/monitors.json` registers `watch.sh`, the watcher every session runs; in a session that
   is neither captain nor hand it parks rather than exits, since an exit costs a model turn
+- The budget and the close: `clock.py` a feature's clock, its budget in weeks and its days,
+  `deadline.py` the Cut, Reshape or Keep building item, `cuts.py` what a cut or a reshape does to
+  the open stories and the story-cut records, `sections.py` the Shape, Pre-mortem and Facts
+  sections and their JSON tail, `timebox.py` a spike's box, `learning.py` the plannable marks,
+  queue times and classes of miss, `close.py` the close report, its item and the check offers,
+  `dialogs.py` the dialog tables of each decision kind
+- `.claude/skills/lookout/` is for contributors and is not shipped
 - `frame.py` lays the board out to a width and `tui.py` draws it full screen, row by row in plain
   escape codes; `statusline.py` installs and removes the captain's segment in the person's status
   line, with a backup, and writes the `deckhand` launcher in deckhand's config directory; `hosts.py`
@@ -168,7 +175,8 @@ install reaches them when the next fix or feature does.
 - `checks apply` runs a hand's tests and check commands with deckhand's access, a gap the README
   names
 - Records a teammate reads live in Linear as typed snapshot attachments, one writer each, and the
-  rest live in deckhand's local SQLite file; documents hold only text a person reads
+  rest live in deckhand's local SQLite file; documents hold only text a person reads, plus the
+  JSON tail a section keeps in a `deckhand` fenced block
 - Never parse prose to decide; read typed records, and print prose only for people
 - Every skill calls the bare `deckhand`, its injection line included, which the plugin puts on
   the path, so each call matches the sandbox's exempt `deckhand *` pattern; a chained, piped or

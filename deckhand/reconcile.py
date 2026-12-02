@@ -7,7 +7,9 @@ from pathlib import Path
 from deckhand import (
     asks,
     chores,
+    close,
     crew,
+    cuts,
     delivery,
     features,
     fleet,
@@ -20,10 +22,11 @@ from deckhand import (
     stalls,
     startable,
     strays,
+    timebox,
     turns,
     wakes,
 )
-from deckhand.actions import Action, Adopt, Flush, Launch, Leave, Post, Remove, Resume, Stop
+from deckhand.actions import Action, Adopt, Close, Flush, Launch, Leave, Post, Remove, Resume, Stop
 from deckhand.features import Feature, Phase, phase
 from deckhand.launch import SPIKE
 from deckhand.policy import Policy
@@ -59,6 +62,7 @@ class Facts:
     contract: str = ""
     configured: bool = True
     outbox: int = 0
+    boxes: Mapping[str, dict] = field(default_factory=dict)
 
 
 @dataclass
@@ -116,7 +120,10 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
     reading = facts.reading
     if reading is not None and reading.me is not None:
         tick = _Tick(facts, sessions, reading.me, used(facts), set(facts.busy), set(reserved(facts)))
-        stopped = [s for held in reading.held for s in stops(held, tick.me, fleet.hands(sessions))]
+        hands = fleet.hands(sessions)
+        stopped = [s for held in reading.held for s in stops(held, tick.me, hands)]
+        stopped += cuts.actions(reading.team_records, tick.me, hands, facts.clones, reading.closed_pulls)
+        stopped += timebox.stops(facts.boxes, fleet.spikes(sessions))
         tick.acted.update(stop.name for stop in stopped)
         found += stopped
         for feature in reading.worked:
@@ -133,8 +140,14 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         for held in reading.held if facts.configured else []:
             found += _cloneless(tick, held)
         found += _mirrors(facts, reading) if facts.readable else []
+        closing = [f for f in reading.closing if facts.readable and _closes(f, tick.me)]
+        found += [Close(f.project["id"], reading.team, f) for f in closing]
         found += _spikes(tick) + _stalled_spikes(tick, store, reading.feature)
     return [action for action in found if action.name not in facts.busy]
+
+
+def _closes(feature: Feature, me: str) -> bool:
+    return close.due(feature) and features.owner(feature)[0] == me
 
 
 def _flush(facts: Facts, store: Store) -> list[Flush]:
@@ -174,9 +187,8 @@ def _mirrors(facts: Facts, reading: Reading) -> list[Action]:
     if reading.me is None:
         return []
     held = [(f, facts.contract if f is reading.feature else "") for f in [*reading.held, *reading.leaving]]
-    return [
-        action for feature, contract in held for action in mirror.due(feature, contract, facts.mirrored, reading.me)
-    ]
+    due = [action for feature, contract in held for action in mirror.due(feature, contract, facts.mirrored, reading.me)]
+    return due + [action for feature in reading.held for action in mirror.marks(feature, facts.mirrored, reading.me)]
 
 
 def _holding(facts: Facts) -> set[str]:
@@ -291,7 +303,15 @@ def _start(tick: _Tick, feature: Feature, works: list[startable.Work]) -> list[A
         restart = queue.last_start(records, launch) is not None
         if tick.backing_off(name):
             continue
-        if not chore and row is not None and row.session and row.kind == launch and tick.listed(row.session):
+        # A story reshaped since its last hand starts a fresh one, so its old session is never resumed.
+        if (
+            not chore
+            and restart
+            and row is not None
+            and row.session
+            and row.kind == launch
+            and tick.listed(row.session)
+        ):
             start = asks.hand_start(story, records, launch)
             nudge = Resume(name, row.session, row.cwd, wakes.nudge_body(), (), start, restart)
             found.append(tick.take(nudge, slot=True))
@@ -315,11 +335,12 @@ def _cloneless(tick: _Tick, feature: Feature) -> list[Action]:
 
 def _spikes(tick: _Tick) -> list[Action]:
     found = []
+    boxed = timebox.stopped(tick.facts.boxes)
     for row in tick.facts.hands.values():
         parents = Path(row.cwd).parents
         if row.kind != SPIKE or row.short or len(parents) < 2 or tick.alive(row.name) is not None:
             continue
-        if tick.free() and row.name not in tick.acted and not tick.backing_off(row.name):
+        if tick.free() and row.name not in tick.acted and row.ref not in boxed and not tick.backing_off(row.name):
             restart = any(s.name == row.name for s in tick.sessions)
             spike = Launch(row.name, row.ref, SPIKE, parents[1], None, tick.me, restart)
             found.append(tick.take(spike, slot=True))
@@ -330,7 +351,8 @@ def _spikes(tick: _Tick) -> list[Action]:
 def _stalled_spikes(tick: _Tick, store: Store, feature: Feature | None) -> list[Action]:
     asked, hands = tick.facts.asked, tick.facts.hands.values()
     due = (r for r in hands if not r.restarts or turns.failed_turn(r.turn_failures))
-    rows = [r for r in due if r.kind == SPIKE and r.short and r.ref in asked]
+    boxed = timebox.stopped(tick.facts.boxes)
+    rows = [r for r in due if r.kind == SPIKE and r.short and r.ref in asked and r.ref not in boxed]
     if feature is None or feature.stories or not tick.facts.readable or not rows:
         return []
     project = feature.project["id"]

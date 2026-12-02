@@ -4,12 +4,12 @@ import json
 import re
 import subprocess
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, decisions, features, ops, planning, spikes, tiers, versions
+from deckhand import answers, cuts, decisions, dialogs, features, ops, planning, settings, spikes, tiers, versions
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
 from deckhand.records import Record
@@ -119,6 +119,29 @@ def test_map_refuses_a_malformed_decisions_field(tmp_path: Path, bad: object):
     assert store.writes == []
 
 
+def test_a_customer_data_item_with_a_draft_refuses(tmp_path: Path):
+    store = setup()
+    store.writes.clear()
+    both = [{"item": "Keep email addresses", "draft": "Yes", "customer_data": True}]
+    with pytest.raises(Refusal, match="entry 1 decision 0 .*customer_data"):
+        run(store, tmp_path, [entry("api"), entry("ui", decisions=both)])
+    assert store.writes == []
+    bare = [{"item": "Keep email addresses", "customer_data": False}]
+    with pytest.raises(Refusal, match="entry 1 decision 0 .*customer_data"):
+        run(store, tmp_path, [entry("api"), entry("ui", decisions=bare)])
+    assert store.writes == []
+
+
+def test_a_customer_data_item_is_kept_in_the_stub_without_a_draft(tmp_path: Path):
+    store = setup()
+    held = [{"item": "Keep email addresses", "customer_data": True}, {"item": "Greeting", "draft": "Hello"}]
+    run(store, tmp_path, [entry("api", decisions=held)])
+    [stub] = [r for r in store.records(story_id("api")) if r.kind == "stub"]
+    assert stub.data["decisions"] == held
+    assert versions.customer_items(store.records(story_id("api"))) == {"Keep email addresses"}
+    assert versions.drafts(store.records(story_id("api"))) == {"Keep email addresses": "", "Greeting": "Hello"}
+
+
 def test_map_refuses_a_decision_item_named_twice(tmp_path: Path):
     store = setup()
     store.writes.clear()
@@ -222,7 +245,7 @@ def test_map_over_budget_hint_notes_but_does_not_refuse(tmp_path: Path, capsys: 
     run(store, tmp_path, [entry(f"s{n}") for n in range(9)])
     assert len(store.project_issues(P1)) == 9
     capsys.readouterr()
-    Feature(store, lambda: date(2026, 11, 17)).context([*TEAM, "--json"])
+    Feature(store, lambda: datetime(2026, 11, 17, 12, tzinfo=UTC)).context([*TEAM, "--json"])
     held = json.loads(capsys.readouterr().out)["open"][0]
     assert held["story_hint"] == {"stories": 9, "hint": 8, "over": True}
 
@@ -235,7 +258,7 @@ def approve(store: FakeStore, *keys: str) -> None:
         store.put_record(story_id(key), Record(features.APPROVAL, P1, version, "person:s", {}))
 
 
-def test_story_added_after_approval_needs_missed_by_and_a_cut(tmp_path: Path):
+def test_a_discovered_story_must_cut_one(tmp_path: Path):
     store = setup()
     run(store, tmp_path, [entry("a"), entry("c")])
     approve(store, "a", "c")
@@ -244,18 +267,58 @@ def test_story_added_after_approval_needs_missed_by_and_a_cut(tmp_path: Path):
     for bad, match in [
         (entry("b"), "missed_by"),
         (entry("b", missed_by="whim", cuts="c"), "missed_by"),
-        (entry("b", missed_by="rule"), "cuts"),
+        (entry("b", missed_by="rule"), "needs cuts"),
+        (entry("b", missed_by="rule", spends_budget=True), "unknown field spends_budget"),
         (entry("b", missed_by="rule", cuts="ghost"), "ghost"),
         (entry("b", missed_by="rule", cuts="a"), "still in the map"),
     ]:
         with pytest.raises(Refusal, match=match):
             run(store, tmp_path, [kept, bad])
     assert store.writes == []
-    run(store, tmp_path, [kept, entry("b", missed_by="rule", cuts="c")])
+
+
+def test_the_cut_story_carries_the_miss(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    approve(store, "a", "c")
+    run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="c")])
     [record] = [r for r in store.records(story_id("b")) if r.kind == "discovered"]
     assert record.data == {"missed_by": "rule", "cuts": "c"}
-    run(store, tmp_path, [kept, entry("b", missed_by="spike", spends_budget=True)])
-    assert any(r.data.get("spends_budget") for r in store.records(story_id("b")))
+    [cut] = cuts.of(store.records(settings.issue_id("ACME")), P1)
+    assert cut.subject == f"{P1}:{story_id('c')}"
+    assert (cut.data["cause"], cut.data["for"], cut.data["missed_by"]) == ("discovered", "b", "rule")
+    assert store.issue(story_id("c"))["project"] is None
+    store.writes.clear()
+    run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="c")])
+    assert store.writes == []
+
+
+def test_cuts_applies_only_to_a_story_new_after_approval(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^b cuts c, but a story is cut only after approval$"):
+        run(store, tmp_path, [entry("a"), entry("b", cuts="c")])
+    assert store.writes == []
+    run(store, tmp_path, [entry("a"), entry("b"), entry("c")])
+    approve(store, "a", "b", "c")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^b cuts c, but only a story new after approval cuts one$"):
+        run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="c")])
+    assert store.writes == []
+
+
+def test_a_reshaped_feature_map_adopts_its_moved_stories(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("b", depends_on=["a"])])
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    into, _ = cuts.reshape(store, "ACME", feature, "viewer-1", "n1")
+    store.set_project_dates(into, "2026-12-01", "2026-12-08")
+    store.writes.clear()
+    run(store, tmp_path, [entry("a"), entry("b", depends_on=["a"])])
+    assert [w for w in store.writes if w[0] == "create_issue"] == []
+    assert {s["id"] for s in store.project_issues(into)} == {story_id("a"), story_id("b")}
 
 
 def test_a_voided_approval_keeps_the_rule_for_new_stories(tmp_path: Path):
@@ -285,9 +348,8 @@ def test_plan_saves_and_prints_a_section(tmp_path: Path, capsys: pytest.CaptureF
     plan.apply(["Frame", *TEAM, "--file", str(path), "--drafted"])
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    saved = planning.section(store, feature, "Frame")
-    assert saved is not None
-    assert saved.startswith("Drafted by an agent, accepted by the person.")
+    assert planning.section(store, feature, "Frame") == "Why we plan."
+    assert planning.provenance(store, feature, "Frame") == planning.DRAFTED
     capsys.readouterr()
     plan.context(["Frame", *TEAM])
     assert "Why we plan." in capsys.readouterr().out
@@ -319,7 +381,6 @@ FIELDS = {
     "decisions",
     "missed_by",
     "cuts",
-    "spends_budget",
 }
 
 
@@ -441,7 +502,7 @@ def test_the_map_records_tier_and_chart_without_a_dialog(tmp_path: Path, monkeyp
     assert tiers.from_record(held["tier"].data) == tiers.TIERS[1]
     assert held["state-chart"].data == {"chart": chart}
     assert {r.author for r in held.values()} == {"agent:stories"}
-    assert {"tier", "state-chart"}.isdisjoint(decisions.KINDS)
+    assert {"tier", "state-chart"}.isdisjoint(dialogs.KINDS)
     assert not (tmp_path / "state" / decisions.PENDING).exists()
 
 

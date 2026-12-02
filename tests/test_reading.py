@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from datetime import date
+from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from deckhand import features, git, implplan, reading, settings, signoff
+from deckhand import close, cuts, features, git, implplan, reading, settings, signoff
 from deckhand.config import LocalConfig
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
@@ -19,14 +20,18 @@ from deckhand.store.fake import FakeStore
 from tests.origin import publish
 from tests.test_chores import opened_next, released
 from tests.test_crew import joined
-from tests.test_feature_approval import TEAM, approve_everything, setup
+from tests.test_feature_approval import P1, TEAM, approve_everything, setup
 from tests.test_implplan import manifest
 from tests.test_queue import ME, Clock, alpha, hand, started
+from tests.test_read_budget import Serve, engine_read, linear, queries
+from tests.test_read_budget import released as finished
 from tests.test_step_build import state
 
-__all__ = ["state"]
+__all__ = ["linear", "state"]
 
-DAY = date(2026, 11, 17)
+DAY = datetime(2026, 11, 17, 12, tzinfo=UTC)
+BUDGET = {"feature": "Alpha", "project": create_id("ACME:Alpha", "feature"), "days_used": 1, "budget_days": 7}
+BUDGET |= {"half": False, "over": False, "recorded": True}
 LOCAL = LocalConfig(slot_cap=1)
 MISSING = "missing credentials file: /config/linear-key"
 
@@ -64,11 +69,13 @@ def test_read_returns_the_building_facts():
         "top": None,
         "slots": {"used": 0, "cap": 1},
         "feature": "Alpha",
-        "features": [{"name": "Alpha", "owner": None, "phase": "building", "mine": True, "waiting_on": None}],
-        "budget": {"feature": "Alpha", "days_used": 1, "budget_days": 7, "planning_note": False},
+        "features": [
+            {"name": "Alpha", "owner": None, "phase": "building", "mine": True, "waiting_on": None, "budget": BUDGET}
+        ],
+        "budget": BUDGET,
         "order": [
-            story("ACME-1", "Orders", "2026-11-18T11:06:57.000Z"),
-            story("ACME-2", "Receipts", "2026-11-18T11:06:57.000Z"),
+            story("ACME-1", "Orders", "2026-11-18T11:06:59.000Z"),
+            story("ACME-2", "Receipts", "2026-11-18T11:06:59.000Z"),
         ],
         "cycle": [],
         "release": False,
@@ -273,10 +280,12 @@ def test_the_facts_name_each_open_feature_with_its_owner_and_who_it_waits_on():
     store.set_project_lead(create_id("ACME:Alpha", "feature"), ME)
     store.set_project_lead(beta, "viewer-2")
     found = read(store)
-    assert found.facts["features"] == [
+    rows = [{key: value for key, value in row.items() if key != "budget"} for row in found.facts["features"]]
+    assert rows == [
         {"name": "Alpha", "owner": ME, "phase": "building", "mine": True, "waiting_on": None},
         {"name": "Beta", "owner": "viewer-2", "phase": "planning", "mine": False, "waiting_on": "viewer-2"},
     ]
+    assert [row["budget"]["project"] for row in found.facts["features"]] == [create_id("ACME:Alpha", "feature"), beta]
 
 
 def test_only_an_operator_outside_the_crew_waits_on_the_owner_for_an_approval_due():
@@ -303,3 +312,82 @@ def test_a_started_feature_with_every_story_finished_is_not_named_in_the_over_li
     found = read(store)
     assert found.notes == [] and found.facts["feature"] == "Alpha"
     assert [f["name"] for f in found.facts["features"]] == ["Alpha"]
+
+
+def test_a_released_feature_has_no_budget():
+    store = building()
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    found = reading.read(store, lambda: store, "ACME", Fleet([]), LOCAL, datetime(2026, 12, 1, tzinfo=UTC))
+    assert found.facts["feature"] == "Alpha" and found.facts["budget"] is None
+
+
+def test_team_records_cost_no_request(linear: Serve):
+    store = building()
+    served = linear(store)
+    before = Counter(queries(served))
+    engine_read()
+    plain = Counter(queries(served)) - before
+    store.set_issue_state("s1", "Done")
+    cuts.cut(store, "ACME", features.of_project(store, "ACME", P1), "deadline", "viewer-1", "n1")
+    store.put_record("s2", Record(cuts.PULL_CLOSED, "acme-2-orders", "acme-2-orders", "agent:engine", {}))
+    before = Counter(queries(served))
+    found = engine_read()
+    assert (Counter(queries(served)) - before) - plain == Counter()
+    assert [key for key in found.team_records if key[0] == cuts.KIND] == [(cuts.KIND, f"{P1}:s2")]
+    assert found.closed_pulls == frozenset({"s2"})
+
+
+def test_a_feature_closes_while_another_is_open():
+    store = released([])
+    store.set_project_lead(P1, ME)
+    opened_next(store)
+    found = read(store)
+    assert [f["name"] for f in found.facts["features"]] == ["Beta"]
+    assert [f.project["id"] for f in found.closing if close.due(f)] == [P1]
+    assert all(f.project["id"] != P1 for f in found.held)
+
+
+def closed_record(project: str, name: str) -> Record:
+    data = {"name": name, "url": "", "classes": {}, "at": "2026-10-30T00:00:00Z", "crew": [ME]}
+    return Record(close.CLOSED, project, "1", "agent:engine", data)
+
+
+def test_closing_loads_only_unclosed_features(linear: Serve):
+    store = building()
+    home = settings.issue_id("ACME")
+    served = linear(store)
+    before = Counter(queries(served))
+    engine_read()
+    plain = Counter(queries(served)) - before
+    for n in range(5):
+        finished(store, f"Past{n}", f"2026-10-{10 + n:02d}", f"2026-10-{17 + n:02d}")
+        project = create_id(f"ACME:Past{n}", "feature")
+        store.put_record(home, Record("clock", project, "1", "person:feature", {"started": "2026-10-10T00:00:00Z"}))
+        store.put_record(home, closed_record(project, f"Past{n}"))
+    before = Counter(queries(served))
+    engine_read()
+    assert Counter(queries(served)) - before == plain
+    finished(store, "Late", "2026-11-02", "2026-11-09")
+    late = create_id("ACME:Late", "feature")
+    store.set_project_lead(late, ME)
+    store.put_record(home, Record("clock", late, "1", "person:feature", {"started": "2026-11-02T00:00:00Z"}))
+    before = Counter(queries(served))
+    found = engine_read()
+    assert [f.project["id"] for f in found.closing] == [late]
+    assert Counter(queries(served)) - before == plain + Counter({"ProjectIssues": 1})
+    store.put_record(home, closed_record(late, "Late"))
+    before = Counter(queries(served))
+    assert engine_read().closing == []
+    assert Counter(queries(served)) - before == plain
+
+
+def test_an_all_cut_feature_is_not_ready_to_release():
+    store = building()
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Canceled")
+    found = read(store)
+    assert found.feature is not None and found.feature.project["id"] == P1
+    assert found.facts["release"] is False
+    store.set_issue_state("s1", "Done")
+    assert read(store).facts["release"] is True

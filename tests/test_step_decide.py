@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -10,14 +11,20 @@ from deckhand import (
     answers,
     asks,
     chores,
+    clock,
+    close,
     crew,
+    cuts,
+    deadline,
     decisions,
     features,
     implplan,
+    learning,
     ops,
     planning,
     queue,
     review,
+    settings,
     spec,
     stalls,
     versions,
@@ -35,13 +42,18 @@ from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
+from tests.test_chores import released as chores_released
+from tests.test_clock import budgeted
 from tests.test_feature_approval import approve_everything, mapped, reviewed, setup
 from tests.test_implplan import manifest
 from tests.test_queue import alpha, started
+from tests.test_sections import sample
+from tests.times import without_times
 
 P1 = create_id("ACME:Alpha", "feature")
 
 TEAM = ["--team-key", "ACME"]
+STARTED = datetime(2026, 11, 30, 9, 15, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -122,7 +134,7 @@ def test_story_decision_pins_the_story_by_reference(state: Path, capsys):
     shown = json.loads(capsys.readouterr().out)
     record_answer(state, shown["tool_input"]["questions"][0], "Prove it in Lean")
     Decide(store).apply([shown["nonce"], *TEAM])
-    [record] = store.records("s2")
+    [record, _] = store.records("s2")
     feature = features.open_feature(store, "ACME")
     assert feature is not None
     assert (record.kind, record.subject) == ("lean", "s2")
@@ -215,11 +227,11 @@ def test_a_bare_change_records_nothing_and_the_item_is_asked_again(state: Path, 
     mapped_item(store)
     store.writes.clear()
     ask_item(store, capsys, "Change", state)
-    assert store.writes == []
+    assert without_times(store.writes) == []
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert features.approval_gaps(store, feature)[-1:] != []
-    assert "ACME-1: decision item Greeting wording is not decided" in features.approval_gaps(store, feature)
+    assert features.approval_gaps(store, "ACME", feature)[-1:] != []
+    assert "ACME-1: decision item Greeting wording is not decided" in features.approval_gaps(store, "ACME", feature)
 
 
 def test_a_changed_draft_is_asked_again(state: Path, capsys):
@@ -229,11 +241,11 @@ def test_a_changed_draft_is_asked_again(state: Path, capsys):
     gap = "ACME-1: decision item Greeting wording is not decided"
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert gap not in features.approval_gaps(store, feature)
+    assert gap not in features.approval_gaps(store, "ACME", feature)
     mapped_item(store, "'Salut'")
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert gap in features.approval_gaps(store, feature)
+    assert gap in features.approval_gaps(store, "ACME", feature)
 
 
 def test_an_item_outside_the_map_or_with_two_drafts_is_refused(state: Path):
@@ -354,7 +366,7 @@ def test_leaving_a_stalled_draft_hand_drops_its_draft_on_every_machine(state: Pa
     nonce = asked_as(store, capsys, state, ["stalled", "ACME-3"], "Leave it stopped")
     store.writes.clear()
     Decide(store).apply([nonce, *TEAM])
-    assert store.writes == [
+    assert without_times(store.writes) == [
         ("put_record", "s3", stalls.STALLED, "s3"),
         ("put_record", "s3", queue.DROPPED_DRAFT, "s3"),
     ]
@@ -422,7 +434,7 @@ def test_decide_apply_makes_no_linear_write_for_a_mirror(state: Path, capsys):
     record_answer(state, shown["tool_input"]["questions"][0], "Approve")
     store.writes.clear()
     Decide(store).apply([shown["nonce"], *TEAM])
-    assert store.writes == [("put_record", "s1", "feature-approval", P1)]
+    assert without_times(store.writes) == [("put_record", "s1", "feature-approval", P1)]
     [record] = [r for r in store.records("s1") if r.kind == "feature-approval"]
     assert (record.data["by"], record.data["name"]) == ("viewer-1", "viewer-1")
 
@@ -436,7 +448,7 @@ def test_approval_is_written_once_on_the_anchor(state: Path, capsys):
     record_answer(state, shown["tool_input"]["questions"][0], "Approve")
     store.writes.clear()
     Decide(store).apply([shown["nonce"], *TEAM])
-    assert store.writes == [("put_record", "s2", "feature-approval", P1)]
+    assert without_times(store.writes) == [("put_record", "s2", "feature-approval", P1)]
     assert [r for r in store.records("s1") if r.kind == "feature-approval"] == []
     assert capsys.readouterr().out == f"done: recorded feature-approval for {P1} on ACME-2 Receipts\n"
     feature = features.open_feature(store, "ACME")
@@ -622,7 +634,7 @@ def approved_by_bea(store: FakeStore, other: FakeStore, state: Path, capsys) -> 
     nonce = asked_as(other, capsys, state, ["feature-approval", P1], "Approve")
     other.writes.clear()
     Decide(other).apply([nonce, *TEAM])
-    assert other.writes == [("put_record", "s1", "feature-approval", P1)]
+    assert without_times(other.writes) == [("put_record", "s1", "feature-approval", P1)]
     for held in (store, other):
         feature = features.of_project(held, "ACME", P1)
         assert features.phase(feature) is features.Phase.BUILDING and not feature.reapproval_due
@@ -685,7 +697,7 @@ def test_a_joiner_sees_approval_while_the_feature_is_back_in_planning(state: Pat
     nonce = asked_as(other, capsys, state, ["feature-approval", P1], "Approve")
     other.writes.clear()
     Decide(other).apply([nonce, *TEAM])
-    assert other.writes == [("put_record", "s1", "feature-approval", P1)]
+    assert without_times(other.writes) == [("put_record", "s1", "feature-approval", P1)]
     feature = features.of_project(store, "ACME", P1)
     assert features.phase(feature) is features.Phase.BUILDING and feature.approval is not None
     assert (feature.approval.data["by"], feature.approval.data["name"]) == (BEA, "Bea")
@@ -718,10 +730,11 @@ def test_a_feature_decision_acts_on_the_feature_its_subject_names(state: Path, c
     beta = create_id("ACME:Beta", "feature")
     store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    budgeted(store, beta)
     store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
     beta_feature = features.of_project(store, "ACME", beta)
     for name in planning.SECTIONS:
-        planning.save_section(store, beta_feature, name, f"The {name} of Beta.", False)
+        planning.save_section(store, beta_feature, name, sample(name, "Beta"), False)
     mapped(store, "s3")
     target = content_hash(features.review_text(store, features.of_project(store, "ACME", beta)))
     clean = review.round_record(beta, "feature", review.RoundPlan(1, scoped=False, base_hash=""), target, [])
@@ -730,7 +743,7 @@ def test_a_feature_decision_acts_on_the_feature_its_subject_names(state: Path, c
     nonce = asked_as(store, capsys, state, ["feature-approval", beta], "Approve")
     store.writes.clear()
     Decide(store).apply([nonce, *TEAM])
-    assert store.writes == [("put_record", "s3", "feature-approval", beta)]
+    assert without_times(store.writes) == [("put_record", "s3", "feature-approval", beta)]
     assert features.phase(features.of_project(store, "ACME", beta)) is features.Phase.BUILDING
 
 
@@ -754,7 +767,7 @@ def test_join_is_recorded_once_on_the_anchor_for_the_viewer(state: Path, capsys)
     assert store.writes == []
     other.writes.clear()
     Decide(other).apply([shown["nonce"], *TEAM])
-    assert other.writes == [("put_record", "s1", "crew-join", f"{P1}:{BEA}")]
+    assert without_times(other.writes) == [("put_record", "s1", "crew-join", f"{P1}:{BEA}")]
     feature = features.open_feature(store, "ACME")
     assert feature is not None and crew.members(feature) == frozenset({"viewer-1", BEA})
     with pytest.raises(Refusal, match="already crews"):
@@ -793,4 +806,521 @@ def test_a_story_decision_acts_on_the_feature_its_story_belongs_to(
     nonce = asked_as(store, capsys, state, ["decision-item", "Greeting wording", "--story", "ACME-3"], "Yes")
     store.writes.clear()
     Decide(store).apply([nonce, *TEAM])
-    assert store.writes == [("put_record", "s3", "decision-item", versions.item_subject("Greeting wording"))]
+    assert without_times(store.writes) == [
+        ("put_record", "s3", "decision-item", versions.item_subject("Greeting wording"))
+    ]
+
+
+def test_the_budget_answer_sets_two_weeks_and_the_target_date(state: Path, capsys):
+    store = FakeStore()
+    settings.put(store, "ACME", settings.Settings())
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    clock.start(store, "ACME", store.project(P1), STARTED)
+    at = STARTED + timedelta(hours=2)
+    Decide(store, now=lambda: at).context(["budget", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    asked = shown["tool_input"]["questions"][0]
+    assert [o["label"] for o in asked["options"]] == ["One week", "Two weeks"]
+    assert asked["question"].startswith("Set the budget of Alpha? [")
+    record_answer(state, asked, "Two weeks")
+    store.writes.clear()
+    Decide(store).apply([shown["nonce"], *TEAM])
+    settled = settings.issue_id("ACME")
+    assert without_times(store.writes) == [
+        ("set_project_dates", P1, "2026-11-30", "2026-12-14"),
+        ("put_record", settled, "budget", P1),
+    ]
+    [held] = [r for r in store.records(settled) if r.kind == "budget"]
+    assert (held.version, held.data["answer"], held.data["weeks"]) == ("2026-11-30T11:15:00Z", "Two weeks", 2)
+    assert clock.of(store, "ACME", store.project(P1), at).weeks == 2
+    [timed] = [r for r in store.records(settled) if r.kind == learning.QUEUE_TIME]
+    assert timed.data["project"] == P1
+    assert learning.queue_times(store, "ACME", features.of_project(store, "ACME", P1)) == [timed]
+
+
+def test_an_answer_off_the_budget_options_is_refused(state: Path, capsys):
+    store = FakeStore()
+    settings.put(store, "ACME", settings.Settings())
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    clock.start(store, "ACME", store.project(P1), STARTED)
+    Decide(store, now=lambda: STARTED).context(["budget", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], "Three weeks")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="not one of One week, Two weeks"):
+        Decide(store).apply([shown["nonce"], *TEAM])
+    assert store.writes == []
+
+
+def test_a_budget_answered_after_approval_is_refused(state: Path, capsys):
+    store = FakeStore()
+    settings.put(store, "ACME", settings.Settings())
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    clock.start(store, "ACME", store.project(P1), STARTED)
+    store.create_issue("s1", "ACME", "One", "Outcome.", P1, [])
+    Decide(store, now=lambda: STARTED).context(["budget", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], "Two weeks")
+    store.put_record("s1", Record("feature-approval", P1, "1", "person:s", {}))
+    store.writes.clear()
+    with pytest.raises(Refusal, match="its budget is set only in planning"):
+        Decide(store).apply([shown["nonce"], *TEAM])
+    assert store.writes == []
+
+
+@pytest.mark.parametrize(
+    "extra,named",
+    [(["--story", "ACME-1"], "--story"), (["--item", "1"], "--item"), (["--stage", "plan"], "--stage")],
+)
+def test_the_budget_refuses_flags_it_does_not_take(state: Path, extra: list[str], named: str):
+    store = FakeStore()
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    store.writes.clear()
+    with pytest.raises(Refusal, match=f"{named} does not apply to budget"):
+        Decide(store, now=lambda: STARTED).context(["budget", P1, *extra, *TEAM])
+    assert store.writes == []
+
+
+OVER = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+
+
+def cut_asked(store: FakeStore, capsys, state: Path, answer: str, now: datetime = OVER) -> str:
+    Decide(store, now=lambda: now).context([deadline.KIND, P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], answer)
+    return shown["nonce"]
+
+
+def test_cut_drops_every_open_story(state: Path, capsys):
+    store = alpha()
+    store.set_issue_state("s1", "Done")
+    nonce = cut_asked(store, capsys, state, deadline.CUT)
+    store.writes.clear()
+    Decide(store, now=lambda: OVER).apply([nonce, *TEAM])
+    settled = settings.issue_id("ACME")
+    assert without_times(store.writes) == [
+        ("put_record", settled, cuts.KIND, f"{P1}:s2"),
+        ("set_issue_project", "s2", None),
+        ("put_record", settled, deadline.KIND, P1),
+    ]
+    [held] = [r for r in store.records(settled) if r.kind == deadline.KIND]
+    assert (held.data["answer"], held.data["stories"], held.data["into"]) == (deadline.CUT, ["s2"], "")
+    [cut] = cuts.of(store.records(settled), P1)
+    assert (cut.version, cut.data["cause"]) == (nonce, "deadline")
+    assert store.issue("s1")["project"] == P1
+    assert features.phase(features.of_project(store, "ACME", P1)) is features.Phase.RELEASED
+    assert f"done: recorded cut for {P1} on the team's settings issue" in capsys.readouterr().out
+    [timed] = [r for r in store.records(settled) if r.kind == learning.QUEUE_TIME]
+    assert timed.data["project"] == P1
+    assert learning.queue_times(store, "ACME", features.of_project(store, "ACME", P1)) == [timed]
+
+
+def test_a_cut_before_the_deadline_is_a_withdrawal(state: Path, capsys):
+    store = alpha()
+    store.set_issue_state("s1", "Done")
+    early = datetime(2026, 11, 20, tzinfo=UTC)
+    nonce = cut_asked(store, capsys, state, deadline.CUT, early)
+    Decide(store, now=lambda: early).apply([nonce, *TEAM])
+    [cut] = cuts.of(store.records(settings.issue_id("ACME")), P1)
+    assert cut.data["cause"] == "withdrawn"
+
+
+def test_reshape_answer_moves_the_open_stories(state: Path, capsys):
+    store = alpha()
+    store.set_issue_state("s1", "Done")
+    nonce = cut_asked(store, capsys, state, deadline.RESHAPE)
+    Decide(store, now=lambda: OVER).apply([nonce, *TEAM])
+    into = create_id(f"ACME:reshaped:{P1}:{nonce}", features.PURPOSE)
+    [held] = [r for r in store.records(settings.issue_id("ACME")) if r.kind == deadline.KIND]
+    assert (held.data["answer"], held.data["stories"], held.data["into"]) == (deadline.RESHAPE, ["s2"], into)
+    assert store.issue("s2")["project"] == into
+
+
+def test_keep_building_records_nothing_and_cuts_nothing(state: Path, capsys):
+    store = alpha()
+    early = datetime(2026, 11, 20, tzinfo=UTC)
+    nonce = cut_asked(store, capsys, state, deadline.KEEP, early)
+    store.writes.clear()
+    Decide(store, now=lambda: early).apply([nonce, *TEAM])
+    assert without_times(store.writes) == []
+    assert "done: answered Keep building, no cut recorded" in capsys.readouterr().out
+
+
+def test_a_second_answer_after_the_first_lands_refuses(state: Path, capsys):
+    store = alpha()
+    store.set_issue_state("s1", "Done")
+    first = cut_asked(store, capsys, state, deadline.CUT)
+    other = store.operator("user-2", "Grace")
+    second = cut_asked(other, capsys, state, deadline.RESHAPE)
+    Decide(store, now=lambda: OVER).apply([first, *TEAM])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^already answered by viewer-1$"):
+        Decide(other, now=lambda: OVER).apply([second, *TEAM])
+    assert store.writes == [] and other.writes == []
+
+
+def outboxed(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> list[Record]:
+    queued: list[Record] = []
+    put = store.put_record
+
+    def put_record(issue: str, record: Record) -> None:
+        if record.kind in (deadline.KIND, cuts.KIND):
+            queued.append(record)
+        else:
+            put(issue, record)
+
+    monkeypatch.setattr(store, "put_record", put_record)
+    return queued
+
+
+@pytest.mark.parametrize("done", [True, False])
+def test_a_second_answer_while_the_first_waits_in_the_outbox_refuses(state: Path, capsys, monkeypatch, done: bool):
+    store = alpha()
+    if done:
+        store.set_issue_state("s1", "Done")
+    queued = outboxed(store, monkeypatch)
+    first = cut_asked(store, capsys, state, deadline.CUT)
+    other = store.operator("user-2", "Grace")
+    second = cut_asked(other, capsys, state, deadline.RESHAPE)
+    Decide(store, now=lambda: OVER).apply([first, *TEAM])
+    assert [r.kind for r in queued][-1] == deadline.KIND
+    other.writes.clear()
+    with pytest.raises(Refusal, match="^no open story is left in Alpha; it was already cut or reshaped$"):
+        Decide(other, now=lambda: OVER).apply([second, *TEAM])
+    assert other.writes == []
+    assert [p["name"] for p in features.parked(store, "ACME")] == []
+
+
+def test_a_cut_whose_record_failed_finishes_on_the_same_answer(state: Path, capsys, monkeypatch):
+    store = alpha()
+    nonce = cut_asked(store, capsys, state, deadline.CUT)
+    put, fails = store.put_record, [True]
+
+    def failing(issue: str, record: Record) -> None:
+        if record.kind == deadline.KIND and fails and fails.pop():
+            raise WriteFailed("the cut record did not land")
+        put(issue, record)
+
+    monkeypatch.setattr(store, "put_record", failing)
+    with pytest.raises(WriteFailed):
+        Decide(store, now=lambda: OVER).apply([nonce, *TEAM])
+    assert features.team_features(store, "ACME") == []
+    store.writes.clear()
+    Decide(store, now=lambda: OVER).apply([nonce, *TEAM])
+    settled = settings.issue_id("ACME")
+    assert without_times(store.writes) == [("put_record", settled, deadline.KIND, P1)]
+    [held] = [r for r in store.records(settled) if r.kind == deadline.KIND]
+    assert held.data["stories"] == ["s1", "s2"]
+    assert not decisions.pending_path(nonce, state).exists()
+
+
+def test_only_the_crew_cuts_a_feature(state: Path, capsys):
+    store = alpha()
+    store.set_project_lead(P1, "viewer-1")
+    other = store.operator("user-2", "Grace")
+    nonce = cut_asked(other, capsys, state, deadline.CUT)
+    other.writes.clear()
+    with pytest.raises(Refusal, match="^only the crew of Alpha cuts or reshapes it$"):
+        Decide(other, now=lambda: OVER).apply([nonce, *TEAM])
+    assert other.writes == []
+
+
+def drafted_again(store: FakeStore) -> None:
+    feature = features.of_project(store, "ACME", P1)
+    for name in planning.SECTIONS:
+        planning.save_section(store, feature, name, sample(name), True)
+
+
+def approved_names(store: FakeStore) -> set[str | None]:
+    feature = features.of_project(store, "ACME", P1)
+    return {planning.provenance(store, feature, name) for name in planning.SECTIONS}
+
+
+def test_approval_marks_drafted_sections_approved_and_stays_current(state: Path, tmp_path: Path, capsys):
+    store = approved_ready()
+    drafted_again(store)
+    assert approved_names(store) == {planning.DRAFTED}
+    asked_approval(store, capsys, state, "Approve")
+    assert approved_names(store) == {planning.APPROVED.format(name="viewer-1")}
+    feature = features.of_project(store, "ACME", P1)
+    assert (features.phase(feature), feature.reapproval_due) == (features.Phase.BUILDING, False)
+
+    store, other = crewed()
+    drafted_again(store)
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed_on_the_owners_machine(store, tmp_path)
+    capsys.readouterr()
+    nonce = asked_as(other, capsys, state, ["feature-approval", P1], "Approve")
+    Decide(other).apply([nonce, *TEAM])
+    for held in (store, other):
+        assert approved_names(held) == {planning.APPROVED.format(name="Bea")}
+        feature = features.of_project(held, "ACME", P1)
+        assert (features.phase(feature), feature.reapproval_due) == (features.Phase.BUILDING, False)
+
+
+def test_a_failed_mark_keeps_the_approval_drops_the_hold_and_the_owners_engine_marks_later(
+    state: Path, tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+):
+    from deckhand import mirror
+    from deckhand.acts import Acts
+    from deckhand.linear.client import LinearError
+    from deckhand.steps.decide import UNMARKED
+    from deckhand.store.local import LocalRecords
+    from tests.shell import Shell
+
+    def down(*args: object, **kwargs: object) -> None:
+        raise LinearError("INTERNAL_ERROR", "the document write failed")
+
+    store = approved_ready()
+    store.set_project_lead(P1, "viewer-1")
+    drafted_again(store)
+    with LocalState(default_path()) as rows:
+        rows.put(watch.HOLD, {})
+    nonce = asked_as(store, capsys, state, ["feature-approval", P1], "Approve")
+    working = store.put_document
+    monkeypatch.setattr(store, "put_document", down)
+    Decide(store).apply([nonce, *TEAM])
+    assert capsys.readouterr().out.splitlines() == [
+        UNMARKED,
+        f"done: recorded feature-approval for {P1} on ACME-1 Orders",
+    ]
+    assert features.phase(features.of_project(store, "ACME", P1)) is features.Phase.BUILDING
+    assert approved_names(store) == {planning.DRAFTED}
+    monkeypatch.setattr(store, "put_document", working)
+
+    with LocalState(tmp_path / "engine.db") as rows:
+        engine = Acts(rows, LocalRecords(tmp_path / "engine.db"), lambda: store, Shell())
+
+        def read(me: str) -> list:
+            done = {key: body["digest"] for key, body in rows.keyed(mirror.PREFIX).items()}
+            return mirror.marks(features.of_project(store, "ACME", P1), done, me)
+
+        assert read("viewer-2") == []
+        [mark] = read("viewer-1")
+        assert engine.run(mark) is None
+        assert approved_names(store) == {planning.APPROVED.format(name="viewer-1")}
+        assert read("viewer-1") == []
+    assert not features.of_project(store, "ACME", P1).reapproval_due
+
+
+def branch_finding(store: FakeStore) -> str:
+    item = {"lens": "correctness", "severity": "P2", "path": "a.py", "line": 1, "summary": "A hole."}
+    found = review.parse_findings(json.dumps([item | {"fix": "Fill it.", "evidence": "a.py:1", "confidence": 0.9}]))
+    store.put_record("s1", review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", found, "c1"))
+    return review.finding_id(found[0], "branch")
+
+
+def ask_finding(store: FakeStore, capsys, state: Path, answer: str, now: datetime = STARTED) -> tuple[str, str]:
+    finding = branch_finding(store)
+    Decide(store, now=lambda: now).context(["finding", "ACME-1", "--finding", finding, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], answer)
+    store.writes.clear()
+    Decide(store).apply([shown["nonce"], *TEAM])
+    return finding, shown["nonce"]
+
+
+def test_accept_plannable_records_accept_and_a_plannable_mark(state: Path, capsys):
+    store = feature_store()
+    finding, nonce = ask_finding(store, capsys, state, "Accept, plannable")
+    assert store.writes == [
+        ("put_record", "s1", "finding", finding),
+        ("put_record", "s1", learning.PLANNABLE, finding),
+        ("put_record", "s1", learning.QUEUE_TIME, nonce),
+    ]
+    [decided] = [r for r in store.records("s1") if r.kind == "finding"]
+    assert decided.data["answer"] == review.ACCEPT
+    [mark] = [r for r in store.records("s1") if r.kind == learning.PLANNABLE]
+    assert mark.data == {
+        "plannable": True,
+        "by": "viewer-1",
+        "lens": "correctness",
+        "severity": "P2",
+        "path": "a.py",
+        "line": 1,
+        "summary": "A hole.",
+    }
+    assert review.decided(store.records("s1")) == {finding: review.ACCEPT}
+
+
+def test_decline_not_plannable_marks_the_finding_not_plannable(state: Path, capsys):
+    store = feature_store()
+    finding, _ = ask_finding(store, capsys, state, "Decline, not plannable")
+    assert review.declined(store.records("s1")) == {finding}
+    [mark] = [r for r in store.records("s1") if r.kind == learning.PLANNABLE]
+    assert mark.data["plannable"] is False
+
+
+@pytest.mark.parametrize(("answer", "recorded"), [("Prove it in Lean", True), ("Not needed", False)])
+def test_every_apply_leaves_a_queue_time_record(state: Path, capsys, answer: str, recorded: bool):
+    store = feature_store()
+    shown_at = datetime(2026, 11, 30, 9, 0, 30, tzinfo=UTC)
+    Decide(store, now=lambda: shown_at).context(["lean", "ACME-2", *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    asked = shown["tool_input"]["questions"][0]
+    record_answer(state, asked, answer)
+    found = answers.find(shown["nonce"], asked["question"], state)
+    Decide(store).apply([shown["nonce"], *TEAM])
+    [held] = [r for r in store.records("s2") if r.kind == learning.QUEUE_TIME]
+    assert held.subject == shown["nonce"]
+    assert learning.queue_times(store, "ACME", features.open_feature(store, "ACME")) == [held]
+    assert held.data == {
+        "project": P1,
+        "kind": "lean",
+        "subject": "s2",
+        "shown": "2026-11-30T09:00:30.000Z",
+        "answered": iso(int(found.at * 1000)),
+        "answer": answer,
+        "recorded": recorded,
+        "by": "viewer-1",
+    }
+
+
+def test_an_answer_in_own_words_is_timed_as_own_words(state: Path, capsys):
+    store = feature_store()
+    mapped_item(store)
+    ask_item(store, capsys, "Use 'Salut'", state)
+    [held] = [r for r in store.records("s1") if r.kind == learning.QUEUE_TIME]
+    assert (held.data["answer"], held.data["recorded"]) == (learning.OWN_WORDS, True)
+
+
+def test_a_later_answer_on_a_hands_prompt_is_timed_without_a_story(state: Path, capsys):
+    prompting_spike()
+    shown = ask_prompt(capsys)
+    record_answer(state, shown["tool_input"]["questions"][0], "Later")
+    store = FakeStore()
+    Decide(store).apply([shown["nonce"]])
+    [held] = store.records(learning.QUEUE_TIME)
+    assert (held.kind, held.data["kind"], held.data["answer"], held.data["recorded"]) == (
+        learning.QUEUE_TIME,
+        queue.PROMPT,
+        "Later",
+        False,
+    )
+
+
+def test_a_prompt_answer_is_timed_under_the_open_feature(state: Path, capsys):
+    prompting_spike()
+    shown = ask_prompt(capsys)
+    record_answer(state, shown["tool_input"]["questions"][0], "Later")
+    store = feature_store()
+    Decide(store).apply([shown["nonce"], *TEAM])
+    [held] = store.records(learning.QUEUE_TIME)
+    assert held.data["project"] == P1
+    assert learning.queue_times(store, "ACME", features.open_feature(store, "ACME")) == [held]
+
+
+def test_a_prompt_answer_is_still_timed_when_two_features_are_open(state: Path, capsys):
+    prompting_spike()
+    shown = ask_prompt(capsys)
+    record_answer(state, shown["tool_input"]["questions"][0], "Later")
+    store = feature_store()
+    beta = create_id("ACME:Beta", "feature")
+    store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
+    with pytest.raises(Refusal, match="more than one feature is open"):
+        features.open_feature(store, "ACME")
+    Decide(store).apply([shown["nonce"], *TEAM])
+    [held] = store.records(learning.QUEUE_TIME)
+    assert held.data["project"] == ""
+
+
+def box_row(key: str, **changes: object) -> dict:
+    return {"minutes": 120, "asked_at": "2026-12-01T09:00:00Z", "boxes": 1, "stopped": False} | changes
+
+
+def boxed(state: Path, capsys, answer: str, **changes: object) -> tuple[FakeStore, str]:
+    store = feature_store()
+    with LocalState(default_path()) as rows:
+        rows.put("spike-box:k1", box_row("k1", **changes))
+    nonce = asked_as(store, capsys, state, ["spike-box", "k1"], answer)
+    return store, nonce
+
+
+def test_another_box_moves_the_end(state: Path, capsys):
+    store = feature_store()
+    with LocalState(default_path()) as rows:
+        rows.put("spike-box:k1", box_row("k1"))
+    Decide(store).context(["spike-box", "k1", *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    asked = shown["tool_input"]["questions"][0]
+    assert [o["label"] for o in asked["options"]] == ["Another box", "Stop it"]
+    assert [o["description"] for o in asked["options"]] == [
+        "the spike runs for one more box",
+        "the spike stops; a fact resting on it reads unverified",
+    ]
+    assert asked["question"].startswith("This spike ran past its box: spike k1? [")
+    record_answer(state, asked, "Another box")
+    store.writes.clear()
+    Decide(store).apply([shown["nonce"], *TEAM])
+    with LocalState(default_path()) as rows:
+        assert rows.get("spike-box:k1") == box_row("k1", boxes=2)
+    [timed] = store.records(learning.QUEUE_TIME)
+    assert (timed.data["kind"], timed.data["answer"], timed.data["project"]) == ("spike-box", "Another box", P1)
+    assert [w for w in store.writes if w[0] == "put_record" and w[2] != learning.QUEUE_TIME] == []
+
+
+def test_stop_it_marks_the_spike_stopped(state: Path, capsys):
+    store, nonce = boxed(state, capsys, "Stop it")
+    Decide(store).apply([nonce, *TEAM])
+    with LocalState(default_path()) as rows:
+        assert rows.get("spike-box:k1") == box_row("k1", stopped=True)
+    assert "done: recorded spike-box for k1 on the spike's time box" in capsys.readouterr().out
+
+
+def test_a_box_of_a_stopped_spike_is_refused(state: Path, capsys):
+    store = feature_store()
+    with LocalState(default_path()) as rows:
+        rows.put("spike-box:k1", box_row("k1", stopped=True))
+        rows.put("spike-box:k3", box_row("k3"))
+    with pytest.raises(Refusal, match="^spike k1 is already stopped$"):
+        Decide(store).context(["spike-box", "k1", *TEAM])
+    with pytest.raises(Refusal, match="^no time box is recorded for spike k2$"):
+        Decide(store).context(["spike-box", "k2", *TEAM])
+
+
+def closed_alpha() -> FakeStore:
+    store = chores_released([])
+    store.set_project_lead(P1, "viewer-1")
+    store.put_record("s1", Record("discovered", "orders", "1", "agent:map", {"missed_by": "example"}))
+    past = create_id("ACME:Past", "feature")
+    data = {"name": "Past", "url": "", "classes": {"missed:example": 1}, "at": "2026-10-01T00:00:00Z"}
+    store.put_record(settings.issue_id("ACME"), Record(close.CLOSED, past, "1", HAND, data | {"crew": ["viewer-1"]}))
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 20, tzinfo=UTC))
+    return store
+
+
+def ask(state: Path, store: FakeStore, capsys, args: list[str], choice: str) -> dict:
+    capsys.readouterr()
+    Decide(store).context([*args, *TEAM, "--json"])
+    asked = json.loads(capsys.readouterr().out)
+    question = asked["tool_input"]["questions"][0]
+    record_answer(state, question, choice)
+    Decide(store).apply([asked["nonce"], *TEAM])
+    return question
+
+
+def test_make_it_a_story_parks_a_check_feature(state: Path, capsys):
+    store = closed_alpha()
+    held = store.records(settings.issue_id("ACME"))
+    assert [o.ref for o in close.offers(held, "viewer-1")] == ["missed:example"]
+    question = ask(state, store, capsys, [close.OFFER, "missed:example"], close.MAKE)
+    assert question["question"].startswith("Seen in two features; make it a check: missed:example: seen in Past, Alpha")
+    id = create_id("ACME:check:missed:example", features.PURPOSE)
+    made = store.project(id)
+    assert made is not None
+    assert (made["name"], made["start_date"], made["labels"]) == ("Check: missed:example", None, [FEATURE_LABEL])
+    assert all(part in made["description"] for part in ("Past, Alpha", "a lint rule, else a type"))
+    [decided] = [r for r in store.records(settings.issue_id("ACME")) if r.kind == close.OFFER]
+    assert (decided.subject, decided.version, decided.data["project"]) == ("missed:example", P1, id)
+    assert close.offers(store.records(settings.issue_id("ACME")), "viewer-1") == []
+
+
+@pytest.mark.parametrize(("choice", "left"), [(close.LATER, 1), (close.DONE, 0)])
+def test_done_clears_the_close_item_and_later_records_nothing(state: Path, capsys, choice: str, left: int):
+    store = closed_alpha()
+    ask(state, store, capsys, [close.KIND, P1], choice)
+    held = store.records(settings.issue_id("ACME"))
+    assert [i.ref for i in close.items(held, "viewer-1")] == ["Past", *(["Alpha"] * left)]
+    assert len([r for r in held if r.kind == close.KIND]) == 1 - left

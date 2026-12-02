@@ -5,12 +5,12 @@ import json
 import sqlite3
 import sys
 import tempfile
-from datetime import date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, checks, config, fleet, launch, reading, status, watch
+from deckhand import answers, checks, close, config, features, fleet, launch, reading, status, watch
 from deckhand.git import GitError
 from deckhand.records import HAND, Record, iso
 from deckhand.step import REGISTRY, Refusal
@@ -25,7 +25,8 @@ from deckhand.store.local import default_path
 from deckhand.store.state import STALE_AFTER, LocalState
 from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
-from tests.test_feature_approval import P1, TEAM, setup
+from tests.test_clock import started
+from tests.test_feature_approval import P1, TEAM, approve_everything, setup
 from tests.test_queue import asked
 from tests.test_status import write
 from tests.test_step_hand import ME, building, clone, state
@@ -33,7 +34,7 @@ from tests.test_step_review import answer
 
 __all__ = ["clone", "state"]
 
-DAY = date(2026, 11, 17)
+DAY = datetime(2026, 11, 17, 12, tzinfo=UTC)
 NOW = 1795000000.0
 
 
@@ -43,10 +44,10 @@ def beat(at: float = NOW) -> None:
 
 
 def engine_wrote(
-    store: FakeStore, shell: Shell | None = None, person: object = None, today: date = DAY, clock: float = NOW
+    store: FakeStore, shell: Shell | None = None, person: object = None, now: datetime = DAY, clock: float = NOW
 ) -> None:
     read = fleet.sessions(shell or Shell())
-    found = reading.read(store, lambda: person or store, "ACME", read, config.local(), today)
+    found = reading.read(store, lambda: person or store, "ACME", read, config.local(), now)
     shown = status.snapshot(iso(int(clock * 1000)), "ACME", found.facts, found.waiting, read.sessions, found.me is None)
     write(answers.state_dir(), shown)
     beat(clock)
@@ -304,9 +305,13 @@ def test_a_teammates_started_story_is_never_a_stopped_hand(clone: Path, capsys: 
     assert output([], capsys).startswith("◐ 0 working · ○ 1 queued · nothing needs you")
 
 
-def test_planning_past_half_the_week_shows_in_the_brief(clone: Path, capsys: pytest.CaptureFixture[str]):
-    engine_wrote(setup(), today=date(2026, 11, 20))
+def test_the_brief_shows_days_against_the_budget(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    started(store, "2026-11-16T09:00:00Z")
+    engine_wrote(store, now=datetime(2026, 11, 20, 8, tzinfo=UTC))
     assert "Alpha day 4 of 7" in output([], capsys)
+    engine_wrote(store, now=datetime(2026, 11, 23, 9, tzinfo=UTC))
+    assert "Alpha day 7 of 7, past its deadline" in output([], capsys)
 
 
 def test_a_build_order_cycle_is_a_line_for_the_person(clone: Path, capsys: pytest.CaptureFixture[str]):
@@ -346,7 +351,7 @@ def test_a_malformed_snapshot_reads_as_none_yet(state: Path, bad: dict, capsys: 
 
 def seeded(state: Path, **extra) -> None:
     found = {
-        "shape": 1,
+        "shape": 2,
         "written_at": iso(int(NOW * 1000)),
         "team": "ACME",
         "feature": "Alpha",
@@ -592,3 +597,25 @@ def test_an_unreadable_install_file_still_prints_the_captain_context(
 
 def test_no_installed_captain_settings_add_no_line(state: Path, capsys: pytest.CaptureFixture[str]):
     assert output([], capsys) == "engine: not running\n"
+
+
+def test_a_released_feature_past_its_deadline_shows_no_deadline(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    approve_everything(store)
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    engine_wrote(store, now=datetime(2026, 12, 1, tzinfo=UTC))
+    shown = output([], capsys)
+    assert "past its deadline" not in shown and "day 15 of 7" not in shown
+
+
+def test_the_release_line_yields_to_the_close_item(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    engine_wrote(store)
+    assert output([], capsys).splitlines()[-1] == "ready to release: Alpha"
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), DAY)
+    engine_wrote(store)
+    shown = output([], capsys)
+    assert "ready to release" not in shown
+    assert "Alpha is closed: 2 planned, 0 discovered, 0 cut, day 1 of 7" in shown

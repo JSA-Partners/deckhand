@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 
 from deckhand import (
     asks,
     chores,
+    cuts,
     features,
     fleet,
     gaps,
@@ -206,7 +208,8 @@ def for_person(story: dict, records: list[Record], rank: int, replanning: bool =
 
 
 def last_start(records: list[Record], launch: str | None = None) -> Record | None:
-    start = max((r for r in records if r.kind == asks.HAND_START), key=lambda r: r.at, default=None)
+    starts = (r for r in cuts.after_reshape(records) if r.kind == asks.HAND_START)
+    start = max(starts, key=lambda r: r.at, default=None)
     return start if start is None or launch is None or start.data.get("kind") == launch else None
 
 
@@ -236,10 +239,13 @@ def items(
     failures: Mapping[str, int] | None = None,
     idle: frozenset[str] = frozenset(),
     elsewhere: Sequence[Feature] = (),
+    now: datetime | None = None,
 ) -> list[Item]:
     found = _after_merge([*([feature] if feature is not None else []), *elsewhere], me)
     if feature is not None:
-        found += _feature_items(store, feature, me, read, policy_for, quiet, (restarts or {}, failures or {}), idle)
+        found += _feature_items(
+            store, team, feature, me, read, policy_for, quiet, (restarts or {}, failures or {}), idle, now
+        )
     for chore in elsewhere:
         found += _chore_items(chore, me, read)
     return ranked(found)
@@ -261,6 +267,7 @@ def ranked(found: list[Item]) -> list[Item]:
 
 def _feature_items(
     store: Store,
+    team: str,
     feature: Feature,
     me: str,
     read: fleet.Fleet,
@@ -268,8 +275,9 @@ def _feature_items(
     quiet: frozenset[str],
     counts: tuple[Mapping[str, int], Mapping[str, int]],
     idle: frozenset[str],
+    now: datetime | None,
 ) -> list[Item]:
-    from deckhand import crew, feature_items, stalls
+    from deckhand import crew, deadline, feature_items, stalls
 
     restarts, failures = counts
     building = features.phase(feature) is Phase.BUILDING
@@ -296,4 +304,5 @@ def _feature_items(
         elif story["assignee"] is not None and crew.crews(feature, me):
             found += _second(story, records, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found]
-    return found + feature_items.items(store, feature, read, counts, idle, quiet, crew.role(feature, me))
+    found += feature_items.items(store, team, feature, read, counts, idle, quiet, crew.role(feature, me), now)
+    return found + (deadline.items(store, team, feature, me, now) if now is not None else [])

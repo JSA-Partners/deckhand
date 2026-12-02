@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from datetime import UTC, datetime
 
-from deckhand import answers, claims, config, features, fleet, git, inputs, launch, spikes
+from deckhand import answers, claims, clock, config, features, fleet, git, inputs, launch, spikes, timebox
 from deckhand.policy import Policy
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import require_base
@@ -11,7 +13,10 @@ from deckhand.store.local import default_path
 from deckhand.store.open import Stores
 from deckhand.store.state import LocalState
 
-USAGE = "hand takes [--team-key KEY]; context [--json], or apply spike --repository LABEL --file QUESTION.md"
+USAGE = (
+    "hand takes [--team-key KEY]; context [--json],"
+    " or apply spike --repository LABEL --file QUESTION.md [--box MINUTES]"
+)
 
 
 def _parse(args: list[str]) -> dict:
@@ -20,7 +25,7 @@ def _parse(args: list[str]) -> dict:
     for arg in rest:
         if arg == "--json":
             found["json"] = True
-        elif arg in ("--team-key", "--repository", "--file"):
+        elif arg in ("--team-key", "--repository", "--file", "--box"):
             found[arg[2:].replace("-", "_")] = next(rest, "")
         elif arg.startswith("--"):
             raise Refusal(f"unknown argument {arg}; {USAGE}")
@@ -31,9 +36,15 @@ def _parse(args: list[str]) -> dict:
 
 @register("hand")
 class Hand:
-    def __init__(self, store: Store | None = None, runner: git.Runner = git.run) -> None:
+    def __init__(
+        self,
+        store: Store | None = None,
+        runner: git.Runner = git.run,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
         self._stores = Stores(app=store)
         self._runner = runner
+        self._now = now
 
     def _app(self) -> Store:
         return self._stores("app")
@@ -65,9 +76,9 @@ class Hand:
         parsed = _parse(args)
         if parsed["words"] != ["spike"]:
             raise Refusal(f"apply takes spike; {USAGE}")
-        self._spike(team_key(parsed), parsed.get("repository", ""), parsed.get("file", ""))
+        self._spike(team_key(parsed), parsed.get("repository", ""), parsed.get("file", ""), _minutes(parsed))
 
-    def _spike(self, team: str, label: str, path: str) -> None:
+    def _spike(self, team: str, label: str, path: str, minutes: int) -> None:
         question = spikes.question_of(inputs.read(path, "--file", USAGE))
         store = self._app()
         feature = features.open_feature(store, team, claims.local_me())
@@ -97,7 +108,18 @@ class Hand:
         asked.write_text(question, encoding="utf-8")
         with LocalState(default_path()) as rows:
             rows.want(name, key, "", launch.SPIKE, str(git.worktree_path(clone, name)))
+            rows.put(timebox.ROW.format(key=key), timebox.row(minutes, clock.stamp(self._now())))
         print("asked: the engine starts it")
+
+
+def _minutes(parsed: dict) -> int:
+    given = parsed.get("box")
+    if given is None:
+        return timebox.DEFAULT
+    try:
+        return timebox.check(int(given))
+    except ValueError:
+        raise Refusal(f"--box takes {timebox.LIMITS[0]} to {timebox.LIMITS[1]} minutes") from None
 
 
 def _free_slot(read: fleet.Fleet) -> None:

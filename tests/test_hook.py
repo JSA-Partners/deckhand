@@ -162,6 +162,26 @@ def test_recommended_in_a_fixed_description_still_denies(monkeypatch, tmp_path: 
     assert deny(capsys)
 
 
+def test_a_captain_brainstorm_dialog_with_a_recommended_option_is_denied(monkeypatch, capsys):
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    assert run(monkeypatch, ["ask"], asked("Scope", ["Wide (Recommended)", "Narrow"])) == 0
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny"
+    assert out["permissionDecisionReason"] == "Mark no option as recommended in any dialog the captain shows."
+
+
+def test_a_captain_brainstorm_dialog_without_a_recommended_option_passes(monkeypatch, capsys):
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    assert run(monkeypatch, ["ask"], asked("Scope", ["Wide", "Narrow"])) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_a_plain_session_dialog_with_a_recommended_option_passes(monkeypatch, capsys):
+    monkeypatch.delenv("DECKHAND_ROLE", raising=False)
+    assert run(monkeypatch, ["ask"], asked("Scope", ["Wide (Recommended)", "Narrow"])) == 0
+    assert capsys.readouterr().out == ""
+
+
 def hook_with(monkeypatch: pytest.MonkeyPatch, store, args: list[str], payload: object, captain=None) -> int:
     from deckhand.steps.hook import Hook
 
@@ -576,7 +596,7 @@ def bash(command: object) -> dict:
     [
         "deckhand captain context",
         "deckhand",
-        'deckhand feature apply new --name "Help files" --weeks 1',
+        'deckhand feature apply new --name "Help files"',
         'deckhand review apply X resolve --reason "a; b & c"',
         "deckhand decide context decision-item 'Search & filter'",
         "deckhand plan apply Facts --file /tmp/x/facts.md --drafted",

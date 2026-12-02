@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from deckhand.features import Feature
 from deckhand.records import Record
 
 
@@ -93,6 +94,26 @@ class PutDocument:
 
 
 @dataclass(frozen=True)
+class MarkApproved:
+    name: str
+    key: str
+    digest: str
+    project: str
+    approver: str
+    approved_at: str
+
+
+@dataclass(frozen=True)
+class ClosePull:
+    name: str
+    story: str
+    ref: str
+    feature: str
+    clone: Path
+    branch: str
+
+
+@dataclass(frozen=True)
 class Heal:
     project: str
     feature: str
@@ -104,6 +125,17 @@ class Heal:
 
 
 @dataclass(frozen=True)
+class Close:
+    project: str
+    team: str
+    feature: Feature = field(compare=False, repr=False)
+
+    @property
+    def name(self) -> str:
+        return f"close:{self.project}"
+
+
+@dataclass(frozen=True)
 class Flush:
     name: str = "outbox"
     projects: tuple[tuple[str, str], ...] = ()
@@ -111,5 +143,19 @@ class Flush:
     heals: tuple[Heal, ...] = ()
 
 
-Mirror = Attach | PutDocument
-Action = Launch | Resume | Post | Stop | Remove | Adopt | Leave | Attach | PutDocument | Flush
+Mirror = Attach | PutDocument | MarkApproved
+Action = (
+    Launch
+    | Resume
+    | Post
+    | Stop
+    | Remove
+    | Adopt
+    | Leave
+    | Attach
+    | PutDocument
+    | MarkApproved
+    | ClosePull
+    | Close
+    | Flush
+)

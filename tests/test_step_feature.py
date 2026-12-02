@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 import tempfile
-from datetime import date
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -22,7 +22,7 @@ from tests.test_feature_approval import setup as approved_setup
 from tests.test_step_decide import Connected, roles_connected
 
 TEAM = ["--team-key", "ACME"]
-TODAY = date(2026, 11, 20)
+NOW = datetime(2026, 11, 20, 9, 15, tzinfo=UTC)
 
 
 class Git:
@@ -51,7 +51,7 @@ def configured() -> Path:
 def step(store: FakeStore, runner=None) -> Feature:
     if runner is None:
         configured()
-    return Feature(store, lambda: TODAY, runner or Git())
+    return Feature(store, lambda: NOW, runner or Git())
 
 
 def refreshed(clone: Path, add: bool) -> list[tuple[list[str], Path | None]]:
@@ -90,7 +90,7 @@ def test_pick_refuses_while_another_feature_is_open():
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
     store.writes.clear()
     with pytest.raises(Refusal, match="1 features are open against the team's limit of 1"):
-        step(store).apply(["pick", *TEAM, "--project", P2, "--weeks", "1"])
+        step(store).apply(["pick", *TEAM, "--project", P2])
     assert store.writes == []
 
 
@@ -100,11 +100,11 @@ def test_pick_refuses_at_the_limit_and_passes_under_it():
     for name in ("Alpha", "Beta", "Gamma"):
         parked(store, name)
     p3 = create_id("ACME:Gamma", "feature")
-    step(store).apply(["pick", *TEAM, "--project", P1, "--weeks", "1"])
-    step(store).apply(["pick", *TEAM, "--project", P2, "--weeks", "1"])
+    step(store).apply(["pick", *TEAM, "--project", P1])
+    step(store).apply(["pick", *TEAM, "--project", P2])
     store.writes.clear()
     with pytest.raises(Refusal) as refused:
-        step(store).apply(["pick", *TEAM, "--project", p3, "--weeks", "1"])
+        step(store).apply(["pick", *TEAM, "--project", p3])
     assert str(refused.value) == (
         f"2 features are open against the team's limit of 2; finish or park one first: Beta ({P2}), Alpha ({P1})"
     )
@@ -114,88 +114,115 @@ def test_pick_refuses_at_the_limit_and_passes_under_it():
 def test_new_counts_against_the_team_limit_too():
     store = FakeStore()
     settings.put(store, "ACME", settings.Settings(2, False))
-    step(store).apply(["new", *TEAM, "--name", "Alpha", "--weeks", "1"])
-    step(store).apply(["new", *TEAM, "--name", "Beta", "--weeks", "1"])
+    step(store).apply(["new", *TEAM, "--name", "Alpha"])
+    step(store).apply(["new", *TEAM, "--name", "Beta"])
     store.writes.clear()
     with pytest.raises(Refusal, match="2 features are open against the team's limit of 2"):
-        step(store).apply(["new", *TEAM, "--name", "Gamma", "--weeks", "1"])
+        step(store).apply(["new", *TEAM, "--name", "Gamma"])
     assert store.writes == []
 
 
-def test_pick_sets_dates_from_budget():
+def test_new_park_while_a_feature_is_open(capsys):
     store = FakeStore()
-    parked(store)
-    step(store).apply(["pick", *TEAM, "--project", P1, "--weeks", "2"])
-    assert store.writes[-2:] == [LEAD, ("set_project_dates", P1, "2026-11-20", "2026-12-04")]
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    store.writes.clear()
+    step(store, Git()).apply(["new", *TEAM, "--name", "Beta", "--park", "--reference", "https://example.com/a"])
+    assert store.writes == [("create_project", create_id("ACME:Beta", "feature"))]
+    held = store.project(create_id("ACME:Beta", "feature"))
+    assert (held["labels"], held["start_date"], held["target_date"], held["lead"]) == (
+        [FEATURE_LABEL],
+        None,
+        None,
+        None,
+    )
+    assert held["description"] == "Reference (not a decision):\n- https://example.com/a"
+    assert capsys.readouterr().out == f"done: parked Beta ({create_id('ACME:Beta', 'feature')})\n"
+
+
+@pytest.mark.parametrize("started", [True, False])
+def test_new_park_refuses_the_name_of_a_feature_already_picked(started: bool):
+    store = FakeStore()
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    if started:
+        store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    store.writes.clear()
+    if not started:
+        step(store, Git()).apply(["new", *TEAM, "--name", "Alpha", "--park"])
+        assert store.writes == []
+        return
+    with pytest.raises(Refusal) as refused:
+        step(store, Git()).apply(["new", *TEAM, "--name", "Alpha", "--park"])
+    assert str(refused.value) == f"Alpha ({P1}) is planning, not parked; a picked feature is not parked by its name"
+    assert store.writes == []
 
 
 LEAD = ("set_project_lead", P1, "viewer-1")
+SETTINGS = settings.issue_id("ACME")
+ENSURED = [("create_issue", SETTINGS), ("cancel_issue", SETTINGS), ("put_record", SETTINGS, "team-settings", "ACME")]
+
+
+def test_pick_starts_the_clock_with_one_week():
+    store = FakeStore()
+    parked(store)
+    step(store).apply(["pick", *TEAM, "--project", P1])
+    clocked = ("put_record", SETTINGS, "clock", P1)
+    assert store.writes[-6:] == [LEAD, *ENSURED, clocked, ("set_project_dates", P1, "2026-11-20", "2026-11-27")]
 
 
 def test_pick_and_create_set_the_lead():
     store = FakeStore()
-    step(store).apply(["new", *TEAM, "--name", "Alpha", "--weeks", "1"])
-    step(store).apply(["new", *TEAM, "--name", "Alpha", "--weeks", "1"])
+    step(store).apply(["new", *TEAM, "--name", "Alpha"])
+    step(store).apply(["new", *TEAM, "--name", "Alpha"])
     assert [w for w in store.writes if w[0] == "set_project_lead"] == [LEAD]
     step(store).apply(["park", *TEAM, "--project", P1])
     other = store.operator("viewer-2", "Bea")
     parked(other, "Beta")
     other.writes.clear()
-    step(other).apply(["pick", *TEAM, "--project", P2, "--weeks", "1"])
-    assert other.writes == [("set_project_lead", P2, "viewer-2"), ("set_project_dates", P2, "2026-11-20", "2026-11-27")]
+    step(other).apply(["pick", *TEAM, "--project", P2])
+    assert other.writes == [
+        ("set_project_lead", P2, "viewer-2"),
+        ("put_record", SETTINGS, "clock", P2),
+        ("set_project_dates", P2, "2026-11-20", "2026-11-27"),
+    ]
     assert (other.project(P2)["lead"], store.project(P1)["lead"]) == ("viewer-2", "viewer-1")
-
-
-@pytest.mark.parametrize("weeks", ["0", "3", "x", ""])
-def test_weeks_other_than_1_or_2_refuses(weeks: str):
-    store = FakeStore()
-    parked(store)
-    store.writes.clear()
-    with pytest.raises(Refusal, match="1 or 2"):
-        step(store).apply(["pick", *TEAM, "--project", P1, "--weeks", weeks])
-    assert store.writes == []
 
 
 def test_reference_marked_as_reference_in_description():
     store = FakeStore()
-    args = ["new", *TEAM, "--name", "Alpha", "--weeks", "1", "--reference", "ACME-4"]
+    args = ["new", *TEAM, "--name", "Alpha", "--reference", "ACME-4"]
     step(store).apply(args)
     step(store).apply(args)
     [made] = store.team_projects("ACME")
     assert made["id"] == create_id("ACME:Alpha", "feature")
     assert "Reference (not a decision):\n- ACME-4" in made["description"]
     assert made["labels"] == ["deckhand"]
-    assert store.writes == [("create_project", P1), LEAD, ("set_project_dates", P1, "2026-11-20", "2026-11-27")]
+    clocked = [("put_record", SETTINGS, "clock", P1), ("set_project_dates", P1, "2026-11-20", "2026-11-27")]
+    assert store.writes == [("create_project", P1), LEAD, *ENSURED, *clocked]
 
 
-def test_new_with_weeks_sets_dates_and_refuses_while_another_is_open(capsys: pytest.CaptureFixture[str]):
+def test_new_refuses_while_another_is_open():
     store = FakeStore()
-    step(store).apply(["new", *TEAM, "--name", "Alpha", "--weeks", "2"])
-    assert store.writes == [("create_project", P1), LEAD, ("set_project_dates", P1, "2026-11-20", "2026-12-04")]
-    assert capsys.readouterr().out.splitlines()[-1] == f"done: opened Alpha ({P1}), target 2026-12-04"
+    step(store).apply(["new", *TEAM, "--name", "Alpha"])
     store.writes.clear()
     with pytest.raises(Refusal, match="1 features are open against the team's limit of 1; finish or park one first"):
-        step(store).apply(["new", *TEAM, "--name", "Beta", "--weeks", "1"])
-    assert store.writes == []
-
-
-@pytest.mark.parametrize("weeks", [[], ["--weeks", "3"]])
-def test_new_refuses_without_one_or_two_weeks(weeks: list[str]):
-    store = FakeStore()
-    with pytest.raises(Refusal, match="1 or 2"):
-        step(store).apply(["new", *TEAM, "--name", "Alpha", *weeks])
+        step(store).apply(["new", *TEAM, "--name", "Beta"])
     assert store.writes == []
 
 
 def test_new_labels_a_project_an_older_run_left_unlabeled():
     store = FakeStore()
     store.create_project(P1, "ACME", "Alpha", "")
-    step(store).apply(["new", *TEAM, "--name", "Alpha", "--weeks", "1"])
+    step(store).apply(["new", *TEAM, "--name", "Alpha"])
     assert store.project(P1)["labels"] == ["deckhand"]
     assert [w[0] for w in store.writes] == [
         "create_project",
         "set_project_labels",
         "set_project_lead",
+        "create_issue",
+        "cancel_issue",
+        "put_record",
+        "put_record",
         "set_project_dates",
     ]
 
@@ -203,7 +230,7 @@ def test_new_labels_a_project_an_older_run_left_unlabeled():
 def test_park_refuses_with_an_approved_story():
     store = FakeStore()
     parked(store)
-    step(store).apply(["pick", *TEAM, "--project", P1, "--weeks", "2"])
+    step(store).apply(["pick", *TEAM, "--project", P1])
     store.create_issue("i1", "ACME", "t", "", P1, [])
     store.put_record("i1", Record("feature-approval", P1, "1", "me", {}))
     store.writes.clear()
@@ -215,7 +242,7 @@ def test_park_refuses_with_an_approved_story():
 def test_park_clears_dates():
     store = FakeStore()
     parked(store)
-    step(store).apply(["pick", *TEAM, "--project", P1, "--weeks", "2"])
+    step(store).apply(["pick", *TEAM, "--project", P1])
     step(store).apply(["park", *TEAM, "--project", P1])
     assert store.writes[-1] == ("set_project_dates", P1, None, None)
 
@@ -224,12 +251,19 @@ def test_context_json_has_phase_budget_and_parked(capsys: pytest.CaptureFixture[
     store = FakeStore()
     parked(store, "Alpha")
     parked(store, "Beta")
-    step(store).apply(["pick", *TEAM, "--project", P1, "--weeks", "1"])
+    step(store).apply(["pick", *TEAM, "--project", P1])
     capsys.readouterr()
     step(store).context([*TEAM, "--json"])
     facts = json.loads(capsys.readouterr().out)
     assert facts["open"][0]["phase"] == "planning"
-    assert facts["open"][0]["budget"] == {"days_used": 0, "budget_days": 7, "planning_note": False, "over": False}
+    assert facts["open"][0]["budget"] == {
+        "days_used": 0,
+        "budget_days": 7,
+        "half": False,
+        "over": False,
+        "set": False,
+        "recorded": True,
+    }
     assert facts["parked"] == [{"id": P2, "name": "Beta"}]
 
 
@@ -281,16 +315,17 @@ def test_context_with_two_open_features_reports_both(capsys: pytest.CaptureFixtu
     assert "more than one feature is open" in capsys.readouterr().out
 
 
-def test_context_reports_and_pick_refuses_odd_budget_dates(capsys: pytest.CaptureFixture[str]):
+def test_odd_dates_read_as_one_week_and_still_count_against_the_limit(capsys: pytest.CaptureFixture[str]):
     store = FakeStore()
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-26")
     step(store).context([*TEAM, "--json"])
-    assert json.loads(capsys.readouterr().out)["open"][0]["budget"] is None
+    budget = json.loads(capsys.readouterr().out)["open"][0]["budget"]
+    assert (budget["days_used"], budget["budget_days"], budget["recorded"]) == (4, 7, False)
     store.create_project(P2, "ACME", "Beta", "", [FEATURE_LABEL])
     store.writes.clear()
     with pytest.raises(Refusal, match="1 features are open against the team.s limit of 1"):
-        step(store).apply(["pick", *TEAM, "--project", P2, "--weeks", "1"])
+        step(store).apply(["pick", *TEAM, "--project", P2])
     assert store.writes == []
 
 
@@ -303,14 +338,14 @@ def test_a_hand_made_project_with_dates_is_not_a_feature(capsys: pytest.CaptureF
     step(store).context([*TEAM, "--json"])
     facts = json.loads(capsys.readouterr().out)
     assert (facts["open"], facts["parked"]) == ([], [{"id": P1, "name": "Alpha"}])
-    step(store).apply(["new", *TEAM, "--name", "Beta", "--weeks", "1"])
+    step(store).apply(["new", *TEAM, "--name", "Beta"])
     assert store.writes[-1] == ("set_project_dates", P2, "2026-11-20", "2026-11-27")
 
 
-@pytest.mark.parametrize("action", [["pick", "--weeks", "1"], ["park"]])
+@pytest.mark.parametrize("action", [["pick"], ["park"]])
 def test_pick_and_park_refuse_another_teams_feature_and_a_hand_made_project(action: list[str]):
     store = FakeStore()
-    step(store).apply(["new", "--team-key", "OTHER", "--name", "Alpha", "--weeks", "1"])
+    step(store).apply(["new", "--team-key", "OTHER", "--name", "Alpha"])
     store.create_project("hand", "ACME", "Hand made", "")
     store.writes.clear()
     for project in (create_id("OTHER:Alpha", "feature"), "hand"):
@@ -322,7 +357,7 @@ def test_pick_and_park_refuse_another_teams_feature_and_a_hand_made_project(acti
 def test_feature_writes_as_person(monkeypatch: pytest.MonkeyPatch):
     roles = roles_connected(monkeypatch)
     with pytest.raises(Connected):
-        Feature().apply(["new", *TEAM, "--name", "Alpha", "--weeks", "1"])
+        Feature().apply(["new", *TEAM, "--name", "Alpha"])
     assert roles == ["person"]
 
 
@@ -354,7 +389,7 @@ def test_context_names_the_input_folder_before_any_linear_read(
 
 def test_new_fetches_and_moves_the_planning_worktree_to_origin(capsys: pytest.CaptureFixture[str]):
     clone, runner, store = configured(), Git(), FakeStore()
-    step(store, runner).apply(["new", *TEAM, "--name", "Alpha", "--weeks", "1"])
+    step(store, runner).apply(["new", *TEAM, "--name", "Alpha"])
     assert runner.calls == refreshed(clone, add=True)
     assert f"read the code in: {clone / '.worktrees' / 'planning'} at abc123" in capsys.readouterr().out
 
@@ -362,7 +397,7 @@ def test_new_fetches_and_moves_the_planning_worktree_to_origin(capsys: pytest.Ca
 def test_pick_fetches_and_moves_the_planning_worktree():
     clone, runner, store = configured(), Git(), FakeStore()
     parked(store)
-    step(store, runner).apply(["pick", *TEAM, "--project", P1, "--weeks", "1"])
+    step(store, runner).apply(["pick", *TEAM, "--project", P1])
     assert runner.calls == refreshed(clone, add=True)
 
 
@@ -372,7 +407,7 @@ def test_a_refused_new_fetches_nothing():
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
     with pytest.raises(Refusal):
-        step(store, runner).apply(["new", *TEAM, "--name", "Beta", "--weeks", "1"])
+        step(store, runner).apply(["new", *TEAM, "--name", "Beta"])
     assert runner.calls == []
 
 
@@ -398,7 +433,7 @@ def test_fetch_adds_a_worktree_in_place_of_an_empty_unlisted_directory():
     assert not planning.exists()
 
 
-@pytest.mark.parametrize("action", [["fetch"], ["new", "--name", "Alpha", "--weeks", "1"]])
+@pytest.mark.parametrize("action", [["fetch"], ["new", "--name", "Alpha"]])
 def test_without_a_clone_fetch_and_new_refuse_before_any_write(action: list[str]):
     runner, store = Git(), FakeStore()
     with pytest.raises(Refusal, match="no clone is configured"):
@@ -411,7 +446,7 @@ def test_without_a_clone_pick_refuses_before_any_write():
     parked(store)
     store.writes.clear()
     with pytest.raises(Refusal, match="no clone is configured"):
-        step(store, runner).apply(["pick", *TEAM, "--project", P1, "--weeks", "1"])
+        step(store, runner).apply(["pick", *TEAM, "--project", P1])
     assert (runner.calls, store.writes) == ([], [])
 
 
@@ -451,7 +486,7 @@ def test_a_worktree_that_lost_its_git_file_never_moves_or_names_the_clone(capsys
     planning = git.worktree_path(clone, "planning")
     git.worktree_detached(clone, "planning", "main")
     (planning / ".git").unlink()
-    Feature(FakeStore(), lambda: TODAY).context(TEAM)
+    Feature(FakeStore(), lambda: NOW).context(TEAM)
     out = capsys.readouterr().out
     assert "read the code in: no planning worktree for widgets yet; fetch one" in out
     assert git.head(clone) not in out
@@ -459,3 +494,62 @@ def test_a_worktree_that_lost_its_git_file_never_moves_or_names_the_clone(capsys
     branch = subprocess.run(["git", "symbolic-ref", "--short", "HEAD"], cwd=clone, capture_output=True, text=True)
     assert branch.stdout.strip() == "main"
     assert git.is_worktree(clone, planning)
+
+
+def test_new_starts_the_clock_with_one_week(capsys: pytest.CaptureFixture[str]):
+    clone, runner, store = configured(), Git(), FakeStore()
+    step(store, runner).apply(["new", *TEAM, "--name", "Alpha"])
+    assert runner.calls == refreshed(clone, add=True)
+    assert store.writes == [
+        ("create_project", P1),
+        LEAD,
+        ("create_issue", SETTINGS),
+        ("cancel_issue", SETTINGS),
+        ("put_record", SETTINGS, "team-settings", "ACME"),
+        ("put_record", SETTINGS, "clock", P1),
+        ("set_project_dates", P1, "2026-11-20", "2026-11-27"),
+    ]
+    [held] = [r for r in store.records(SETTINGS) if r.kind == "clock"]
+    assert held.data == {"started": "2026-11-20T09:15:00Z", "by": "viewer-1"}
+    assert capsys.readouterr().out.splitlines()[-1] == f"done: opened Alpha ({P1}), target 2026-11-27"
+
+
+@pytest.mark.parametrize("action", [["new", "--name", "Alpha"], ["pick", "--project", P1]])
+def test_new_and_pick_take_no_weeks(action: list[str]):
+    store = FakeStore()
+    parked(store)
+    store.writes.clear()
+    with pytest.raises(Refusal, match="unknown argument --weeks"):
+        step(store).apply([*action, *TEAM, "--weeks", "1"])
+    assert store.writes == []
+
+
+def test_park_stops_the_clock():
+    store = FakeStore()
+    settings.put(store, "ACME", settings.Settings())
+    parked(store)
+    step(store).apply(["pick", *TEAM, "--project", P1])
+    store.writes.clear()
+    step(store).apply(["park", *TEAM, "--project", P1])
+    assert store.writes == [("put_record", SETTINGS, "clock", P1), ("set_project_dates", P1, None, None)]
+    [held] = [r for r in store.records(SETTINGS) if r.kind == "clock"]
+    assert held.data["started"] == ""
+
+
+def test_context_says_the_budget_is_not_set_and_past_its_deadline(capsys: pytest.CaptureFixture[str]):
+    store = FakeStore()
+    parked(store)
+    step(store).apply(["pick", *TEAM, "--project", P1])
+    capsys.readouterr()
+    Feature(store, lambda: NOW + timedelta(days=8), Git()).context(TEAM)
+    out = capsys.readouterr().out.splitlines()
+    assert "budget: 8 of 7 days used" in out and "past its deadline" in out
+    assert "budget not set: one week until the person sets it" in out
+
+
+def test_context_notes_a_budget_read_from_linears_dates(capsys: pytest.CaptureFixture[str]):
+    store = FakeStore()
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    store.set_project_dates(P1, "2026-11-16", "2026-11-26")
+    step(store).context(TEAM)
+    assert "the budget of Alpha is not recorded; read from Linear's dates" in capsys.readouterr().out.splitlines()

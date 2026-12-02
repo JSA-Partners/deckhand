@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-from deckhand import claims, fleet, queue
+from deckhand import asks, claims, fleet
 from deckhand.actions import Stop
 from deckhand.records import Record
 
@@ -18,8 +18,10 @@ def elsewhere_owned(story: dict, me: str) -> bool:
 
 
 # The same operator's other machine holds it; a latest claim by someone else means it was handed over.
+# A start from before a reshape still shows this machine held it, so every start counts here.
 def held_elsewhere(story: dict, records: list[Record], me: str) -> bool:
-    if story["state"] != IN_PROGRESS or story["assignee"] != me or queue.last_start(records) is not None:
+    started = any(r.kind == asks.HAND_START for r in records)
+    if story["state"] != IN_PROGRESS or story["assignee"] != me or started:
         return False
     latest = claims.latest(records)
     return latest is None or latest.data.get("by") == me

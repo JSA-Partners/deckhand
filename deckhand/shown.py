@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, datetime
 
 from deckhand import fleet, idle, queue, reading, status
 from deckhand.linear.client import LinearError
@@ -25,8 +24,8 @@ def held(facts: Facts, holding: frozenset[str]) -> tuple[frozenset[str], int, fr
 
 
 class Shown:
-    def __init__(self, team: str, state: LocalState, lines: Lines, today: Callable[[], date]) -> None:
-        self._team, self._state, self._lines, self._today = team, state, lines, today
+    def __init__(self, team: str, state: LocalState, lines: Lines) -> None:
+        self._team, self._state, self._lines = team, state, lines
         self._fleet: fleet.Fleet | None = None
         self._quiet: frozenset[str] = frozenset()
         self._idle: frozenset[str] = frozenset()
@@ -69,7 +68,7 @@ class Shown:
                 self._team,
                 read,
                 good.local,
-                self._today(),
+                datetime.fromtimestamp(good.at, UTC),
                 quiet=quiet,
                 restarts=restarts,
                 failures=failures,

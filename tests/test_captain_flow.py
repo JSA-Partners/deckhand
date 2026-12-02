@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -28,7 +27,6 @@ from tests.test_step_stories import setup as empty_feature
 
 __all__ = ["clone", "state"]
 
-DAY = date(2026, 11, 17)
 NAME = "hand-ACME-1"
 
 
@@ -59,13 +57,13 @@ class Flow:
         self.state = LocalState(default_path(), now=lambda: iso(int(self.clock() * 1000)))
         self.fleets, self.linear = FakePoller(), FakePoller()
         acts = Acts(self.state, store, lambda: store, self.world)
-        self.engine = Engine("ACME", self.state, self.fleets, self.linear, Now(acts), self.clock, lambda: DAY, 42)
+        self.engine = Engine("ACME", self.state, self.fleets, self.linear, Now(acts), self.clock, 42)
 
     def turn(self) -> None:
         self.clock.t += 1
         stores = Stores(app=self.store, person=self.store)
         self.fleets.value = fleet.sessions(self.world)
-        self.linear.value = linker.link("ACME", self.fleets.latest, self.clock, lambda: stores, lambda: DAY)
+        self.linear.value = linker.link("ACME", self.fleets.latest, self.clock, lambda: stores)
         self.fleets.at = self.clock()
         self.engine.tick()
 

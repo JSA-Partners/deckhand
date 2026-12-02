@@ -1,8 +1,24 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 
-from deckhand import answers, asks, crew, features, fleet, planning, queue, review, review_gaps, spikes, stalls, turns
+from deckhand import (
+    answers,
+    asks,
+    clock,
+    crew,
+    features,
+    fleet,
+    planning,
+    queue,
+    review,
+    review_gaps,
+    spikes,
+    stalls,
+    timebox,
+    turns,
+)
 from deckhand.features import Feature, Phase
 from deckhand.records import Record
 from deckhand.store import Store
@@ -11,35 +27,37 @@ from deckhand.store import Store
 # A crew member who did not plan the feature answers its decision items and its approval, never its planning.
 def items(
     store: Store,
+    team: str,
     feature: Feature,
     read: fleet.Fleet,
     counts: tuple[Mapping[str, int], Mapping[str, int]],
     idle: frozenset[str],
     quiet: frozenset[str],
     role: str,
+    now: datetime | None = None,
 ) -> list[queue.Item]:
-    if role == crew.CREWS:
-        ready = [i for i in _planning(store, feature) if i.lines[0] in (queue.READY, queue.REAPPROVE)]
-        return _decisions(feature) + ready
-    if role != crew.PLANS:
+    if role not in (crew.CREWS, crew.PLANS):
         return []
+    at = clock.since(store, team, feature.project)
+    planned = _planning(store, team, feature, at)
+    if role == crew.CREWS:
+        return _decisions(feature, at) + [i for i in planned if i.lines[0] in (queue.READY, queue.REAPPROVE)]
     cap = _cap(feature) if features.replanning(feature) else []
-    found = _findings(feature) + cap + _planning(store, feature)
+    found = _findings(feature) + cap + planned
     if features.phase(feature) is Phase.BUILDING:
         return found
     restarts, failures = counts
-    return found + _spikes(store, feature, read, restarts, failures, idle, quiet)
+    return found + _spikes(store, feature, read, restarts, failures, idle, quiet, now)
 
 
-def _decisions(feature: Feature) -> list[queue.Item]:
+def _decisions(feature: Feature, at: str) -> list[queue.Item]:
     gaps = features.decision_gaps(feature) if features.replanning(feature) else []
-    return [_planning_item(feature, gaps[0])] if gaps else []
+    return [_planning_item(feature, gaps[0], at)] if gaps else []
 
 
-def _planning_item(feature: Feature, line: str) -> queue.Item:
+def _planning_item(feature: Feature, line: str, at: str) -> queue.Item:
     name = feature.project["name"]
-    # A feature's start is a date with no time of day, so the planning item has no honest age to show.
-    return queue.Item("planning", 3, name, name, "", 0, [line], [queue.FEATURE_SKILL])
+    return queue.Item("planning", 3, name, name, at, 0, [line], [queue.FEATURE_SKILL])
 
 
 def _feature_records(feature: Feature) -> list[Record]:
@@ -72,19 +90,19 @@ def _cap(feature: Feature) -> list[queue.Item]:
     return [queue.Item(review.DECISION, 1, name, name, latest.at, 0, lines, next)]
 
 
-def _planning(store: Store, feature: Feature) -> list[queue.Item]:
+def _planning(store: Store, team: str, feature: Feature, at: str) -> list[queue.Item]:
     if not features.replanning(feature):
         return []
     held = features.review_outcome(feature)
     asked = {p.id for p in held.p1 if p.proposed or held.capped}
     typed = features.review_gap_list(store, feature)
     shown = [g for g in typed if not (g.kind == review_gaps.P1_KIND and g.id in asked)]
-    plain = features.plain_gaps(store, feature)
+    plain = features.plain_gaps(store, team, feature)
     covered = len(shown) < len(typed)
     found = [*plain, *(g.person for g in shown)] or (
         [] if covered else [queue.REAPPROVE if feature.reapproval_due else queue.READY]
     )
-    return [_planning_item(feature, found[0])] if found else []
+    return [_planning_item(feature, found[0], at)] if found else []
 
 
 def _spikes(
@@ -95,6 +113,7 @@ def _spikes(
     failures: Mapping[str, int],
     idle: frozenset[str],
     quiet: frozenset[str],
+    now: datetime | None,
 ) -> list[queue.Item]:
     if feature.stories:
         return []
@@ -108,6 +127,10 @@ def _spikes(
             continue
         lines = [f"spike answered, read it: {document['title']}"]
         found.append(queue.Item(queue.SPIKE, 3, key, document["title"], document["at"], 0, lines, [document["url"]]))
+    boxes = timebox.held()
+    waiting = timebox.items(boxes, feature, answered, now) if now is not None else []
+    found += waiting
+    held = {i.ref for i in waiting} | timebox.stopped(boxes)
     if read.note:
         return found
     asked = spikes.keys(answers.state_dir(), project)
@@ -119,7 +142,7 @@ def _spikes(
             lines = [f"{session.name} waits on {session.waiting_for}", *next]
             ask = [f"decide context {queue.PROMPT} {session.id}"]
             found.append(queue.Item(queue.PROMPT, 4, key, session.name, session.started_at, 0, lines, ask))
-        elif key in answered or key in quiet or restarts.get(key) == 0:
+        elif key in answered or key in held or key in quiet or restarts.get(key) == 0:
             continue
         elif key in idle and turns.failed_turn(failures.get(key, 0)):
             continue

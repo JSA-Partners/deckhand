@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 
@@ -9,19 +11,31 @@ from deckhand import (
     answers,
     chores,
     claims,
+    clock,
+    close,
     crew,
+    deadline,
     decisions,
+    dialogs,
     features,
     gh,
+    git,
+    learning,
+    ops,
     pins,
+    planning,
     queue,
     review,
+    settings,
     signoff,
+    timebox,
     wakes,
     watch,
 )
+from deckhand.answers import Answer
+from deckhand.linear.client import LinearError
 from deckhand.questions import as_tool_input
-from deckhand.records import iso
+from deckhand.records import Record, iso
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import Located, StoryStep
 from deckhand.steps.signoff import Signoff
@@ -37,7 +51,8 @@ USAGE = (
     " config-edit takes a story and --item ID, stalled takes a story,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
     " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as,"
-    " crew-join takes the feature id;"
+    " crew-join, budget, cut and close take the feature id, spike-box takes the spike's key,"
+    " check-offer takes the class;"
     " apply NONCE"
 )
 
@@ -61,7 +76,30 @@ def _parse(args: list[str]) -> dict:
     return found
 
 
-def _made(store: Store, pending: decisions.Pending, team: str, answer: str) -> dict:
+PROJECT_KINDS = (clock.BUDGET, deadline.KIND)
+CLOSE_KINDS = (close.KIND, close.OFFER)
+UNMARKED = "the drafted sections still read as not approved; the owner's engine marks them on its next read"
+
+
+def _made(store: Store, pending: decisions.Pending, team: str, by: str, now: datetime, answer: str) -> dict:
+    # A feature a cut retired keeps its project, so the same answer can finish what a failure left.
+    if pending.kind == deadline.KIND:
+        project = store.project(pending.subject)
+        if project is None:
+            raise Refusal(f"no feature {pending.subject} is left to cut")
+        return deadline.made(store, team, features.load(store, project), answer, by, pending.nonce, now)
+    if pending.kind == clock.BUDGET:
+        feature = features.of_project(store, team, pending.subject)
+        clock.settable(feature)
+        return clock.set_weeks(store, team, feature.project, clock.WEEKS[answer])
+    if pending.kind == timebox.KIND:
+        crew.planned(store, team, by)
+        with LocalState(default_path()) as rows:
+            timebox.made(rows, pending.subject, answer)
+        return {}
+    if pending.kind == close.OFFER:
+        held = store.records(settings.issue_id(team))
+        return {"project": close.make_check(store, team, pending.subject, held)} if answer == close.MAKE else {}
     if pending.kind != chores.AFTER:
         return {}
     story = store.issue(pending.stories[0])
@@ -79,6 +117,18 @@ def _made(store: Store, pending: decisions.Pending, team: str, answer: str) -> d
 class Decide(StoryStep):
     role = "person"
 
+    def __init__(
+        self,
+        store: Store | None = None,
+        runner: git.Runner = git.run,
+        repo: Path | None = None,
+        *,
+        me: Callable[[], str] | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        super().__init__(store, runner, repo, me=me)
+        self._now = now
+
     def context(self, args: list[str]) -> None:
         if hand_role():
             raise Refusal("a hand never decides; record a question with ask apply REF --file QUESTION.json and stop")
@@ -86,6 +136,8 @@ class Decide(StoryStep):
         if len(parsed["words"]) != 2:
             raise Refusal(f"context takes KIND and SUBJECT; {USAGE}")
         kind, subject = parsed["words"]
+        if kind in (*PROJECT_KINDS, *CLOSE_KINDS):
+            _no_flags(kind, parsed)
         if kind == queue.PROMPT:
             self._ask(kind, _prompt_pin(subject), parsed["json"])
             return
@@ -94,15 +146,30 @@ class Decide(StoryStep):
             feature = features.of_project(store, team_key(parsed), subject)
             self._ask(kind, pins.join_pin(store, feature, self.viewer()), parsed["json"])
             return
-        feature = _feature(store, team_key(parsed), kind, subject, parsed)
+        if kind == timebox.KIND:
+            feature = crew.planned(store, team_key(parsed), self.viewer())
+        else:
+            feature = _feature(store, team_key(parsed), kind, subject, parsed)
         if feature is None:
             raise Refusal("no feature is open")
+        if kind == clock.BUDGET:
+            self._ask(kind, clock.budget_pin(team_key(parsed), feature, self._now()), parsed["json"])
+            return
+        if kind in CLOSE_KINDS:
+            held = store.records(settings.issue_id(team_key(parsed)))
+            found = close.pin(held, team_key(parsed), feature, self.viewer()) if kind == close.KIND else None
+            self._ask(kind, found or close.offer_pin(held, team_key(parsed), subject), parsed["json"])
+            return
+        if kind == deadline.KIND:
+            self._ask(kind, deadline.pin(store, team_key(parsed), feature, self._now()), parsed["json"])
+            return
         if kind == features.APPROVAL:
             decisions.crew_approves(feature, self.viewer())
         at_head = kind in (signoff.KIND, signoff.IN_TUICR)
         at, repo = self._head(subject, team_key(parsed), kind == signoff.KIND) if at_head else (None, "")
         pin = pins.pin(
             store,
+            team_key(parsed),
             feature,
             kind,
             subject,
@@ -118,7 +185,8 @@ class Decide(StoryStep):
 
     def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
         question = decisions.make_question(kind, pin)
-        decisions.save_pending(question, pin, answers.state_dir(), repo)
+        shown = iso(int(self._now().timestamp() * 1000))
+        decisions.save_pending(question, pin, answers.state_dir(), repo, shown)
         tool_input = as_tool_input(question)
         if as_json:
             print(json.dumps({"nonce": question.nonce, "tool_input": tool_input}, indent=2))
@@ -150,16 +218,24 @@ class Decide(StoryStep):
         nonce = parsed["words"][0]
         state = answers.state_dir()
         pending = decisions.load_pending(nonce, state)
-        if pending.kind == queue.PROMPT:
-            _prompted(pending, state)
-            return
         store = self._store_for_run()
-        made = partial(_made, store, pending, team_key(parsed))
-        if decisions.decide(store, pending, state, *self._viewer(), made=made):
+        by, name = self._viewer()
+        if pending.kind == queue.PROMPT:
+            found = _prompted(pending, state)
+            _timed(store, pending, found, found.answer == signoff.DONE, by, _team_or_none(parsed))
+            return
+        made = partial(_made, store, pending, team_key(parsed), by, self._now())
+        recorded = decisions.decide(store, pending, state, by, name, made=made)
+        _timed(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))
+        if recorded:
             decisions.pending_path(nonce, state).unlink(missing_ok=True)
             if pending.kind == features.APPROVAL:
                 with LocalState(default_path()) as rows:
                     rows.drop(watch.HOLD)
+                try:
+                    _mark(store, pending, name)
+                except LinearError:
+                    print(UNMARKED)
             print(f"done: recorded {pending.kind} for {pending.subject} on {_where(pending)}")
             return
         decisions.pending_path(nonce, state).unlink(missing_ok=True)
@@ -168,6 +244,10 @@ class Decide(StoryStep):
 
 
 def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> features.Feature | None:
+    if kind in (*PROJECT_KINDS, close.KIND):
+        return features.of_project(store, team, subject)
+    if kind == close.OFFER:
+        return features.of_project(store, team, close.newest(store.records(settings.issue_id(team)), subject))
     if kind in shared.FEATURE_KINDS or (kind == review.CAP_DECISION and parsed.get("stage") == "feature"):
         return features.of_project(store, team, subject)
     if kind == "finding" and subject in {p["id"] for p in features.team_features(store, team)}:
@@ -175,12 +255,30 @@ def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> 
     if kind in pins.STORY_ARGUMENT:
         if parsed["stories"]:
             return features.owning(store, team, parsed["stories"][0])
-    elif kind in decisions.KINDS:
+    elif kind in dialogs.KINDS:
         return features.owning(store, team, subject)
     return features.open_feature(store, team, claims.local_me())
 
 
+def _mark(store: Store, pending: decisions.Pending, name: str) -> None:
+    held = [
+        r for r in store.records(pending.stories[0]) if r.kind == features.APPROVAL and r.subject == pending.subject
+    ]
+    if held:
+        planning.mark_project(store, pending.subject, name, max(r.at for r in held))
+
+
+def _no_flags(kind: str, parsed: dict) -> None:
+    given = (["--story"] if parsed["stories"] else []) + [f"--{n}" for n in ("finding", "item", "stage") if n in parsed]
+    if given:
+        raise Refusal(f"{', '.join(given)} does not apply to {kind}, which takes only its subject")
+
+
 def _where(pending: decisions.Pending) -> str:
+    if pending.kind == timebox.KIND:
+        return "the spike's time box"
+    if pending.kind in shared.TEAM_KINDS:
+        return "the team's settings issue"
     if pending.kind in shared.FEATURE_KINDS:
         return (pending.story_labels or pending.stories)[0]
     return f"{len(pending.stories)} stories"
@@ -195,10 +293,49 @@ def _prompt_pin(short: str) -> decisions.Pin:
 
 
 # The engine posts the hand its nudge from this row once the prompt clears, since an interrupted turn runs no Stop hook.
-def _prompted(pending: decisions.Pending, state: Path) -> None:
+def _prompted(pending: decisions.Pending, state: Path) -> Answer:
     found = decisions.check(pending, state)
     if found.answer == signoff.DONE:
         with LocalState(default_path()) as rows:
             rows.put(f"{wakes.PROMPTED}{pending.subject}", {"short": pending.version, "at": iso(int(found.at * 1000))})
     decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
     print(f"done: answered {found.answer} for {pending.label}")
+    return found
+
+
+def _team_or_none(parsed: dict) -> str:
+    try:
+        return team_key(parsed)
+    except Refusal:
+        return ""
+
+
+def _project(store: Store, team: str, pending: decisions.Pending) -> str:
+    if pending.kind in PROJECT_KINDS:
+        return pending.subject
+    if pending.kind in CLOSE_KINDS:
+        return pending.version if pending.kind == close.OFFER else pending.subject.partition(":")[0]
+    try:
+        story = store.issue(pending.stories[0]) if pending.stories else None
+        if story is not None:
+            return story["project"] or ""
+        held = features.open_feature(store, team, claims.local_me()) if team else None
+    except (Refusal, LinearError):
+        return ""
+    return held.project["id"] if held is not None else ""
+
+
+def _timed(store: Store, pending: decisions.Pending, found: Answer, recorded: bool, by: str, team: str) -> None:
+    data = {
+        "project": _project(store, team, pending),
+        "kind": pending.kind,
+        "subject": pending.subject,
+        "shown": pending.shown_at,
+        "answered": iso(int(found.at * 1000)),
+        "answer": found.answer if found.answer in pending.options else learning.OWN_WORDS,
+        "recorded": recorded,
+        "by": by,
+    }
+    home = pending.stories[0] if pending.stories else learning.QUEUE_TIME
+    author = f"person:{found.session_id}"
+    ops.ensure_record(store, home, Record(learning.QUEUE_TIME, pending.nonce, pending.version, author, data))

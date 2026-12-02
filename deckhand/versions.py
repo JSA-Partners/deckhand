@@ -86,7 +86,15 @@ def answer(records: list[Record], item: str, draft: str) -> str | None:
 def drafts(records: list[Record]) -> dict[str, str]:
     expected = expected_items(records)
     entries = [e for e in expected if isinstance(e, dict)] if isinstance(expected, list) else []
-    return {str(e.get("item", "")): str(e.get("draft", "")) for e in entries}
+    return {str(e.get("item", "")): str(e.get("draft", "")) for e in entries if not e.get("customer_data")} | {
+        str(e.get("item", "")): "" for e in entries if e.get("customer_data")
+    }
+
+
+def customer_items(records: list[Record]) -> set[str]:
+    expected = expected_items(records)
+    entries = [e for e in expected if isinstance(e, dict)] if isinstance(expected, list) else []
+    return {str(e.get("item", "")) for e in entries if e.get("customer_data")}
 
 
 def after_merge(records: list[Record]) -> list[str]:

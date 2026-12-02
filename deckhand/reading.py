@@ -2,10 +2,27 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 
-from deckhand import chores, claims, config, crew, drafts, features, fleet, git, order, queue, settings, stage, strays
+from deckhand import (
+    chores,
+    claims,
+    clock,
+    close,
+    config,
+    crew,
+    cuts,
+    drafts,
+    features,
+    fleet,
+    git,
+    order,
+    queue,
+    settings,
+    stage,
+    strays,
+)
 from deckhand.features import Feature, Phase
 from deckhand.policy import Policy
 from deckhand.records import Record
@@ -28,6 +45,9 @@ class Reading:
     crewed: list[Feature] = field(default_factory=list)
     others: list[Feature] = field(default_factory=list)
     assigned: list[Feature] = field(default_factory=list)
+    team_records: dict[tuple[str, str], Record] = field(default_factory=dict)
+    closed_pulls: frozenset[str] = frozenset()
+    closing: list[Feature] = field(default_factory=list)
 
     @property
     def worked(self) -> list[Feature]:
@@ -57,7 +77,7 @@ def read(
     team: str,
     fleet_read: fleet.Fleet,
     local: config.LocalConfig,
-    today: date,
+    now: datetime,
     quiet: frozenset[str] = frozenset(),
     notes: list[str] | None = None,
     restarts: Mapping[str, int] | None = None,
@@ -80,10 +100,30 @@ def read(
     elsewhere = _elsewhere(store, team, [*found, *crewed], fleet_read, notes)
     counts = (restarts, failures)
     worked = ([*crewed, *assigned], others, elsewhere)
-    waiting = _waiting(store, team, worked, me, fleet_read, local, notes, quiet, counts, idle, limits)
-    facts = _facts(store, feature, opened, elsewhere, waiting, fleet_read, me, local, today, notes)
+    team_records = {(r.kind, r.subject): r for r in store.records(settings.issue_id(team))}
+    waiting = _waiting(store, team, worked, me, fleet_read, local, notes, quiet, counts, idle, limits, now)
+    waiting = queue.ranked([*waiting, *_closes(list(team_records.values()), me)])
+    held = (team, now)
+    facts = _facts(store, held, feature, opened, elsewhere, waiting, fleet_read, me, local, notes)
     groups = {"crewed": crewed, "others": others, "assigned": assigned}
-    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=limits, **groups)
+    closed = frozenset(store.recorded(cuts.PULL_CLOSED))
+    closing = _closing(store, team, feature, me, list(team_records.values()))
+    closes = {"team_records": team_records, "closed_pulls": closed, "closing": closing}
+    return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=limits, **groups, **closes)
+
+
+def _closes(team_records: list[Record], me: str | None) -> list[queue.Item]:
+    return [*close.items(team_records, me), *close.offers(team_records, me)] if me is not None else []
+
+
+# Only the owner's engine writes the report, so a feature led by someone else is never loaded for it.
+def _closing(store: Store, team: str, primary: Feature | None, me: str | None, held: list[Record]) -> list[Feature]:
+    if me is None:
+        return []
+    loaded = {primary.project["id"]: primary} if primary is not None else {}
+    projects = [p for p in close.closing(features.team_features(store, team), held) if p["lead"] in (None, me)]
+    found = [loaded.get(p["id"]) or features.load(store, p) for p in projects]
+    return [f for f in found if features.owner(f)[0] == me]
 
 
 def _open(store: Store, team: str, me: str | None, limit: int, notes: list[str]) -> list[Feature]:
@@ -138,16 +178,19 @@ def _me(person: Callable[[], Store], notes: list[str]) -> str | None:
     return None
 
 
-def _budget(feature: Feature, today: date) -> dict | None:
-    budget = features.budget_of(feature.project, today)
-    if budget is None:
+def _budget(store: Store, held: tuple[str, datetime], feature: Feature) -> dict | None:
+    team, now = held
+    found = clock.of(store, team, feature.project, now)
+    if found is None or features.phase(feature) is Phase.RELEASED:
         return None
-    note = features.phase(feature) is Phase.PLANNING and budget.planning_note
     return {
         "feature": feature.project["name"],
-        "days_used": budget.days_used,
-        "budget_days": budget.budget_days,
-        "planning_note": note,
+        "project": feature.project["id"],
+        "days_used": found.days_used,
+        "budget_days": found.budget_days,
+        "half": found.half,
+        "over": found.over,
+        "recorded": found.recorded,
     }
 
 
@@ -225,6 +268,7 @@ def _waiting(
     counts: tuple[Mapping[str, int] | None, Mapping[str, int] | None],
     idle: frozenset[str],
     kept: Settings,
+    now: datetime,
 ) -> list[queue.Item]:
     if me is None:
         return []
@@ -245,22 +289,25 @@ def _waiting(
             failures=failures,
             idle=idle,
             elsewhere=elsewhere if n == 0 else (),
+            now=now,
         )
     return queue.ranked([*found, *crew.join_items(store, others, me)])
 
 
-def _listed(feature: Feature, me: str | None) -> dict:
+def _listed(store: Store, held: tuple[str, datetime], feature: Feature, me: str | None) -> dict:
     return {
         "name": feature.project["name"],
         "owner": features.owner_name(feature),
         "phase": features.phase(feature).value,
         "mine": crew.crews(feature, me),
         "waiting_on": crew.waiting_on(feature, me),
+        "budget": _budget(store, held, feature),
     }
 
 
 def _facts(
     store: Store,
+    held: tuple[str, datetime],
     feature: Feature | None,
     opened: list[Feature],
     elsewhere: list[Feature],
@@ -268,7 +315,6 @@ def _facts(
     read: fleet.Fleet,
     me: str | None,
     local: config.LocalConfig,
-    today: date,
     notes: list[str],
 ) -> dict:
     top = waiting[0] if waiting else None
@@ -276,15 +322,19 @@ def _facts(
     facts = empty(notes, read, local) | {
         "top": {"lines": top.lines, "next": top.next} if top else None,
         "feature": feature.project["name"] if feature is not None else None,
-        "release": released and not any(chores.open_in(f) for f in [feature, *elsewhere]),
+        "release": released and _done(feature) and not any(chores.open_in(f) for f in [feature, *elsewhere]),
         "chores": sum(chores.unsettled(f) for f in elsewhere),
         "me": me,
-        "features": [_listed(f, me) for f in opened],
+        "features": [_listed(store, held, f, me) for f in opened],
     }
     if feature is not None:
-        facts["budget"] = _budget(feature, today)
+        facts["budget"] = _budget(store, held, feature)
         facts["order"], facts["cycle"] = _build_order(store, feature, me)
     return facts
+
+
+def _done(feature: Feature | None) -> bool:
+    return feature is not None and any(s["state"] == order.DONE for s in feature.live)
 
 
 def empty(notes: list[str], read: fleet.Fleet, local: config.LocalConfig) -> dict:

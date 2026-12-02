@@ -29,6 +29,7 @@ WRITES = frozenset(
         "create_issue",
         "set_labels",
         "set_issue_text",
+        "set_issue_project",
         "put_document",
         "relate",
         "create_project",
@@ -102,6 +103,9 @@ class CachedStore(Store):
 
     def set_issue_text(self, issue: str, title: str, description: str) -> None:
         self._write("set_issue_text", issue, title, description)
+
+    def set_issue_project(self, issue: str, project: str | None) -> None:
+        self._write("set_issue_project", issue, project)
 
     def repository_labels(self, team: str) -> list[str]:
         return self._read("repository_labels", team)

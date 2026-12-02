@@ -121,7 +121,7 @@ def test_config_edit_request_awaits_person(tmp_path: Path, state: Path, capsys: 
     assert ".claude/settings.json" in asked["question"]
     [settled] = listing(store, capsys)["edits"]
     assert (settled["id"], settled["answer"], settled["path"]) == (item, "Done", EDIT["path"])
-    assert len(store.records("s1")) == 2
+    assert len(store.records("s1")) == 3
     Ask(store).context(["ACME-1", *TEAM])
     assert f"{item} {EDIT['path']} Done" in capsys.readouterr().out
 

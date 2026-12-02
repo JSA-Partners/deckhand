@@ -74,6 +74,14 @@ def test_a_write_clears_every_cached_read() -> None:
     assert found is not None and found["title"] == "New"
 
 
+def test_moving_an_issue_out_of_its_project_clears_the_cached_issues() -> None:
+    inner, cached = seeded()
+    cached.project_issues(PROJECT)
+    cached.set_issue_project(ISSUE, None)
+    assert cached.project_issues(PROJECT) == []
+    assert inner.calls == ["project_issues", "project_issues"]
+
+
 def test_records_are_never_cached() -> None:
     _, cached = seeded()
     record = Record("tier", "s", "v1", "person", {"level": 1})

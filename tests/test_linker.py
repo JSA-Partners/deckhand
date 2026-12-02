@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -20,12 +19,11 @@ from tests.test_feature_approval import P1
 from tests.test_mirror import named
 from tests.test_step_hand import building
 
-DAY = date(2026, 11, 17)
 T = 1_763_546_400.0
 
 
 def linked(store: CountingStore, at: float, kept: linker.Kept) -> linker.Linked:
-    return linker.link("ACME", Fleet, lambda: at, lambda: Stores(app=store, person=store), lambda: DAY, kept)
+    return linker.link("ACME", Fleet, lambda: at, lambda: Stores(app=store, person=store), kept)
 
 
 def test_a_link_within_ten_minutes_reuses_the_repository_labels() -> None:
@@ -71,7 +69,7 @@ def test_links_share_one_memo_of_team_ids_until_it_is_refreshed(monkeypatch: pyt
     monkeypatch.setattr(store_open, "open_store", open_store)
     kept = linker.Kept()
     for at in (T, T + 60, T + linker.REFRESH):
-        linker.link("ACME", Fleet, lambda at=at: at, today=lambda: DAY, kept=kept)
+        linker.link("ACME", Fleet, lambda at=at: at, kept=kept)
     assert given[0] is given[1] is given[2] is given[3]
     assert given[4] is not given[0]
 
@@ -80,7 +78,7 @@ class Links:
     def __init__(self) -> None:
         self.made: list[linker.Linked] = []
 
-    def __call__(self, team: str, fleet_now, clock, stores=None, today=None, kept=None) -> linker.Linked:
+    def __call__(self, team: str, fleet_now, clock, stores=None, kept=None) -> linker.Linked:
         self.made.append(linker.Linked(None, None, clock(), ""))
         return self.made[-1]
 
@@ -127,7 +125,7 @@ def test_a_link_keeps_what_the_meters_heard(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_a_link_after_a_network_error_reads_again(monkeypatch: pytest.MonkeyPatch, wire: Wire) -> None:
-    def link(team, fleet_now, clock, stores=None, today=None, kept=None) -> linker.Linked:
+    def link(team, fleet_now, clock, stores=None, kept=None) -> linker.Linked:
         return linker.Linked(None, None, clock(), "" if wire.send() else "network")
 
     now = [T]
@@ -165,9 +163,7 @@ def test_a_refused_policy_is_fetched_again_on_the_next_read(monkeypatch: pytest.
 
     def linked_now() -> linker.Linked:
         store = CountingStore(FakeStore())
-        return linker.link(
-            "ACME", Fleet, lambda: T, lambda: Stores(app=store, person=store), lambda: DAY, runner=runner
-        )
+        return linker.link("ACME", Fleet, lambda: T, lambda: Stores(app=store, person=store), runner=runner)
 
     found = linked_now()
     assert found.problems == (

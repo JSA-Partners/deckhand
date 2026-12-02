@@ -1,16 +1,51 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, review_gaps, sandbox, stalls, wakes
-from deckhand.actions import Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
+from deckhand import (
+    asks,
+    chores,
+    close,
+    config,
+    cuts,
+    features,
+    fleet,
+    launch,
+    mirror,
+    planning,
+    queue,
+    review_gaps,
+    sandbox,
+    settings,
+    stalls,
+    wakes,
+)
+from deckhand.actions import (
+    Adopt,
+    Attach,
+    Close,
+    ClosePull,
+    Flush,
+    Launch,
+    Leave,
+    MarkApproved,
+    Post,
+    PutDocument,
+    Remove,
+    Resume,
+    Stop,
+)
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
+from deckhand.lines import Said
+from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.reading import Reading
 from deckhand.reconcile import Facts, reconcile
@@ -20,8 +55,12 @@ from deckhand.store.fake import FakeStore
 from deckhand.store.linear import LinearStore
 from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
+from tests.conftest import CountingStore
 from tests.shell import Shell, World, row
+from tests.test_chores import released
+from tests.test_feature_approval import P1
 from tests.test_mirror import CONTRACT, named
+from tests.test_planning import LATER
 from tests.test_reconcile import story
 from tests.test_shared import PROJECT, STORY, A, Flaky, approval, creates, legacy, team
 from tests.test_step_hand import ME, building, clone, state
@@ -686,6 +725,62 @@ def test_a_failed_attach_leaves_no_digest_and_is_due_next_read(rows: LocalState,
     assert first in mirror.due(feature, CONTRACT, done, ME)
 
 
+def drafted_sections(store: FakeStore) -> None:
+    feature = features.load(store, store.project(P1))
+    for name in ("Frame", "Contract"):
+        planning.save_section(store, feature, name, f"The {name}.", name == "Frame")
+
+
+def test_a_mark_reads_once_rewrites_only_drafted_sections_then_its_digest(rows: LocalState, db: Path):
+    app = FakeStore()
+    app.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
+    drafted_sections(app)
+    app.writes.clear()
+    mark = MarkApproved(f"mirror:{P1}", f"mirror:{P1}:approved", "d1", P1, "Ada", LATER)
+    counting = CountingStore(app)
+    assert Acts(rows, LocalRecords(db), lambda: app, Shell(), app=lambda: counting).run(mark) is None
+    assert counting.calls == {"project_documents": 1, "put_document": 1}
+    feature = features.load(app, app.project(P1))
+    assert planning.provenance(app, feature, "Frame") == planning.APPROVED.format(name="Ada")
+    assert planning.provenance(app, feature, "Contract") == planning.WRITTEN
+    assert rows.keyed(mirror.PREFIX) == {mark.key: {"digest": "d1"}}
+
+
+def test_a_section_redrafted_between_the_read_and_the_mark_stays_drafted(rows: LocalState, db: Path):
+    from tests.test_feature_approval import approve_everything, setup
+    from tests.test_mirror import led_by
+    from tests.test_sections import sample
+
+    store = setup()
+    feature = features.load(store, store.project(P1))
+    for name in planning.SECTIONS:
+        planning.save_section(store, feature, name, sample(name), True)
+    approve_everything(store)
+    led_by(named(store), ME)
+    [mark] = mirror.marks(features.load(store, store.project(P1)), {}, ME)
+    planning.save_section(store, feature, "Contract", "POST /orders returns 202.", True)
+    assert Acts(rows, LocalRecords(db), lambda: store, Shell(), app=lambda: store).run(mark) is None
+    assert planning.provenance(store, feature, "Contract") == planning.DRAFTED
+    assert planning.provenance(store, feature, "Frame") == planning.APPROVED.format(name="Ada")
+    done = {key: body["digest"] for key, body in rows.keyed(mirror.PREFIX).items()}
+    assert mirror.marks(features.load(store, store.project(P1)), done, ME) == []
+    assert mirror.marks(features.load(store, store.project(P1)), {}, ME) == []
+
+
+def test_a_failed_mark_leaves_no_digest(rows: LocalState, db: Path, monkeypatch: pytest.MonkeyPatch):
+    def down(*args: object, **kwargs: object) -> None:
+        raise LinearError("network", "Linear is unreachable")
+
+    app = FakeStore()
+    app.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
+    drafted_sections(app)
+    monkeypatch.setattr(app, "put_document", down)
+    mark = MarkApproved(f"mirror:{P1}", f"mirror:{P1}:approved", "d1", P1, "Ada", LATER)
+    line = Acts(rows, LocalRecords(db), lambda: app, Shell(), app=lambda: app).run(mark)
+    assert line == f"mirror:{P1}: network: Linear is unreachable"
+    assert rows.keyed(mirror.PREFIX) == {}
+
+
 def test_a_prompt_nudge_drops_the_answer_it_carries_and_keeps_a_newer_one(rows: LocalState, db: Path):
     answered, newer = "2026-12-01T10:23:00.000Z", "2026-12-01T10:40:00.000Z"
     key = f"{wakes.PROMPTED}{NAME}"
@@ -763,3 +858,78 @@ def test_flush_writes_each_review_outcome_it_carries(rows: LocalState, db: Path)
     assert executor.run(Flush(shares=((STORY, outcome),))) is None
     assert [r for r in store.records(STORY) if r.kind == review_gaps.KIND] == [outcome]
     assert len(creates(client)) == 1 and store.waiting() == 0
+
+
+class Gh(Shell):
+    def __init__(self, found: list[dict]) -> None:
+        super().__init__()
+        self.found = found
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:3] == ["gh", "repo", "view"]:
+            self.calls.append((argv, cwd))
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"nameWithOwner": "acme/widgets"}), "")
+        if argv[:3] == ["gh", "pr", "list"]:
+            self.calls.append((argv, cwd))
+            return subprocess.CompletedProcess(argv, 0, json.dumps(self.found), "")
+        return super().__call__(argv, cwd, stdin)
+
+
+LEFT_OPEN = "ACME-2 was cut from Alpha; pull request #9 is not a draft and stays open for you to close or merge"
+
+
+@pytest.mark.parametrize(
+    ("found", "said"),
+    [([{"number": 7, "isDraft": True}], None), ([], None), ([{"number": 9, "isDraft": False}], LEFT_OPEN)],
+)
+def test_close_pull_closes_a_draft_says_a_ready_one_and_records(
+    rows: LocalState, db: Path, tmp_path: Path, found: list[dict], said: str | None
+):
+    shell = Gh(found)
+    action = ClosePull("pull:ACME-2", "s2", "ACME-2", "Alpha", tmp_path, "acme-2-receipts")
+    line = acts(rows, db, shell).run(action)
+    assert line == said and isinstance(line, Said) == (said is not None)
+    open = found and found[0]["isDraft"]
+    listed = ["gh", "pr", "list", "--repo", "acme/widgets", "--head", "acme-2-receipts", "--state", "open"]
+    listed += ["--json", "number,url,isDraft,headRefOid,mergeable", "--limit", "1"]
+    closed = [["gh", "pr", "close", "7", "--repo", "acme/widgets"]] if open else []
+    assert argvs(shell) == [["gh", "repo", "view", "--json", "nameWithOwner"], listed, *closed]
+    assert [(r.kind, r.subject) for r in LocalRecords(db).records("s2")] == [(cuts.PULL_CLOSED, "acme-2-receipts")]
+
+
+def test_close_writes_the_document_and_the_tally(rows: LocalState, db: Path):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    store.writes.clear()
+    now = datetime(2026, 11, 20, 15, tzinfo=UTC)
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell(), now=lambda: now)
+    assert executor.run(Close(P1, "ACME", features.of_project(store, "ACME", P1))) is None
+    document, home = create_id(P1, close.PURPOSE), settings.issue_id("ACME")
+    assert store.writes == [("put_document", document), ("put_record", home, close.CLOSED, P1)]
+    assert store.document(document)["body"].startswith("# Close report: Alpha\n")
+    store.writes.clear()
+    assert executor.run(Close(P1, "ACME", features.of_project(store, "ACME", P1))) is None
+    assert store.writes == []
+
+
+def test_close_writes_to_the_engine_teams_settings_issue(rows: LocalState, db: Path):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    held = features.of_project(store, "ACME", P1)
+    held.stories[0] = held.stories[0] | {"team": "BETA"}
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell(), now=lambda: datetime(2026, 11, 20, tzinfo=UTC))
+    assert executor.run(Close(P1, "ACME", held)) is None
+    assert [r.subject for r in store.records(settings.issue_id("ACME")) if r.kind == close.CLOSED] == [P1]
+    assert store.records(settings.issue_id("BETA")) == []
+
+
+def test_close_of_a_feature_with_no_done_story_retires_it(rows: LocalState, db: Path):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    for id in ("s1", "s2"):
+        store.set_issue_state(id, "Canceled")
+    store.writes.clear()
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell(), now=lambda: datetime(2026, 11, 20, tzinfo=UTC))
+    assert executor.run(Close(P1, "ACME", features.of_project(store, "ACME", P1))) is None
+    assert store.writes == [("set_project_dates", P1, None, None), ("set_project_labels", P1, [])]
+    assert features.team_features(store, "ACME") == []

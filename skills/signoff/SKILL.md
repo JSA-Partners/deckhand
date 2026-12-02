@@ -12,7 +12,7 @@ allowed-tools: Bash(deckhand *) Read Grep Glob AskUserQuestion
 !`deckhand signoff context $story`
 
 Above: the five screens of the sign-off and what is still missing. REF is $story. Talk to the
-person plainly. Never mark an option recommended.
+person plainly.
 
 Every decision runs the same way: run `deckhand decide context KIND REF`, pass the JSON it
 prints unchanged to the question dialog, then run `deckhand decide apply NONCE` once answered.

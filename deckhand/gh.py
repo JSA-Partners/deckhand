@@ -59,6 +59,13 @@ def ensure_pr(branch: str, repo: str, title: str, body: str, draft: bool, runner
     return created
 
 
+def close_pr(branch: str, repo: str, runner: Runner = run) -> dict | None:
+    found = pr_for(branch, repo, runner)
+    if found is not None and found.get("isDraft"):
+        gh(["pr", "close", str(found["number"]), "--repo", repo], runner)
+    return found
+
+
 def mark_ready(number: int, repo: str, runner: Runner = run) -> None:
     gh(["pr", "ready", str(number), "--repo", repo], runner)
 

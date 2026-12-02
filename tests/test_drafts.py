@@ -18,7 +18,7 @@ def added(store: FakeStore) -> FakeStore:
 
 
 def plain(store: FakeStore) -> list[str]:
-    return features.plain_gaps(store, load(store))
+    return features.plain_gaps(store, "ACME", load(store))
 
 
 def needs(feature: features.Feature) -> bool:

@@ -151,7 +151,8 @@ def _slots(status: dict) -> tuple[int, int]:
 def _facts(status: dict, g: Glyphs) -> tuple[str, ...]:
     budget = status.get("budget")
     used, days = _number(budget, "days_used"), _number(budget, "budget_days")
-    day = f"day {used} of {days}" if used is not None and days is not None else ""
+    late = ", past its deadline" if isinstance(budget, dict) and budget.get("over") is True else ""
+    day = f"day {used} of {days}{late}" if used is not None and days is not None else ""
     chores = _number(status, "chores")
     held = chores_line(chores) if chores else ""
     named = tuple(brief.feature_lines(status, g)) or (_clean(status, "feature"),)

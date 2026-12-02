@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -43,7 +43,7 @@ from tests.test_step_stories import setup as unmapped
 __all__ = ["clone", "repo", "state"]
 
 BOUND = 10
-DAY = date(2026, 11, 17)
+DAY = datetime(2026, 11, 17, 12, tzinfo=UTC)
 
 Serve = Callable[[FakeStore], dict[str, FakeGraphQL]]
 

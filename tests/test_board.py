@@ -33,7 +33,15 @@ def sample(**changes) -> dict:
         "written_at": at(0.1),
         "team": "ACME",
         "feature": "Alpha",
-        "budget": {"feature": "Alpha", "days_used": 2, "budget_days": 7, "planning_note": False},
+        "budget": {
+            "feature": "Alpha",
+            "project": "p1",
+            "days_used": 2,
+            "budget_days": 7,
+            "half": False,
+            "over": False,
+            "recorded": True,
+        },
         "slots": {"used": 2, "cap": 2},
         "items": [
             item("k16", "question", "ACME-16", "Rotate the access log", 3, "decide context question q1"),
@@ -360,3 +368,8 @@ def test_the_engine_tab_shows_the_engines_count_and_a_reserved_hand_as_resuming(
 def test_a_rejected_key_names_the_key_on_the_board():
     banner = texts(shown(sample(written_at=at(5), stale_since=at(1), stale_why="unauthorized")))[1]
     assert banner == " - stale: Linear refused the key, this is the state from 5m ago"
+
+
+def test_the_header_says_past_its_deadline():
+    over = sample(budget=sample()["budget"] | {"days_used": 8, "over": True})
+    assert "| Alpha | day 8 of 7, past its deadline |" in texts(shown(over))[0]

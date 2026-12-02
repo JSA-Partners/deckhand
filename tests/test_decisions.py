@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, chores, decisions, review, signoff
+from deckhand import answers, chores, decisions, dialogs, review, signoff
 from deckhand.features import FEATURE_LABEL
 from deckhand.questions import as_tool_input
 from deckhand.step import Refusal
@@ -287,6 +287,49 @@ def test_own_words_are_recorded_as_the_answer(tmp_path: Path):
     assert "note" not in record.data
 
 
+def customer_pin() -> decisions.Pin:
+    return decisions.Pin(
+        "abc", "v1", ["s1"], "Keep email addresses", "", ["ACME-1"], list(dialogs.CUSTOMER_OPTIONS), draft=""
+    )
+
+
+def ask_customer(tmp_path: Path):
+    shown = customer_pin()
+    question = decisions.make_question("decision-item", shown)
+    decisions.save_pending(question, shown, tmp_path)
+    return question, decisions.load_pending(question.nonce, tmp_path)
+
+
+def test_a_customer_data_item_is_asked_without_a_draft(tmp_path: Path):
+    question, _ = ask_customer(tmp_path)
+    [asked] = as_tool_input(question)["questions"]
+    assert re.fullmatch(
+        r"Keep email addresses\? Answer in your own words; this is about customer data, so nothing is drafted"
+        r" \[[0-9a-f]{12}\]",
+        asked["question"],
+    )
+    assert [o["label"] for o in asked["options"]] == ["Discuss first", "Later"]
+    assert [o["description"] for o in asked["options"]] == dialogs.CUSTOMER_DESCRIPTIONS
+
+
+@pytest.mark.parametrize("label", ["Discuss first", "Later", "Change"])
+def test_a_customer_data_item_records_only_own_words(tmp_path: Path, label: str):
+    question, pending = ask_customer(tmp_path)
+    answered(tmp_path, question, label)
+    store = store_with("s1")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is False
+    assert store.writes == []
+
+
+def test_typed_words_answer_a_customer_data_item(tmp_path: Path):
+    question, pending = ask_customer(tmp_path)
+    answered(tmp_path, question, "Keep them for 30 days")
+    store = store_with("s1")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    [record] = store.records("s1")
+    assert (record.data["answer"], record.data["item"]) == ("Keep them for 30 days", "Keep email addresses")
+
+
 def test_a_bare_change_records_nothing(tmp_path: Path):
     question, pending = ask(tmp_path, "decision-item")
     answered(tmp_path, question, "Change")
@@ -393,21 +436,12 @@ def test_option_descriptions_say_what_a_choice_does_and_never_repeat_the_subject
 
     assert shown("question", ["Redis", "SQS"]) == ["", ""]
     assert shown("finding") == ["the finding stays unfixed", "the hand fixes the finding"]
-    for kind in decisions.KINDS:
+    for kind in dialogs.KINDS:
         if kind != "question":
             assert all("Checkout" not in text for text in shown(kind)), kind
 
 
-def test_no_quiz_kind_remains():
-    assert "quiz" not in decisions.KINDS
-
-
-def test_no_sitting_kind_remains():
-    assert {"sitting", "tier", "state-chart"}.isdisjoint(decisions.KINDS)
-
-
-def test_no_contract_or_invariants_kind_remains():
-    assert {"contract", "invariants"}.isdisjoint(decisions.KINDS)
+def test_a_retired_kind_is_refused():
     with pytest.raises(Refusal, match="unknown decision kind"):
         decisions.make_question("contract", pin())
 
@@ -497,3 +531,20 @@ def test_an_approval_of_a_feature_that_is_gone_is_refused(tmp_path: Path):
     with pytest.raises(Refusal, match="^no feature Checkout is left to approve$"):
         decisions.decide(store, pending, tmp_path, "viewer-1")
     assert store.writes == []
+
+
+def test_a_plannable_finding_answer_records_its_base_answer(tmp_path: Path):
+    item = {"lens": "correctness", "severity": "P2", "path": "a.py", "line": 1, "summary": "A hole."}
+    found = review.parse_findings(json.dumps([item | {"fix": "Fill it.", "evidence": "a.py:1", "confidence": 0.9}]))
+    store = store_with("s1")
+    store.put_record("s1", review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", found, "c1"))
+    finding = review.finding_id(found[0], "branch")
+    shown = decisions.Pin(finding, "v1", ["s1"], "", "ACME-1", ["ACME-1"], dialogs.FINDING_OPTIONS)
+    question = decisions.make_question("finding", shown)
+    decisions.save_pending(question, shown, tmp_path)
+    answered(tmp_path, question, "decline, plannable")
+    pending = decisions.load_pending(question.nonce, tmp_path)
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    assert review.declined(store.records("s1")) == {finding}
+    [mark] = [r for r in store.records("s1") if r.kind == "plannable"]
+    assert (mark.subject, mark.data["plannable"], mark.data["lens"]) == (finding, True, "correctness")
