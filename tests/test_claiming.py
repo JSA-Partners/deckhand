@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import asks, claims, queue, reassign
-from deckhand.actions import Launch
+from deckhand.actions import Launch, Withdraw
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines, Waiting
 from deckhand.reconcile import reconcile
@@ -292,3 +292,13 @@ def test_a_waiting_launch_reads_the_assignee_once_a_minute(clone: Path, rows: Lo
         for action in [a for a in reconcile(seen, store) if a.name == NAME]:
             lines.heard(action, acts(rows, db, Shell(), store).run(action), now)
     assert len(reads) == 2
+
+
+def test_a_withdraw_of_a_saved_launch_with_no_place_drops_it_and_touches_nothing(
+    clone: Path, rows: LocalState, db: Path
+):
+    shell = Shell()
+    rows.want(NAME, "ACME-1", "s1", queue.STORY_HAND, str(clone))
+    rows.put("launching:" + NAME, {"row": True, "start": False, "worktree": True, "tracked": False})
+    assert acts(rows, db, shell).run(Withdraw(NAME, "s1", False)) is None
+    assert (rows.keyed("launching:"), list(rows.hands()), shell.calls) == ({}, [NAME], [])

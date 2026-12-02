@@ -122,8 +122,12 @@ class Claiming:
 
     # A row this launch made goes with it, so only a row kept from before is marked as left.
     def withdraw(self, action: Withdraw) -> None:
-        made = self._state.get(f"{LAUNCHING}{action.name}")
-        if made is not None:
+        key = f"{LAUNCHING}{action.name}"
+        made = self._state.get(key)
+        # A saved launch that names no clone and branch cannot say what it made, so it is dropped untouched.
+        if made is not None and not ({"clone", "branch"} <= made.keys()):
+            self._state.drop(key)
+        elif made is not None:
             self._undo(action.name, Path(made["clone"]), action.issue, made["branch"], made)
         if action.mark and action.name in self._state.hands():
             self._records.put_record(action.issue, reassign.marker(action.issue))
