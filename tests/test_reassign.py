@@ -24,7 +24,7 @@ from deckhand import (
     standing,
     wakes,
 )
-from deckhand.actions import Launch, Leave, Remove, Resume, Stop
+from deckhand.actions import Launch, Leave, Remove, Resume, SettleMerge, Stop
 from deckhand.acts import Acts
 from deckhand.claiming import machine
 from deckhand.linear.client import LinearError
@@ -409,7 +409,8 @@ def test_a_stale_draft_claim_landing_after_my_build_claim_is_no_handover(clone: 
     monkeypatch.setattr(owner, "assignee", lambda issue: None)
     stale = {**story(owner, "ACME-1"), "assignee": None, "assignee_name": None}
     claims.claim(owner, stale, "viewer-9", "Owner", "owner-draft", queue.DRAFT_HAND, 1)
-    assert reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),)), store) == [nudge(store)]
+    found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),)), store)
+    assert [action for action in found if not isinstance(action, SettleMerge)] == [nudge(store)]
     assert held_and_signed(store) == (True, True)
     records = store.records("s1")
     assert (drafts.built(records), drafts.writing(records)) == (True, False)

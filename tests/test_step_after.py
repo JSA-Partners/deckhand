@@ -196,3 +196,25 @@ def test_an_after_merge_sync_conflict_leaves_the_item_to_the_person(tmp_path: Pa
     merged = ["git", "merge", "--no-edit", "--ff", "origin/HEAD"]
     assert shell.ran("git", "merge") == [merged, ["git", "merge", "--abort"]]
     assert "build apply" not in refused.value.rule
+
+
+def test_a_story_merged_on_github_opens_its_after_merge_work_while_linear_lags(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = labeled(tmp_path, repo)
+    pr = {"number": 7, "url": "https://github.com/acme/widgets/pull/7"}
+    store.put_record("s1", Record("merged", "s1", "7", "agent:merge", pr))
+    [issue] = store.issues(["s1"])
+    assert issue["state"] != "Done"
+    shell = Shell()
+    capsys.readouterr()
+    After(store, shell, repo).apply(["ACME-1", "sync", *TEAM])
+    assert shell.argvs == SYNCED
+    After(store, shell, repo).context(["ACME-1", *TEAM])
+    lines = capsys.readouterr().out.splitlines()
+    state = issue["state"]
+    assert lines[:3] == [
+        "done: merged origin/HEAD into ACME-1 at c2",
+        "after-merge for ACME-1",
+        f"ACME-1 merged on GitHub; Linear still shows {state}, which is Linear's to move",
+    ]

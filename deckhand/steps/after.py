@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import chores, claims, features, git, ops
+from deckhand import chores, claims, features, git, merged, ops
 from deckhand.order import DONE
 from deckhand.records import Record
 from deckhand.step import Refusal, register, team_key
@@ -63,6 +63,8 @@ class After(StoryStep):
             return
         ref = story["identifier"]
         print(f"after-merge for {ref}" + ("" if done else f": {ref} is not Done"))
+        if merged.drift(story):
+            print(merged.drift(story))
         if not items:
             print("no after-merge items")
         for item in items:

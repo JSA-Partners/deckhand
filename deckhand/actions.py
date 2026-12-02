@@ -124,6 +124,15 @@ class ClosePull:
 
 
 @dataclass(frozen=True)
+class SettleMerge:
+    name: str
+    story: str
+    ref: str
+    clone: Path
+    branch: str
+
+
+@dataclass(frozen=True)
 class Heal:
     project: str
     feature: str
@@ -167,6 +176,7 @@ Action = (
     | PutDocument
     | MarkApproved
     | ClosePull
+    | SettleMerge
     | Close
     | Flush
 )

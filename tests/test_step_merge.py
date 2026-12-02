@@ -658,3 +658,50 @@ def test_merge_marks_ready_only_on_a_current_sign_off(tmp_path: Path, repo: Path
             assert signoff.voided(records, "s1", held) is None
 
     readies()
+
+
+class Merged(Gh):
+    def __init__(self, attached: bool = False) -> None:
+        super().__init__()
+        self.pr = {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "state": "MERGED", "headRefOid": "c2"}
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:3] == ["gh", "pr", "list"]:
+            self.argvs.append(argv)
+            found = [self.pr] if argv[argv.index("--state") + 1] == "merged" else []
+            return subprocess.CompletedProcess(argv, 0, json.dumps(found), "")
+        if argv[:3] == ["gh", "pr", "view"]:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, json.dumps(self.pr), "")
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_a_merge_github_took_but_linear_never_linked_is_settled_with_no_status(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    before = store.issues(["s1"])[0]["state"]
+    capsys.readouterr()
+    merge(store, repo, Merged())
+    assert capsys.readouterr().out == "done: ACME-1 merged in pull request #7\n"
+    [held] = [r for r in store.records("s1") if r.kind == "merged"]
+    assert held.data == {"number": 7, "url": "https://github.com/acme/widgets/pull/7"}
+    assert [a["url"] for a in store.attachments_of("s1")] == ["https://github.com/acme/widgets/pull/7"]
+    assert store.issues(["s1"])[0]["state"] == before
+    assert [w for w in store.writes if w[0] == "set_issue_state"] == []
+    written = list(store.writes)
+    merge(store, repo, Merged())
+    assert capsys.readouterr().out == "done: ACME-1 has merged\n"
+    assert store.writes == written
+
+
+def test_a_merge_records_the_fact_and_links_the_pull_request(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    merge(store, repo, Gh())
+    [held] = [r for r in store.records("s1") if r.kind == "merged"]
+    assert held.data == {"number": 7, "url": "https://example.test/pull/7"}
+    assert [a["url"] for a in store.attachments_of("s1")] == ["https://example.test/pull/7"]

@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from deckhand import gh, git, ops, proof, signoff, wakes
+from deckhand import gh, git, merged, ops, order, proof, signoff, wakes
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import Located, StoryStep, branch_of, parse
@@ -76,6 +76,9 @@ class Merge(StoryStep):
         at = self.locate(parsed["words"][0], team_key(parsed))
         self.owned(at)
         sid, ref = at.story["id"], at.story["identifier"]
+        if at.story["state"] == order.DONE:
+            print(f"done: {ref} has merged")
+            return
         approved = proof.approved(self._store_for_run(), at.feature, at.story)
         held = signoff.signed(at.records, sid)
         head = signoff.signed_head(held) if held else ""
@@ -95,6 +98,8 @@ class Merge(StoryStep):
             if not moved:
                 raise
             repo, pr = "", None
+        if pr is None and branch and self._settled(at.story, branch, repo):
+            return
         if moved:
             self._void(at.story, held, f"head moved: the worktree is at {at.head}", signoff.HEAD_MOVED, pr, repo)
         if pr is None:
@@ -138,6 +143,7 @@ class Merge(StoryStep):
             if self._mergeable(branch, repo) == CONFLICTING:
                 self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
             raise
+        merged.settle(self._store_for_run(), at.story, pr)
         print(f"done: merged {ref} at {head}")
 
     def _void(
@@ -150,6 +156,15 @@ class Merge(StoryStep):
             note = self._draft(pr["number"], repo)
         ref = story["identifier"]
         raise Refusal(f"the sign-off at {head} is void, {reason}; {ref} needs a new sign-off{then}{note}")
+
+    # A merge GitHub already took counts, whether or not Linear has caught up with it.
+    def _settled(self, story: dict, branch: str, repo: str) -> bool:
+        found = merged.find(self._store_for_run(), story, branch, repo, self._runner) if repo else None
+        if found is None:
+            return False
+        merged.settle(self._store_for_run(), story, found)
+        print(f"done: {story['identifier']} merged in pull request #{found['number']}")
+        return True
 
     def _mergeable(self, branch: str | None, repo: str) -> str:
         pr = gh.pr_for(branch, repo, self._runner) if branch else None

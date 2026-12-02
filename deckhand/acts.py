@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from deckhand import (
     gh,
     git,
     launch,
+    merged,
     ops,
     planning,
     reassign,
@@ -39,6 +40,7 @@ from deckhand.actions import (
     PutDocument,
     Remove,
     Resume,
+    SettleMerge,
     Stop,
     Withdraw,
 )
@@ -53,6 +55,8 @@ from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
 
 UNHEARD = "unheard"
+SETTLE = "merge-checked:"
+SETTLE_EVERY = timedelta(minutes=1)
 
 
 def unheard(state: LocalState) -> frozenset[int]:
@@ -163,9 +167,26 @@ class Acts:
             self._state.put(action.key, {"digest": action.digest})
         elif isinstance(action, ClosePull):
             return self._close_pull(action)
+        elif isinstance(action, SettleMerge):
+            return self._settle(action)
         elif isinstance(action, Close):
             close.write(self._app(), action.team, action.feature, self._now())
         return None
+
+    # GitHub is asked at most once a minute per story, since a signed story may wait on its checks for long.
+    def _settle(self, action: SettleMerge) -> Said | None:
+        key, now = f"{SETTLE}{action.story}", self._now()
+        last = (self._state.get(key) or {}).get("at", "")
+        if last and now - datetime.fromisoformat(last) < SETTLE_EVERY:
+            return None
+        self._state.put(key, {"at": now.isoformat()})
+        store, repo = self._app(), gh.repo_name(action.clone, self._runner)
+        story = next(iter(store.issues([action.story])), None)
+        found = merged.find(store, story, action.branch, repo, self._runner) if story is not None else None
+        if found is None:
+            return None
+        merged.settle(store, story, found)
+        return Said(merged.drift(merged.view(story, store.records(action.story))) or f"{action.ref} merged on GitHub")
 
     def _close_pull(self, action: ClosePull) -> Said | None:
         found = gh.close_pr(action.branch, gh.repo_name(action.clone, self._runner), self._runner)

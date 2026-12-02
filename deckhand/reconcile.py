@@ -13,6 +13,7 @@ from deckhand import (
     delivery,
     features,
     fleet,
+    merged,
     mirror,
     order,
     queue,
@@ -147,6 +148,7 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         closing = [f for f in reading.closing if facts.readable and _closes(f, tick.me)]
         found += [Close(f.project["id"], reading.team, f) for f in closing]
         found += _spikes(tick) + _stalled_spikes(tick, store, reading.feature)
+        found += merged.checks(reading.held, tick.me, facts.clones) if facts.readable else []
     return [action for action in found if action.name not in facts.busy]
 
 

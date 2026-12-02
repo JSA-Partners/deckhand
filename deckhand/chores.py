@@ -94,7 +94,7 @@ def elsewhere(store: Store, team: str, seen: set[str], alive: frozenset[str] = f
 
 
 def _held(store: Store, project: dict, stories: list[dict]) -> features.Feature:
-    held = {s["id"]: features.owned(s, store.records(s["id"])) for s in stories}
+    stories, held = features.read_stories(store, stories)
     return features.Feature(project, stories, held, shared=features.feature_records(list(held.values())))
 
 

@@ -14,6 +14,7 @@ from deckhand import (
     git,
     implplan,
     inputs,
+    merged,
     ops,
     order,
     proof,
@@ -157,7 +158,9 @@ class StoryStep:
         if story["state"] != order.DONE:
             return None
         ref = story["identifier"]
-        return f"{ref} has merged; do its after-merge items from deckhand after context {ref}"
+        said = f"{ref} has merged; do its after-merge items from deckhand after context {ref}"
+        line = merged.drift(story)
+        return f"{said}\n{line}" if line else said
 
     def locate(self, ref: str, team_key: str) -> Located:
         feature, story, policy, clone = self._story(ref, team_key)

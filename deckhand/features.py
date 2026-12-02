@@ -246,9 +246,16 @@ def refreshed(feature: Feature, records: dict[str, list[Record]]) -> Feature:
     return replace(feature, records=records, shared=feature_records([list(feature.shared.values()), *own]))
 
 
+def read_stories(store: Store, issues: list[dict]) -> tuple[list[dict], dict[str, list[Record]]]:
+    from deckhand import merged
+
+    raw = {s["id"]: store.records(s["id"]) for s in issues}
+    stories = [merged.view(s, raw[s["id"]]) for s in issues]
+    return stories, {s["id"]: owned(s, raw[s["id"]]) for s in stories}
+
+
 def load(store: Store, project: dict) -> Feature:
-    stories = store.project_issues(project["id"])
-    records = {s["id"]: owned(s, store.records(s["id"])) for s in stories}
+    stories, records = read_stories(store, store.project_issues(project["id"]))
     archived = [id for id in store.archived_issues(project["id"]) if id not in records]
     held = feature_records([*records.values(), *(store.records(id) for id in archived)])
     feature = Feature(project, stories, records, shared=held, issues=frozenset([*records, *archived]))

@@ -1607,3 +1607,14 @@ def test_a_feature_with_an_open_chore_is_not_closed_yet():
     _, seen = seen_by(store, ME)
     assert seen.reading is not None and [f.project["id"] for f in seen.reading.closing] == [P1]
     assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == []
+
+
+def test_a_signed_story_linear_has_not_finished_is_checked_against_github(tmp_path: Path):
+    from deckhand.actions import SettleMerge
+    from tests.test_merged import alpha, signed
+
+    store, clone = alpha(), tmp_path / "widgets"
+    signed(store)
+    found = facts(store, clones={"widgets": clone}, policies={clone: Policy("widgets")})
+    settles = [a for a in reconcile(found, store) if isinstance(a, SettleMerge)]
+    assert settles == [SettleMerge("merged:ACME-1", "s1", "ACME-1", clone, "acme-1-one")]
