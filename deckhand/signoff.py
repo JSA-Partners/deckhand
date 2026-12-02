@@ -124,8 +124,8 @@ def gaps(
 
 
 # The person closes the tuicr gap from the sign-off item itself, so only the rest hold the item back.
-def hand_gaps(records: list[Record], story: str, head: str) -> list[Gap]:
-    return [gap for gap in gaps(records, story, head, story) if gap.id != TUICR_GAP]
+def hand_gaps(records: list[Record], story: str, head: str, approved: Mapping[str, str] | None = None) -> list[Gap]:
+    return [gap for gap in gaps(records, story, head, story, approved) if gap.id != TUICR_GAP]
 
 
 def accepted_p1(records: list[Record], story: str) -> list[dict]:

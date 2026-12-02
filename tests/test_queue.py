@@ -812,3 +812,14 @@ def test_a_reshaped_story_starts_fresh_after_approval():
     assert queue.last_start([old]) == old
     assert queue.last_start([old, moved]) is None
     assert queue.last_start([old, moved, fresh], queue.STORY_HAND) == fresh
+
+
+def test_a_model_revised_before_the_sign_off_holds_the_sign_off_item(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_stalls import revised
+
+    store = ready(tmp_path, repo, state, capsys)
+    assert [i.kind for i in waiting(store)] == [signoff.KIND]
+    revised(store)
+    assert signoff.KIND not in [i.kind for i in waiting(store)]

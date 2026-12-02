@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from deckhand import (
@@ -69,7 +70,7 @@ def story_item(kind: str, rank: int, story: dict, at: str, lines: list[str], nex
     return Item(kind, rank, story["identifier"], story["title"], at, 0, [first, *lines], next, head)
 
 
-def _signoff(story: dict, records: list[Record]) -> list[Item]:
+def _signoff(story: dict, records: list[Record], approved: Callable[[], Mapping[str, str]] | None) -> list[Item]:
     summary = versions.held(records, signoff.SUMMARY, story["id"])
     head = summary.data.get("head") if summary else None
     version = signoff.version_at(records, story["id"], head) if isinstance(head, str) else None
@@ -86,7 +87,7 @@ def _signoff(story: dict, records: list[Record]) -> list[Item]:
         found = [story_item(signoff.KIND, 0, story, sign.at, [signoff.WORDS], next, head)]
         return found if signoff.wants_words(sign) else []
     ready = [story_item(signoff.KIND, 0, story, summary.at, [f"ready to sign off at {head[:12]}"], next, head)]
-    return [] if signoff.hand_gaps(records, story["id"], head) else ready
+    return [] if signoff.hand_gaps(records, story["id"], head, approved() if approved else None) else ready
 
 
 def second_due(store: Store, feature: Feature, story: dict, policy_for: Callable[[dict], Policy]) -> Record | None:
@@ -208,9 +209,16 @@ def _prompt(story: dict, records: list[Record], session: fleet.Session | None, r
     return [story_item(PROMPT, rank, story, at, lines, [f"decide context {PROMPT} {session.id}"])]
 
 
-def for_person(story: dict, records: list[Record], rank: int, replanning: bool = True) -> list[Item]:
+# The approved model versions cost a read, so they are fetched only for a story with a sign-off to offer.
+def for_person(
+    story: dict,
+    records: list[Record],
+    rank: int,
+    replanning: bool = True,
+    approved: Callable[[], Mapping[str, str]] | None = None,
+) -> list[Item]:
     findings = _findings(story, records)
-    found = ([] if findings else _signoff(story, records)) + findings
+    found = ([] if findings else _signoff(story, records, approved)) + findings
     return found + _questions(story, records, rank, replanning) + _edits(story, records, rank)
 
 
@@ -297,7 +305,8 @@ def _feature_items(
     for story in feature.live:
         records = feature.records.get(story["id"], [])
         if claims.holds(story, records, me):
-            found += for_person(story, records, rank, features.replanning(feature))
+            approved = partial(proof.approved, store, feature, story)
+            found += for_person(story, records, rank, features.replanning(feature), approved)
             if not read.note:
                 session = hands.get(story["identifier"])
                 second = second_due(store, feature, story, policy_for) is not None
