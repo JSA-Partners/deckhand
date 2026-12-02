@@ -24,7 +24,8 @@ from deckhand import (
     wakes,
 )
 from deckhand.actions import Launch, Leave, Remove, Resume, Stop
-from deckhand.acts import Acts, machine
+from deckhand.acts import Acts
+from deckhand.claiming import machine
 from deckhand.linear.client import LinearError
 from deckhand.lines import Waiting
 from deckhand.reconcile import reconcile
