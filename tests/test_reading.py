@@ -324,3 +324,56 @@ def test_the_board_lists_another_operators_stories_under_team_from_the_snapshot_
     assert [text.split()[1] for text in rows[start + 1 : start + 2]] == ["ACME-3"]
     assert "viewer-2" in rows[start + 1]
     assert [row["ref"] for row in snapshot["stories"]] == ["ACME-1", "ACME-2"]
+
+
+def teammate_feature() -> tuple[FakeStore, dict]:
+    store = building()
+    settings.put(store, "ACME", settings.Settings(features_in_progress=2))
+    beta = opened_next(store)
+    store.set_project_lead(create_id("ACME:Alpha", "feature"), ME)
+    store.set_project_lead(beta, "viewer-2")
+    store.create_issue("s4", "ACME", "Refunds by email", "Outcome.", beta, [])
+    store.relate("s3", "s4")
+    store.assign("s3", "viewer-2")
+    store.assign("s4", "viewer-2")
+    store.put_record("s3", Record(implplan.PURPOSE, "s3", "p1", "agent:implplan", manifest()))
+    found = read(store)
+    return store, status.snapshot("2026-11-17T12:00:00.000Z", "ACME", found.facts, [], [])
+
+
+def test_a_teammates_story_carries_its_blockers_and_the_stage_the_reader_can_see():
+    _, snapshot = teammate_feature()
+    rows = {row["ref"]: row for row in snapshot["team_stories"]}
+    assert rows["ACME-3"]["blocked_by"] == []
+    assert rows["ACME-4"]["blocked_by"] == ["ACME-3"]
+    assert rows["ACME-3"]["stage"]["name"] == "building"
+    assert rows["ACME-4"]["stage"] is None
+
+
+def test_a_teammates_story_in_review_shows_the_stage_linear_says():
+    store, _ = teammate_feature()
+    store.set_issue_state("s3", "In Review")
+    found = read(store)
+    row = next(r for r in found.facts["team_stories"] if r["ref"] == "ACME-3")
+    assert row["stage"]["name"] == "in review"
+
+
+def test_the_brief_lists_a_teammates_stories_with_owner_blockers_and_stage():
+    _, snapshot = teammate_feature()
+    text = brief.text(snapshot, 1795000000.0, brief.ASCII)
+    assert text.splitlines()[-2:] == [
+        "ACME-3 Three | viewer-2 | building",
+        "ACME-4 Refunds by email | viewer-2 | blocked by ACME-3",
+    ]
+    assert "Beta, owned by viewer-2" in text
+
+
+def test_the_board_shows_a_teammates_blocked_story_without_a_default_stage():
+    _, snapshot = teammate_feature()
+    lines = frame.render(
+        board.build(snapshot, Fleet([]), 1795000000.0, 1794964000.0, brief.ASCII), brief.ASCII, 100, None
+    )
+    rows = [line.text.rstrip() for line in lines]
+    start = next(i for i, text in enumerate(rows) if text.startswith("-- team  "))
+    assert rows[start + 1].split()[1:] == ["ACME-3", "Three", "viewer-2", "|", "building", "<1m"]
+    assert " ".join(rows[start + 2].split()[1:]) == "ACME-4 Refunds by email viewer-2 | blocked by ACME-3"

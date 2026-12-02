@@ -411,3 +411,22 @@ def test_stories_apply_reads_a_fixed_six_plus_three_per_new_story_and_the_writer
     Stories(None).apply([*TEAM, "--file", str(path)])
     assert queries(served).count("Viewer") == 1
     assert len([name for name in queries(served) if name != "Viewer"]) <= 6 + len(keys)
+
+
+def test_a_teammates_blockers_cost_no_request_of_their_own(linear: Serve):
+    store = alpha(2)
+    settings.put(store, "ACME", settings.Settings(features_in_progress=2))
+    omega = create_id("ACME:Omega", "feature")
+    store.create_project(omega, "ACME", "Omega", "", [FEATURE_LABEL])
+    store.set_project_dates(omega, "2026-11-23", "2026-11-30")
+    for n in range(3):
+        store.create_issue(f"omega{n}", "ACME", f"Omega {n}", "Outcome.", omega, ["widgets"])
+    store.relate("omega0", "omega1")
+    store.relate("omega1", "omega2")
+    store.set_project_lead(omega, "viewer-2")
+    served = linear(store)
+    found = engine_read()
+    rows = sorted(found.facts["team_stories"], key=lambda row: row["title"])
+    assert [row["blocked_by"] for row in rows] == [[], [rows[0]["ref"]], [rows[1]["ref"]]]
+    assert "IssueRelations" not in queries(served)
+    assert sum(Counter(queries(served)).values()) < BOUND
