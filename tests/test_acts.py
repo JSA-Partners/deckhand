@@ -550,6 +550,7 @@ def test_a_resume_of_a_stopped_hand_continues_its_session_and_removes_nothing(ro
 def test_a_resume_that_starts_a_new_session_removes_it_and_records_nothing(rows: LocalState, db: Path, held: Path):
     wanted(rows, held, short="7c0cf5f1")
     rows.adopt(NAME, "7c0cf5f1", "sid-ACME-1")
+    rows.turn_started(NAME)
     shell = Shell(row("ACME-1", "stopped") | {"id": "7c0cf5f1"}, forgets=True)
     start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
     line = acts(rows, db, shell).run(a_resume(held, start, restart=True))
@@ -675,6 +676,7 @@ def test_a_resume_while_the_hand_runs_under_a_title_of_its_own_runs_nothing(
 @pytest.mark.parametrize("noted", ["stderr", "stdout"])
 def test_a_resume_that_finds_the_session_running_removes_its_copy(rows: LocalState, db: Path, held: Path, noted: str):
     wanted(rows, held)
+    rows.turn_started(NAME)
     shell = Shell(STOPPED, copy="4a65b4bd", noted=noted)
     start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
     line = acts(rows, db, shell).run(a_resume(held, start, restart=True))
@@ -682,6 +684,17 @@ def test_a_resume_that_finds_the_session_running_removes_its_copy(rows: LocalSta
     assert argvs(shell)[-2:] == [["claude", "stop", "4a65b4bd"], ["claude", "rm", "4a65b4bd"]]
     assert rows.pending()[0].delivered is None
     assert (rows.hands()[NAME].short, rows.hands()[NAME].restarts) == ("old1", 0) and kinds(db) == []
+
+
+@pytest.mark.parametrize("restart", [True, False])
+def test_a_restart_resume_of_a_hand_that_never_began_a_turn_spends_the_restart_when_refused(
+    rows: LocalState, db: Path, held: Path, restart: bool
+):
+    wanted(rows, held)
+    start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
+    line = acts(rows, db, Shell(STOPPED, copy="4a65b4bd")).run(a_resume(held, start, restart=restart))
+    assert line == "ACME-1: the resume started session 4a65b4bd instead of continuing old1, so 4a65b4bd is removed"
+    assert rows.hands()[NAME].restarts == int(restart) and kinds(db) == []
 
 
 def wake(restart: bool = False) -> Post:

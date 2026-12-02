@@ -354,7 +354,13 @@ class Acts:
         cwd = Path(action.cwd) if action.cwd else None
         output, note = git.streams(launch.resume_argv(action.session, action.text), cwd, self._runner)
         short = launch.backgrounded(output)[0]
-        self._refuse_new(row.short, short, launch.backgrounded(note)[1] or launch.backgrounded(output)[1])
+        try:
+            self._refuse_new(row.short, short, launch.backgrounded(note)[1] or launch.backgrounded(output)[1])
+        except Refusal:
+            # A hand that never began a turn spends its restart here, so its next stall reaches the person.
+            if action.restart and not row.turn_started:
+                self._state.restarted(action.name)
+            raise
         self._state.delivered(action.seqs)
         if action.record is not None:
             ops.ensure_record(self._records, action.record.subject, action.record)
