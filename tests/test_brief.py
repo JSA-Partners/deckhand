@@ -5,6 +5,7 @@ import pytest
 from deckhand import brief
 from deckhand.linear.meter import clock
 from deckhand.records import iso
+from tests.test_reading import teammate_feature
 
 
 @pytest.mark.parametrize(
@@ -269,23 +270,14 @@ def test_a_lone_unowned_feature_adds_no_line():
     assert "Alpha, " not in found and lines(found) == lines(brief.text(held([]), NOW, brief.UNICODE))
 
 
-def teammate(ref: str, title: str, blocked_by: list[str], stage: dict | None) -> dict:
-    found = {"ref": ref, "title": title, "state": "In Progress", "owner": "Sam", "mine": False}
-    return found | {"blocked_by": blocked_by, "stage": stage}
-
-
-TEAM = [
-    teammate("ACME-30", "Receipts", [], STAGE | {"name": "building", "round": None}),
-    teammate("ACME-31", "Refunds by email", ["ACME-30"], None),
-]
-
-
 def test_the_brief_lists_a_teammates_stories_with_owner_blockers_and_stage():
-    found = lines(brief.text(held([], team_stories=TEAM), NOW, brief.ASCII))
-    assert found[-1].splitlines() == [
-        "ACME-30 Receipts | Sam | building",
-        "ACME-31 Refunds by email | Sam | blocked by ACME-30",
+    _, snapshot = teammate_feature()
+    text = brief.text(snapshot, 1795000000.0, brief.ASCII)
+    assert text.splitlines()[-2:] == [
+        "ACME-3 Three | viewer-2 | building",
+        "ACME-4 Refunds by email | viewer-2 | blocked by ACME-3",
     ]
+    assert "Beta, owned by viewer-2" in text
 
 
 def test_the_brief_renders_the_team_section_once(monkeypatch: pytest.MonkeyPatch):
@@ -296,5 +288,5 @@ def test_the_brief_renders_the_team_section_once(monkeypatch: pytest.MonkeyPatch
         return team_lines(status, g)
 
     monkeypatch.setattr(brief, "team_lines", counted)
-    brief.text(held([], team_stories=TEAM), NOW, brief.ASCII)
+    brief.text(teammate_feature()[1], NOW, brief.ASCII)
     assert len(calls) == 1
