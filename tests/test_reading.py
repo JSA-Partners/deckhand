@@ -66,7 +66,6 @@ def test_read_returns_the_building_facts():
     assert found.facts == {
         "notes": [],
         "unreachable": False,
-        "top": None,
         "slots": {"used": 0, "cap": 1},
         "feature": "Alpha",
         "features": [
