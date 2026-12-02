@@ -128,15 +128,15 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         found += stopped
         for feature in reading.worked:
             found += turns.finished(tick, feature) + turns.answers(tick, feature)
-            found += turns.nudges(tick, feature) + turns.sync(tick, feature)
+            found += turns.nudges(tick, store, feature) + turns.sync(tick, feature)
         for chore in reading.chores:
-            found += turns.finished(tick, chore) + turns.answers(tick, chore) + turns.nudges(tick, chore)
+            found += turns.finished(tick, chore) + turns.answers(tick, chore) + turns.nudges(tick, store, chore)
         found += turns.prompted(tick) + delivery.deliver(tick, reading.held)
         for feature in reading.worked:
             works = strays.guarded(store, feature, startable.startable(store, feature, tick.me, facts.clones))
-            found += _start(tick, feature, crew.reach(feature, tick.me, works))
+            found += _start(tick, store, feature, crew.reach(feature, tick.me, works))
         for chore in reading.chores:
-            found += _start(tick, chore, startable.after_merge(chore, tick.me, facts.clones))
+            found += _start(tick, store, chore, startable.after_merge(chore, tick.me, facts.clones))
         for held in reading.held if facts.configured else []:
             found += _cloneless(tick, held)
         found += _mirrors(facts, reading) if facts.readable else []
@@ -275,7 +275,7 @@ def _starting(tick: _Tick, row: HandRow | None, records: list[Record]) -> bool:
     return all(s.session_id != row.session and s.state == fleet.WORKING for s in listed)
 
 
-def _start(tick: _Tick, feature: Feature, works: list[startable.Work]) -> list[Action]:
+def _start(tick: _Tick, store: Store, feature: Feature, works: list[startable.Work]) -> list[Action]:
     hands = fleet.hands(tick.sessions)
     found: list[Action] = []
     for work in works:
@@ -297,7 +297,7 @@ def _start(tick: _Tick, feature: Feature, works: list[startable.Work]) -> list[A
         if not tick.free() or work.clone not in tick.facts.policies:
             continue
         restarts = row.restarts if row is not None else None
-        if not chore and not startable.due(work, feature, hands, tick.policy_for, restarts):
+        if not chore and not startable.due(store, work, feature, hands, tick.policy_for, restarts):
             continue
         launch = startable.launch_of(work.kind)
         restart = queue.last_start(records, launch) is not None

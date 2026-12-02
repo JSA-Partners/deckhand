@@ -13,6 +13,7 @@ from deckhand import (
     fleet,
     gaps,
     order,
+    proof,
     review,
     review_gaps,
     signoff,
@@ -86,18 +87,22 @@ def _signoff(story: dict, records: list[Record]) -> list[Item]:
     return [story_item(signoff.KIND, 0, story, summary.at, [f"ready to sign off at {head[:12]}"], next, head)]
 
 
-def second_due(story: dict, records: list[Record], policy_for: Callable[[dict], Policy]) -> Record | None:
+def second_due(store: Store, feature: Feature, story: dict, policy_for: Callable[[dict], Policy]) -> Record | None:
+    records = feature.records.get(story["id"], [])
     sign = signoff.signed(records, story["id"])
     if sign is None:
         return None
-    head = signoff.signed_head(sign)
-    if not signoff.current(records, story["id"], head) or signoff.current(records, story["id"], head, second=True):
+    head, approved = signoff.signed_head(sign), proof.approved(store, feature, story)
+    if not signoff.current(records, story["id"], head, approved=approved):
+        return None
+    if signoff.current(records, story["id"], head, True, approved):
         return None
     return sign if policy_for(story).second_signoff else None
 
 
-def _second(story: dict, records: list[Record], policy_for: Callable[[dict], Policy]) -> list[Item]:
-    sign = second_due(story, records, policy_for)
+def _second(store: Store, feature: Feature, story: dict, policy_for: Callable[[dict], Policy]) -> list[Item]:
+    records = feature.records.get(story["id"], [])
+    sign = second_due(store, feature, story, policy_for)
     if sign is None:
         return []
     head = signoff.signed_head(sign)
@@ -293,7 +298,7 @@ def _feature_items(
             found += for_person(story, records, rank, features.replanning(feature))
             if not read.note:
                 session = hands.get(story["identifier"])
-                second = second_due(story, records, policy_for) is not None
+                second = second_due(store, feature, story, policy_for) is not None
                 drafting = not building and story["state"] != order.DONE or features.needs_draft(feature, story)
                 launch = DRAFT_HAND if drafting else STORY_HAND
                 found += _prompt(story, records, session, rank)
@@ -302,7 +307,7 @@ def _feature_items(
                     turn = (restarts.get(ref), ref in idle, failures.get(ref, 0))
                     found += stalls.items(story, records, session, rank, launch, second, *turn)
         elif story["assignee"] is not None and crew.crews(feature, me):
-            found += _second(story, records, policy_for)
+            found += _second(store, feature, story, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found]
     found += feature_items.items(store, team, feature, read, counts, idle, quiet, crew.role(feature, me), now)
     return found + (deadline.items(store, team, feature, me, now) if now is not None else [])

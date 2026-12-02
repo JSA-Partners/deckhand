@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
-from deckhand import asks, chores, decisions, dialogs, features, implplan, pins, review
+from deckhand import asks, chores, decisions, dialogs, features, implplan, pins, review, signoff
 from deckhand.questions import as_tool_input
 from deckhand.records import Record
 from deckhand.step import Refusal
 from tests.test_implplan import manifest
+from tests.test_step_build import repo, state
 from tests.test_step_decide import P1 as ALPHA
 from tests.test_step_decide import approved_ready, feature_store
+
+__all__ = ["repo", "state"]
 
 
 def asked():
@@ -277,3 +281,33 @@ def test_tuicr_pin_with_no_hunk_selected_says_so():
     assert feature is not None
     with pytest.raises(Refusal, match="^no hunk of ACME-1 is selected for review at c2, so tuicr has nothing to show$"):
         pins.pin(store, "ACME", feature, "tuicr", "ACME-1", [], head="c2")
+
+
+def revised_after_sign_off(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
+    from tests.test_stalls import revised
+    from tests.test_step_signoff import ready, sign
+
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    revised(store)
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    return store, feature
+
+
+def test_a_sign_off_pin_after_a_model_revision_is_not_ready(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, feature = revised_after_sign_off(tmp_path, repo, state, capsys)
+    held = pins.pin(store, "ACME", feature, signoff.KIND, "ACME-1", [], head="c2")
+    assert (held.detail, held.options) == ("head c2, not ready for sign-off", [signoff.NOT_YET, signoff.BACK])
+
+
+def test_a_second_pin_after_a_model_revision_refuses(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, feature = revised_after_sign_off(tmp_path, repo, state, capsys)
+    with pytest.raises(Refusal) as refused:
+        pins.pin(store, "ACME", feature, signoff.SECOND, "ACME-1", [])
+    reason = "checks at c2 ran another version of the model of ACME-1"
+    assert refused.value.rule == f"ACME-1 has no current sign-off to second: {reason}"

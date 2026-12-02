@@ -7,6 +7,7 @@ from deckhand.actions import Action, Post, Stop
 from deckhand.features import Feature
 from deckhand.idle import over
 from deckhand.records import HAND, Record, epoch
+from deckhand.store import Store
 
 if TYPE_CHECKING:
     from deckhand.reconcile import _Tick
@@ -55,7 +56,7 @@ def failed_turn(failures: int) -> bool:
 
 
 # A failed turn's nudge and the person's Restart keep the one restart; any other idle nudge spends it.
-def nudges(tick: _Tick, feature: Feature) -> list[Action]:
+def nudges(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
     found: list[Action] = []
     for story in feature.live if tick.facts.readable else []:
         name, records = fleet.hand_name(story["identifier"]), records_of(feature, story)
@@ -64,7 +65,7 @@ def nudges(tick: _Tick, feature: Feature) -> list[Action]:
             continue
         launch = startable.launch_of(startable.kind(feature, story))
         known = startable.clone_of(story, tick.facts.clones) in tick.facts.policies
-        second = known and queue.second_due(story, records, tick.policy_for) is not None
+        second = known and queue.second_due(store, feature, story, tick.policy_for) is not None
         if story["assignee"] != tick.me or not stalls.stalled(story, records, session, launch, second, idle=True):
             continue
         key = f"nudge:{story['id']}:{row.turn_ended}"

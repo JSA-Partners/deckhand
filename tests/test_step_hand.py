@@ -86,9 +86,11 @@ def test_an_idle_hand_on_its_own_prompt_is_never_due(clone: Path):
     hands = fleet.hands(fleet.sessions(shell).sessions)
     clones = config.local().clones
     [work] = [w for w in startable.startable(store, feature, ME, clones) if w.story["identifier"] == "ACME-1"]
-    assert not startable.due(work, feature, hands, lambda _: Policy.load(clone), 0)
+    assert not startable.due(store, work, feature, hands, lambda _: Policy.load(clone), 0)
     shell.rows = [row("ACME-1", "failed")]
-    assert startable.due(work, feature, fleet.hands(fleet.sessions(shell).sessions), lambda _: Policy.load(clone), 0)
+    assert startable.due(
+        store, work, feature, fleet.hands(fleet.sessions(shell).sessions), lambda _: Policy.load(clone), 0
+    )
 
 
 def test_context_shows_live_hands(clone: Path, capsys: pytest.CaptureFixture[str]):
