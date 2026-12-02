@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from deckhand import asks, chores, config, features, fleet, order, planning, queue, stalls
+from deckhand import asks, chores, config, cuts, features, fleet, order, planning, queue, stalls
 from deckhand.features import Feature, Phase
 from deckhand.policy import Policy
 from deckhand.records import Record
@@ -83,6 +83,13 @@ def startable(store: Store, feature: Feature, me: str, clones: Mapping[str, Path
     build = [Work(s, kind(feature, s), clone_of(s, clones)) for s in found if not features.done(s)]
     after = [Work(s, AFTER, clone_of(s, clones)) for s in found if features.done(s)]
     return [w for w in build + after if w.clone is not None]
+
+
+# A cut or reshape is recorded before Linear moves the story, so a read that still lists it never starts it.
+def launchable(feature: Feature | None, story: dict | None, team_records: Mapping[tuple[str, str], Record]) -> bool:
+    if feature is None or story is None or features.phase(feature) is Phase.PARKED:
+        return False
+    return (cuts.KIND, cuts.subject(feature.project["id"], story["id"])) not in team_records
 
 
 def _chores(feature: Feature, me: str) -> list[dict]:

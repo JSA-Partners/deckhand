@@ -25,6 +25,7 @@ from deckhand import (
     reading,
     reassign,
     review_gaps,
+    settings,
     spikes,
     stalls,
     wakes,
@@ -44,6 +45,7 @@ from deckhand.actions import (
     Stop,
 )
 from deckhand.idle import IDLE_AFTER
+from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.reading import Reading
 from deckhand.reassign import IN_PROGRESS
@@ -1559,6 +1561,35 @@ def test_a_reshaped_story_starts_a_fresh_hand_in_its_kept_worktree(clone: Path):
     assert queue.last_start(store.records("s1")) is None
     assert reconcile(facts(store, *stopped, hands=(held(),)), store) == [launch(store, clone)]
     assert worktree_branch(story(store, "ACME-1"), store.records("s1")) == "acme-1-orders"
+
+
+def test_a_read_taken_before_a_reshape_launches_no_hand_for_a_moved_story(clone: Path):
+    store = building()
+    before = facts(store, cap=2)
+    assert [a.ref for a in reconcile(before, store) if isinstance(a, Launch)] == ["ACME-1", "ACME-2"]
+    cuts.reshape(store, "ACME", features.of_project(store, "ACME", P1), ME, "n1")
+    team_records = {(r.kind, r.subject): r for r in store.records(settings.issue_id("ACME"))}
+    stale = replace(before, reading=replace(before.reading, team_records=team_records))
+    assert [a for a in reconcile(stale, store) if isinstance(a, Launch | Resume)] == []
+
+
+def test_a_stopped_hand_whose_story_moved_to_a_parked_feature_is_not_resumed(clone: Path):
+    store = building()
+    cuts.reshape(store, "ACME", features.of_project(store, "ACME", P1), ME, "n1")
+    _, seen = seen_by(store, ME, row("ACME-1", "stopped"), cap=2)
+    seen = replace(seen, hands={"hand-ACME-1": held()}, pending=[mail()])
+    assert [a for a in reconcile(seen, store) if isinstance(a, Launch | Resume)] == []
+
+
+def test_a_hand_moved_to_a_parked_feature_holds_no_slot_a_building_story_needs(clone: Path):
+    store = alone()
+    parked = create_id("ACME:Guest book (reshaped)", features.PURPOSE)
+    store.create_project(parked, "ACME", "Guest book (reshaped)", "", [features.FEATURE_LABEL])
+    store.create_issue("s9", "ACME", "Guests", "Outcome: a guest signs.", parked, ["widgets"])
+    ref = store.issue("s9")["identifier"]
+    unheard = mail(hand=fleet.hand_name(ref))
+    found = facts(store, row(ref, "stopped"), hands=(held(ref, issue="s9"),), pending=(unheard,), unheard={1})
+    assert reconcile(found, store) == [launch(store, clone)]
 
 
 def test_a_stopped_spike_is_stopped_once(clone: Path):

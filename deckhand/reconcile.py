@@ -289,6 +289,8 @@ def _start(tick: _Tick, store: Store, feature: Feature, works: list[startable.Wo
         row = tick.facts.hands.get(name)
         if name in tick.acted or tick.alive(name) is not None or held_elsewhere(story, records, tick.me):
             continue
+        if not startable.launchable(feature, story, tick.facts.reading.team_records):
+            continue
         chore = features.done(story)
         if chore and stalls.waiting(story, records, False, queue.approved_of(store, feature, story)):
             continue

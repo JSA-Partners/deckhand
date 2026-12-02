@@ -3,7 +3,7 @@ from __future__ import annotations
 from operator import attrgetter
 from typing import TYPE_CHECKING
 
-from deckhand import asks, chores, fleet, queue, reassign, stalls, wakes
+from deckhand import asks, chores, fleet, queue, reassign, stalls, startable, wakes
 from deckhand.actions import Action, Resume, Stop
 from deckhand.features import Feature
 from deckhand.idle import WORKING_IDLE_AFTER, over
@@ -73,7 +73,11 @@ def resumable_session(facts: Facts, name: str) -> str | None:
     session = row.session if row is not None else newest.session_id if newest is not None else None
     if not session or not any(s.session_id == session for s in facts.read.sessions):
         return None
-    feature, story = story_of(facts.reading.held if facts.reading is not None else [], name)
+    reading = facts.reading
+    feature, story = story_of(reading.held if reading is not None else [], name)
+    if reading is not None and name.startswith(fleet.HAND):
+        if not startable.launchable(feature, story, reading.team_records):
+            return None
     if feature is None or story is None:
         return session
     me = facts.reading.me if facts.reading is not None else None
