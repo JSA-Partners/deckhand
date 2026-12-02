@@ -370,3 +370,19 @@ def test_a_spike_with_two_features_open_takes_the_project(clone: Path, tmp_path:
     args = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), "--project", P1, *TEAM]
     hand(store, shell).apply(args)
     assert [r.ref for r in wanted().values()] == [spikes.key(P1, QUESTION)]
+
+
+def test_only_the_owner_asks_a_spike(clone: Path, tmp_path: Path):
+    from tests.test_step_stories import P2, second_feature
+
+    store, shell = empty_feature(), Shell()
+    store.set_project_lead(P1, "viewer-2")
+    ask = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM]
+    with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
+        hand(store, shell).apply(ask)
+    second_feature(store)
+    with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
+        hand(store, shell).apply([*ask, "--project", P1])
+    assert wanted() == {}
+    hand(store, shell).apply(ask)
+    assert [r.ref for r in wanted().values()] == [spikes.key(P2, QUESTION)]

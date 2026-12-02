@@ -145,5 +145,7 @@ def test_a_spike_answer_finds_its_feature_by_its_key(tmp_path: Path):
     Spike(store).apply([key, "--file", answer_file(tmp_path), *TEAM])
     assert store.document(spikes.answer_id(P1, key)) is not None
     assert store.document(spikes.answer_id(P2, key)) is None
+    store.writes.clear()
     with pytest.raises(Refusal, match="^no spike nope was asked in an open feature you plan$"):
         Spike(store).apply(["nope", "--file", answer_file(tmp_path), *TEAM])
+    assert store.writes == []
