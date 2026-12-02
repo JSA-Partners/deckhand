@@ -26,6 +26,7 @@ class Queued(Exception):
 def machine(state: LocalState) -> str:
     found = state.get(MACHINE)
     if found is None:
+        # The id lives in the state file, so a copy of that file on a second machine gives both one id.
         found = {"id": secrets.token_hex(8)}
         state.put(MACHINE, found)
     return str(found["id"])
