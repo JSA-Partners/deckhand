@@ -198,6 +198,18 @@ def _box_pin(key: str) -> Pin:
     return Pin(key, f"{key}:{body['boxes']}", [], "", f"spike {key}", [])
 
 
+# Checked before any feature is read, so a malformed call never falls back to guessing one.
+def check_arguments(kind: str, stories: list[str]) -> None:
+    if kind not in dialogs.KINDS:
+        raise Refusal(f"unknown decision kind {kind!r}, one of: {', '.join(dialogs.KINDS)}")
+    if kind not in STORY_ARGUMENT and stories:
+        raise Refusal(f"--story applies only to {' and '.join(STORY_ARGUMENT)}; every other kind finds its own stories")
+    if kind == asks.ANSWER and len(stories) != 1:
+        raise Refusal("question needs exactly one --story")
+    if kind == "decision-item" and not stories:
+        raise Refusal("decision-item needs at least one --story")
+
+
 def pin(
     store: Store,
     team: str,
@@ -210,16 +222,13 @@ def pin(
     stage: str = "",
     head: str = "",
 ) -> Pin:
-    if kind not in dialogs.KINDS:
-        raise Refusal(f"unknown decision kind {kind!r}, one of: {', '.join(dialogs.KINDS)}")
+    check_arguments(kind, stories)
     if (kind == "finding") != bool(finding):
         raise Refusal("finding needs --finding ID, and --finding applies only to finding")
     if kind in ITEM_KINDS and item is None:
         raise Refusal(f"{kind} needs --item {ITEM_KINDS[kind]}")
     if kind not in ITEM_KINDS and item is not None:
         raise Refusal(f"--item applies only to {', '.join(ITEM_KINDS)}")
-    if kind not in STORY_ARGUMENT and stories:
-        raise Refusal(f"--story applies only to {' and '.join(STORY_ARGUMENT)}; every other kind finds its own stories")
     if stage and kind != review.CAP_DECISION:
         raise Refusal("--stage applies only to review-cap")
     if kind == review.CAP_DECISION:
@@ -245,12 +254,8 @@ def pin(
     if kind == stalls.STALLED:
         return _stalled_pin(store, feature, subject)
     if kind == asks.ANSWER:
-        if len(stories) != 1:
-            raise Refusal("question needs exactly one --story")
         return _question_pin(store, feature, stories[0], subject)
     if kind == "decision-item":
-        if not stories:
-            raise Refusal("decision-item needs at least one --story")
         held = [features.story(store, feature, ref) for ref in stories]
         found = {versions.drafts(feature.records.get(s["id"], [])).get(subject) for s in held}
         if len(found) != 1 or None in found:

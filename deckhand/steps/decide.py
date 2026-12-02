@@ -16,7 +16,6 @@ from deckhand import (
     crew,
     deadline,
     decisions,
-    dialogs,
     features,
     gh,
     git,
@@ -152,7 +151,7 @@ class Decide(StoryStep):
         if kind == timebox.KIND:
             feature = spikes.feature_of(store, team_key(parsed), self.viewer(), subject)
         else:
-            feature = _feature(store, team_key(parsed), kind, subject, parsed, self._stores.person)
+            feature = _feature(store, team_key(parsed), kind, subject, parsed)
         if feature is None:
             raise Refusal("no feature is open")
         if kind == clock.BUDGET:
@@ -246,9 +245,8 @@ class Decide(StoryStep):
         print(f"done: answered {found.answer if found else ''}, no {pending.kind} recorded")
 
 
-def _feature(
-    store: Store, team: str, kind: str, subject: str, parsed: dict, person: Callable[[], Store]
-) -> features.Feature | None:
+def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> features.Feature | None:
+    pins.check_arguments(kind, parsed["stories"])
     if kind in (*PROJECT_KINDS, close.KIND):
         return features.of_project(store, team, subject)
     if kind == close.OFFER:
@@ -258,11 +256,8 @@ def _feature(
     if kind == "finding" and subject in {p["id"] for p in features.team_features(store, team)}:
         return features.of_project(store, team, subject)
     if kind in pins.STORY_ARGUMENT:
-        if parsed["stories"]:
-            return features.owning(store, team, parsed["stories"][0])
-    elif kind in dialogs.KINDS:
-        return features.owning(store, team, subject)
-    return features.open_feature(store, team, claims.here(person))
+        return features.owning(store, team, parsed["stories"][0])
+    return features.owning(store, team, subject)
 
 
 def _mark(store: Store, pending: decisions.Pending, name: str) -> None:
@@ -326,10 +321,17 @@ def _project(store: Store, team: str, pending: decisions.Pending, by: str) -> st
             return story["project"] or ""
         if pending.kind == timebox.KIND:
             return spikes.feature_of(store, team, claims.local_me() or by, pending.subject).project["id"]
-        held = features.open_feature(store, team, claims.local_me() or by) if team else None
+        if not pending.story_labels or not team:
+            return ""
+        # A story hand runs under its issue's ref, a spike hand under its spike's key.
+        ref = pending.story_labels[0]
+        id = ops.issue_id_or_none(store, ref)
+        held = store.issue(id) if id else None
+        if held is not None:
+            return held["project"] or ""
+        return spikes.feature_of(store, team, claims.local_me() or by, ref).project["id"]
     except (Refusal, LinearError):
         return ""
-    return held.project["id"] if held is not None else ""
 
 
 def _timed(store: Store, pending: decisions.Pending, found: Answer, recorded: bool, by: str, team: str) -> None:

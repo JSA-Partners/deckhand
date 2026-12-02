@@ -144,3 +144,17 @@ def test_plan_with_two_features_open_takes_the_project(capsys: pytest.CaptureFix
     capsys.readouterr()
     Plan(store).context(["Contract", "--team-key", KEY, "--project", P1])
     assert capsys.readouterr().out == "POST /orders.\n"
+
+
+def test_plan_context_spike_finds_its_feature_by_the_key(capsys: pytest.CaptureFixture[str]):
+    from tests.test_step_stories import second_feature
+
+    store = feature_store()
+    key = answered(store)
+    path = spikes.question_path(answers.state_dir(), key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("Does the queue keep order?")
+    second_feature(store)
+    capsys.readouterr()
+    Plan(store).context(["spike", key, "--team-key", KEY])
+    assert capsys.readouterr().out == "Yes, see x.io and a_b.\n"

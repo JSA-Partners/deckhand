@@ -37,7 +37,10 @@ class Plan:
         return self._stores("app")
 
     def _feature(self, store: Store, parsed: dict) -> features.Feature:
-        return crew.planned(store, team_key(parsed), claims.here(self._stores.person), parsed.get("project", ""))
+        me = claims.here(self._stores.person)
+        if parsed["words"][:1] == ["spike"] and len(parsed["words"]) == 2:
+            return spikes.feature_of(store, team_key(parsed), me, parsed["words"][1])
+        return crew.planned(store, team_key(parsed), me, parsed.get("project", ""))
 
     def context(self, args: list[str]) -> None:
         parsed = _parse(args)

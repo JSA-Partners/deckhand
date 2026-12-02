@@ -11,7 +11,6 @@ from deckhand import (
     answers,
     asks,
     chores,
-    claims,
     clock,
     close,
     crew,
@@ -45,7 +44,6 @@ from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
-from tests.test_chores import opened_next
 from tests.test_chores import released as chores_released
 from tests.test_clock import budgeted
 from tests.test_feature_approval import approve_everything, mapped, reviewed, setup
@@ -844,16 +842,21 @@ def test_a_story_decision_acts_on_the_feature_its_story_belongs_to(
     ]
 
 
-def test_an_item_without_a_story_reaches_the_feature_i_own_before_the_engine_has_a_snapshot(state: Path):
+def test_a_call_missing_its_story_or_kind_refuses_before_any_feature_is_read(state: Path):
+    from tests.test_step_stories import second_feature
+
     store = feature_store()
-    store.set_project_lead(P1, "viewer-2")
-    store.set_project_lead(opened_next(store), "viewer-1")
+    second_feature(store)
     counted: list[int] = []
     real = store.viewer
     store.viewer = lambda: counted.append(1) or real()
     with pytest.raises(Refusal, match="^decision-item needs at least one --story$"):
         Decide(store).context(["decision-item", "Greeting wording", *TEAM])
-    assert len(counted) == 1
+    with pytest.raises(Refusal, match="^question needs exactly one --story$"):
+        Decide(store).context(["question", "q-1", *TEAM])
+    with pytest.raises(Refusal, match="^unknown decision kind 'bogus'"):
+        Decide(store).context(["bogus", "x", *TEAM])
+    assert counted == []
 
 
 def test_the_budget_answer_sets_two_weeks_and_the_target_date(state: Path, capsys):
@@ -1271,20 +1274,25 @@ def test_a_prompt_answer_is_still_timed_when_two_features_are_open(state: Path, 
     assert held.data["project"] == ""
 
 
-def test_a_prompt_answer_with_no_snapshot_is_timed_under_the_feature_i_own(state: Path, capsys):
-    prompting_spike()
+@pytest.mark.parametrize("hand", ["story", "spike"])
+def test_a_prompt_answer_is_timed_under_the_feature_of_the_hands_own_ref(state: Path, capsys, hand: str):
+    from tests.test_step_stories import second_feature
+
+    store = feature_store()
+    second_feature(store)
+    question = "Does the queue keep order?"
+    key = spikes.key(P1, question)
+    spikes.question_path(answers.state_dir(), key).parent.mkdir(parents=True, exist_ok=True)
+    spikes.question_path(answers.state_dir(), key).write_text(question)
+    ref = store.issue("s1")["identifier"] if hand == "story" else key
+    with LocalState(default_path()) as rows:
+        rows.want(f"{hand}-{ref}", ref, "", hand, f"/w/.worktrees/{hand}-{ref}")
+        rows.adopt(f"{hand}-{ref}", "1c8696c0", "sid-1")
     shown = ask_prompt(capsys)
     record_answer(state, shown["tool_input"]["questions"][0], "Later")
-    store = feature_store()
-    beta = create_id("ACME:Beta", "feature")
-    store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
-    store.set_project_dates(beta, "2026-11-23", "2026-11-30")
-    store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
-    store.set_project_lead(beta, store.viewer()["id"])
-    assert claims.local_me() is None
     Decide(store).apply([shown["nonce"], *TEAM])
     [held] = store.records(learning.QUEUE_TIME)
-    assert held.data["project"] == beta
+    assert held.data["project"] == P1
 
 
 def box_row(key: str, **changes: object) -> dict:
