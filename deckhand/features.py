@@ -4,7 +4,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from deckhand import implplan, ops, planning, review_gaps, sections, signoff, versions
+from deckhand import implplan, ops, planning, review, review_gaps, sections, signoff, versions
 from deckhand.records import Record, content_hash, epoch
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
@@ -219,6 +219,8 @@ def _newest(record: Record) -> tuple[int, float, str]:
 def feature_records(held: list[list[Record]]) -> dict[tuple[str, str], Record]:
     found: dict[tuple[str, str], Record] = {}
     for record in (r for records in held for r in records if r.kind in shared.FEATURE_KINDS):
+        if record.kind == APPROVAL and not record.author.startswith(review.PERSON):
+            continue
         key = (record.kind, record.subject)
         if key not in found or _newest(record) > _newest(found[key]):
             found[key] = record

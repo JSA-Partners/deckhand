@@ -232,7 +232,7 @@ def test_park_refuses_with_an_approved_story():
     parked(store)
     step(store).apply(["pick", *TEAM, "--project", P1])
     store.create_issue("i1", "ACME", "t", "", P1, [])
-    store.put_record("i1", Record("feature-approval", P1, "1", "me", {}))
+    store.put_record("i1", Record("feature-approval", P1, "1", "person:s", {}))
     store.writes.clear()
     with pytest.raises(Refusal, match="feature-approval"):
         step(store).apply(["park", *TEAM, "--project", P1])

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from deckhand import planning, tiers
+from deckhand import planning, review, tiers
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal
 from deckhand.store import Store
@@ -98,7 +98,7 @@ def settles(record: Record, item: str, draft: str) -> bool:
 
 
 def answer(records: list[Record], item: str, draft: str) -> str | None:
-    found = held(records, "decision-item", item_subject(item))
+    found = held([r for r in records if r.author.startswith(review.PERSON)], "decision-item", item_subject(item))
     if found is None or not settles(found, item, draft) or not found.data.get("answer"):
         return None
     return str(found.data["answer"])

@@ -4,6 +4,8 @@ from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from deckhand import chores, features, implplan, ops, signoff
 from deckhand.features import (
@@ -428,3 +430,20 @@ def test_parked_features_follow_linears_order() -> None:
         store.set_project_sort_order(id, order)
     store.set_project_dates("d", "2026-11-16", "2026-11-23")
     assert [p["name"] for p in features.parked(store, "ACME")] == ["Zulu", "Alpha", "Mike"]
+
+
+AUTHORS = ("person:s", "agent:captain", "agent:feature")
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.lists(st.tuples(st.sampled_from(("s1", "s2")), st.sampled_from(AUTHORS), st.sampled_from("abc"))))
+def test_only_a_person_approval_builds(writes: list[tuple[str, str, str]]):
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Alpha", "", [FEATURE_LABEL])
+    held: dict[str, tuple[int, str, str]] = {}
+    for n, (issue, author, version) in enumerate(writes):
+        store.put_record(issue, Record(KIND, "p1", version, author, {"answer": "Approve"}))
+        held[issue] = (n, author, version)
+    persons = sorted(w for w in held.values() if w[1].startswith("person:"))
+    found = Feature({"id": "p1"}, shared=features.feature_records([store.records(i) for i in held])).approval
+    assert (None if found is None else (found.author, found.version)) == (persons[-1][1:] if persons else None)

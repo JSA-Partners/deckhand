@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from deckhand import features, models, ops, versions
 from deckhand.features import FEATURE_LABEL
@@ -201,3 +203,27 @@ def test_a_changed_model_changes_the_feature_version():
     store.put_record("s1", models.record("s1", model(states=["holder: none or p1"]), PASS, TOOLS))
     changed = versions.feature_version(store, load(store))
     assert len({NO_MODEL, held, changed}) == 3
+
+
+ITEM, DRAFT = "Support line wording", "Open an issue."
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    st.lists(
+        st.tuples(
+            st.sampled_from(("person:s", "agent:captain", "agent:stories")),
+            st.sampled_from((DRAFT, "Ask the owner for help.", "")),
+            st.sampled_from((DRAFT, "Mail the owner.")),
+        )
+    )
+)
+def test_only_a_person_answer_settles_an_item(answers: list[tuple[str, str, str]]):
+    subject = versions.item_subject(ITEM)
+    records = [
+        Record("decision-item", subject, versions.item_version(ITEM, drafted), author, {"answer": said, "item": ITEM})
+        for author, said, drafted in answers
+    ]
+    persons = [(said, drafted) for author, said, drafted in answers if author.startswith("person:")]
+    settled = persons and persons[-1][0] and DRAFT in persons[-1]
+    assert versions.answer(records, ITEM, DRAFT) == (persons[-1][0] if settled else None)
