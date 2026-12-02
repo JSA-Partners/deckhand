@@ -62,7 +62,7 @@ from tests.test_chores import released
 from tests.test_feature_approval import P1
 from tests.test_mirror import CONTRACT, named
 from tests.test_planning import LATER
-from tests.test_reconcile import facts, story
+from tests.test_reconcile import story
 from tests.test_shared import PROJECT, STORY, A, Flaky, approval, creates, legacy, team
 from tests.test_step_hand import ME, building, clone, state
 
@@ -250,52 +250,6 @@ def test_a_dead_hand_of_the_same_name_is_not_adopted_past_a_missing_folder(clone
     assert rows.hands() == {} and shell.launches() == []
 
 
-class Unreachable(FakeStore):
-    def assignee(self, issue: str) -> None:
-        raise LinearError("unreachable", "Linear did not answer")
-
-
-def test_a_failed_claim_keeps_the_hand_start_and_the_row(clone: Path, rows: LocalState, db: Path):
-    store, shell = building(), Shell()
-    line = Acts(rows, LocalRecords(db), Unreachable, shell).run(a_launch(store, clone))
-    assert line == "ACME-1: unreachable: Linear did not answer"
-    assert shell.launches() == []
-    assert asks.HAND_START in kinds(db) and NAME in rows.hands()
-
-
-def taken(store: FakeStore, clone: Path) -> Launch:
-    found = a_launch(store, clone)
-    store.assign("s1", "bob")
-    return found
-
-
-def test_a_refused_claim_takes_back_its_row_hand_start_and_new_worktree(clone: Path, rows: LocalState, db: Path):
-    store, shell = building(), Shell()
-    line = acts(rows, db, shell, store).run(taken(store, clone))
-    assert line == "ACME-1: ACME-1 was just taken by bob"
-    assert shell.launches() == [] and rows.hands() == {} and kinds(db) == []
-    worktree = clone.joinpath(*WORKTREE[1:])
-    undo = [
-        (["git", "worktree", "add", "-b", "acme-1-orders", str(worktree), "origin/HEAD"], clone),
-        (["git", "worktree", "remove", str(worktree)], clone),
-        (["git", "branch", "-D", "acme-1-orders"], clone),
-    ]
-    assert [call for call in shell.calls if call in undo] == undo
-    assert [a for a in reconcile(facts(store, hands=tuple(rows.hands().values())), store) if a.name == NAME] == []
-
-
-def test_a_refused_claim_keeps_what_was_there_before_it(clone: Path, rows: LocalState, db: Path, held: Path):
-    store, shell = building(), Shell(branches=("acme-1-orders",))
-    held.mkdir(parents=True)
-    rows.want(NAME, "ACME-1", "s1", queue.STORY_HAND, str(held))
-    start = asks.hand_start(story(store, "ACME-1"), [], queue.STORY_HAND)
-    LocalRecords(db).put_record("s1", start)
-    store.put_record("s1", start)
-    assert acts(rows, db, shell, store).run(taken(store, clone)) == "ACME-1: ACME-1 was just taken by bob"
-    assert NAME in rows.hands() and asks.HAND_START in kinds(db)
-    assert not any(argv[:3] in (["git", "worktree", "remove"], ["git", "branch", "-D"]) for argv in argvs(shell))
-
-
 def test_a_restart_launch_raises_the_count(clone: Path, rows: LocalState, db: Path):
     store = building()
     acts(rows, db, Shell(), store).run(a_launch(store, clone, restart=False))
@@ -371,7 +325,7 @@ def test_a_resume_that_starts_a_new_session_removes_it_and_records_nothing(rows:
     assert line == "ACME-1: the resume started session 1444880d instead of continuing 7c0cf5f1, so 1444880d is removed"
     assert argvs(shell)[-2:] == [["claude", "stop", "1444880d"], ["claude", "rm", "1444880d"]]
     found = rows.hands()[NAME]
-    assert (found.short, found.session, found.restarts, found.resumed) == ("7c0cf5f1", "sid-ACME-1", 0, None)
+    assert (found.short, found.session, found.restarts, found.resumed) == ("7c0cf5f1", "sid-ACME-1", 1, None)
     assert rows.pending()[0].delivered is None and kinds(db) == []
 
 
@@ -496,7 +450,21 @@ def test_a_resume_that_finds_the_session_running_removes_its_copy(rows: LocalSta
     assert line == "ACME-1: the resume started session 4a65b4bd instead of continuing old1, so 4a65b4bd is removed"
     assert argvs(shell)[-2:] == [["claude", "stop", "4a65b4bd"], ["claude", "rm", "4a65b4bd"]]
     assert rows.pending()[0].delivered is None
-    assert (rows.hands()[NAME].short, rows.hands()[NAME].restarts) == ("old1", 0) and kinds(db) == []
+    assert (rows.hands()[NAME].short, rows.hands()[NAME].restarts) == ("old1", 1) and kinds(db) == []
+
+
+@pytest.mark.parametrize("began", [True, False])
+@pytest.mark.parametrize("restart", [True, False])
+def test_a_restart_resume_refused_for_a_copy_spends_the_restart(
+    rows: LocalState, db: Path, held: Path, restart: bool, began: bool
+):
+    wanted(rows, held)
+    if began:
+        rows.turn_started(NAME)
+    start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
+    line = acts(rows, db, Shell(STOPPED, copy="4a65b4bd")).run(a_resume(held, start, restart=restart))
+    assert line == "ACME-1: the resume started session 4a65b4bd instead of continuing old1, so 4a65b4bd is removed"
+    assert rows.hands()[NAME].restarts == int(restart) and kinds(db) == []
 
 
 def wake(restart: bool = False) -> Post:

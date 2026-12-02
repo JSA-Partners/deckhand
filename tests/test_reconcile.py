@@ -754,10 +754,10 @@ def test_a_stopped_session_of_another_kind_is_not_adopted(clone: Path):
 
 def test_a_failed_launch_waits_out_its_backoff(clone: Path):
     store = alone()
-    failed = {"hand-ACME-1": (2, T)}
-    assert reconcile(facts(store, now=T + 119, failed=failed), store) == []
-    assert reconcile(facts(store, now=T + 121, failed=failed), store) == [launch(store, clone)]
-    assert reconcile(facts(store, now=T + 900, failed={"hand-ACME-1": (9, T)}), store) == [launch(store, clone)]
+    backoff = {"hand-ACME-1": (2, T)}
+    assert reconcile(facts(store, now=T + 119, backoff=backoff), store) == []
+    assert reconcile(facts(store, now=T + 121, backoff=backoff), store) == [launch(store, clone)]
+    assert reconcile(facts(store, now=T + 900, backoff={"hand-ACME-1": (9, T)}), store) == [launch(store, clone)]
 
 
 def test_a_wanted_spike_is_launched_within_the_slot_cap(clone: Path):
@@ -905,8 +905,8 @@ def test_a_hand_stopped_as_unheard_keeps_its_slot_until_its_resume(clone: Path):
     found = reconcile(facts(store, stopped, hands=(hand,), pending=(sync,), now=T + 125, unheard=heard), store)
     assert found == [Resume("hand-ACME-1", "sid-ACME-1", "/w/acme-1", wakes.prompt([sync]), (1,))]
     assert stalled_items(store, stopped, 1) == [(stalls.STALLED, "ACME-1")]
-    failed = {"hand-ACME-1": (1, T + 125)}
-    waits = facts(store, stopped, hands=(hand,), pending=(sync,), now=T + 130, unheard=heard, failed=failed)
+    backoff = {"hand-ACME-1": (1, T + 125)}
+    waits = facts(store, stopped, hands=(hand,), pending=(sync,), now=T + 130, unheard=heard, backoff=backoff)
     assert reconcile(waits, store) == []
     feature = features.current(store, "ACME")
     read = fleet.sessions(Shell(stopped))

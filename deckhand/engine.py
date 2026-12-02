@@ -6,13 +6,14 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import IO, Protocol
+from typing import IO
 
 from deckhand import (
     __version__,
     acts,
     answers,
     budget,
+    claiming,
     config,
     features,
     fleet,
@@ -28,16 +29,29 @@ from deckhand import (
     wakes,
     watch,
 )
-from deckhand.actions import Action, Adopt, Attach, Close, Launch, Leave, MarkApproved, Post, PutDocument, Resume, Stop
+from deckhand.actions import (
+    Adopt,
+    Attach,
+    Close,
+    Launch,
+    Leave,
+    MarkApproved,
+    Post,
+    PutDocument,
+    Resume,
+    Stop,
+    Withdraw,
+)
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines, Stories
 from deckhand.linker import Linked
+from deckhand.poller import Polled
 from deckhand.reading import Reading
 from deckhand.reconcile import Facts, reconcile
 from deckhand.records import Record, epoch, iso
 from deckhand.step import Refusal
 from deckhand.store.state import HEARTBEAT, SLEEP_GAP, HandRow, LocalState
-from deckhand.worker import problem
+from deckhand.worker import Works, problem
 
 FLEET_EVERY, LINEAR_EVERY, RECONCILE_EVERY, HEARTBEAT_EVERY = 5.0, 60.0, 1.0, 5.0
 LOCK = "engine.lock"
@@ -57,28 +71,6 @@ def lock(state_dir: Path) -> IO[str] | None:
     handle.write(f"{os.getpid()}\n")
     handle.flush()
     return handle
-
-
-class Polled[T](Protocol):
-    def latest(self) -> T | None: ...
-
-    def began(self) -> float | None: ...
-
-    def poke(self) -> None: ...
-
-    def stop(self) -> None: ...
-
-
-class Works(Protocol):
-    def submit(self, action: Action) -> None: ...
-
-    def busy(self) -> frozenset[str]: ...
-
-    def results(self) -> list[tuple[Action, str | None]]: ...
-
-    def stop(self) -> None: ...
-
-    def working(self) -> bool: ...
 
 
 def _stories(facts: Facts) -> Stories | None:
@@ -214,7 +206,7 @@ class Engine:
             if isinstance(action, HOLDS):
                 self._holding.discard(action.name)
             self._lines.heard(action, line, now)
-            if not isinstance(action, Post | Adopt | Leave | Attach | PutDocument | MarkApproved | Close):
+            if not isinstance(action, Post | Adopt | Leave | Withdraw | Attach | PutDocument | MarkApproved | Close):
                 self._settling[action.name] = (now, isinstance(action, HOLDS))
                 self._fleets.poke()
         began = self._fleets.began()
@@ -237,7 +229,7 @@ class Engine:
             cap=local.slot_cap,
             busy=busy,
             holds=frozenset(self._holding | self._settled()),
-            failed=self._lines.failed(),
+            backoff=self._lines.backoff(),
             clones=local.clones,
             policies=good.policies if good is not None else {},
             unheard=acts.unheard(self._state),
@@ -251,6 +243,7 @@ class Engine:
             asked=_asked(self._reading),
             prompted=self._state.keyed(wakes.PROMPTED),
             boxes=timebox.read(self._state),
+            launching=claiming.launching(self._state),
             outbox=good.stores("app").waiting() if good is not None and good.stores is not None else 0,
         )
 

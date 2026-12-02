@@ -74,6 +74,13 @@ class Leave:
 
 
 @dataclass(frozen=True)
+class Withdraw:
+    name: str
+    issue: str
+    mark: bool
+
+
+@dataclass(frozen=True)
 class Attach:
     name: str
     key: str
@@ -155,6 +162,7 @@ Action = (
     | Remove
     | Adopt
     | Leave
+    | Withdraw
     | Attach
     | PutDocument
     | MarkApproved

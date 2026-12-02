@@ -5,6 +5,7 @@ import pytest
 from deckhand import brief
 from deckhand.linear.meter import clock
 from deckhand.records import iso
+from tests.test_reading import teammate_feature
 
 
 @pytest.mark.parametrize(
@@ -282,3 +283,13 @@ def test_a_feature_past_its_deadline_says_so():
 def test_a_budget_read_from_linears_dates_is_noted():
     found = lines(brief.text(held([], budget=budget(recorded=False)), NOW, brief.UNICODE))
     assert found[-1] == "the budget of Alpha is not recorded; read from Linear's dates"
+
+
+def test_the_brief_lists_a_teammates_stories_with_owner_blockers_and_stage():
+    _, snapshot = teammate_feature()
+    text = brief.text(snapshot, 1795000000.0, brief.ASCII)
+    assert text.splitlines()[-2:] == [
+        "ACME-3 Three | viewer-2 | building",
+        "ACME-4 Refunds by email | viewer-2 | blocked by ACME-3",
+    ]
+    assert "Beta, owned by viewer-2" in text

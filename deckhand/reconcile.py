@@ -48,7 +48,7 @@ class Facts:
     cap: int
     busy: frozenset[str] = frozenset()
     holds: frozenset[str] = frozenset()
-    failed: Mapping[str, tuple[int, float]] = field(default_factory=dict)
+    backoff: Mapping[str, tuple[int, float]] = field(default_factory=dict)
     clones: Mapping[str, Path] = field(default_factory=dict)
     policies: Mapping[Path, Policy] = field(default_factory=dict)
     unheard: frozenset[int] = frozenset()
@@ -59,6 +59,7 @@ class Facts:
     mirrored: Mapping[str, str] = field(default_factory=dict)
     asked: frozenset[str] = frozenset()
     prompted: Mapping[str, dict] = field(default_factory=dict)
+    launching: frozenset[str] = frozenset()
     contract: str = ""
     configured: bool = True
     outbox: int = 0
@@ -87,10 +88,10 @@ class _Tick:
         return bool(session) and any(s.session_id == session for s in self.sessions)
 
     def backing_off(self, name: str) -> bool:
-        failed = self.facts.failed.get(name)
-        if failed is None:
+        held = self.facts.backoff.get(name)
+        if held is None:
             return False
-        tries, last = failed
+        tries, last = held
         return self.facts.now - last < retry.wait(tries)
 
     def mail(self, name: str) -> list[Message]:
@@ -125,7 +126,8 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         stopped += cuts.actions(reading.team_records, tick.me, hands, facts.clones, reading.closed_pulls)
         stopped += timebox.stops(facts.boxes, fleet.spikes(sessions))
         tick.acted.update(stop.name for stop in stopped)
-        found += stopped + [m for held in reading.held for m in marks(held, tick.me, facts.hands, hands)]
+        left = [m for held in reading.held for m in marks(held, tick.me, facts.hands, hands, facts.launching)]
+        found += stopped + left
         for feature in reading.worked:
             found += turns.finished(tick, feature) + turns.answers(tick, feature)
             found += turns.nudges(tick, store, feature) + turns.sync(tick, feature)

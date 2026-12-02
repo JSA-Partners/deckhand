@@ -10,12 +10,25 @@ from deckhand import fleet, git
 from deckhand.actions import Action
 from deckhand.acts import Acts
 from deckhand.linear.client import LinearError, default_transport
+from deckhand.lines import Heard
 from deckhand.step import Refusal
 from deckhand.store.local import LocalRecords, default_path
 from deckhand.store.open import Stores
 from deckhand.store.state import LocalState
 
 DOWN_RETRY = 30.0
+
+
+class Works(Protocol):
+    def submit(self, action: Action) -> None: ...
+
+    def busy(self) -> frozenset[str]: ...
+
+    def results(self) -> list[tuple[Action, Heard]]: ...
+
+    def stop(self) -> None: ...
+
+    def working(self) -> bool: ...
 
 
 def problem(error: Exception) -> str:
@@ -25,7 +38,7 @@ def problem(error: Exception) -> str:
 
 
 class Runs(Protocol):
-    def run(self, action: Action) -> str | None: ...
+    def run(self, action: Action) -> Heard: ...
 
 
 @contextmanager
@@ -44,7 +57,7 @@ class Worker:
         self._halt = threading.Event()
         self._busy: dict[str, int] = {}
         self._current: Action | None = None
-        self._done: list[tuple[Action, str | None]] = []
+        self._done: list[tuple[Action, Heard]] = []
         self._thread = threading.Thread(target=self._loop, name="deckhand-worker", daemon=True)
 
     def _loop(self) -> None:
@@ -65,7 +78,7 @@ class Worker:
                     self._current = None
                 self._done_with(action, line)
 
-    def _done_with(self, action: Action, line: str | None) -> None:
+    def _done_with(self, action: Action, line: Heard) -> None:
         with self._lock:
             self._busy[action.name] -= 1
             if not self._busy[action.name]:
@@ -94,7 +107,7 @@ class Worker:
         with self._lock:
             return frozenset(self._busy)
 
-    def results(self) -> list[tuple[Action, str | None]]:
+    def results(self) -> list[tuple[Action, Heard]]:
         with self._lock:
             found, self._done = self._done, []
         return found

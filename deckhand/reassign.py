@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deckhand import asks, claims, fleet, git
-from deckhand.actions import Launch, Leave, Remove, Stop
+from deckhand.actions import Launch, Leave, Remove, Stop, Withdraw
 from deckhand.records import Record
 from deckhand.store.state import HandRow
 
@@ -16,20 +16,41 @@ if TYPE_CHECKING:
 IN_PROGRESS = "In Progress"
 STOPPED = "reassigned"
 SEEN = "claim-seen"
+TRIED = "claim-tried"
 
 
 def elsewhere_owned(story: dict, me: str) -> bool:
     return story["assignee"] not in (None, me)
 
 
-# The same operator's other machine holds it; a latest claim by someone else means it was handed over.
+# The same operator's other machine holds it, unless no claim landed since this machine's own claim failed.
 # A start from before a reshape still shows this machine held it, so every start counts here.
 def held_elsewhere(story: dict, records: list[Record], me: str) -> bool:
     started = any(r.kind == asks.HAND_START for r in records)
     if story["state"] != IN_PROGRESS or story["assignee"] != me or started:
         return False
     latest = claims.latest(records)
+    mark = max((r for r in records if r.kind == TRIED), key=lambda r: r.data.get("seq", 0), default=None)
+    if mark is not None and not _since(latest, mark):
+        return False
     return latest is None or latest.data.get("by") == me
+
+
+# A claim at the tried version is new when another machine wrote it, since a stale cache can reuse a version.
+def _since(latest: Record | None, mark: Record) -> bool:
+    if latest is None:
+        return False
+    seq = mark.data.get("seq", 0)
+    return latest.seq > seq or (latest.seq == seq and latest.data.get(claims.MACHINE) != mark.data.get(claims.MACHINE))
+
+
+def tried(issue: str, records: list[Record]) -> Record:
+    latest = claims.latest(records)
+    return tried_at(issue, latest.seq, latest.data.get(claims.MACHINE)) if latest is not None else tried_at(issue, 0)
+
+
+def tried_at(issue: str, seq: int, machine: str | None = None) -> Record:
+    return Record(TRIED, issue, "", claims.AUTHOR, {"seq": seq, claims.MACHINE: machine})
 
 
 # The assignee alone decides, so the loser of a claim race stops even when its claim record wins.
@@ -66,14 +87,23 @@ def seen(issue: str, seq: int) -> Record:
     return Record(SEEN, issue, "", claims.AUTHOR, {"seq": seq})
 
 
-# A story that leaves while its hand is stopped or gone leaves the same mark a stop for a reassignment does.
-def marks(feature: Feature, me: str, rows: Mapping[str, HandRow], hands: Mapping[str, fleet.Session]) -> list[Leave]:
-    found = []
+# A story that leaves with its hand stopped or gone is marked as a stop marks it; a launch still waiting is taken back.
+def marks(
+    feature: Feature,
+    me: str,
+    rows: Mapping[str, HandRow],
+    hands: Mapping[str, fleet.Session],
+    launching: frozenset[str] = frozenset(),
+) -> list[Leave | Withdraw]:
+    found: list[Leave | Withdraw] = []
     for story in feature.live:
         name, session = fleet.hand_name(story["identifier"]), hands.get(story["identifier"])
         if name not in rows or not elsewhere_owned(story, me) or (session is not None and fleet.alive(session)):
             continue
-        if not any(r.kind == STOPPED for r in feature.records.get(story["id"], [])):
+        marked = any(r.kind == STOPPED for r in feature.records.get(story["id"], []))
+        if name in launching:
+            found.append(Withdraw(name, story["id"], not marked))
+        elif not marked:
             found.append(Leave(name, story["id"], (marker(story["id"]),)))
     return found
 

@@ -351,8 +351,8 @@ def released(store: Store, team: str) -> Feature | None:
     latest = max((_dates(p) for p in held), default=None)
     # Features released on the same dates are told apart by their last merge, so only those are loaded.
     tied = [p for p in held if _dates(p) == latest]
-    merges = store.last_merges(tuple(p["id"] for p in tied)) if len(tied) > 1 else {p["id"]: "" for p in tied}
-    winner = max(tied, key=lambda p: (merges[p["id"]], p["id"]), default=None)
+    merges = store.last_merges(tuple(p["id"] for p in tied)) if len(tied) > 1 else {}
+    winner = max(tied, key=lambda p: (merges.get(p["id"], ""), p["id"]), default=None)
     return load(store, winner) if winner is not None else None
 
 

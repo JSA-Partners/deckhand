@@ -3,7 +3,9 @@ from __future__ import annotations
 import pytest
 
 from deckhand import board, brief, fleet, frame
+from deckhand.fleet import Fleet
 from deckhand.records import iso
+from tests.test_reading import teammate_feature
 
 NOW = 1795000000.0
 TODAY = NOW - 10 * 3600
@@ -336,6 +338,17 @@ def test_board_lists_a_team_features_stories_under_team():
     lines = shown(sample(items=[], stories=stories, hands=[]), sessions=[])
     assert rules(lines) == ["needs you 0", "team 2"]
     assert [t.split()[1] for t in section(lines, "team")] == ["ACME-30", "ACME-31"]
+
+
+def test_the_board_shows_a_teammates_blocked_story_without_a_default_stage():
+    _, snapshot = teammate_feature()
+    lines = frame.render(
+        board.build(snapshot, Fleet([]), 1795000000.0, 1794964000.0, brief.ASCII), brief.ASCII, 100, None
+    )
+    rows = [line.text.rstrip() for line in lines]
+    start = next(i for i, text in enumerate(rows) if text.startswith("-- team  "))
+    assert rows[start + 1].split()[1:] == ["ACME-3", "Three", "viewer-2", "|", "building", "<1m"]
+    assert " ".join(rows[start + 2].split()[1:]) == "ACME-4 Refunds by email viewer-2 | blocked by ACME-3"
 
 
 def test_a_stale_board_says_what_was_waiting_not_an_all_clear():

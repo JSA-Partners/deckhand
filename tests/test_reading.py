@@ -367,27 +367,6 @@ def test_a_teammates_story_in_review_shows_the_stage_linear_says():
     assert row["stage"]["name"] == "in review"
 
 
-def test_the_brief_lists_a_teammates_stories_with_owner_blockers_and_stage():
-    _, snapshot = teammate_feature()
-    text = brief.text(snapshot, 1795000000.0, brief.ASCII)
-    assert text.splitlines()[-2:] == [
-        "ACME-3 Three | viewer-2 | building",
-        "ACME-4 Refunds by email | viewer-2 | blocked by ACME-3",
-    ]
-    assert "Beta, owned by viewer-2" in text
-
-
-def test_the_board_shows_a_teammates_blocked_story_without_a_default_stage():
-    _, snapshot = teammate_feature()
-    lines = frame.render(
-        board.build(snapshot, Fleet([]), 1795000000.0, 1794964000.0, brief.ASCII), brief.ASCII, 100, None
-    )
-    rows = [line.text.rstrip() for line in lines]
-    start = next(i for i, text in enumerate(rows) if text.startswith("-- team  "))
-    assert rows[start + 1].split()[1:] == ["ACME-3", "Three", "viewer-2", "|", "building", "<1m"]
-    assert " ".join(rows[start + 2].split()[1:]) == "ACME-4 Refunds by email viewer-2 | blocked by ACME-3"
-
-
 def test_a_released_feature_has_no_budget():
     store = building()
     for story in ("s1", "s2"):

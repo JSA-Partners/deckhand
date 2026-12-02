@@ -5,7 +5,7 @@ from pathlib import Path
 from deckhand import fleet
 from deckhand.actions import Attach, Close, ClosePull, Flush, Launch, Resume, Stop
 from deckhand.features import Feature
-from deckhand.lines import Lines, Said, Stories
+from deckhand.lines import Lines, Said, Stories, Waiting
 from deckhand.retry import RETRY_AFTER
 
 NAME = "hand-ACME-1"
@@ -25,13 +25,22 @@ def test_alternating_launch_and_resume_never_lowers_the_backoff():
     lines.heard(launch(), "cannot fetch origin", 200.0)
     lines.heard(launch(), "cannot fetch origin", 300.0)
     lines.heard(resume(), "cannot resume", 400.0)
-    assert lines.failed() == {NAME: (3, 400.0)}
+    assert lines.backoff() == {NAME: (3, 400.0)}
 
 
 def test_a_name_that_failed_once_counts_one_try():
     lines = Lines()
     lines.heard(resume(), "cannot resume", 50.0)
-    assert lines.failed() == {NAME: (1, 50.0)}
+    assert lines.backoff() == {NAME: (1, 50.0)}
+
+
+def test_a_wait_keeps_the_first_pace_and_clears_once_the_launch_lands():
+    lines = Lines()
+    lines.heard(launch(), Waiting.CLAIM, 100.0)
+    lines.heard(launch(), Waiting.CLAIM, 160.0)
+    assert (lines.backoff(), lines.newest()) == ({NAME: (1, 160.0)}, "")
+    lines.heard(launch(), None, 220.0)
+    assert lines.backoff() == {}
 
 
 def attach() -> Attach:
@@ -104,7 +113,7 @@ def test_a_pull_left_open_is_said_a_while_and_never_backs_off():
     lines, stories = Lines(), Stories(frozenset(), frozenset(), frozenset())
     said = "ACME-2 was cut from Alpha; pull request #9 is not a draft and stays open for you to close or merge"
     lines.heard(close, Said(said), 100.0)
-    assert not lines.backing_off(close, 101.0) and lines.failed() == {}
+    assert not lines.backing_off(close, 101.0) and lines.backoff() == {}
     lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER / 2)
     assert lines.newest() == said
     lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER)
