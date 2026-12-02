@@ -14,6 +14,7 @@ from deckhand.process import secret, trusted_path
 TIMEOUT = 600
 NOT_FOUND = (126, 127)
 TAIL_LINES = 20
+LINE = 400
 
 
 @dataclass(frozen=True)
@@ -70,7 +71,8 @@ def run(command: Command) -> Outcome:
         except BaseException:
             _stop(proc)
             raise
-    return Outcome(command, proc.returncode, git.stderr_tail(f"{stdout}\n{stderr}", TAIL_LINES))
+    tail = git.stderr_tail(f"{stdout}\n{stderr}", TAIL_LINES)
+    return Outcome(command, proc.returncode, "\n".join(line[:LINE] for line in tail.splitlines()))
 
 
 def _stop(proc: subprocess.Popen[str]) -> None:

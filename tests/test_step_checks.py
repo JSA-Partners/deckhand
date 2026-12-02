@@ -213,3 +213,97 @@ def test_a_check_added_only_in_the_worktree_never_runs(tmp_path: Path, repo: Pat
     Checks(store, runner, repo).apply(["s1", *TEAM])
     assert held(store).data["commands"] == ["true"]
     assert not (worktree / "MARKER").exists() and not (repo / "MARKER").exists()
+
+
+MODELED = (
+    'repository_label = "widgets"\nchecks = ["make lint"]\n[tier_tools]\n"3" = ["tlc"]\n'
+    '[model]\ncheck = "check the model"\nviolation = [12]\n'
+)
+
+
+def modeled(tmp_path: Path, repo: Path) -> FakeStore:
+    from deckhand.steps.build import Build
+    from tests.test_feature_approval import CHART, approve_everything, mapped, setup
+    from tests.test_step_review import submit
+
+    store = setup()
+    mapped(store, "s1", "concurrency", CHART)
+    approve_everything(store)
+    submit(store, tmp_path, repo)
+    store.set_labels("s1", ["widgets"])
+    store.assign("s1", "viewer-1")
+    Build(store, Shell(), repo).apply(["s1", "worktree", *TEAM])
+    (repo / ".worktrees" / BRANCH).mkdir(parents=True)
+    (repo / ".claude" / "deckhand.toml").write_text(MODELED)
+    return store
+
+
+def model_files(worktree: Path) -> None:
+    from tests.test_models import shape
+
+    for path, text in shape()["files"].items():
+        (worktree / path).parent.mkdir(parents=True, exist_ok=True)
+        (worktree / path).write_text(text, encoding="utf-8")
+
+
+def test_checks_refuse_drift_before_running_anything(tmp_path: Path, repo: Path):
+    store = modeled(tmp_path, repo)
+    commands, before = Commands(), list(store.writes)
+    with pytest.raises(Refusal, match=r"^spec/A\.cfg in the worktree differs from the approved model of ACME-1;"):
+        run(store, repo, commands)
+    assert commands.ran == [] and store.writes == before
+    assert [r for r in store.records("s1") if r.kind == "checks"] == []
+
+
+def test_the_record_names_each_key_it_ran(tmp_path: Path, repo: Path):
+    store = modeled(tmp_path, repo)
+    model_files(repo / ".worktrees" / BRANCH)
+    commands = Commands()
+    run(store, repo, commands)
+    data = held(store).data
+    assert data["keys"] == ["checks", "tier_tools.3", "model.check"]
+    assert data["commands"] == ["make lint", "tlc", "check the model"]
+    assert data["passed"] is True
+    [checked] = [c for c in commands.ran if c.key == "model.check"]
+    assert not checked.cwd.is_relative_to(repo)
+
+
+def test_a_missing_tier_tool_is_recorded_and_names_the_key(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    (repo / ".claude" / "deckhand.toml").write_text(
+        'repository_label = "widgets"\nchecks = ["make lint"]\n[tier_tools]\n"0" = ["lake"]\n'
+    )
+    with pytest.raises(Refusal) as refused:
+        run(store, repo, Commands(failing="lake", output="sh: lake: command not found", code=127))
+    assert str(refused.value) == (
+        "the command for tier_tools.0 in .claude/deckhand.toml of clone widgets was not found (exit 127); "
+        "install its tool or fix the key: lake\nsh: lake: command not found"
+    )
+    data = held(store).data
+    assert (data["passed"], data["command"], data["keys"]) == (False, "lake", ["checks", "tier_tools.0"])
+
+
+def test_model_runs_leave_a_real_worktree_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from deckhand import commands as runs
+    from deckhand.steps.build import Build
+    from tests.test_feature_approval import CHART, approve_everything, mapped, setup
+
+    for key in ("NAME", "EMAIL"):
+        monkeypatch.setenv(f"GIT_AUTHOR_{key}", "t" if key == "NAME" else "t@t")
+        monkeypatch.setenv(f"GIT_COMMITTER_{key}", "t" if key == "NAME" else "t@t")
+    clone = tmp_path / "clone"
+    toml = 'repository_label = "widgets"\n[model]\ncheck = "touch made-here"\nviolation = [12]\n'
+    publish(clone, {".claude/deckhand.toml": toml})
+    store = setup()
+    mapped(store, "s1", "concurrency", CHART)
+    approve_everything(store)
+    store.set_labels("s1", ["widgets"])
+    store.assign("s1", "viewer-1")
+    Build(store, git.run, clone).apply(["s1", "worktree", *TEAM])
+    Build(store, git.run, clone).apply(["s1", "models", *TEAM])
+    worktree = clone / ".worktrees" / BRANCH
+    git.call(["git", "add", "spec"], worktree, git.run)
+    git.call(["git", "commit", "--quiet", "-m", "feat: commit the model"], worktree, git.run)
+    Checks(store, git.run, clone, runs.run).apply(["s1", *TEAM])
+    assert held(store).data["keys"] == ["model.check"] and held(store).data["passed"] is True
+    assert git.call(["git", "status", "--porcelain", "--ignored"], worktree, git.run) == ""

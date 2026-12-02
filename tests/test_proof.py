@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from deckhand import proof
+from deckhand.commands import Command, Outcome
+from deckhand.policy import ModelTools, Policy
+from deckhand.records import Record
+from deckhand.step import Refusal
+from tests.test_models import layout, member, model, shape, with_model
+
+TOOLS = ModelTools("check the model", (12,))
+FILES = shape()["files"]
+
+
+def policy(**over: object) -> Policy:
+    found: dict = {
+        "repository_label": "widgets",
+        "checks": ["make lint"],
+        "tier_tools": {1: ["ruff"], 3: ["tlc"], 4: ["lake build"]},
+        "model": TOOLS,
+    }
+    return Policy(**(found | over))
+
+
+def data_rule(story: str, answer: str | None) -> list[Record]:
+    tier = {"answer": "x", "fact": "data_rule", "level": 1, "algorithm": True}
+    found = [Record("tier", story, "v1", "agent:stories", tier)]
+    if answer is not None:
+        found.append(Record("lean", story, "v1", "person:s", {"answer": answer}))
+    return found
+
+
+def lean_plan(tmp_path: Path, answer: str | None, **over: object) -> proof.Plan:
+    stories = [member("a", 1)]
+    store, feature = layout(stories, {})
+    feature.records["a"] = data_rule("a", answer)
+    return proof.plan(policy(**over), store, feature, stories[0], tmp_path)
+
+
+def test_a_tier_four_story_runs_lean_commands_after_its_checks(tmp_path: Path):
+    found = lean_plan(tmp_path, "Prove it in Lean")
+    assert [c.key for c in found.commands] == ["checks", "tier_tools.1", "tier_tools.4"]
+    assert [c.run for c in found.commands] == ["make lint", "ruff", "lake build"]
+    assert [c.scrubbed for c in found.commands] == [False, True, True]
+    assert all(c.cwd == tmp_path for c in found.commands)
+    assert found.gaps == [] and found.models == {}
+
+
+def test_a_not_needed_answer_adds_no_tier_four_command(tmp_path: Path):
+    for answer in ("Not needed", None):
+        assert [c.key for c in lean_plan(tmp_path, answer).commands] == ["checks", "tier_tools.1"]
+
+
+def test_a_lean_command_already_at_the_tier_runs_once(tmp_path: Path):
+    found = lean_plan(tmp_path, "Prove it in Lean", tier_tools={1: ["ruff", "lake build"], 4: ["lake build"]})
+    assert [(c.key, c.run) for c in found.commands][1:] == [("tier_tools.1", "ruff"), ("tier_tools.1", "lake build")]
+
+
+def test_lean_without_tier_tools_four_is_a_gap_naming_the_key(tmp_path: Path):
+    found = lean_plan(tmp_path, "Prove it in Lean", tier_tools={1: ["ruff"]})
+    assert found.gaps == ["tier_tools.4 is not set in .claude/deckhand.toml of clone widgets"]
+    assert lean_plan(tmp_path, "Not needed", tier_tools={1: ["ruff"]}).gaps == []
+
+
+def two_repositories() -> tuple:
+    stories = [member("a", 1, "gadgets"), member("b", 2), member("c", 3), member("d", 4, "gadgets")]
+    store, feature = layout(stories, {"c": 3, "d": 3})
+    with_model(feature, "c", model())
+    with_model(feature, "d", model(states=["d only"]))
+    return store, feature, stories
+
+
+def test_a_skeleton_carries_every_model_of_its_repository(tmp_path: Path):
+    store, feature, stories = two_repositories()
+    carried = {s["identifier"]: proof.plan(policy(), store, feature, s, tmp_path).models for s in stories}
+    assert carried == {
+        "ACME-1": {"ACME-4": model(states=["d only"])},
+        "ACME-2": {"ACME-3": model()},
+        "ACME-3": {"ACME-3": model()},
+        "ACME-4": {"ACME-4": model(states=["d only"])},
+    }
+
+
+def test_a_model_to_run_without_a_model_checker_is_a_gap(tmp_path: Path):
+    store, feature, stories = two_repositories()
+    assert proof.plan(policy(model=None), store, feature, stories[1], tmp_path).gaps == [
+        "model.check is not set in .claude/deckhand.toml of clone widgets"
+    ]
+    assert proof.plan(policy(model=None), store, feature, stories[1], tmp_path).commands[0].key == "checks"
+
+
+def committed(worktree: Path, files: dict[str, str]) -> None:
+    for path, text in files.items():
+        (worktree / path).parent.mkdir(parents=True, exist_ok=True)
+        (worktree / path).write_bytes(text.encode("utf-8"))
+
+
+def carried_by_b(worktree: Path) -> proof.Plan:
+    store, feature, stories = two_repositories()
+    return proof.plan(policy(), store, feature, stories[1], worktree)
+
+
+def test_model_runs_happen_outside_the_worktree(tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    committed(worktree, FILES)
+    ran: list[Command] = []
+
+    def runner(command: Command) -> Outcome:
+        ran.append(command)
+        assert command.cwd.is_dir() and (command.cwd / "spec" / "Lock.cfg").read_text() == "all"
+        return Outcome(command, 0, "")
+
+    found = carried_by_b(worktree)
+    outcomes = proof.run(found, policy(), worktree, runner)
+    assert [o.command.key for o in outcomes] == ["checks", "model.check"]
+    [checked] = [c for c in ran if c.key == "model.check"]
+    assert not checked.cwd.is_relative_to(worktree) and not checked.cwd.exists()
+    assert (checked.run, checked.expect) == ("check the model", (0,))
+    assert checked.env["DECKHAND_REPOSITORY"] == str(worktree)
+    assert "DECKHAND_INVARIANT" not in checked.env
+
+
+def test_the_first_failure_stops_the_run(tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    committed(worktree, FILES)
+    found = carried_by_b(worktree)
+    outcomes = proof.run(found, policy(), worktree, lambda c: Outcome(c, 1, "boom"))
+    assert [o.command.key for o in outcomes] == ["checks"]
+
+
+def test_a_model_file_that_differs_is_drift(tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    found = carried_by_b(worktree)
+    line = "{} in the worktree differs from the approved model of ACME-3; run build apply ACME-2 models and commit it"
+    assert proof.drift(worktree, found) == [line.format(path) for path in sorted(FILES)]
+    committed(worktree, FILES)
+    assert proof.drift(worktree, found) == []
+    (worktree / "spec" / "A.cfg").write_text("A changed")
+    (worktree / "spec" / "B.cfg").write_bytes(b"B\r\n")
+    committed(worktree, {"spec/Lock.cfg": "all\r\n"})
+    assert proof.drift(worktree, found) == [line.format(p) for p in ("spec/A.cfg", "spec/B.cfg", "spec/Lock.cfg")]
+
+
+def test_a_symlink_at_a_model_path_is_drift(tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    committed(worktree, FILES)
+    (tmp_path / "elsewhere").write_text("A")
+    (worktree / "spec" / "A.cfg").unlink()
+    (worktree / "spec" / "A.cfg").symlink_to(tmp_path / "elsewhere")
+    assert proof.drift(worktree, carried_by_b(worktree)) == [
+        "spec/A.cfg in the worktree differs from the approved model of ACME-3;"
+        " run build apply ACME-2 models and commit it"
+    ]
+
+
+def test_ready_refuses_on_a_gap_or_drift(tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    with pytest.raises(Refusal, match=r"^spec/A\.cfg in the worktree differs"):
+        proof.ready(carried_by_b(worktree), worktree)
+    committed(worktree, FILES)
+    proof.ready(carried_by_b(worktree), worktree)
+    with pytest.raises(Refusal, match=r"^tier_tools\.4 is not set"):
+        proof.ready(lean_plan(worktree, "Prove it in Lean", tier_tools={}), worktree)
+
+
+def test_write_puts_every_carried_file_in_the_worktree_verbatim(tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    found = carried_by_b(worktree)
+    assert proof.write(worktree, found) == sorted(FILES)
+    assert {p: (worktree / p).read_bytes() for p in FILES} == {p: t.encode("utf-8") for p, t in FILES.items()}
+    assert proof.drift(worktree, found) == []
+
+
+def test_write_refuses_a_path_that_leaves_the_worktree(tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    (tmp_path / "outside").mkdir()
+    (worktree / "spec").symlink_to(tmp_path / "outside")
+    with pytest.raises(Refusal, match="^spec/A.cfg is not a file inside the worktree"):
+        proof.write(worktree, carried_by_b(worktree))
+    assert list((tmp_path / "outside").iterdir()) == []
+
+
+def test_write_refuses_a_story_that_carries_no_model(tmp_path: Path):
+    with pytest.raises(Refusal, match="^ACME-1 carries no model$"):
+        proof.write(tmp_path, lean_plan(tmp_path, None))
+
+
+def test_context_lists_paths_and_the_own_model_never_the_text(tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    store, feature, stories = two_repositories()
+    found = proof.plan(policy(), store, feature, stories[2], worktree)
+    drifted = proof.drift(worktree, found)
+    facts = proof.context(found, drifted)
+    assert facts["tools"] == [{"key": "tier_tools.3", "command": "tlc"}]
+    assert facts["models"] == {"ACME-3": sorted(FILES)}
+    assert facts["drift"] == drifted
+    assert facts["model"] == {
+        "states": ["holder: none, p1 or p2"],
+        "invariants": [{"name": "A", "says": "One writer at a time."}, {"name": "B", "says": "A lock is released."}],
+    }
+    text = "\n".join(proof.lines(found, drifted))
+    assert "VARIABLE holder" not in text
+    assert f"- ACME-3: {', '.join(sorted(FILES))}" in text
+    assert "run build apply ACME-3 models to write these files, then commit them" in text
+    assert "invariants:\n- A: One writer at a time.\n- B: A lock is released." in text
+    assert "Lean" not in text
+
+
+def test_a_lean_story_is_told_what_tier_four_takes(tmp_path: Path):
+    found = lean_plan(tmp_path, "Prove it in Lean")
+    assert proof.context(found, [])["model"] is None
+    assert proof.lines(found, []) == [
+        "At tier 4, write the Lean proof and a property-based test against a reference implementation;"
+        " checks run them with the commands listed"
+    ]
+
+
+@pytest.mark.parametrize(
+    "path", [".claude/settings.json", ".claude/hooks/run.sh", ".mcp.json", ".Claude/Settings.json"]
+)
+def test_write_refuses_a_path_a_hand_may_not_edit(tmp_path: Path, path: str):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    found = proof.Plan("ACME-2", [], {"ACME-3": model(files=FILES | {path: "x"})}, [], False)
+    with pytest.raises(Refusal, match=f"^{path} is Claude Code's configuration; a model file may not write it$"):
+        proof.write(worktree, found)
+    assert list(worktree.iterdir()) == []
+
+
+def test_write_refuses_a_folder_that_is_a_file(tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    (worktree / "spec").write_text("a file")
+    with pytest.raises(Refusal, match="^spec/A.cfg is not a file inside the worktree"):
+        proof.write(worktree, carried_by_b(worktree))

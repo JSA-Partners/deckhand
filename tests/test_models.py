@@ -464,15 +464,15 @@ def with_model(feature: Feature, story: str, found: Model) -> None:
 def test_the_skeleton_is_the_first_live_story_of_the_repository_in_build_order():
     stories = [member("a", 1, "gadgets"), member("b", 2), member("c", 3), member("d", 4)]
     store, feature = layout(stories, {}, [("d", "b"), ("d", "c")])
-    assert models.skeleton(store, feature, stories[2])["id"] == "d"
-    assert models.skeleton(store, feature, stories[3])["id"] == "d"
-    assert models.skeleton(store, feature, stories[0])["id"] == "a"
+    assert models.skeleton(models.skeletons(store, feature), stories[2])["id"] == "d"
+    assert models.skeleton(models.skeletons(store, feature), stories[3])["id"] == "d"
+    assert models.skeleton(models.skeletons(store, feature), stories[0])["id"] == "a"
 
 
 def test_a_dropped_story_is_never_the_skeleton():
     stories = [member("a", 1, state="Canceled"), member("b", 2)]
     store, feature = layout(stories, {})
-    assert models.skeleton(store, feature, stories[1])["id"] == "b"
+    assert models.skeleton(models.skeletons(store, feature), stories[1])["id"] == "b"
 
 
 def test_a_skeleton_carries_every_model_of_its_repository():
@@ -481,10 +481,10 @@ def test_a_skeleton_carries_every_model_of_its_repository():
     for id in ("a", "c", "d"):
         with_model(feature, id, model())
     with_model(feature, "b", model())
-    assert set(models.carried(store, feature, stories[0])) == {"ACME-1", "ACME-4"}
-    assert set(models.carried(store, feature, stories[1])) == {"ACME-3"}
-    assert models.carried(store, feature, stories[2]) == {}
-    assert models.carried(store, feature, stories[3]) == {}
+    assert set(models.carried(models.skeletons(store, feature), feature, stories[0])) == {"ACME-1", "ACME-4"}
+    assert set(models.carried(models.skeletons(store, feature), feature, stories[1])) == {"ACME-3"}
+    assert models.carried(models.skeletons(store, feature), feature, stories[2]) == {}
+    assert models.carried(models.skeletons(store, feature), feature, stories[3]) == {}
 
 
 def test_a_skeleton_carries_only_checked_models():
@@ -492,26 +492,26 @@ def test_a_skeleton_carries_only_checked_models():
     store, feature = layout(stories, {"a": 3, "b": 3})
     with_model(feature, "a", model())
     feature.records["b"].append(recorded(model(), FAIL, "b"))
-    assert set(models.carried(store, feature, stories[0])) == {"ACME-1"}
-    assert models.carried(store, feature, stories[0])["ACME-1"] == model()
+    assert set(models.carried(models.skeletons(store, feature), feature, stories[0])) == {"ACME-1"}
+    assert models.carried(models.skeletons(store, feature), feature, stories[0])["ACME-1"] == model()
 
 
 def test_a_tier_three_story_must_depend_on_its_skeleton():
     stories = [member("a", 1), member("b", 2), member("c", 3), member("g", 4, "gadgets")]
     levels = {"a": 3, "b": 3, "c": 3, "g": 3}
     store, feature = layout(stories, levels, [("a", "b"), ("b", "c")])
-    assert models.skeleton_gap(store, feature, stories[0]) is None
-    assert models.skeleton_gap(store, feature, stories[1]) is None
-    assert models.skeleton_gap(store, feature, stories[2]) is None
-    assert models.skeleton_gap(store, feature, stories[3]) is None
+    assert models.skeleton_gap(models.skeletons(store, feature), feature, stories[0]) is None
+    assert models.skeleton_gap(models.skeletons(store, feature), feature, stories[1]) is None
+    assert models.skeleton_gap(models.skeletons(store, feature), feature, stories[2]) is None
+    assert models.skeleton_gap(models.skeletons(store, feature), feature, stories[3]) is None
     store, feature = layout(stories, levels, [("a", "b")])
-    assert models.skeleton_gap(store, feature, stories[2]) == (
+    assert models.skeleton_gap(models.skeletons(store, feature), feature, stories[2]) == (
         "ACME-3 at tier 3 must depend on ACME-1, which commits its model"
     )
-    assert models.skeleton_gap(store, feature, stories[1]) is None
+    assert models.skeleton_gap(models.skeletons(store, feature), feature, stories[1]) is None
 
 
 def test_only_tier_three_stories_need_to_depend_on_the_skeleton():
     stories = [member("a", 1), member("b", 2)]
     store, feature = layout(stories, {"a": 3, "b": 2})
-    assert models.skeleton_gap(store, feature, stories[1]) is None
+    assert models.skeleton_gap(models.skeletons(store, feature), feature, stories[1]) is None

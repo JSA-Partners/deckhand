@@ -2,11 +2,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from deckhand import implplan, ops, planning, review_gaps, sections, signoff, versions
 from deckhand.records import Record, content_hash, epoch
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
+
+if TYPE_CHECKING:
+    from deckhand.models import Skeletons
 
 APPROVAL = "feature-approval"
 PURPOSE = "feature"
@@ -81,7 +85,7 @@ def needs_draft(feature: Feature, story: dict) -> bool:
     return feature.reapproval_due and story["state"] not in (*FINISHED, *drafts.PUSHED) and unstarted
 
 
-def _map_gaps(feature: Feature, story: dict) -> list[str]:
+def _map_gaps(feature: Feature, story: dict, skeletons: Skeletons | None) -> list[str]:
     from deckhand import drafts, models
 
     records, ref = feature.records.get(story["id"], []), story["identifier"]
@@ -94,6 +98,8 @@ def _map_gaps(feature: Feature, story: dict) -> list[str]:
         found = []
     model = models.gap(records, story) if level is not None and level.level == models.LEVEL else None
     found += [model] if model else []
+    edge = models.skeleton_gap(skeletons, feature, story) if skeletons is not None else None
+    found += [edge] if edge else []
     if versions.algorithm(records, story["id"]) and versions.lean(records, story["id"]) is None:
         found.append(f"{ref}: whether to prove it in Lean is not decided")
     return found + drafts.gaps(records, ref, needs_draft(feature, story))
@@ -105,7 +111,7 @@ def approval_gaps(store: Store, team: str, feature: Feature, captain: bool = Fal
 
 
 def plain_gaps(store: Store, team: str, feature: Feature) -> list[str]:
-    from deckhand import clock, timebox
+    from deckhand import clock, models, timebox
 
     gaps = [
         f"the {name} section is not saved"
@@ -116,8 +122,10 @@ def plain_gaps(store: Store, team: str, feature: Feature) -> list[str]:
     live = feature.live
     if not live:
         return [*gaps, "the feature has no stories"]
+    tier_three = any(models.tier_three(feature, story) for story in live)
+    skeletons = models.skeletons(store, feature) if tier_three else None
     for story in live:
-        gaps += _map_gaps(feature, story) + _undecided_lines(feature, story)
+        gaps += _map_gaps(feature, story, skeletons) + _undecided_lines(feature, story)
     return gaps + _open_items(feature)
 
 

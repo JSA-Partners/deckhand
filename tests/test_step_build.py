@@ -283,9 +283,9 @@ def test_wrong_place_run_refuses(tmp_path: Path, repo: Path):
 @pytest.mark.parametrize(
     "author,answer,tools",
     [
-        ("person:s", "Prove it in Lean", ["ruff", "lake build"]),
-        ("person:s", "Not needed", ["ruff"]),
-        ("agent:story", "Prove it in Lean", ["ruff"]),
+        ("person:s", "Prove it in Lean", [("tier_tools.0", "ruff"), ("tier_tools.4", "lake build")]),
+        ("person:s", "Not needed", [("tier_tools.0", "ruff")]),
+        ("agent:story", "Prove it in Lean", [("tier_tools.0", "ruff")]),
     ],
 )
 def test_only_a_persons_lean_choice_adds_the_tier_four_commands(
@@ -299,7 +299,7 @@ def test_only_a_persons_lean_choice_adds_the_tier_four_commands(
     store.put_record("s1", Record("lean", "s1", version, author, {"answer": answer}))
     capsys.readouterr()
     Build(store, Shell(), repo).context(["s1", *TEAM, "--json"])
-    assert json.loads(capsys.readouterr().out)["tools"] == tools
+    assert json.loads(capsys.readouterr().out)["tools"] == [{"key": k, "command": c} for k, c in tools]
 
 
 def test_missing_origin_head_refuses(tmp_path: Path, repo: Path):
@@ -317,7 +317,12 @@ def test_context_prints_the_briefing(tmp_path: Path, repo: Path, capsys: pytest.
     capsys.readouterr()
     Build(store, Shell(), repo).context(["s1", *TEAM, "--json"])
     facts = json.loads(capsys.readouterr().out)
-    assert (facts["story"], facts["tier"], facts["tools"], facts["checks"]) == ("ACME-1", 0, ["ruff"], ["make lint"])
+    assert (facts["story"], facts["tier"], facts["tools"], facts["checks"]) == (
+        "ACME-1",
+        0,
+        [{"key": "tier_tools.0", "command": "ruff"}],
+        ["make lint"],
+    )
     assert facts["worktree"] == str(repo / ".worktrees" / BRANCH)
     assert facts["plan"] == PLAN
     assert "sitting" not in facts
@@ -937,3 +942,42 @@ def test_a_story_resolves_its_own_feature_while_another_is_open(tmp_path: Path, 
     store.set_project_dates(beta, "2026-11-23", "2026-11-30")
     Build(store, Shell(), repo).apply(["s1", "worktree", *TEAM])
     assert [r.data["branch"] for r in store.records("s1") if r.kind == "worktree"] == [BRANCH]
+
+
+def test_build_context_gives_the_skeleton_the_model_files(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_feature_approval import CHART
+    from tests.test_models import shape
+
+    store = setup()
+    mapped(store, "s1", "concurrency", CHART)
+    approve_everything(store)
+    submit(store, tmp_path, repo)
+    store.set_labels("s1", ["widgets"])
+    store.assign("s1", "viewer-1")
+    Build(store, Shell(), repo).apply(["s1", "worktree", *TEAM])
+    worktree = repo / ".worktrees" / BRANCH
+    worktree.mkdir(parents=True)
+    files = shape()["files"]
+    capsys.readouterr()
+    Build(store, Shell(), repo).context(["s1", *TEAM, "--json"])
+    facts = json.loads(capsys.readouterr().out)
+    assert facts["models"] == {"ACME-1": sorted(files)}
+    assert len(facts["drift"]) == len(files)
+    assert [i["name"] for i in facts["model"]["invariants"]] == ["A", "B"]
+    Build(store, Shell(), repo).context(["s1", *TEAM])
+    out = capsys.readouterr().out
+    assert "run build apply ACME-1 models to write these files, then commit them" in out
+    assert "VARIABLE holder" not in out
+    Build(store, Shell(), repo).apply(["s1", "models", *TEAM])
+    assert capsys.readouterr().out == "".join(f"done: wrote {path}\n" for path in sorted(files))
+    assert {p: (worktree / p).read_text(encoding="utf-8") for p in files} == files
+    Build(store, Shell(), repo).context(["s1", *TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["drift"] == []
+
+
+def test_build_apply_models_refuses_a_story_that_carries_none(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    with pytest.raises(Refusal, match="^ACME-1 carries no model$"):
+        Build(store, Shell(), repo).apply(["s1", "models", *TEAM])

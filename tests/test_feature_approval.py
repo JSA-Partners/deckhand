@@ -540,3 +540,30 @@ def test_the_approval_screen_shows_states_and_invariants():
         "states:\n- holder: none, p1 or p2\n"
         "invariants:\n- A: One writer at a time.\n- B: A lock is released.\n"
     ) in screen
+
+
+def test_a_tier_three_story_must_depend_on_its_skeleton():
+    store = ready_with_a_tier_three_story()
+    mapped(store, "s2", "concurrency", CHART)
+    for story in ("s1", "s2"):
+        store.put_record(story, models.record(story, model(), PASS, TOOLS))
+    gaps = features.approval_gaps(store, "ACME", load(store))
+    assert gaps == ["ACME-2 at tier 3 must depend on ACME-1, which commits its model"]
+    store.relate("s1", "s2")
+    assert features.approval_gaps(store, "ACME", load(store)) == []
+
+
+def test_the_skeletons_read_the_dependencies_once_and_only_for_a_tier_three_story(monkeypatch: pytest.MonkeyPatch):
+    from deckhand import order
+
+    store = ready_with_a_tier_three_story()
+    mapped(store, "s1")
+    read: list[str] = []
+    edges = order.edges
+    monkeypatch.setattr(order, "edges", lambda store, found: read.append(found.project["id"]) or edges(store, found))
+    features.approval_gaps(store, "ACME", load(store))
+    assert read == []
+    mapped(store, "s1", "concurrency", CHART)
+    mapped(store, "s2", "concurrency", CHART)
+    features.approval_gaps(store, "ACME", load(store))
+    assert read == [P1]

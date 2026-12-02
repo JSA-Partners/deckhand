@@ -217,6 +217,10 @@ def _one(model: Model, run: _Run, tools: ModelTools, repository: Path, runner: c
         return runner(commands.Command(KEY, tools.check, root, env, expect))
 
 
+def main(model: Model, tools: ModelTools, repository: Path, runner: commands.Runner) -> commands.Outcome:
+    return _one(model, _runs(model)[0], tools, repository, runner)
+
+
 def check(model: Model, tools: ModelTools, repository: Path, runner: commands.Runner) -> Verdict:
     for run in _runs(model):
         outcome = _one(model, run, tools, repository, runner)
@@ -285,34 +289,39 @@ def shown(records: list[Record], story: str) -> list[str]:
     return lines + ["invariants:", *(f"- {i.name}: {i.says}" for i in model.invariants)]
 
 
-def _skeletons(store: Store, feature: Feature) -> tuple[dict[str, dict], list[tuple[str, str]]]:
+@dataclass(frozen=True)
+class Skeletons:
+    first: dict[str, dict]
+    edges: list[tuple[str, str]]
+
+
+def skeletons(store: Store, feature: Feature) -> Skeletons:
     found = order.edges(store, feature)
     first: dict[tuple[str, ...], dict] = {}
     by_id: dict[str, dict] = {}
     for story in order.build_order(feature.live, found)[0]:
         by_id[story["id"]] = first.setdefault(tuple(versions.repositories(store, story)), story)
-    return by_id, found
+    return Skeletons(by_id, found)
 
 
-def _tier_three(feature: Feature, story: dict) -> bool:
+def tier_three(feature: Feature, story: dict) -> bool:
     found = versions.tier(feature.records.get(story["id"], []), story["id"])
     return found is not None and found.level == LEVEL
 
 
-def skeleton(store: Store, feature: Feature, story: dict) -> dict:
-    return _skeletons(store, feature)[0].get(story["id"], story)
+def skeleton(found: Skeletons, story: dict) -> dict:
+    return found.first.get(story["id"], story)
 
 
-def carried(store: Store, feature: Feature, story: dict) -> dict[str, Model]:
-    by_id, _ = _skeletons(store, feature)
-    found: dict[str, Model] = {}
+def carried(found: Skeletons, feature: Feature, story: dict) -> dict[str, Model]:
+    held_models: dict[str, Model] = {}
     for other in feature.live:
-        if by_id[other["id"]]["id"] != story["id"] or not _tier_three(feature, other):
+        if skeleton(found, other)["id"] != story["id"] or not tier_three(feature, other):
             continue
         held_model = checked(feature.records.get(other["id"], []), other["id"])
         if held_model is not None:
-            found[other["identifier"]] = held_model
-    return found
+            held_models[other["identifier"]] = held_model
+    return held_models
 
 
 def _reaches(start: str, goal: str, found: list[tuple[str, str]]) -> bool:
@@ -326,11 +335,10 @@ def _reaches(start: str, goal: str, found: list[tuple[str, str]]) -> bool:
     return goal in seen
 
 
-def skeleton_gap(store: Store, feature: Feature, story: dict) -> str | None:
-    if not _tier_three(feature, story):
+def skeleton_gap(found: Skeletons, feature: Feature, story: dict) -> str | None:
+    if not tier_three(feature, story):
         return None
-    by_id, found = _skeletons(store, feature)
-    first = by_id.get(story["id"], story)
-    if first["id"] == story["id"] or _reaches(first["id"], story["id"], found):
+    first = skeleton(found, story)
+    if first["id"] == story["id"] or _reaches(first["id"], story["id"], found.edges):
         return None
     return f"{story['identifier']} at tier 3 must depend on {first['identifier']}, which commits its model"

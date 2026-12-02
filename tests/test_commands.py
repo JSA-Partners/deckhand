@@ -67,6 +67,13 @@ def test_the_tail_keeps_the_last_lines_and_redacts_tokens(tmp_path: Path):
     assert lines[-1] == "token [redacted]" and "ghp_" not in out.tail
 
 
+def test_each_tail_line_is_capped_in_length(tmp_path: Path):
+    out = run(Command("checks", "head -c 5000 /dev/zero | tr '\\0' x; echo; echo short; exit 1", tmp_path))
+    lines = out.tail.splitlines()
+    assert lines == ["x" * commands.LINE, "short"]
+    assert len(out.tail) <= commands.TAIL_LINES * (commands.LINE + 1)
+
+
 def test_commands_run_on_the_trusted_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     temp = tmp_path / "temp"
     temp.mkdir()
