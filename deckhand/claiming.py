@@ -131,6 +131,10 @@ class Claiming:
             self._state.drop(key)
         elif made is not None:
             self._undo(action.name, Path(made["clone"]), action.issue, made["branch"], made)
+            # A queued claim and its assign may still land, so the story must not read as held by my other machine.
+            if "version" in made:
+                mark = reassign.tried_at(action.issue, made["version"], machine(self._state))
+                self._records.put_record(action.issue, mark)
         if action.mark and action.name in self._state.hands():
             self._records.put_record(action.issue, reassign.marker(action.issue))
 

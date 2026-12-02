@@ -202,7 +202,7 @@ def test_a_queued_claim_lost_to_another_operator_leaves_nothing_of_the_launch(cl
     seen = facts(store, hands=tuple(rows.hands().values()), launching=waiting)
     for action in [a for a in reconcile(seen, store) if a.name == NAME]:
         assert acts(rows, db, shell, store).run(action) is None
-    assert (rows.hands(), kinds(db), rows.keyed("launching:")) == ({}, [], {})
+    assert (rows.hands(), kinds(db), rows.keyed("launching:")) == ({}, [reassign.TRIED], {})
     undo = worktree_undo(clone)
     assert [call for call in shell.calls if call in undo] == undo
     assert relaunches(store, rows) == []
@@ -337,7 +337,7 @@ def test_a_story_that_leaves_while_its_claim_waits_leaves_nothing_of_the_launch(
     found = [a for a in reconcile(seen, store) if a.name == NAME]
     assert found == [Withdraw(NAME, "s1", False)]
     assert acts(rows, db, shell, store).run(found[0]) is None
-    assert (rows.hands(), kinds(db), rows.keyed("launching:")) == ({}, [], {})
+    assert (rows.hands(), kinds(db), rows.keyed("launching:")) == ({}, [reassign.TRIED], {})
     undo = worktree_undo(clone)
     assert [call for call in shell.calls if call in undo] == undo
 
@@ -351,3 +351,19 @@ def test_a_waiting_launch_whose_story_left_is_kept_while_its_hand_lives(clone: P
         store, row("ACME-1", "working", "busy"), hands=tuple(rows.hands().values()), launching=frozenset({NAME})
     )
     assert not any(isinstance(a, Withdraw) for a in reconcile(seen, store))
+
+
+def test_a_withdrawn_queued_launch_never_reads_as_held_by_my_other_machine(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    with_local(store, db)
+    queued = queue_claims(store)
+    assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is Waiting.CLAIM
+    version = rows.get("launching:" + NAME)["version"]
+    assert acts(rows, db, Shell(), store).run(Withdraw(NAME, "s1", False)) is None
+    del store.put_record
+    for issue, record in queued:
+        store.put_record(issue, record)
+    store.set_issue_state("s1", reassign.IN_PROGRESS)
+    [mark] = [r for r in LocalRecords(db).records("s1") if r.kind == reassign.TRIED]
+    assert mark.data["seq"] == version
+    assert not reassign.held_elsewhere(story(store, "ACME-1"), store.records("s1"), ME)
