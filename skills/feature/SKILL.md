@@ -11,8 +11,9 @@ allowed-tools: Bash(deckhand *) Read Grep Glob Agent AskUserQuestion Skill(super
 
 Open a feature with `deckhand feature apply new --name N [--park] [--reference REF]`
 (`--park` parks an idea mid-feature); pick or park one with
-`deckhand feature apply pick --project ID` or `deckhand feature apply park --project ID`. Read
-code only with Read and Grep in the planning worktree; on resuming, `deckhand feature apply fetch`.
+`deckhand feature apply pick --project ID` or `deckhand feature apply park --project ID`. Two
+features open? Add `--project ID` to plan, stories, hand and feature-review. Read code only with
+Read and Grep in the planning worktree; on resuming, `deckhand feature apply fetch`.
 A story marked `algorithm` needs the `lean` decision; a tier 3 story needs a model, as
 `deckhand model context REF` says.
 Shape it with superpowers:brainstorming before its Frame. Mark no option recommended, in chat or
@@ -23,8 +24,8 @@ dialog, then `deckhand decide apply NONCE` once answered. At the Frame the perso
 weeks with `deckhand decide context budget PROJECT`; approval waits for it. feature-approval takes
 the project id.
 
-`deckhand plan context` lists the sections and each answered spike's KEY. Draft and save each
-section with `deckhand plan apply SECTION --file PATH --drafted`. Structured sections take the JSON
+`deckhand plan context` lists the sections and each answered spike's KEY. Save each section
+with `deckhand plan apply SECTION --file PATH --drafted`. Structured sections take the JSON
 `deckhand plan context SECTION` prints.
 
 At Facts, ask as a spike each fact that needs a command run, its one-line question in a file:
@@ -32,17 +33,18 @@ At Facts, ask as a spike each fact that needs a command run, its one-line questi
 on it, then end the turn. On `deckhand: a spike was answered`, read it with
 `deckhand plan context spike KEY` and fold it in.
 
-Plan the stories from the fields `deckhand stories context [--project ID]` prints. Save the map
-with `deckhand stories apply --file MAP.json [--project ID]`, which names each REF; ask each item
-with `deckhand decide context decision-item ITEM --story REF`.
+Map the stories from `deckhand stories context`. Save the map with
+`deckhand stories apply --file MAP.json`, which names each REF; ask each item with
+`deckhand decide context decision-item ITEM --story REF`.
 
 Take each Draft, on `deckhand: a draft was saved`, with `deckhand draft apply REF take`,
 unasked. For a Change dropping a draft, run `deckhand draft apply REF drop`.
 
 Settle each gap `deckhand feature context` names. For the feature review, pass the
 lens and target `deckhand feature-review context` prints to deckhand:reviewer, deckhand:confidence
-scores the list; save it with `deckhand feature-review apply round --findings FILE --target HASH`,
-HASH the target_hash line. Decide a proposed finding with
+scores the list; save it with
+`deckhand feature-review apply round --findings FILE --target TARGET_HASH`. Decide a proposed
+finding with
 `deckhand decide context finding PROJECT --finding ID`, the cap with
 `deckhand decide context review-cap PROJECT --stage feature`. Once no gap remains, and again
 after revising for a Change, show `deckhand plan context approval` and decide feature-approval.

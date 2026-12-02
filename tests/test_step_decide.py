@@ -27,6 +27,7 @@ from deckhand import (
     review,
     settings,
     spec,
+    spikes,
     stalls,
     versions,
     wakes,
@@ -1384,3 +1385,22 @@ def test_done_clears_the_close_item_and_later_records_nothing(state: Path, capsy
     held = store.records(settings.issue_id("ACME"))
     assert [i.ref for i in close.items(held, "viewer-1")] == ["Past", *(["Alpha"] * left)]
     assert len([r for r in held if r.kind == close.KIND]) == 1 - left
+
+
+def test_a_spike_box_finds_its_feature_by_the_spikes_key(state: Path, capsys):
+    from tests.test_step_stories import second_feature
+
+    store = feature_store()
+    key = spikes.key(P1, "Does the queue keep order?")
+    path = spikes.question_path(answers.state_dir(), key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("Does the queue keep order?")
+    second_feature(store)
+    with LocalState(default_path()) as rows:
+        rows.put(f"spike-box:{key}", box_row(key))
+    nonce = asked_as(store, capsys, state, ["spike-box", key], "Another box")
+    Decide(store).apply([nonce, *TEAM])
+    [timed] = store.records(learning.QUEUE_TIME)
+    assert timed.data["project"] == P1
+    with pytest.raises(Refusal, match="^no spike k9 was asked in an open feature you plan$"):
+        Decide(store).context(["spike-box", "k9", *TEAM, "--json"])

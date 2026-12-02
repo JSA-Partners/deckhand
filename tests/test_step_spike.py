@@ -135,3 +135,15 @@ def test_only_the_owner_saves_a_spike_answer(tmp_path: Path):
     with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
         Spike(store).apply([key, "--file", answer_file(tmp_path), *TEAM])
     assert store.writes == []
+
+
+def test_a_spike_answer_finds_its_feature_by_its_key(tmp_path: Path):
+    from tests.test_step_stories import P2, second_feature
+
+    store, key = setup(), asked()
+    second_feature(store)
+    Spike(store).apply([key, "--file", answer_file(tmp_path), *TEAM])
+    assert store.document(spikes.answer_id(P1, key)) is not None
+    assert store.document(spikes.answer_id(P2, key)) is None
+    with pytest.raises(Refusal, match="^no spike nope was asked in an open feature you plan$"):
+        Spike(store).apply(["nope", "--file", answer_file(tmp_path), *TEAM])

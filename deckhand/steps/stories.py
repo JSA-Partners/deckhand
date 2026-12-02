@@ -257,9 +257,9 @@ def _cut(store: Store, team: str, feature: features.Feature, entries: list[dict]
 
 def _feature(store: Store, team: str, me: str, project: str, cut: list[str]) -> features.Feature:
     if not cut:
-        return crew.mapped(store, team, me, project)
+        return crew.planned(store, team, me, project)
     outside = f"{cut[0]} is no story of an open feature you plan"
-    return crew.mapped(store, team, me, project, lambda f: any(_names_cut(f, c) for c in cut), outside)
+    return crew.planned(store, team, me, project, lambda f: any(_names_cut(f, c) for c in cut), outside)
 
 
 @register("stories")
@@ -289,7 +289,7 @@ class Stories:
         parsed = _parse(args)
         store = self._store_for_run()
         me = claims.here(self._stores.person)
-        feature = crew.mapped(store, team_key(parsed), me, parsed.get("project", ""))
+        feature = crew.planned(store, team_key(parsed), me, parsed.get("project", ""))
         facts = {
             "feature": feature.project["name"],
             "stories": len(feature.stories),

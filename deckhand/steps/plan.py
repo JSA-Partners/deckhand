@@ -8,7 +8,7 @@ from deckhand.store import Store
 from deckhand.store.open import Stores
 
 USAGE = (
-    "plan takes [--team-key KEY] on both verbs, --json on context only; context [SECTION],"
+    "plan takes [--team-key KEY] [--project ID] on both verbs, --json on context only; context [SECTION],"
     " spike KEY, approval, apply SECTION --file PATH [--drafted]"
 )
 
@@ -19,7 +19,7 @@ def _parse(args: list[str]) -> dict:
     for arg in rest:
         if arg in ("--json", "--drafted"):
             found[arg[2:]] = True
-        elif arg in ("--team-key", "--file"):
+        elif arg in ("--team-key", "--project", "--file"):
             found[arg[2:].replace("-", "_")] = next(rest, "")
         elif arg.startswith("--"):
             raise Refusal(f"unknown argument {arg}; {USAGE}")
@@ -37,7 +37,7 @@ class Plan:
         return self._stores("app")
 
     def _feature(self, store: Store, parsed: dict) -> features.Feature:
-        return crew.planned(store, team_key(parsed), claims.here(self._stores.person))
+        return crew.planned(store, team_key(parsed), claims.here(self._stores.person), parsed.get("project", ""))
 
     def context(self, args: list[str]) -> None:
         parsed = _parse(args)

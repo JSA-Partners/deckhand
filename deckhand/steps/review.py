@@ -13,7 +13,8 @@ from deckhand.steps.build import Located, StoryStep
 from deckhand.store import Store
 
 USAGE = (
-    "review takes REF, --stage plan|branch and [--team-key KEY], feature-review [--team-key KEY] alone; context takes"
+    "review takes REF, --stage plan|branch and [--team-key KEY], feature-review [--team-key KEY] [--project ID] alone;"
+    " context takes"
     " --json; apply takes round --findings FINDINGS.json --target HASH (the target_hash context printed),"
     " round --target HASH alone when context stops at carry, or resolve with --accept ID, --propose-accept ID or"
     " --propose-decline ID (repeat each), and one --reason TEXT that covers every proposal in the call"
@@ -42,7 +43,7 @@ def _parse(args: list[str]) -> dict:
             raise Refusal(
                 "one --reason covers every proposal in the call; put proposals with different reasons in separate calls"
             )
-        elif arg in ("--team-key", "--stage", "--findings", "--target", "--reason"):
+        elif arg in ("--team-key", "--project", "--stage", "--findings", "--target", "--reason"):
             found[arg[2:].replace("-", "_")] = next(rest, "")
         elif arg in ("--accept", "--decline"):
             found[arg[2:]].append(next(rest, ""))
@@ -91,7 +92,8 @@ class Review(StoryStep):
     def _subject(self, parsed: dict) -> Subject:
         if self.stage_fixed != FEATURE:
             return self._story_subject(parsed)
-        feature = crew.planned(self._store_for_run(), team_key(parsed), claims.here(self._stores.person))
+        me = claims.here(self._stores.person)
+        feature = crew.planned(self._store_for_run(), team_key(parsed), me, parsed.get("project", ""))
         current = features.phase(feature)
         if parsed["words"]:
             raise Refusal(f"feature-review takes no story REF; {USAGE}")

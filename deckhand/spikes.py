@@ -66,3 +66,12 @@ def keys(state: Path, project_id: str) -> set[str]:
         if key(project_id, question) == path.stem:
             found.add(path.stem)
     return found
+
+
+# A spike's key is made from its feature's id, so the key alone names the feature it was asked in.
+def feature_of(store: Store, team: str, me: str, key: str) -> Feature:
+    from deckhand import answers, crew
+
+    state = answers.state_dir()
+    outside = f"no spike {key} was asked in an open feature you plan"
+    return crew.planned(store, team, me, holds=lambda f: key in keys(state, f.project["id"]), outside=outside)

@@ -131,3 +131,16 @@ def test_a_fact_may_name_a_spike_this_machine_asked(tmp_path: Path):
     question.write_text("Does the queue keep order?")
     Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY])
     assert len(store.writes) == 1
+
+
+def test_plan_with_two_features_open_takes_the_project(capsys: pytest.CaptureFixture[str]):
+    from tests.test_step_stories import P2, second_feature
+
+    store = feature_store()
+    second_feature(store)
+    many = f"^more than one feature you plan is open: Beta \\({P2}\\), Alpha \\({P1}\\); pass --project ID$"
+    with pytest.raises(Refusal, match=many):
+        Plan(store).context(["Contract", "--team-key", KEY])
+    capsys.readouterr()
+    Plan(store).context(["Contract", "--team-key", KEY, "--project", P1])
+    assert capsys.readouterr().out == "POST /orders.\n"

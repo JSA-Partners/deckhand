@@ -28,6 +28,7 @@ from deckhand import (
     review,
     settings,
     signoff,
+    spikes,
     timebox,
     wakes,
     watch,
@@ -95,7 +96,7 @@ def _made(store: Store, pending: decisions.Pending, team: str, by: str, now: dat
         clock.settable(feature)
         return clock.set_weeks(store, team, feature.project, clock.WEEKS[answer])
     if pending.kind == timebox.KIND:
-        crew.planned(store, team, by)
+        spikes.feature_of(store, team, by, pending.subject)
         with LocalState(default_path()) as rows:
             timebox.made(rows, pending.subject, answer)
         return {}
@@ -149,7 +150,7 @@ class Decide(StoryStep):
             self._ask(kind, pins.join_pin(store, feature, self.viewer()), parsed["json"])
             return
         if kind == timebox.KIND:
-            feature = crew.planned(store, team_key(parsed), self.viewer())
+            feature = spikes.feature_of(store, team_key(parsed), self.viewer(), subject)
         else:
             feature = _feature(store, team_key(parsed), kind, subject, parsed, self._stores.person)
         if feature is None:
@@ -323,6 +324,8 @@ def _project(store: Store, team: str, pending: decisions.Pending, by: str) -> st
         story = store.issue(pending.stories[0]) if pending.stories else None
         if story is not None:
             return story["project"] or ""
+        if pending.kind == timebox.KIND:
+            return spikes.feature_of(store, team, claims.local_me() or by, pending.subject).project["id"]
         held = features.open_feature(store, team, claims.local_me() or by) if team else None
     except (Refusal, LinearError):
         return ""

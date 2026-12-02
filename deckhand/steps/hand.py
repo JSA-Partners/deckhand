@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 
-from deckhand import answers, claims, clock, config, features, fleet, git, inputs, launch, spikes, timebox
+from deckhand import answers, claims, clock, config, crew, features, fleet, git, inputs, launch, spikes, timebox
 from deckhand.policy import Policy
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import require_base
@@ -16,7 +16,7 @@ from deckhand.store.state import LocalState
 
 USAGE = (
     "hand takes [--team-key KEY]; context [--json],"
-    " or apply spike --repository LABEL --file QUESTION.md [--box MINUTES]"
+    " or apply spike --repository LABEL --file QUESTION.md [--box MINUTES] [--project ID]"
 )
 
 
@@ -26,7 +26,7 @@ def _parse(args: list[str]) -> dict:
     for arg in rest:
         if arg == "--json":
             found["json"] = True
-        elif arg in ("--team-key", "--repository", "--file", "--box"):
+        elif arg in ("--team-key", "--project", "--repository", "--file", "--box"):
             found[arg[2:].replace("-", "_")] = next(rest, "")
         elif arg.startswith("--"):
             raise Refusal(f"unknown argument {arg}; {USAGE}")
@@ -77,14 +77,13 @@ class Hand:
         parsed = _parse(args)
         if parsed["words"] != ["spike"]:
             raise Refusal(f"apply takes spike; {USAGE}")
-        self._spike(team_key(parsed), parsed.get("repository", ""), parsed.get("file", ""), _minutes(parsed))
+        self._spike(team_key(parsed), parsed, _minutes(parsed))
 
-    def _spike(self, team: str, label: str, path: str, minutes: int) -> None:
-        question = spikes.question_of(inputs.read(path, "--file", USAGE))
+    def _spike(self, team: str, parsed: dict, minutes: int) -> None:
+        label = parsed.get("repository", "")
+        question = spikes.question_of(inputs.read(parsed.get("file", ""), "--file", USAGE))
         store = self._app()
-        feature = features.open_feature(store, team, claims.here(self._stores.person))
-        if feature is None:
-            raise Refusal("no feature is open")
+        feature = crew.planned(store, team, claims.here(self._stores.person), parsed.get("project", ""))
         if feature.stories:
             raise Refusal(
                 f"{features.describe(feature.project)} already has stories; a spike runs before the story map"

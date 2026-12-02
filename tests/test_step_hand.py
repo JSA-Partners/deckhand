@@ -357,3 +357,16 @@ def test_a_box_outside_the_limits_refuses(clone: Path, tmp_path: Path, minutes: 
     assert wanted() == {}
     with LocalState(default_path()) as rows:
         assert rows.keyed("spike-box:") == {}
+
+
+def test_a_spike_with_two_features_open_takes_the_project(clone: Path, tmp_path: Path):
+    from tests.test_step_stories import P2, second_feature
+
+    store, shell = empty_feature(), Shell()
+    second_feature(store)
+    with pytest.raises(Refusal, match=f"Beta \\({P2}\\), Alpha \\({P1}\\); pass --project ID$"):
+        hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+    assert wanted() == {}
+    args = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), "--project", P1, *TEAM]
+    hand(store, shell).apply(args)
+    assert [r.ref for r in wanted().values()] == [spikes.key(P1, QUESTION)]

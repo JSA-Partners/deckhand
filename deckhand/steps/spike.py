@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, claims, crew, git, inputs, ops, spikes
+from deckhand import answers, claims, git, inputs, ops, spikes
 from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
 from deckhand.store.local import default_path
@@ -78,7 +78,7 @@ class Spike:
         if not text.strip():
             raise Refusal("the answer is empty")
         store = self._store_for_run()
-        feature = crew.planned(store, team_key(parsed), claims.here(self._stores.person))
+        feature = spikes.feature_of(store, team_key(parsed), claims.here(self._stores.person), key)
         project = feature.project["id"]
         if key not in spikes.keys(answers.state_dir(), project):
             raise Refusal(f"no spike {key} was asked in {feature.project['name']}")

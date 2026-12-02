@@ -52,16 +52,8 @@ def only_planner(feature: Feature, me: str | None) -> None:
         raise Refusal(f"only {features.owner_name(feature)}, who owns {feature.project['name']}, plans it")
 
 
-def planned(store: Store, team: str, me: str) -> Feature:
-    feature = features.open_feature(store, team, me)
-    if feature is None:
-        raise Refusal("no feature is open")
-    only_planner(feature, me)
-    return feature
-
-
-# A story map may land in any feature the person plans, so a second one open needs the project named.
-def mapped(
+# Any feature the person plans may be the one meant, so a second one open needs the project named.
+def planned(
     store: Store,
     team: str,
     me: str,

@@ -148,7 +148,7 @@ def test_a_map_goes_to_the_one_open_feature_the_person_plans():
     mine = create_id("ACME:Beta", "feature")
     store.create_project(mine, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(mine, "2026-11-30", "2026-12-07")
-    assert crew.mapped(store, "ACME", ME).project["id"] == mine
+    assert crew.planned(store, "ACME", ME).project["id"] == mine
     store.set_project_lead(mine, CY)
     with pytest.raises(Refusal, match=f"^you plan none of the open features: Beta \\({mine}\\), Alpha \\({P1}\\)$"):
-        crew.mapped(store, "ACME", ME)
+        crew.planned(store, "ACME", ME)

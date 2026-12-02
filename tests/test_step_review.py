@@ -832,3 +832,15 @@ def test_a_story_round_carries_the_tenure_of_the_claim(tmp_path: Path, repo: Pat
     record_round(Review(store, Git(BASE), repo), tmp_path, raw())
     [held] = rounds(store)
     assert held.data[claims.TENURE] == 5
+
+
+def test_the_feature_review_with_two_features_open_takes_the_project(state: Path, capsys: pytest.CaptureFixture[str]):
+    from tests.test_step_stories import P2, second_feature
+
+    store = feature_ready()
+    second_feature(store)
+    with pytest.raises(Refusal, match=f"Beta \\({P2}\\), Alpha \\({P1}\\); pass --project ID$"):
+        shown(FeatureReview(store), capsys)
+    first = shown(FeatureReview(store), capsys, "--project", P1)
+    alpha = features.of_project(store, "ACME", P1)
+    assert first["target_hash"] == review.content_hash(features.review_text(store, alpha) or "")

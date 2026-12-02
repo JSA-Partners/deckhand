@@ -553,14 +553,19 @@ def test_only_the_owner_maps_the_stories(tmp_path: Path):
 P2 = create_id("ACME:Beta", "feature")
 
 
+# Beta sorts before Alpha, so a step that takes the first feature the person owns lands in Beta.
+def second_feature(store: FakeStore) -> None:
+    store.create_project(P2, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(P2, "2026-11-30", "2026-12-07")
+    store.set_project_lead(P2, "viewer-1")
+
+
 def two_open(tmp_path: Path) -> FakeStore:
     store = setup()
     store.set_project_lead(P1, "viewer-1")
     run(store, tmp_path, [entry("a"), entry("c")])
     approve(store, "a", "c")
-    store.create_project(P2, "ACME", "Beta", "", [FEATURE_LABEL])
-    store.set_project_dates(P2, "2026-11-30", "2026-12-07")
-    store.set_project_lead(P2, "viewer-1")
+    second_feature(store)
     found, _ = features.open_features(store, "ACME")
     assert [f.project["id"] for f in found] == [P2, P1]
     store.writes.clear()
