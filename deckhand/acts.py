@@ -224,8 +224,8 @@ class Acts:
         try:
             self._refuse_new(row.short, short, launch.backgrounded(note)[1] or launch.backgrounded(output)[1])
         except Refusal:
-            # A hand that never began a turn spends its restart here, so its next stall reaches the person.
-            if action.restart and not row.turn_started:
+            # A restart is spent once per stop, so a hand that only ever resumes into a copy reaches the person.
+            if action.restart:
                 self._state.restarted(action.name)
             raise
         self._state.delivered(action.seqs)
