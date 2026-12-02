@@ -122,7 +122,9 @@ def _queued(entry: Entry, full: bool) -> Row:
 def _team(entry: Entry, now: float, g: Glyphs) -> Row:
     story, ref = entry.story, brief.clean(entry.ref)
     label, since = _stage(story)
-    state = g.sep.join(part for part in (_clean(story, "owner") or "a teammate", label) if part)
+    blockers = [brief.clean(b) for b in standing.strings(story, "blocked_by")]
+    blocked = f"blocked by {', '.join(blockers)}" if blockers else ""
+    state = g.sep.join(part for part in (_clean(story, "owner") or "a teammate", label, blocked) if part)
     return Row(f"story:{ref}", "team", ref, _clean(story, "title"), state, _ago(since, now))
 
 
