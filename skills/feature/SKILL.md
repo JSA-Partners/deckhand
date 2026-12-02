@@ -15,8 +15,9 @@ Open a feature with `deckhand feature apply new --name N [--park] [--reference R
 code only with Read and Grep in the planning worktree; on resuming, `deckhand feature apply fetch`.
 A story marked `algorithm` needs the `lean` decision; a tier 3 story needs a model, as
 `deckhand model context REF` says.
-Shape it with superpowers:brainstorming before its Frame, its options carrying no pick or recommendation, in chat or dialog; save what is settled to the Frame
-after each answer. Use impeccable:impeccable for a story a person sees.
+Shape it with superpowers:brainstorming before its Frame. Mark no option recommended, in chat or
+dialog. Save what is settled to the Frame after each answer. Use impeccable:impeccable for a story
+a person sees.
 For every decision, run `deckhand decide context KIND SUBJECT`, pass its JSON unchanged to the
 dialog, then `deckhand decide apply NONCE` once answered. At the Frame the person sets one or two
 weeks with `deckhand decide context budget PROJECT`; approval waits for it. feature-approval takes
