@@ -466,7 +466,7 @@ def queue_claims(store: FakeStore) -> list[tuple[str, Record]]:
     return queued
 
 
-def test_a_claim_tied_with_mine_at_its_version_starts_the_hand_and_is_no_handover(clone: Path, tmp_path: Path):
+def test_a_claim_tied_with_my_queued_one_is_waited_out_on_a_tenure_of_its_own(clone: Path, tmp_path: Path):
     store = building()
     put = store.put_record
 
@@ -478,8 +478,14 @@ def test_a_claim_tied_with_mine_at_its_version_starts_the_hand_and_is_no_handove
     store.put_record = tied
     db, shell = tmp_path / "deckhand.db", Shell()
     with LocalState(db) as rows:
-        assert Acts(rows, LocalRecords(db), lambda: store, shell).run(launch(store, clone)) is None
-    assert len(shell.launches()) == 1 and landed_at(store) == 1
+        acts = Acts(rows, LocalRecords(db), lambda: store, shell)
+        assert acts.run(launch(store, clone)) == "ACME-1: Linear has not taken the claim on ACME-1 yet"
+        del store.put_record
+        assert acts.run(launch(store, clone)) is None
+    mine = claims.latest(store.records("s1"))
+    [seen] = [r.data["seq"] for r in LocalRecords(db).records("s1") if r.kind == reassign.SEEN]
+    assert len(shell.launches()) == 1 and mine is not None and (mine.data["by"], seen) == (ME, mine.seq)
+    assert mine.data[claims.TENURE] == 2
     assert not reassign.handed_back([*store.records("s1"), *LocalRecords(db).records("s1")], ME)
 
 

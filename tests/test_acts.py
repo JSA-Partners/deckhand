@@ -304,6 +304,31 @@ def test_a_queued_claim_then_taken_leaves_nothing_of_the_launch(clone: Path, row
     assert rows.hands() == {} and kinds(db) == []
 
 
+def with_local(store: FakeStore, db: Path) -> None:
+    shared = store.records
+    store.records = lambda issue: [*shared(issue), *LocalRecords(db).records(issue)]
+
+
+def test_a_queued_claim_then_taken_drops_the_worktree_record_it_wrote(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    with_local(store, db)
+    queue_claims(store)
+    action = a_launch(store, clone)
+    assert acts(rows, db, Shell(), store).run(action) is not None
+    store.assign("s1", "bob")
+    assert acts(rows, db, Shell(), store).run(action) == "ACME-1: ACME-1 was just taken by bob"
+    assert rows.hands() == {} and kinds(db) == []
+
+
+def test_a_launch_refused_for_a_queued_claim_is_launched_again(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    with_local(store, db)
+    queue_claims(store)
+    assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is not None
+    again = [a for a in reconcile(facts(store, hands=tuple(rows.hands().values())), store) if a.name == NAME]
+    assert [type(a) for a in again] == [Launch]
+
+
 def test_a_queued_claim_retried_keeps_the_tenure_it_was_written_with(clone: Path, rows: LocalState, db: Path):
     store = building()
     bobs(store)

@@ -198,8 +198,8 @@ class Acts:
             "row": not kept,
             "start": queue.last_start(records) is None,
             "worktree": not worktree.exists() and not self._branch(action.clone, branch),
+            "tracked": branch_of(records, story) is not None,
         }
-        tracked = branch_of(records, story) is not None
         tenure = self._tenure(action, story["id"], records, kept and not made["row"])
         try:
             claims.owned(story, action.me)
@@ -212,18 +212,17 @@ class Acts:
         except Refusal as refusal:
             if action.backup:
                 self._records.put_record(story["id"], reassign.marker(story["id"], action.backup))
-            self._undo(action, story["id"], branch, made, tracked)
+            self._undo(action, story["id"], branch, made)
             raise Refusal(refusal.rule + self._kept(action)) from None
         except (LinearError, git.GitError) as error:
             if queued is None:
-                self._undo(action, story["id"], branch, made, tracked)
+                self._undo(action, story["id"], branch, made)
             if isinstance(error, git.GitError):
                 raise
             raise LinearError(error.code, error.message + self._kept(action)) from None
-        # Others must see the claim before a hand starts, so no record goes unstamped; a tie shares my tenure.
+        # Others must see the claim before a hand starts, so no record of its tenure is written unstamped.
         landed = claims.latest(person.records(story["id"]), draft=action.kind == queue.DRAFT_HAND)
-        tied = landed is not None and landed.seq == version and landed.data.get(claims.TENURE) == tenure
-        if landed is None or landed.seq < version or not (landed.data.get("by") == action.me or tied):
+        if landed is None or landed.data.get("by") != action.me or landed.seq < version:
             self._state.put(key, made)
             raise Refusal(f"Linear has not taken the claim on {action.ref} yet{self._kept(action)}")
         self._state.drop(key)
@@ -233,14 +232,14 @@ class Acts:
             self._records.drop(story["id"], reassign.STOPPED, story["id"])
         return command
 
-    def _undo(self, action: Launch, issue: str, branch: str, made: dict, tracked: bool) -> None:
+    def _undo(self, action: Launch, issue: str, branch: str, made: dict) -> None:
         self._state.drop(f"{LAUNCHING}{action.name}")
         if made["row"]:
             self._state.forget(action.name)
         if made["start"]:
             self._records.drop(issue, asks.HAND_START, issue)
         if made["worktree"]:
-            self._unmake(action.clone, git.worktree_path(action.clone, branch), branch, issue, tracked)
+            self._unmake(action.clone, git.worktree_path(action.clone, branch), branch, issue, made["tracked"])
 
     # A row kept here, or a visible claim of mine, continues a tenure; a story that came back starts one new tenure.
     def _tenure(self, action: Launch, issue: str, records: list[Record], kept: bool) -> int:
