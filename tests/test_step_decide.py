@@ -35,6 +35,7 @@ from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
+from tests.test_chores import opened_next
 from tests.test_feature_approval import approve_everything, mapped, reviewed, setup
 from tests.test_implplan import manifest
 from tests.test_queue import alpha, started
@@ -794,3 +795,15 @@ def test_a_story_decision_acts_on_the_feature_its_story_belongs_to(
     store.writes.clear()
     Decide(store).apply([nonce, *TEAM])
     assert store.writes == [("put_record", "s3", "decision-item", versions.item_subject("Greeting wording"))]
+
+
+def test_an_item_without_a_story_reaches_the_feature_i_own_before_the_engine_has_a_snapshot(state: Path):
+    store = feature_store()
+    store.set_project_lead(P1, "viewer-2")
+    store.set_project_lead(opened_next(store), "viewer-1")
+    counted: list[int] = []
+    real = store.viewer
+    store.viewer = lambda: counted.append(1) or real()
+    with pytest.raises(Refusal, match="^decision-item needs at least one --story$"):
+        Decide(store).context(["decision-item", "Greeting wording", *TEAM])
+    assert len(counted) == 1

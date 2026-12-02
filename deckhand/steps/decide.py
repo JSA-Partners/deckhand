@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -94,7 +95,7 @@ class Decide(StoryStep):
             feature = features.of_project(store, team_key(parsed), subject)
             self._ask(kind, pins.join_pin(store, feature, self.viewer()), parsed["json"])
             return
-        feature = _feature(store, team_key(parsed), kind, subject, parsed)
+        feature = _feature(store, team_key(parsed), kind, subject, parsed, self._stores.person)
         if feature is None:
             raise Refusal("no feature is open")
         if kind == features.APPROVAL:
@@ -167,7 +168,9 @@ class Decide(StoryStep):
         print(f"done: answered {found.answer if found else ''}, no {pending.kind} recorded")
 
 
-def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> features.Feature | None:
+def _feature(
+    store: Store, team: str, kind: str, subject: str, parsed: dict, person: Callable[[], Store]
+) -> features.Feature | None:
     if kind in shared.FEATURE_KINDS or (kind == review.CAP_DECISION and parsed.get("stage") == "feature"):
         return features.of_project(store, team, subject)
     if kind == "finding" and subject in {p["id"] for p in features.team_features(store, team)}:
@@ -177,7 +180,7 @@ def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> 
             return features.owning(store, team, parsed["stories"][0])
     elif kind in decisions.KINDS:
         return features.owning(store, team, subject)
-    return features.open_feature(store, team, claims.local_me())
+    return features.open_feature(store, team, claims.here(person))
 
 
 def _where(pending: decisions.Pending) -> str:

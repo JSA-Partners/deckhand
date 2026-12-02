@@ -146,8 +146,8 @@ def test_current_never_refuses_on_more_than_one_open_feature():
     opened_feature(store, "Beta")
     first, second = (f.project for f in features.open_features(store, "ACME")[0])
     store.set_project_lead(second["id"], "viewer-2")
-    assert named(current(store, "ACME", "viewer-2")) == second["name"]
-    assert named(current(store, "ACME", "viewer-3")) == named(current(store, "ACME")) == first["name"]
+    assert named(current(store, "ACME", lambda: "viewer-2")) == second["name"]
+    assert named(current(store, "ACME", lambda: "viewer-3")) == named(current(store, "ACME")) == first["name"]
 
 
 def test_current_is_the_open_feature_else_the_newest_released():

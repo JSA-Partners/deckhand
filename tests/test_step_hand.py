@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from deckhand import answers, asks, config, features, fleet, launch, policy, spikes, startable
+from deckhand.features import FEATURE_LABEL
+from deckhand.ops import create_id
 from deckhand.planning import save_section
 from deckhand.policy import Policy
 from deckhand.records import HAND, Record
@@ -280,3 +283,40 @@ def test_a_draft_hand_waits_until_each_decision_item_of_its_story_is_answered(cl
     assert feature is not None
     found = startable.startable(store, feature, ME, clones)
     assert [(w.story["identifier"], w.kind) for w in found] == [("ACME-1", "draft"), ("ACME-2", "draft")]
+
+
+class CountingStore(FakeStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.viewers = 0
+
+    def viewer(self) -> dict:
+        self.viewers += 1
+        return super().viewer()
+
+
+def two_features() -> CountingStore:
+    store = CountingStore()
+    store.add_repository_label("ACME", "widgets")
+    for name, lead in (("Alpha", "viewer-2"), ("Beta", ME)):
+        project = create_id(f"ACME:{name}", "feature")
+        store.create_project(project, "ACME", name, "", [FEATURE_LABEL])
+        store.set_project_dates(project, "2026-11-16", "2026-11-23")
+        store.set_project_lead(project, lead)
+    return store
+
+
+def test_spike_picks_the_feature_i_own_before_the_engine_has_a_snapshot(clone: Path, tmp_path: Path):
+    store, shell = two_features(), Shell()
+    Hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+    key = spikes.key(create_id("ACME:Beta", "feature"), QUESTION)
+    assert [row_.name for row_ in wanted().values()] == [f"spike-{key}"]
+    assert shell.launches() == []
+    assert store.viewers == 1
+
+
+def test_context_names_the_feature_i_own_before_the_engine_has_a_snapshot(capsys: pytest.CaptureFixture[str]):
+    store = two_features()
+    Hand(store, Shell()).context([*TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["feature"] == "Beta"
+    assert store.viewers == 1

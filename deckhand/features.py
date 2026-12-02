@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import Enum
@@ -321,12 +322,14 @@ def anchor(store: Store, feature: Feature) -> dict:
     return placed[0]
 
 
-def current(store: Store, team: str, me: str | None = None) -> Feature | None:
+def current(store: Store, team: str, me: Callable[[], str | None] = lambda: None) -> Feature | None:
     from deckhand import crew
 
     found, _ = open_features(store, team)
+    if len(found) == 1:
+        return found[0]
     if found:
-        return (crew.ordered(found, me) or found)[0]
+        return (crew.ordered(found, me()) or found)[0]
     return released(store, team)
 
 
