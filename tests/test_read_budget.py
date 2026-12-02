@@ -216,6 +216,18 @@ def test_engine_read_with_no_open_feature_stays_under_ten_requests_for_31_tied_r
     assert len(queries(served)) < BOUND
 
 
+def test_tied_releases_beyond_one_chunk_cost_one_request_per_chunk(linear: Serve):
+    store = FakeStore()
+    for n in range(60):
+        released(store, f"F{n:02d}", "2026-10-05", "2026-10-19")
+    store.set_issue_state("f420", "Done")
+    served = linear(store)
+    found = engine_read()
+    assert found.facts["feature"] == "F42"
+    assert queries(served).count("LastMerges") == 3
+    assert queries(served).count("ProjectIssues") == 1
+
+
 def _with_chore(store: FakeStore, story: str) -> None:
     plan = manifest(after_merge=["rotate the webhook secret"])
     store.put_record(story, Record(implplan.PURPOSE, story, "p1", "agent:implplan", plan))
