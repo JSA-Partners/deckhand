@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 
 from deckhand import claims, cuts, features, merged, order
 from deckhand.actions import SettleMerge
@@ -15,6 +16,7 @@ ME = "viewer-1"
 WIDGETS = "https://github.com/acme/widgets/pull/"
 PR = {"number": 7, "url": f"{WIDGETS}7", "state": "MERGED", "headRefName": "acme-1-one", "headRefOid": "c2"}
 SIGNED = {"answer": "Sign off", "by": ME, "repo": "acme/widgets"}
+CLONES = {"widgets": Path("/w/widgets")}
 
 
 def alpha() -> FakeStore:
@@ -102,7 +104,7 @@ def test_settle_writes_the_record_and_the_link_once():
     assert [w for w in written if w[0] == "set_issue_state"] == []
 
 
-def test_a_merge_record_counts_only_in_its_tenure_at_the_signed_head_and_linears_state():
+def test_a_merge_record_counts_only_in_its_tenure_at_the_signed_head_until_a_reopen():
     store = alpha()
     signed(store)
     claimed(store, 1)
@@ -115,7 +117,7 @@ def test_a_merge_record_counts_only_in_its_tenure_at_the_signed_head_and_linears
         signed(held)
         settled(held)
     signed(moved, head="c3")
-    reopened.set_issue_state("s1", "In Progress")
+    reopened.set_issue_state("s1", "Todo")
     assert [features.done(first(held)) for held in (store, moved, reopened)] == [True, False, False]
 
 
@@ -156,12 +158,59 @@ def test_find_asks_nothing_without_a_repository_or_once_a_merge_is_recorded():
 
 def test_checks_names_only_my_signed_stories_linear_has_not_finished():
     store = alpha()
-    assert merged.checks([loaded(store)], ME) == []
+    assert merged.checks([loaded(store)], ME, CLONES) == []
     signed(store)
-    expected = SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-one")
-    assert merged.checks([loaded(store)], ME) == [expected]
-    assert merged.checks([loaded(store)], "viewer-2") == []
+    expected = SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-one", CLONES["widgets"])
+    assert merged.checks([loaded(store)], ME, CLONES) == [expected]
+    assert merged.checks([loaded(store)], "viewer-2", CLONES) == []
+    signed(store, repo="")
+    assert merged.checks([loaded(store)], ME, {}) == []
+    signed(store)
     settled(store)
-    assert merged.checks([loaded(store)], ME) == []
+    assert merged.checks([loaded(store)], ME, CLONES) == []
     store.set_issue_state("s1", "In Review")
-    assert merged.checks([loaded(store)], ME) == []
+    assert merged.checks([loaded(store)], ME, CLONES) == []
+
+
+def test_linear_moving_a_merged_story_toward_done_keeps_it_merged():
+    store = alpha()
+    signed(store)
+    settled(store)
+    shown = []
+    for state in ("In Progress", "In Review"):
+        store.set_issue_state("s1", state)
+        shown.append(features.done(first(store)))
+    assert shown == [True, True]
+
+
+def test_a_merged_story_reopened_to_todo_or_backlog_reads_linear():
+    store, review = alpha(), alpha()
+    review.set_issue_state("s1", "In Review")
+    for held in (store, review):
+        signed(held)
+        settled(held)
+    store.set_issue_state("s1", "In Progress")
+    assert features.done(first(store)) is True
+    store.set_issue_state("s1", "Todo")
+    review.set_issue_state("s1", "Backlog")
+    assert [features.done(first(held)) for held in (store, review)] == [False, False]
+
+
+def test_once_linear_reports_done_the_record_retires_and_a_reopen_reads_linear():
+    store = alpha()
+    signed(store)
+    settled(store)
+    store.set_issue_state("s1", "Done")
+    retires = [a for a in merged.checks([loaded(store)], ME, {}) if isinstance(a, merged.RetireMerge)]
+    for action in retires:
+        merged.retire(store, store.issues([action.story])[0])
+    store.set_issue_state("s1", "Backlog")
+    assert features.done(first(store)) is False
+    assert merged.checks([loaded(store)], ME, {}) == []
+
+
+def test_a_pull_request_at_the_signed_head_on_another_branch_does_not_count():
+    store = alpha()
+    signed(store)
+    store.attach("s1", PR["url"], "Pull request #7", "", {})
+    assert found(store, Gh(PR | {"headRefName": "acme-9-other"})) is None

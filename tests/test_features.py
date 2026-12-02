@@ -483,3 +483,22 @@ def test_two_models_one_skeleton_cannot_write_together_are_a_gap(extra: dict, ru
     assert f"ACME-1: the models of ACME-1 and ACME-2 cannot be written together: {rule}" in found
     with_model(feature, "b", models.parse(json.dumps(moved)))
     assert not [gap for gap in features.plain_gaps(store, "ACME", feature) if "written together" in gap]
+
+
+def test_a_released_tie_breaks_on_a_merge_linear_lags_on():
+    from deckhand import merged
+    from deckhand.records import Record
+
+    store = FakeStore()
+    for name in ("Alpha", "Beta"):
+        id = create_id(f"ACME:{name}", "feature")
+        store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
+        store.set_project_dates(id, "2026-11-02", "2026-11-20")
+        store.create_issue(f"s-{name}", "ACME", name, "", id, [])
+    store.set_issue_state("s-Beta", "Done")
+    store.assign("s-Alpha", "viewer-1")
+    store.put_record("s-Alpha", Record("sign-off", "s-Alpha", "c2:v", "person:s", {"answer": "Sign off"}))
+    [alpha] = store.issues(["s-Alpha"])
+    merged.settle(store, alpha, {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "headRefOid": "c2"})
+    found = current(store, "ACME")
+    assert found is not None and found.project["name"] == "Alpha"

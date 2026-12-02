@@ -40,6 +40,7 @@ from deckhand.actions import (
     PutDocument,
     Remove,
     Resume,
+    RetireMerge,
     SettleMerge,
     Stop,
     Withdraw,
@@ -169,6 +170,8 @@ class Acts:
             return self._close_pull(action)
         elif isinstance(action, SettleMerge):
             return self._settle(action)
+        elif isinstance(action, RetireMerge):
+            merged.retire(self._app(), *self._app().issues([action.story]))
         elif isinstance(action, Close):
             close.write(self._app(), action.team, action.feature, self._now())
         return None
@@ -181,9 +184,13 @@ class Acts:
             return None
         self._state.put(key, {"at": now.isoformat()})
         store = self._app()
-        story = next(iter(store.issues([action.story])), None)
-        found = merged.find(store, story, store.records(action.story), action.branch, self._runner) if story else None
-        if story is None or found is None:
+        story, records = next(iter(store.issues([action.story])), None), store.records(action.story)
+        if story is None:
+            return None
+        named = merged.repo_of(story, records) or action.clone is None
+        repo = "" if named or action.clone is None else gh.repo_name(action.clone, self._runner)
+        found = merged.find(store, story, records, action.branch, self._runner, repo)
+        if found is None:
             return None
         merged.settle(store, story, found)
         return Said(merged.drift(merged.view(story, store.records(action.story))) or f"{action.ref} merged on GitHub")

@@ -967,7 +967,7 @@ def test_close_of_a_feature_with_no_done_story_retires_it(rows: LocalState, db: 
     assert features.team_features(store, "ACME") == []
 
 
-def test_settle_merge_asks_the_sign_offs_repository_once_a_minute(rows: LocalState, db: Path):
+def test_settle_merge_asks_the_sign_offs_repository_once_a_minute(rows: LocalState, db: Path, tmp_path: Path):
     store = building()
     store.assign("s1", ME)
     [before] = store.issues(["s1"])
@@ -977,7 +977,7 @@ def test_settle_merge_asks_the_sign_offs_repository_once_a_minute(rows: LocalSta
     pr |= {"headRefName": "acme-1-orders", "headRefOid": "c2"}
     shell, now = Gh([pr]), [datetime(2026, 12, 2, 16, 40, tzinfo=UTC)]
     executor = Acts(rows, LocalRecords(db), lambda: store, shell, now=lambda: now[0])
-    action = SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-orders")
+    action = SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-orders", tmp_path)
     line = executor.run(action)
     assert line == f"ACME-1 merged on GitHub; Linear still shows {before['state']}, which is Linear's to move"
     listed = ["gh", "pr", "list", "--repo", "acme/widgets", "--head", "acme-1-orders", "--state", "merged"]
@@ -988,3 +988,17 @@ def test_settle_merge_asks_the_sign_offs_repository_once_a_minute(rows: LocalSta
     assert [w for w in store.writes if w[0] == "set_issue_state"] == []
     asked = len(shell.calls)
     assert executor.run(action) is None and len(shell.calls) == asked
+
+
+def test_settle_merge_names_the_repository_from_the_clone_when_the_sign_off_has_none(
+    rows: LocalState, db: Path, tmp_path: Path
+):
+    store = building()
+    store.assign("s1", ME)
+    store.put_record("s1", Record("sign-off", "s1", "c2:v", "person:s", {"answer": "Sign off", "by": ME}))
+    pr = {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "state": "MERGED"}
+    shell = Gh([pr | {"headRefName": "acme-1-orders", "headRefOid": "c2"}])
+    executor = Acts(rows, LocalRecords(db), lambda: store, shell, now=lambda: datetime(2026, 12, 2, tzinfo=UTC))
+    executor.run(SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-orders", tmp_path))
+    assert [argv[:3] for argv in argvs(shell)] == [["gh", "repo", "view"], ["gh", "pr", "list"]]
+    assert [r.data["number"] for r in store.records("s1") if r.kind == "merged"] == [7]

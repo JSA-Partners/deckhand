@@ -129,6 +129,14 @@ class SettleMerge:
     story: str
     ref: str
     branch: str
+    clone: Path | None
+
+
+@dataclass(frozen=True)
+class RetireMerge:
+    name: str
+    story: str
+    ref: str
 
 
 @dataclass(frozen=True)
@@ -176,6 +184,7 @@ Action = (
     | MarkApproved
     | ClosePull
     | SettleMerge
+    | RetireMerge
     | Close
     | Flush
 )

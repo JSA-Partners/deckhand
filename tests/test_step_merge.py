@@ -752,7 +752,7 @@ def test_a_story_linear_reopens_after_its_merge_is_not_merged_again(
     store = ready(tmp_path, repo, state, capsys)
     sign(store, repo, state, capsys)
     merge(store, repo, Merged())
-    store.set_issue_state("s1", "In Progress")
+    store.set_issue_state("s1", "Todo")
     [story] = load(store).live[:1]
     assert features.done(story) is False
     written = list(store.writes)
