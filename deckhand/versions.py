@@ -146,6 +146,9 @@ def feature_version(store: Store, feature: Feature) -> str:
         model = models.held(records, story["id"])
         if model is not None:
             parts.append(model.version)
+        said = lean(records, story["id"]) if algorithm(records, story["id"]) else None
+        if said is not None:
+            parts.append(tiers.LEAN_ANSWER if said else tiers.NOT_NEEDED)
     return _hash(*parts)
 
 

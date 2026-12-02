@@ -519,6 +519,30 @@ def test_the_approval_screen_shows_the_lean_choice(answer: str | None, line: str
     assert screen.count("proof:") == 1
 
 
+def test_a_feature_without_a_lean_answer_keeps_its_version():
+    store = setup()
+    approve_everything(store)
+    assert load(store).version == "3a392356f40fd5297e241e897634e98f3124a912c0400bb2ba3eb399ffdc0e81"
+    store = ready_with_an_algorithm_story()
+    assert load(store).version == "914a08b36a5b1997469ae0a985cb5e2ca4734100d89180ed785118855a3a8bc9"
+    ops.ensure_record(store, "s1", Record("lean", "s1", "v", "agent:story", {"answer": "Not needed"}))
+    assert load(store).version == "914a08b36a5b1997469ae0a985cb5e2ca4734100d89180ed785118855a3a8bc9"
+
+
+def test_a_lean_answer_changed_after_approval_asks_for_approval_again():
+    store = ready_with_an_algorithm_story()
+    decided(store, "lean", "s1", "Not needed", ["s1"])
+    reapprove(store)
+    assert not load(store).reapproval_due
+    decided(store, "lean", "s1", "Not needed", ["s1"])
+    assert not load(store).reapproval_due
+    decided(store, "lean", "s1", "Prove it in Lean", ["s1"])
+    assert load(store).reapproval_due
+    assert "tier: None of these\nproof: Lean\n" in approval.screen(store, load(store))
+    reapprove(store)
+    assert not load(store).reapproval_due
+
+
 CHART = "idle -> held -> idle"
 
 
