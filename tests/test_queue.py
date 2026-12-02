@@ -34,7 +34,7 @@ from tests.test_implplan import manifest
 from tests.test_step_after import CHORES
 from tests.test_step_build import repo, state
 from tests.test_step_review import raw
-from tests.test_step_signoff import ready, sign
+from tests.test_step_signoff import not_ready_options, ready, sign
 
 __all__ = ["repo", "state"]
 
@@ -76,7 +76,18 @@ def hand(ref: str, state: str, status: str | None, waiting_for: str | None = Non
 
 
 def summarized(store: FakeStore, story: str, head: str) -> None:
+    store.put_record(story, Record(implplan.PURPOSE, story, "plan1", "agent:implplan", manifest()))
+    store.put_record(story, review.round_record(story, "plan", review.RoundPlan(1, False, ""), "plan1", []))
+    store.put_record(story, review.round_record(story, "branch", review.RoundPlan(1, False, ""), head, [], head))
+    store.put_record(story, Record("checks", story, head, "agent:checks", {"head": head, "passed": True}))
     store.put_record(story, signoff.summary_record(story, head, SUMMARY))
+
+
+def p1_round(store: FakeStore, head: str) -> str:
+    found = review.parse_findings(json.dumps([raw(severity="P1", path="src/a.py")]))
+    round = review.round_record("s1", "branch", review.RoundPlan(2, True, head), f"{head}-p1", found, head)
+    store.put_record("s1", round)
+    return review.finding_id(found[0], "branch")
 
 
 def asked(store: FakeStore, story: str, text: str = "Which queue?") -> None:
@@ -127,10 +138,31 @@ def test_a_story_with_an_open_finding_item_shows_no_signoff_item():
     assert kinds(waiting(store)) == [("sign-off", 0, "ACME-1")]
 
 
-def test_the_signoff_item_needs_only_a_summary_at_head():
+def test_the_signoff_item_needs_a_summary_at_head_and_nothing_left_for_the_hand():
     store = alpha()
     store.put_record("s1", signoff.summary_record("s1", "c2", SUMMARY))
+    assert waiting(store) == []
+    summarized(store, "s1", "c2")
     assert kinds(waiting(store)) == [("sign-off", 0, "ACME-1")]
+
+
+def test_an_open_accepted_p1_holds_back_the_sign_off_item():
+    store = alpha()
+    summarized(store, "s1", "c2")
+    finding = p1_round(store, "c2")
+    store.put_record("s1", Record(review.DECISION, finding, "v1", "person:pat", {"answer": review.ACCEPT}))
+    assert waiting(store) == []
+
+
+def test_the_queue_and_the_pin_agree_on_an_open_accepted_p1(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    assert kinds(waiting(store, me=store.viewer()["id"])) == [("sign-off", 0, "ACME-1")]
+    finding = p1_round(store, "c2")
+    store.put_record("s1", Record(review.DECISION, finding, "v1", "person:pat", {"answer": review.ACCEPT}))
+    assert waiting(store, me=store.viewer()["id"]) == []
+    assert not_ready_options(store, repo, capsys) == [signoff.NOT_YET, signoff.BACK]
 
 
 def test_no_stalled_item_while_a_resumed_hand_runs_under_a_title_of_its_own():

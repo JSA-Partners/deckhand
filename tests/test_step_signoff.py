@@ -395,6 +395,18 @@ def test_a_ready_sign_off_keeps_its_options(
     assert [o["label"] for o in asked["tool_input"]["questions"][0]["options"]] == [signoff.SIGN, signoff.NOT_YET]
 
 
+def test_a_summary_is_refused_while_an_accepted_p1_is_open(tmp_path: Path, repo: Path):
+    store = signable(tmp_path, repo)
+    p1 = raw(severity="P1", path="src/queue.py")
+    branch_round(store, p1)
+    finding = review.finding_id(review.parse_findings(json.dumps([p1]))[0], "branch")
+    store.put_record("s1", Record(review.DECISION, finding, "v1", "person:pat", {"answer": review.ACCEPT}))
+    before = store.records("s1")
+    with pytest.raises(Refusal, match=f"accepted P1 {finding} is open"):
+        save_summary(store, tmp_path, repo)
+    assert store.records("s1") == before
+
+
 def test_sign_off_lists_everything_missing(tmp_path: Path, repo: Path):
     store = signable(tmp_path, repo)
     branch_round(store, raw(severity="P1"))

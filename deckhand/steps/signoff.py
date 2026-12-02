@@ -226,6 +226,9 @@ class Signoff(StoryStep):
 
     def _summary(self, at: Located, parsed: dict) -> None:
         self.owned(at)
+        held = [f["id"] for f in signoff.accepted_p1(at.records, at.story["id"])]
+        if held:
+            raise Refusal(f"the accepted P1 {', '.join(held)} is open; fix it and review the branch before the summary")
         summary = parse_summary(_read(parsed.get("summary", "")))
         if git.dirty(at.path, self._runner):
             raise Refusal(f"{at.path} has uncommitted changes; commit them first so the summary is pinned")

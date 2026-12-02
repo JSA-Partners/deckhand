@@ -398,6 +398,20 @@ def test_a_sync_alone_carries_the_last_round_at_the_new_head(
     assert shown(step, capsys, "s1", "--stage", "branch")["stop"] == "unchanged"
 
 
+def test_a_fourth_branch_context_at_the_cap_reads_cap_with_the_head_unchanged(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = planned(tmp_path, repo)
+    worktree(store, repo)
+    diff, git = "", None
+    for n in (1, 2, 3):
+        diff += f"+line{n}\n"
+        git = BranchGit(f"c{n}", {"base1...HEAD": diff, f"c{n - 1}..HEAD": f"+line{n}\n"})
+        checked(store, f"c{n}")
+        record_round(Review(store, git, repo), tmp_path, raw(severity="P1"), stage="branch")
+    assert shown(Review(store, git, repo), capsys, "s1", "--stage", "branch")["stop"] == "cap"
+
+
 def test_branch_context_without_passing_checks_stops(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
     store = planned(tmp_path, repo)
     worktree(store, repo)
@@ -668,7 +682,7 @@ def test_proceed_at_the_cap_stops_proceeded_and_a_revision_still_gets_a_round(
     submit(store, tmp_path, repo, PLAN + "\nRevision 4.\n")
     assert shown(step, capsys, "s1", "--stage", "plan")["stop"] == "cap"
     submit(store, tmp_path, repo, PLAN + "\nRevision 3.\n")
-    assert shown(step, capsys, "s1", "--stage", "plan")["stop"] == "unchanged"
+    assert shown(step, capsys, "s1", "--stage", "plan")["stop"] == "cap"
     answer(state, Decide(store), capsys, ["review-cap", "ACME-1", "--stage", "plan"], "Proceed")
     facts = shown(step, capsys, "s1", "--stage", "plan")
     assert facts["stop"] == "proceeded"

@@ -16,6 +16,7 @@ SUMMARY = "change-summary"
 VOID = "sign-off-void"
 TUICR = "tuicr-review"
 IN_TUICR = "tuicr"
+TUICR_GAP = "tuicr"
 SECOND = "second-sign-off"
 CHECKS_FAILED, HEAD_MOVED, CONFLICT = "checks-failed", "head-moved", "conflict"
 WORDS = "Not yet has no words for the hand; say what it should change"
@@ -81,11 +82,11 @@ def _tuicr_gap(records: list[Record], story: str, head: str) -> list[Gap]:
     stale = summary is not None and held is not None and held.data.get("summary") != digest(summary)
     if held is None or held.data.get("head") != head or stale:
         text = f"no tuicr review is built at {head}"
-        return [Gap("tuicr", f"{text}; it waits for the person's tuicr review", text)]
+        return [Gap(TUICR_GAP, f"{text}; it waits for the person's tuicr review", text)]
     sha = held.data.get("sha")
     if sha and not done_in_tuicr(records, story, sha):
         text = f"the person has not said Done in tuicr on review commit {sha[:12]}"
-        return [Gap("tuicr", f"{text}; it waits for the person", text)]
+        return [Gap(TUICR_GAP, f"{text}; it waits for the person", text)]
     return []
 
 
@@ -105,6 +106,18 @@ def gaps(records: list[Record], story: str, head: str, ref: str) -> list[Gap]:
     if not passing(records, story, head):
         found.append(both("checks", f"checks are not passing at {head}"))
     return found
+
+
+# The person closes the tuicr gap from the sign-off item itself, so only the rest hold the item back.
+def hand_gaps(records: list[Record], story: str, head: str) -> list[Gap]:
+    return [gap for gap in gaps(records, story, head, story) if gap.id != TUICR_GAP]
+
+
+def accepted_p1(records: list[Record], story: str) -> list[dict]:
+    prefix = f"{story}:branch"
+    latest = review.last(review.counted(records, prefix)[0])
+    held = review.accepted(records)
+    return [f for f in review.open_p1(latest, review.excused(records, prefix)) if f["id"] in held] if latest else []
 
 
 def version(head: str, summary: ChangeSummary) -> str:
