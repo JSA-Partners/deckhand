@@ -69,9 +69,10 @@ def replanning(feature: Feature) -> bool:
 
 def undecided(feature: Feature, story: dict) -> list[str]:
     records = feature.records.get(story["id"], [])
+    person = [r for r in records if r.author.startswith(review.PERSON)]
     found = []
     for item, draft in versions.drafts(records).items():
-        held = versions.held(records, "decision-item", versions.item_subject(item))
+        held = versions.held(person, "decision-item", versions.item_subject(item))
         if held is None or not versions.settles(held, item, draft):
             found.append(item)
     return found
@@ -151,7 +152,8 @@ def _open_items(feature: Feature) -> list[str]:
                 continue
             items.setdefault(record.subject, str(record.data.get("item", record.subject)))
             drafted = drafts.get(record.subject)
-            if story in live and (drafted is None or versions.settles(record, *drafted)):
+            by_person = record.author.startswith(review.PERSON)
+            if story in live and by_person and (drafted is None or versions.settles(record, *drafted)):
                 settled.add(record.subject)
     return [f"decision item {items[subject]} is open" for subject in sorted(items) if subject not in settled]
 

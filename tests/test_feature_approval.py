@@ -249,6 +249,28 @@ def test_decision_item_only_on_a_dropped_story_is_open_whatever_the_order(cancel
     assert "decision item Keep orders in one table is open" in gaps
 
 
+def agent_item(store: FakeStore, story: str, item: str, answer: str) -> None:
+    data = {"answer": answer, "item": item}
+    store.put_record(
+        story,
+        Record("decision-item", versions.item_subject(item), versions.item_version(item, DRAFT), "agent:captain", data),
+    )
+
+
+def test_an_agent_answer_leaves_an_expected_decision_item_undecided():
+    store = setup()
+    approve_everything(store)
+    expect(store, "s2", "receipts", "Send receipts by email")
+    agent_item(store, "s2", "Send receipts by email", DRAFT)
+    assert features.undecided(load(store), load(store).live[1]) == ["Send receipts by email"]
+
+
+def test_an_agent_answer_leaves_a_decision_item_open():
+    store = setup()
+    agent_item(store, "s1", "Keep orders in one table", "Keep")
+    assert "decision item Keep orders in one table is open" in features.approval_gaps(store, "ACME", load(store))
+
+
 def test_a_tier_record_without_a_level_asks_for_the_map_again():
     store = setup()
     store.put_record("s1", Record("tier", "s1", "v1", "person:s", {"answer": "x", "facts": ["multi_step"]}))
