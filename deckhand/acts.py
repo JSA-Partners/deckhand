@@ -195,17 +195,19 @@ class Acts:
         if short is not None:
             self._state.launched(action.name, short)
 
-    # A failed claim takes back what this start made; a queued one keeps it all, mine in Linear, until it lands.
+    # A failed claim takes back what this start made; a queued one keeps it, for this start alone, until it lands.
     def _claim(
         self, action: Launch, story: dict, records: list[Record], branch: str, start: Record, kept: bool
     ) -> list[str]:
         worktree, key = git.worktree_path(action.clone, branch), f"{LAUNCHING}{action.name}"
-        queued = self._state.get(key)
+        saved = self._state.get(key)
+        queued = saved if saved is not None and saved.get("backup") == action.backup else None
         made = queued or {
             "row": not kept,
             "start": queue.last_start(records) is None,
             "worktree": not worktree.exists() and not self._branch(action.clone, branch),
             "tracked": branch_of(records, story) is not None,
+            "backup": action.backup,
         }
         tenure = self._tenure(action, story["id"], records, kept and not made["row"])
         try:

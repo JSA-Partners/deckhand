@@ -371,6 +371,29 @@ def test_a_claim_of_mine_after_a_failed_try_here_is_still_held_elsewhere(clone: 
     assert reassign.held_elsewhere(story(store, "ACME-1"), store.records("s1"), ME)
 
 
+def relaunches(store: FakeStore, rows: LocalState) -> list[Launch]:
+    found = reconcile(facts(store, hands=tuple(rows.hands().values())), store)
+    return [a for a in found if isinstance(a, Launch) and a.name == NAME]
+
+
+def test_a_launch_that_came_back_never_reads_an_earlier_launchs_queued_state(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    with_local(store, db)
+    queue_claims(store)
+    assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is not None
+    del store.put_record
+    store.assign("s1", "bob")
+    bobs(store)
+    store.assign("s1", ME)
+    [back] = relaunches(store, rows)
+    assert back.backup
+    store.assignee = lambda issue: "carol"
+    line = acts(rows, db, Shell(), store).run(back)
+    assert isinstance(line, str) and line.startswith("ACME-1: ACME-1 was just taken by carol")
+    del store.assignee
+    assert NAME in rows.hands() and [a.backup for a in relaunches(store, rows)] == [back.backup]
+
+
 def test_a_queued_claim_retried_keeps_the_tenure_it_was_written_with(clone: Path, rows: LocalState, db: Path):
     store = building()
     bobs(store)
