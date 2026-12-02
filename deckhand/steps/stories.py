@@ -40,7 +40,7 @@ SHAPE = {
         'or {"item": text, "customer_data": true} with no draft for anything about customer data'
     ),
     "missed_by": f"after approval, the planning step that missed this story, one of {', '.join(MISSED_BY)}",
-    "cuts": "after approval, the key of a story this one replaces; that story leaves the feature",
+    "cuts": "after approval, the key or REF of a story this one replaces; that story leaves the feature",
 }
 
 
@@ -182,6 +182,22 @@ def _story_id(feature: features.Feature, key: str) -> str:
     return ops.create_id(feature.project["id"], "story:" + key)
 
 
+# A cut names a story by its key in the map or by its issue REF.
+def _cut_id(feature: features.Feature, cut: str) -> str:
+    found = next((s["id"] for s in feature.stories if s["identifier"] == cut), None)
+    return found or _story_id(feature, cut)
+
+
+# A rerun still finds its feature by the discovered record once the cut story has left it.
+def _names_cut(feature: features.Feature, cut: str) -> bool:
+    if any(s["identifier"] == cut for s in feature.stories):
+        return True
+    held = [r for found in feature.records.values() for r in found]
+    return any(r.kind == "stub" and r.subject == cut for r in held) or any(
+        r.kind == "discovered" and r.data.get("cuts") == cut for r in held
+    )
+
+
 # A story that already names its cut in its discovered record is a rerun, which may finish the cut.
 def _recut(feature: features.Feature, id: str, cut: str) -> bool:
     held = feature.records.get(id, [])
@@ -195,7 +211,7 @@ def _check_cut(feature: features.Feature, held: dict[str, dict], key: str, cut: 
         if _recut(feature, _story_id(feature, key), cut):
             return
         raise Refusal(f"{key} cuts {cut}, but only a story new after approval cuts one")
-    gone = held.get(_story_id(feature, cut))
+    gone = held.get(_cut_id(feature, cut))
     if gone is None:
         raise Refusal(f"{key} cuts {cut}, which is not a story of this feature")
     if gone["state"] in features.FINISHED:
@@ -231,12 +247,19 @@ def _discovery(entry: dict) -> dict:
 def _cut(store: Store, team: str, feature: features.Feature, entries: list[dict], by: str) -> None:
     live = {s["id"]: s for s in cuts.open_stories(feature)}
     for entry in (e for e in entries if "cuts" in e):
-        story = live.get(_story_id(feature, entry["cuts"]))
+        story = live.get(_cut_id(feature, entry["cuts"]))
         if story is None:
             continue
         why = {"for": entry["key"], "missed_by": entry.get("missed_by", "")}
         cuts.note(store, team, feature, story, "discovered", by, _story_id(feature, entry["key"]), **why)
         cuts.drop(store, story)
+
+
+def _feature(store: Store, team: str, me: str, project: str, cut: list[str]) -> features.Feature:
+    if not cut:
+        return crew.mapped(store, team, me, project)
+    outside = f"{cut[0]} is no story of an open feature you plan"
+    return crew.mapped(store, team, me, project, lambda f: any(_names_cut(f, c) for c in cut), outside)
 
 
 @register("stories")
@@ -295,8 +318,7 @@ class Stories:
         store = self._store_for_run()
         team = team_key(parsed)
         me = claims.here(self._stores.person)
-        cut = tuple(e["cuts"] for e in entries if "cuts" in e)
-        feature = crew.mapped(store, team, me, parsed.get("project", ""), cut)
+        feature = _feature(store, team, me, parsed.get("project", ""), [e["cuts"] for e in entries if "cuts" in e])
         self._refuse_running_spike(store, feature)
         known = store.repository_labels(team)
         for entry in entries:

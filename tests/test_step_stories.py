@@ -567,14 +567,17 @@ def two_open(tmp_path: Path) -> FakeStore:
     return store
 
 
-def test_a_discovered_story_lands_in_the_feature_of_the_story_it_cuts(tmp_path: Path):
+@pytest.mark.parametrize("cut", ["c", "ACME-2"])
+def test_a_discovered_story_lands_in_the_feature_of_the_story_it_cuts(tmp_path: Path, cut: str):
     store = two_open(tmp_path)
-    discovered = [entry("a"), entry("b", missed_by="example", cuts="c")]
+    assert store.issue(story_id("c"))["identifier"] == "ACME-2"
+    discovered = [entry("a"), entry("b", missed_by="example", cuts=cut)]
     run(store, tmp_path, discovered)
     assert {s["id"] for s in store.project_issues(P1)} == {story_id("a"), story_id("b")}
     assert store.project_issues(P2) == []
+    assert store.issue(story_id("c"))["project"] is None
     [record] = [r for r in store.records(story_id("b")) if r.kind == "discovered"]
-    assert record.data == {"missed_by": "example", "cuts": "c"}
+    assert record.data == {"missed_by": "example", "cuts": cut}
     store.writes.clear()
     run(store, tmp_path, discovered)
     assert store.writes == []
@@ -594,7 +597,8 @@ def test_a_map_with_two_features_open_and_none_named_is_refused(tmp_path: Path):
     many = f"^more than one feature you plan is open: Beta \\({P2}\\), Alpha \\({P1}\\); pass --project ID$"
     for entries, more, match in [
         ([entry("x")], (), many),
-        ([entry("b", missed_by="rule", cuts="ghost")], (), many),
+        ([entry("b", missed_by="rule", cuts="ghost")], (), "^ghost is no story of an open feature you plan$"),
+        ([entry("b", missed_by="rule", cuts="ACME-9")], (), "^ACME-9 is no story of an open feature you plan$"),
         ([entry("x")], ("--project", "nowhere"), "^no open feature has the id nowhere$"),
     ]:
         with pytest.raises(Refusal, match=match):

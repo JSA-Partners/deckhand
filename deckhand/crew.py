@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from deckhand import features, order
@@ -59,15 +60,15 @@ def planned(store: Store, team: str, me: str) -> Feature:
     return feature
 
 
-def _names_key(feature: Feature, key: str) -> bool:
-    held = [r for found in feature.records.values() for r in found]
-    return any(r.kind == "stub" and r.subject == key for r in held) or any(
-        r.kind == "discovered" and r.data.get("cuts") == key for r in held
-    )
-
-
 # A story map may land in any feature the person plans, so a second one open needs the project named.
-def mapped(store: Store, team: str, me: str, project: str = "", cuts: tuple[str, ...] = ()) -> Feature:
+def mapped(
+    store: Store,
+    team: str,
+    me: str,
+    project: str = "",
+    holds: Callable[[Feature], bool] | None = None,
+    outside: str = "",
+) -> Feature:
     found, _ = features.open_features(store, team)
     if project:
         named = next((f for f in found if f.project["id"] == project), None)
@@ -76,8 +77,11 @@ def mapped(store: Store, team: str, me: str, project: str = "", cuts: tuple[str,
         only_planner(named, me)
         return named
     mine = [f for f in found if plans(f, me)]
-    if len(mine) > 1:
-        mine = [f for f in mine if any(_names_key(f, key) for key in cuts)] or mine
+    if len(mine) > 1 and holds is not None:
+        held = [f for f in mine if holds(f)]
+        if not held and outside:
+            raise Refusal(outside)
+        mine = held or mine
     if len(mine) == 1:
         return mine[0]
     if not found:
