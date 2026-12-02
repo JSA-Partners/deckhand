@@ -61,19 +61,19 @@ def test_ensure_pr_reuses_an_open_one() -> None:
 
 def test_close_pr_closes_the_open_draft_by_its_number() -> None:
     fake = Fake((0, json.dumps([PR]), ""))
-    assert gh.close_pr("b", REPO, fake) is True
+    assert gh.close_pr("b", REPO, fake) == PR
     assert fake.argvs[1:] == [["gh", "pr", "close", "7", "--repo", REPO]]
 
 
 def test_close_pr_leaves_a_pull_request_that_is_not_a_draft() -> None:
     fake = Fake((0, json.dumps([PR | {"isDraft": False}]), ""))
-    assert gh.close_pr("b", REPO, fake) is False
+    assert gh.close_pr("b", REPO, fake) == PR | {"isDraft": False}
     assert [argv[:3] for argv in fake.argvs] == [["gh", "pr", "list"]]
 
 
 def test_close_pr_with_none_open_closes_nothing() -> None:
     fake = Fake((0, "[]", ""))
-    assert gh.close_pr("b", REPO, fake) is False
+    assert gh.close_pr("b", REPO, fake) is None
     assert [argv[:3] for argv in fake.argvs] == [["gh", "pr", "list"]]
 
 

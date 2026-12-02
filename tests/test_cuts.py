@@ -163,7 +163,7 @@ def test_the_owners_engine_stops_a_cut_storys_hand_and_closes_its_pull_request(t
     clones = {"widgets": tmp_path}
     line = "ACME-2 was cut from Alpha"
     stop = Stop("hand-ACME-2", "id-ACME-2", line, say=line)
-    close = ClosePull("pull:ACME-2", "s2", "ACME-2", tmp_path, "acme-2-receipts")
+    close = ClosePull("pull:ACME-2", "s2", "ACME-2", "Alpha", tmp_path, "acme-2-receipts")
     assert cuts.actions(team(store), ME, live(), clones, frozenset()) == [stop, close]
     assert cuts.actions(team(store), ME, live(), clones, frozenset({"s2"})) == [stop]
     assert cuts.actions(team(store), ME, live(LATER), clones, frozenset()) == [close]
@@ -231,7 +231,7 @@ def test_a_cut_story_of_another_team_keeps_its_own_label_and_pull_request(tmp_pa
     labels = {r.data["ref"]: r.data["label"] for r in cuts.of(store.records(SETTINGS), P1)}
     assert labels == {"ACME-2": "widgets", "BETA-1": "gadgets"}
     found = cuts.actions(team(store), ME, {}, {"gadgets": tmp_path}, frozenset())
-    assert found == [ClosePull("pull:BETA-1", "s3", "BETA-1", tmp_path, "beta-1-gadgets")]
+    assert found == [ClosePull("pull:BETA-1", "s3", "BETA-1", "Alpha", tmp_path, "beta-1-gadgets")]
 
 
 def unstamped() -> dict:

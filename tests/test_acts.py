@@ -44,6 +44,7 @@ from deckhand.actions import (
 )
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
+from deckhand.lines import Said
 from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.reading import Reading
@@ -860,9 +861,9 @@ def test_flush_writes_each_review_outcome_it_carries(rows: LocalState, db: Path)
 
 
 class Gh(Shell):
-    def __init__(self, open: bool) -> None:
+    def __init__(self, found: list[dict]) -> None:
         super().__init__()
-        self.open = open
+        self.found = found
 
     def __call__(self, argv, cwd=None, stdin=None):
         if argv[:3] == ["gh", "repo", "view"]:
@@ -870,16 +871,25 @@ class Gh(Shell):
             return subprocess.CompletedProcess(argv, 0, json.dumps({"nameWithOwner": "acme/widgets"}), "")
         if argv[:3] == ["gh", "pr", "list"]:
             self.calls.append((argv, cwd))
-            found = [{"number": 7, "isDraft": True}] if self.open else []
-            return subprocess.CompletedProcess(argv, 0, json.dumps(found), "")
+            return subprocess.CompletedProcess(argv, 0, json.dumps(self.found), "")
         return super().__call__(argv, cwd, stdin)
 
 
-@pytest.mark.parametrize("open", [True, False])
-def test_close_pull_closes_and_records(rows: LocalState, db: Path, tmp_path: Path, open: bool):
-    shell = Gh(open)
-    action = ClosePull("pull:ACME-2", "s2", "ACME-2", tmp_path, "acme-2-receipts")
-    assert acts(rows, db, shell).run(action) is None
+LEFT_OPEN = "ACME-2 was cut from Alpha; pull request #9 is not a draft and stays open for you to close or merge"
+
+
+@pytest.mark.parametrize(
+    ("found", "said"),
+    [([{"number": 7, "isDraft": True}], None), ([], None), ([{"number": 9, "isDraft": False}], LEFT_OPEN)],
+)
+def test_close_pull_closes_a_draft_says_a_ready_one_and_records(
+    rows: LocalState, db: Path, tmp_path: Path, found: list[dict], said: str | None
+):
+    shell = Gh(found)
+    action = ClosePull("pull:ACME-2", "s2", "ACME-2", "Alpha", tmp_path, "acme-2-receipts")
+    line = acts(rows, db, shell).run(action)
+    assert line == said and isinstance(line, Said) == (said is not None)
+    open = found and found[0]["isDraft"]
     listed = ["gh", "pr", "list", "--repo", "acme/widgets", "--head", "acme-2-receipts", "--state", "open"]
     listed += ["--json", "number,url,isDraft,headRefOid,mergeable", "--limit", "1"]
     closed = [["gh", "pr", "close", "7", "--repo", "acme/widgets"]] if open else []

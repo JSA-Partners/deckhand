@@ -143,7 +143,7 @@ def actions(
             stops[ref] = Stop(fleet.hand_name(ref), session.id, line, say=line)
         branch, clone = str(data.get("branch", "")), clones.get(str(data.get("label", "")))
         if not reshaped and data.get("assignee") == me and branch and story not in closed and clone is not None:
-            pulls[story] = ClosePull(f"pull:{ref}", story, ref, clone, branch)
+            pulls[story] = ClosePull(f"pull:{ref}", story, ref, name, clone, branch)
     return [*stops.values(), *pulls.values()]
 
 

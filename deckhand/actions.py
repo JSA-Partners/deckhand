@@ -108,6 +108,7 @@ class ClosePull:
     name: str
     story: str
     ref: str
+    feature: str
     clone: Path
     branch: str
 

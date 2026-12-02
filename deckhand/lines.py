@@ -27,6 +27,11 @@ FLUSH = Flush.__name__
 CLOSES = (ClosePull.__name__, Close.__name__)
 
 
+# A line an action that landed has for the person, so it is shown a while and never backs off.
+class Said(str):
+    pass
+
+
 @dataclass(frozen=True)
 class Stories:
     finished: frozenset[str]
@@ -60,8 +65,10 @@ class Lines:
 
     def heard(self, action: Action, line: str | None, now: float) -> None:
         key = _key(action)
-        if line is None:
+        if line is None or isinstance(line, Said):
             self._forget(key)
+            if isinstance(line, Said):
+                self._held[(SAID, action.name, "")] = (line, now)
             if isinstance(action, Stop) and action.say:
                 self._held[(SAID, action.name, action.short)] = (action.say, now)
             return
@@ -125,6 +132,6 @@ def _settled(kind: str, name: str, stories: Stories) -> bool:
         return name in stories.finished
     if kind == FINISHED_STOP:
         return name not in stories.finished
-    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, *CLOSES, *MIRRORS):
+    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, SAID, *CLOSES, *MIRRORS):
         return False
     return name in stories.finished or name not in stories.wanted
