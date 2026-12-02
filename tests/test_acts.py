@@ -394,6 +394,24 @@ def test_a_launch_that_came_back_never_reads_an_earlier_launchs_queued_state(clo
     assert NAME in rows.hands() and [a.backup for a in relaunches(store, rows)] == [back.backup]
 
 
+def test_a_queued_claim_lost_to_another_operator_leaves_nothing_of_the_launch(clone: Path, rows: LocalState, db: Path):
+    store, shell = building(), Shell()
+    with_local(store, db)
+    queue_claims(store)
+    assert acts(rows, db, shell, store).run(a_launch(store, clone)) is Waiting.CLAIM
+    del store.put_record
+    store.assign("s1", "bob")
+    bobs(store)
+    waiting = frozenset(key.removeprefix("launching:") for key in rows.keyed("launching:"))
+    seen = facts(store, hands=tuple(rows.hands().values()), launching=waiting)
+    for action in [a for a in reconcile(seen, store) if a.name == NAME]:
+        assert acts(rows, db, shell, store).run(action) is None
+    assert (rows.hands(), kinds(db), rows.keyed("launching:")) == ({}, [], {})
+    undo = worktree_undo(clone)
+    assert [call for call in shell.calls if call in undo] == undo
+    assert relaunches(store, rows) == []
+
+
 def test_a_queued_claim_retried_keeps_the_tenure_it_was_written_with(clone: Path, rows: LocalState, db: Path):
     store = building()
     bobs(store)

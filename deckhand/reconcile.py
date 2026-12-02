@@ -56,6 +56,7 @@ class Facts:
     mirrored: Mapping[str, str] = field(default_factory=dict)
     asked: frozenset[str] = frozenset()
     prompted: Mapping[str, dict] = field(default_factory=dict)
+    launching: frozenset[str] = frozenset()
     contract: str = ""
     configured: bool = True
     outbox: int = 0
@@ -119,7 +120,8 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         hands = fleet.hands(sessions)
         stopped = [s for held in reading.held for s in stops(held, tick.me, hands)]
         tick.acted.update(stop.name for stop in stopped)
-        found += stopped + [m for held in reading.held for m in marks(held, tick.me, facts.hands, hands)]
+        left = [m for held in reading.held for m in marks(held, tick.me, facts.hands, hands, facts.launching)]
+        found += stopped + left
         for feature in reading.worked:
             found += turns.finished(tick, feature) + turns.answers(tick, feature)
             found += turns.nudges(tick, feature) + turns.sync(tick, feature)

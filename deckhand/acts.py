@@ -5,7 +5,20 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from deckhand import answers, asks, claims, config, features, fleet, git, launch, ops, queue, reassign, strays, wakes
-from deckhand.actions import Action, Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
+from deckhand.actions import (
+    Action,
+    Adopt,
+    Attach,
+    Flush,
+    Launch,
+    Leave,
+    Post,
+    PutDocument,
+    Remove,
+    Resume,
+    Stop,
+    Withdraw,
+)
 from deckhand.linear.client import LinearError
 from deckhand.lines import Heard, Waiting
 from deckhand.policy import Policy
@@ -23,6 +36,10 @@ LAUNCHING = "launching:"
 def unheard(state: LocalState) -> frozenset[int]:
     body = state.get(UNHEARD)
     return frozenset(body["seqs"]) if body is not None else frozenset()
+
+
+def launching(state: LocalState) -> frozenset[str]:
+    return frozenset(key.removeprefix(LAUNCHING) for key in state.keyed(LAUNCHING))
 
 
 def _protected() -> launch.Protected:
@@ -111,6 +128,8 @@ class Acts:
             if action.stop:
                 self._claude("stop", action.short)
             self._claude("rm", action.short)
+        elif isinstance(action, Withdraw):
+            self._withdraw(action)
         elif isinstance(action, Adopt):
             self._state.adopt(action.name, action.short, action.session)
         elif isinstance(action, Leave):
@@ -208,6 +227,8 @@ class Acts:
             "worktree": not worktree.exists() and not self._branch(action.clone, branch),
             "tracked": branch_of(records, story) is not None,
             "backup": action.backup,
+            "clone": str(action.clone),
+            "branch": branch,
         }
         tenure = self._tenure(action, story["id"], records, kept and not made["row"])
         try:
@@ -221,11 +242,11 @@ class Acts:
         except Refusal as refusal:
             if action.backup:
                 self._records.put_record(story["id"], reassign.marker(story["id"], action.backup))
-            self._undo(action, story["id"], branch, made)
+            self._undo(action.name, action.clone, story["id"], branch, made)
             raise Refusal(refusal.rule + self._kept(action)) from None
         except (LinearError, git.GitError) as error:
             if queued is None:
-                self._undo(action, story["id"], branch, made)
+                self._undo(action.name, action.clone, story["id"], branch, made)
             if isinstance(error, git.GitError):
                 raise
             # The assign may have landed unanswered, so the story must not read as held by my other machine.
@@ -244,15 +265,23 @@ class Acts:
             self._records.drop(story["id"], reassign.STOPPED, story["id"])
         return command
 
-    def _undo(self, action: Launch, issue: str, branch: str, made: dict) -> None:
-        self._state.drop(f"{LAUNCHING}{action.name}")
+    def _undo(self, name: str, clone: Path, issue: str, branch: str, made: dict) -> None:
+        self._state.drop(f"{LAUNCHING}{name}")
         self._records.drop(issue, reassign.TRIED, issue)
         if made["row"]:
-            self._state.forget(action.name)
+            self._state.forget(name)
         if made["start"]:
             self._records.drop(issue, asks.HAND_START, issue)
         if made["worktree"]:
-            self._unmake(action.clone, git.worktree_path(action.clone, branch), branch, issue, made["tracked"])
+            self._unmake(clone, git.worktree_path(clone, branch), branch, issue, made["tracked"])
+
+    # A row this launch made goes with it, so only a row kept from before is marked as left.
+    def _withdraw(self, action: Withdraw) -> None:
+        made = self._state.get(f"{LAUNCHING}{action.name}")
+        if made is not None:
+            self._undo(action.name, Path(made["clone"]), action.issue, made["branch"], made)
+        if action.mark and action.name in self._state.hands():
+            self._records.put_record(action.issue, reassign.marker(action.issue))
 
     # A row kept here, or a visible claim of mine, continues a tenure; a story that came back starts one new tenure.
     def _tenure(self, action: Launch, issue: str, records: list[Record], kept: bool) -> int:

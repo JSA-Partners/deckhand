@@ -73,6 +73,13 @@ class Leave:
 
 
 @dataclass(frozen=True)
+class Withdraw:
+    name: str
+    issue: str
+    mark: bool
+
+
+@dataclass(frozen=True)
 class Attach:
     name: str
     key: str
@@ -115,4 +122,4 @@ class Flush:
 
 
 Mirror = Attach | PutDocument
-Action = Launch | Resume | Post | Stop | Remove | Adopt | Leave | Attach | PutDocument | Flush
+Action = Launch | Resume | Post | Stop | Remove | Adopt | Leave | Withdraw | Attach | PutDocument | Flush

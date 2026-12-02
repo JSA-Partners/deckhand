@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deckhand import claims, fleet, git, queue
-from deckhand.actions import Launch, Leave, Remove, Stop
+from deckhand.actions import Launch, Leave, Remove, Stop, Withdraw
 from deckhand.records import Record
 from deckhand.store.state import HandRow
 
@@ -73,14 +73,23 @@ def seen(issue: str, seq: int) -> Record:
     return Record(SEEN, issue, "", claims.AUTHOR, {"seq": seq})
 
 
-# A story that leaves while its hand is stopped or gone leaves the same mark a stop for a reassignment does.
-def marks(feature: Feature, me: str, rows: Mapping[str, HandRow], hands: Mapping[str, fleet.Session]) -> list[Leave]:
-    found = []
+# A story that leaves with its hand stopped or gone is marked as a stop marks it; a launch still waiting is taken back.
+def marks(
+    feature: Feature,
+    me: str,
+    rows: Mapping[str, HandRow],
+    hands: Mapping[str, fleet.Session],
+    launching: frozenset[str] = frozenset(),
+) -> list[Leave | Withdraw]:
+    found: list[Leave | Withdraw] = []
     for story in feature.live:
         name, session = fleet.hand_name(story["identifier"]), hands.get(story["identifier"])
         if name not in rows or not elsewhere_owned(story, me) or (session is not None and fleet.alive(session)):
             continue
-        if not any(r.kind == STOPPED for r in feature.records.get(story["id"], [])):
+        marked = any(r.kind == STOPPED for r in feature.records.get(story["id"], []))
+        if name in launching:
+            found.append(Withdraw(name, story["id"], not marked))
+        elif not marked:
             found.append(Leave(name, story["id"], (marker(story["id"]),)))
     return found
 

@@ -28,7 +28,7 @@ from deckhand import (
     wakes,
     watch,
 )
-from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Resume, Stop
+from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Resume, Stop, Withdraw
 from deckhand.linear.client import LinearError
 from deckhand.lines import Heard, Lines, Stories
 from deckhand.linker import Linked
@@ -215,7 +215,7 @@ class Engine:
             if isinstance(action, HOLDS):
                 self._holding.discard(action.name)
             self._lines.heard(action, line, now)
-            if not isinstance(action, Post | Adopt | Leave | Attach | PutDocument):
+            if not isinstance(action, Post | Adopt | Leave | Withdraw | Attach | PutDocument):
                 self._settling[action.name] = (now, isinstance(action, HOLDS))
                 self._fleets.poke()
         began = self._fleets.began()
@@ -251,6 +251,7 @@ class Engine:
             mirrored=self._mirrored(),
             asked=_asked(self._reading),
             prompted=self._state.keyed(wakes.PROMPTED),
+            launching=acts.launching(self._state),
             outbox=good.stores("app").waiting() if good is not None and good.stores is not None else 0,
         )
 
