@@ -562,3 +562,25 @@ def test_every_module_stays_under_400_lines() -> None:
     package = Path(__file__).parent.parent / "deckhand"
     over = {p.name: n for p in package.rglob("*.py") if (n := len(p.read_text().splitlines())) > 400}
     assert over == {}
+
+
+@pytest.mark.parametrize("name", ["stories", "plan", "feature-review"])
+def test_a_context_with_two_features_open_lists_them_and_exits_0(registry, capsys, tmp_path, name):
+    from deckhand.steps.plan import Plan
+    from deckhand.steps.review import FeatureReview
+    from deckhand.steps.stories import Stories
+    from tests.test_step_stories import P1, P2, two_open
+
+    store = two_open(tmp_path)
+    step = {"stories": Stories, "plan": Plan, "feature-review": FeatureReview}[name]
+    REGISTRY[name] = step(store)
+    capsys.readouterr()
+    assert main([name, "context", "--team-key", "ACME"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"deckhand: {name} context: more than one feature you plan is open",
+        f"open: Beta {P2}",
+        f"open: Alpha {P1}",
+        "pass --project ID",
+    ]
+    assert main([name, "apply", "--team-key", "ACME"]) == 1
+    assert store.writes == []

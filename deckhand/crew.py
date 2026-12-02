@@ -20,6 +20,18 @@ JOIN_RANK = 3
 PLANS, CREWS = "plans", "crews"
 
 
+MANY = "more than one feature you plan is open"
+PASS_PROJECT = "pass --project ID"
+
+
+# An apply refuses on its rule; a context lists the features instead, since a context never fails.
+class Unpicked(Refusal):
+    def __init__(self, held: list[Feature]) -> None:
+        names = ", ".join(features.describe(f.project) for f in held)
+        super().__init__(f"{MANY}: {names}; {PASS_PROJECT}")
+        self.open = [(f.project["name"], f.project["id"]) for f in held]
+
+
 def subject(feature: Feature, user: str) -> str:
     return f"{feature.project['id']}:{user}"
 
@@ -83,7 +95,7 @@ def planned(
     names = ", ".join(features.describe(f.project) for f in mine or found)
     if not mine:
         raise Refusal(f"you plan none of the open features: {names}")
-    raise Refusal(f"more than one feature you plan is open: {names}; pass --project ID")
+    raise Unpicked(mine)
 
 
 def role(feature: Feature, me: str | None) -> str:
