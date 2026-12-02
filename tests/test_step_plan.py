@@ -160,6 +160,17 @@ def test_plan_context_spike_finds_its_feature_by_the_key(capsys: pytest.CaptureF
     assert capsys.readouterr().out == "Yes, see x.io and a_b.\n"
 
 
+def test_plan_context_spike_finds_an_answer_asked_on_another_machine(capsys: pytest.CaptureFixture[str]):
+    from tests.test_step_stories import second_feature
+
+    store = feature_store()
+    key = answered(store)
+    second_feature(store)
+    capsys.readouterr()
+    Plan(store).context(["spike", key, "--team-key", KEY])
+    assert capsys.readouterr().out == "Yes, see x.io and a_b.\n"
+
+
 def test_plan_context_spike_honors_the_project(capsys: pytest.CaptureFixture[str]):
     from tests.test_step_stories import P2, second_feature
 
