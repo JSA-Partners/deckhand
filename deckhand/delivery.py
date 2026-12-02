@@ -3,7 +3,7 @@ from __future__ import annotations
 from operator import attrgetter
 from typing import TYPE_CHECKING
 
-from deckhand import asks, chores, fleet, queue, reassign, stalls, startable, wakes
+from deckhand import asks, chores, cuts, fleet, queue, reassign, stalls, startable, wakes
 from deckhand.actions import Action, Resume, Stop
 from deckhand.features import Feature
 from deckhand.idle import WORKING_IDLE_AFTER, over
@@ -11,6 +11,7 @@ from deckhand.records import epoch
 from deckhand.store.state import HandRow, Message
 
 if TYPE_CHECKING:
+    from deckhand.reading import Reading
     from deckhand.reconcile import Facts, _Tick
 
 UNHEARD_AFTER = 120.0
@@ -75,17 +76,24 @@ def resumable_session(facts: Facts, name: str) -> str | None:
         return None
     reading = facts.reading
     feature, story = story_of(reading.held if reading is not None else [], name)
-    if reading is not None and name.startswith(fleet.HAND):
-        if not startable.launchable(feature, story, reading.team_records):
-            return None
     if feature is None or story is None:
-        return session
+        return None if reading is not None and _cut_since(facts, reading, row, session) else session
+    if reading is not None and not startable.launchable(feature, story, reading.team_records):
+        return None
     me = facts.reading.me if facts.reading is not None else None
     records = feature.records.get(story["id"], [])
     if me is not None and (reassign.elsewhere_owned(story, me) or reassign.handed_back(records, me)):
         return None
     start = queue.last_start(records)
     return None if start is not None and chores.finished(story, records, start) else session
+
+
+# A story out of every feature read may sit in one over the limit, so only its cut holds its hand back.
+def _cut_since(facts: Facts, reading: Reading, row: HandRow | None, session: str) -> bool:
+    started = max((s for s in facts.read.sessions if s.session_id == session), key=_started, default=None)
+    if row is None or started is None:
+        return False
+    return cuts.left_since(reading.team_records, row.issue, started)
 
 
 def story_of(held: list[Feature], name: str) -> tuple[Feature | None, dict | None]:

@@ -1568,8 +1568,7 @@ def test_a_read_taken_before_a_reshape_launches_no_hand_for_a_moved_story(clone:
     before = facts(store, cap=2)
     assert [a.ref for a in reconcile(before, store) if isinstance(a, Launch)] == ["ACME-1", "ACME-2"]
     cuts.reshape(store, "ACME", features.of_project(store, "ACME", P1), ME, "n1")
-    team_records = {(r.kind, r.subject): r for r in store.records(settings.issue_id("ACME"))}
-    stale = replace(before, reading=replace(before.reading, team_records=team_records))
+    stale = replace(before, reading=replace(before.reading, team_records=reading_records(store)))
     assert [a for a in reconcile(stale, store) if isinstance(a, Launch | Resume)] == []
 
 
@@ -1581,15 +1580,34 @@ def test_a_stopped_hand_whose_story_moved_to_a_parked_feature_is_not_resumed(clo
     assert [a for a in reconcile(seen, store) if isinstance(a, Launch | Resume)] == []
 
 
-def test_a_hand_moved_to_a_parked_feature_holds_no_slot_a_building_story_needs(clone: Path):
-    store = alone()
+def parked_hand(store: FakeStore) -> tuple[str, Facts]:
     parked = create_id("ACME:Guest book (reshaped)", features.PURPOSE)
     store.create_project(parked, "ACME", "Guest book (reshaped)", "", [features.FEATURE_LABEL])
     store.create_issue("s9", "ACME", "Guests", "Outcome: a guest signs.", parked, ["widgets"])
     ref = store.issue("s9")["identifier"]
     unheard = mail(hand=fleet.hand_name(ref))
-    found = facts(store, row(ref, "stopped"), hands=(held(ref, issue="s9"),), pending=(unheard,), unheard={1})
+    return ref, facts(store, row(ref, "stopped"), hands=(held(ref, issue="s9"),), pending=(unheard,), unheard={1})
+
+
+def test_a_hand_moved_to_a_parked_feature_holds_no_slot_a_building_story_needs(clone: Path):
+    store = alone()
+    cut = {"cause": cuts.RESHAPED, "ref": "ACME-3"}
+    store.put_record(settings.issue_id("ACME"), Record(cuts.KIND, cuts.subject(P1, "s9"), "n1", cuts.AUTHOR, cut))
+    _, found = parked_hand(store)
+    found = replace(found, reading=replace(found.reading, team_records=reading_records(store)))
     assert reconcile(found, store) == [launch(store, clone)]
+
+
+def test_a_hand_in_a_feature_left_out_of_the_read_still_gets_its_mail(clone: Path):
+    store = alone()
+    ref, found = parked_hand(store)
+    body = f"body 1\n\nThen acknowledge with: deckhand mail apply {ref} ack 1"
+    resumed = Resume(fleet.hand_name(ref), f"sid-{ref}", f"/w/{ref.lower()}", body, (1,))
+    assert reconcile(found, store) == [resumed]
+
+
+def reading_records(store: FakeStore) -> dict[tuple[str, str], Record]:
+    return {(r.kind, r.subject): r for r in store.records(settings.issue_id("ACME"))}
 
 
 def test_a_stopped_spike_is_stopped_once(clone: Path):

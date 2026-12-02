@@ -86,10 +86,8 @@ def startable(store: Store, feature: Feature, me: str, clones: Mapping[str, Path
 
 
 # A cut or reshape is recorded before Linear moves the story, so a read that still lists it never starts it.
-def launchable(feature: Feature | None, story: dict | None, team_records: Mapping[tuple[str, str], Record]) -> bool:
-    if feature is None or story is None or features.phase(feature) is Phase.PARKED:
-        return False
-    return (cuts.KIND, cuts.subject(feature.project["id"], story["id"])) not in team_records
+def launchable(feature: Feature, story: dict, team_records: Mapping[tuple[str, str], Record]) -> bool:
+    return not cuts.cut_from(team_records, feature.project["id"], story["id"])
 
 
 def _chores(feature: Feature, me: str) -> list[dict]:
