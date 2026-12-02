@@ -70,23 +70,19 @@ def paragraphs(text: str) -> list[str]:
     return text.rstrip("\n").split("\n\n")
 
 
-@pytest.mark.parametrize("args", [[], ["park"], ["hold", "release"], ["--json"]])
-def test_captain_apply_takes_hold_or_release(state: Path, args: list[str]):
+@pytest.mark.parametrize("args", [[], ["park"], ["release"], ["hold", "hold"], ["--json"]])
+def test_captain_apply_takes_hold_alone(state: Path, args: list[str]):
     with pytest.raises(Refusal):
         REGISTRY["captain"].apply(args)
     with LocalState(state / "deckhand.db") as rows:
         assert rows.get(watch.HOLD) is None
 
 
-def test_hold_and_release_set_and_clear_the_row(state: Path, capsys: pytest.CaptureFixture[str]):
+def test_hold_sets_the_row(state: Path, capsys: pytest.CaptureFixture[str]):
     REGISTRY["captain"].apply(["hold"])
     assert capsys.readouterr().out == "done\n"
     with LocalState(state / "deckhand.db") as rows:
         assert rows.get(watch.HOLD) is not None
-    REGISTRY["captain"].apply(["release"])
-    assert capsys.readouterr().out == "done\n"
-    with LocalState(state / "deckhand.db") as rows:
-        assert rows.get(watch.HOLD) is None
 
 
 def test_captain_context_takes_no_words(state: Path):
