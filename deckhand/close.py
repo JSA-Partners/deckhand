@@ -185,7 +185,7 @@ def write(store: Store, team: str, feature: Feature, now: datetime) -> None:
         return
     home, project = settings.issue_id(team), feature.project["id"]
     held = store.records(home)
-    if any((r.kind, r.subject) == (CLOSED, project) for r in held):
+    if closed(held, project):
         return
     found = tally(store, team, feature, held, now)
     body = _report(store, team, feature, cuts.of(held, project), found, now)
@@ -208,6 +208,10 @@ def write(store: Store, team: str, feature: Feature, now: datetime) -> None:
         "owner_name": features.owner_name(feature) or "",
     }
     ops.ensure_record(store, home, Record(CLOSED, project, at, chores.ENGINE, data))
+
+
+def closed(team_records: Iterable[Record], project: str) -> bool:
+    return any((r.kind, r.subject) == (CLOSED, project) for r in team_records)
 
 
 def subject(project: str, me: str) -> str:

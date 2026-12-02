@@ -105,7 +105,8 @@ def read(
     waiting = _waiting(store, team, worked, me, fleet_read, local, notes, quiet, counts, idle, limits, now)
     waiting = queue.ranked([*waiting, *_closes(list(team_records.values()), me)])
     held = (team, now)
-    facts = _facts(store, held, feature, opened, elsewhere, waiting, fleet_read, me, local, notes)
+    closed = feature is not None and close.closed(team_records.values(), feature.project["id"])
+    facts = _facts(store, held, feature, opened, elsewhere, waiting, fleet_read, me, local, notes, closed)
     groups = {"crewed": crewed, "others": others, "assigned": assigned}
     closed = frozenset(store.recorded(cuts.PULL_CLOSED))
     closing = _closing(store, team, feature, me, list(team_records.values()))
@@ -339,9 +340,10 @@ def _facts(
     me: str | None,
     local: config.LocalConfig,
     notes: list[str],
+    closed: bool = False,
 ) -> dict:
     top = next((item for item in waiting if not item.put_off), None)
-    released = feature is not None and features.phase(feature) is Phase.RELEASED
+    released = feature is not None and features.phase(feature) is Phase.RELEASED and not closed
     facts = empty(notes, read, local) | {
         "top": {"lines": top.lines, "next": top.next} if top else None,
         "feature": feature.project["name"] if feature is not None else None,

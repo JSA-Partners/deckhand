@@ -446,6 +446,16 @@ def test_an_all_cut_feature_is_not_ready_to_release():
     assert read(store).facts["release"] is True
 
 
+def test_a_feature_with_its_close_record_is_not_ready_to_release():
+    store = building()
+    store.set_issue_state("s1", "Done")
+    store.set_issue_state("s2", "Done")
+    assert read(store).facts["release"] is True
+    store.put_record(settings.issue_id("ACME"), closed_record(P1, "Alpha"))
+    found = read(store)
+    assert (found.facts["feature"], found.facts["release"]) == ("Alpha", False)
+
+
 def test_a_story_merged_while_linear_lags_shows_done_with_linears_state():
     from deckhand import merged
 
