@@ -4,12 +4,13 @@ import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from deckhand import answers, asks, claims, config, features, fleet, git, launch, ops, queue, strays, wakes
+from deckhand import answers, asks, claims, config, features, fleet, git, launch, ops, queue, reassign, strays, wakes
 from deckhand.actions import Action, Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.policy import Policy
+from deckhand.records import Record
 from deckhand.step import Refusal
-from deckhand.steps.build import DEFAULT_BASE, fetch_origin, make_worktree, worktree_branch
+from deckhand.steps.build import DEFAULT_BASE, WORKTREE, branch_of, fetch_origin, make_worktree, worktree_branch
 from deckhand.store import Store
 from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
@@ -96,6 +97,8 @@ class Acts:
             self._claude("stop", action.short)
             if action.seqs:
                 _heard_not(self._state, action.seqs)
+            if action.reassigned:
+                self._records.put_record(action.reassigned, reassign.marker(action.reassigned))
         elif isinstance(action, Remove):
             if action.stop:
                 self._claude("stop", action.short)
@@ -158,24 +161,22 @@ class Acts:
         # A live hand is adopted as it runs; only a new start must pass the sandbox checks.
         if session is None:
             launch.check_hand(action.clone, worktree, config.local(), _protected())
+        if action.backup and session is None:
+            self._state.forget(action.name)
+        kept = action.name in self._state.hands()
         self._state.want(action.name, action.ref, story["id"] if story else "", action.kind, str(worktree))
         row = self._state.hands().get(action.name)
         if session is not None:
             self._state.adopt(action.name, session.id, session.session_id)
             return
-        start = asks.hand_start(story, records, action.kind) if story is not None else None
+        start = None
         if story is None:
             fetch_origin(action.clone, self._runner)
             command = argv(action.name, action.ref, action.clone, worktree, action.kind, self._runner)
             git.worktree_detached(action.clone, action.name, DEFAULT_BASE, self._runner)
         else:
-            claims.owned(story, action.me)
-            make_worktree(self._records, story, action.clone, branch, self._runner)
-            command = argv(action.name, action.ref, action.clone, worktree, action.kind, self._runner)
-            if queue.last_start(records) is None:
-                ops.ensure_record(self._records, story["id"], start)
-            person = self._person()
-            claims.claim(person, story, action.me, person.viewer()["name"], branch, action.kind)
+            start = asks.hand_start(story, records, action.kind)
+            command = self._claim(action, story, records, branch, start, kept)
         output = git.call(command, worktree, self._runner)
         if start is not None:
             ops.ensure_record(self._records, start.subject, start)
@@ -184,6 +185,44 @@ class Acts:
         short = self._short(action.name, output)
         if short is not None:
             self._state.launched(action.name, short)
+
+    # A refused claim takes back what this start wrote here, so the story shows no hand of this operator.
+    def _claim(
+        self, action: Launch, story: dict, records: list[Record], branch: str, start: Record, kept: bool
+    ) -> list[str]:
+        worktree = git.worktree_path(action.clone, branch)
+        first, tracked = queue.last_start(records) is None, branch_of(records, story) is not None
+        made, added = not worktree.exists() and not self._branch(action.clone, branch), False
+        try:
+            claims.owned(story, action.me)
+            make_worktree(self._records, story, action.clone, branch, self._runner, action.backup)
+            added = made
+            command = argv(action.name, action.ref, action.clone, worktree, action.kind, self._runner)
+            if first:
+                ops.ensure_record(self._records, story["id"], start)
+            person = self._person()
+            claims.claim(person, story, action.me, person.viewer()["name"], branch, action.kind)
+        except Refusal:
+            if not kept:
+                self._state.forget(action.name)
+            if first:
+                self._records.drop(story["id"], asks.HAND_START, story["id"])
+            if added:
+                self._unmake(action.clone, worktree, branch, story["id"], tracked)
+            raise
+        if action.backup:
+            self._records.drop(story["id"], reassign.STOPPED, story["id"])
+        return command
+
+    def _branch(self, clone: Path, branch: str) -> bool:
+        command = ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"]
+        return self._runner(command, clone, None).returncode == 0
+
+    def _unmake(self, clone: Path, worktree: Path, branch: str, issue: str, tracked: bool) -> None:
+        self._runner(["git", "worktree", "remove", str(worktree)], clone, None)
+        self._runner(["git", "branch", "-D", branch], clone, None)
+        if not tracked:
+            self._records.drop(issue, WORKTREE, issue)
 
     # A resumed session keeps the settings, mode and plugin it was launched with.
     def _resume(self, action: Resume) -> None:

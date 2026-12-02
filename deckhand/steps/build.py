@@ -314,9 +314,11 @@ def worktree_branch(story: dict, records: list[Record]) -> str:
     return branch
 
 
-def make_worktree(store: Store, story: dict, clone: Path, branch: str, runner: git.Runner) -> Path:
+def make_worktree(store: Store, story: dict, clone: Path, branch: str, runner: git.Runner, backup: str = "") -> Path:
     fetch_origin(clone, runner)
     base = f"origin/{branch}" if git.remote_branch(clone, branch, runner) else DEFAULT_BASE
+    if backup:
+        reassign.set_aside(clone, branch, base, backup, runner)
     path = git.worktree_add(clone, branch, base, runner)
     ops.ensure_record(store, story["id"], Record(WORKTREE, story["id"], branch, "agent:build", {"branch": branch}))
     return path

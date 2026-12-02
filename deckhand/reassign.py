@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from deckhand import claims, fleet, queue
-from deckhand.actions import Stop
+from deckhand import claims, fleet, git, queue
+from deckhand.actions import Launch, Remove, Stop
 from deckhand.records import Record
+from deckhand.store.state import HandRow
 
 if TYPE_CHECKING:
     from deckhand.features import Feature
 
 IN_PROGRESS = "In Progress"
+STOPPED = "reassigned"
 
 
 def elsewhere_owned(story: dict, me: str) -> bool:
@@ -34,7 +38,7 @@ def stops(feature: Feature, me: str, hands: Mapping[str, fleet.Session]) -> list
         if session is None or not fleet.alive(session) or not elsewhere_owned(story, me):
             continue
         line = f"{ref} now belongs to {story['assignee_name']}; its hand is stopped"
-        found.append(Stop(fleet.hand_name(ref), session.id, line, say=line))
+        found.append(Stop(fleet.hand_name(ref), session.id, line, say=line, reassigned=story["id"]))
     return found
 
 
@@ -44,3 +48,41 @@ def branch(story: dict, records: list[Record]) -> str | None:
         return None
     found = latest.data.get("branch")
     return found if isinstance(found, str) and found else None
+
+
+# A stop for a reassignment, or a later claim by someone else, means this machine's old hand is stale.
+def handed_back(records: list[Record], me: str) -> bool:
+    latest = claims.latest(records)
+    return any(r.kind == STOPPED for r in records) or (latest is not None and latest.data.get("by") != me)
+
+
+def marker(issue: str) -> Record:
+    return Record(STOPPED, issue, "", claims.AUTHOR, {})
+
+
+def backup(ref: str, row: HandRow) -> str:
+    return f"refs/deckhand/stale/{ref}/{row.short or row.session or row.kind}"
+
+
+def came_back(launch: Launch, row: HandRow) -> Launch:
+    kept = backup(launch.ref, row)
+    line = f"{launch.ref} came back; a fresh hand starts, and any earlier local work is kept at {kept}"
+    return replace(launch, restart=False, backup=kept, say=line)
+
+
+def retired(sessions: list[fleet.Session], row: HandRow) -> list[Remove]:
+    return [Remove(row.name, s.id, stop=False) for s in sessions if row.session and s.session_id == row.session]
+
+
+# Uncommitted edits go on the kept ref too; untracked files stay in place, since a hard reset leaves them.
+def set_aside(clone: Path, branch: str, base: str, backup: str, runner: git.Runner) -> None:
+    if runner(["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], clone, None).returncode != 0:
+        return
+    path = git.worktree_path(clone, branch)
+    if not path.exists():
+        git.call(["git", "update-ref", backup, f"refs/heads/{branch}"], clone, runner)
+        git.call(["git", "branch", "-f", branch, base], clone, runner)
+        return
+    saved = git.call(["git", "stash", "create"], path, runner).strip()
+    git.call(["git", "update-ref", backup, saved or "HEAD"], path, runner)
+    git.call(["git", "reset", "--hard", base], path, runner)

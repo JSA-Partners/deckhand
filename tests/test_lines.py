@@ -78,3 +78,11 @@ def test_a_landed_stop_shows_its_line_a_while_and_a_plain_stop_shows_nothing():
     assert lines.newest() == said
     lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER)
     assert lines.newest() == ""
+
+
+def test_a_landed_fresh_launch_shows_where_the_old_work_is_kept():
+    lines, stories = Lines(), Stories(frozenset(), frozenset({NAME}), frozenset({NAME}))
+    said = "ACME-1 came back; a fresh hand starts, and any earlier local work is kept at refs/deckhand/stale/ACME-1/x"
+    lines.heard(Launch(NAME, "ACME-1", "story", Path("/c"), None, "me", backup="refs/x", say=said), None, 100.0)
+    lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER / 2)
+    assert lines.newest() == said

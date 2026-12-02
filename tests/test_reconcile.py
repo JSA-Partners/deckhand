@@ -1417,7 +1417,7 @@ def test_a_live_hand_in_a_feature_this_operator_does_not_crew_is_still_stopped(c
     live = row("ACME-1", "working", "busy")
     other, seen = seen_by(reassigned_to(ME), BEA, live, cap=2)
     line = f"ACME-1 now belongs to {ME}; its hand is stopped"
-    assert reconcile(seen, other) == [Stop("hand-ACME-1", "id-ACME-1", line, say=line)]
+    assert reconcile(seen, other) == [Stop("hand-ACME-1", "id-ACME-1", line, say=line, reassigned="s1")]
 
 
 def test_a_question_on_a_story_assigned_here_reaches_this_queue_without_a_join(clone: Path):

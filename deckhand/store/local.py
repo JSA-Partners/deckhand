@@ -153,6 +153,10 @@ class LocalRecords:
             db.execute(_UPSERT, (issue, record.kind, record.subject, record.to_json(), self._now()))
             db.execute("COMMIT")
 
+    def drop(self, issue: str, kind: str, subject: str) -> None:
+        with opened(self._path) as db:
+            db.execute("DELETE FROM records WHERE issue = ? AND kind = ? AND subject = ?", (issue, kind, subject))
+
     def records(self, issue: str) -> list[Record]:
         require_id(issue)
         with opened(self._path) as db:

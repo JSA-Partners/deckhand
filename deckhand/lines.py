@@ -49,8 +49,9 @@ class Lines:
         key = _key(action)
         if line is None:
             self._forget(key)
-            if isinstance(action, Stop) and action.say:
-                self._held[(SAID, action.name, action.short)] = (action.say, now)
+            if isinstance(action, Stop | Launch) and action.say:
+                short = action.short if isinstance(action, Stop) else ""
+                self._held[(SAID, action.name, short)] = (action.say, now)
             return
         self._tries[key] = (self._tries.get(key, (0, now))[0] + 1, now)
         self._held.pop(key, None)

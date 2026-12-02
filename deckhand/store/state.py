@@ -147,6 +147,9 @@ class LocalState:
                     (ref, issue, kind, cwd, self._now(), name),
                 )
 
+    def forget(self, name: str) -> None:
+        self._update("DELETE FROM hands WHERE name = ?", (name,))
+
     def _update(self, sql: str, params: Sequence[object]) -> None:
         with self._write() as db:
             db.execute(sql, params)

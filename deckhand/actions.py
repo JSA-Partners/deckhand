@@ -15,6 +15,8 @@ class Launch:
     story: dict | None
     me: str
     restart: bool = False
+    backup: str = ""
+    say: str | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,7 @@ class Stop:
     why: str
     seqs: tuple[int, ...] = ()
     say: str | None = None
+    reassigned: str = ""
 
 
 @dataclass(frozen=True)

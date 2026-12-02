@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 
 from deckhand import asks, claims, config, features, fleet, queue, reading, reassign, standing
-from deckhand.actions import Remove, Stop
+from deckhand.actions import Launch, Remove, Resume, Stop
 from deckhand.acts import Acts
 from deckhand.reconcile import reconcile
 from deckhand.records import HAND, Record
@@ -13,7 +13,7 @@ from deckhand.store.fake import FakeStore
 from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
 from tests.shell import Shell, row
-from tests.test_reconcile import facts, held, launch, story
+from tests.test_reconcile import facts, held, launch, mail, nudge, started, story
 from tests.test_step_hand import ME, building, clone, state
 
 __all__ = ["clone", "state"]
@@ -40,7 +40,7 @@ def test_reassigned_story_stops_the_old_owners_hand_with_a_line(clone: Path):
     store = in_progress("bob", ME, "bob")
     live = row("ACME-1", "working", "busy")
     [stop] = reconcile(facts(store, live, hands=(held(),)), store)
-    assert stop == Stop("hand-ACME-1", "id-ACME-1", STOPPED, say=STOPPED)
+    assert stop == Stop("hand-ACME-1", "id-ACME-1", STOPPED, say=STOPPED, reassigned="s1")
 
 
 def test_the_race_loser_is_stopped_even_when_its_claim_wins_the_tie(clone: Path):
@@ -52,7 +52,8 @@ def test_the_race_loser_is_stopped_even_when_its_claim_wins_the_tie(clone: Path)
     latest = claims.latest(feature.records["s1"])
     assert latest is not None and latest.data["by"] == ME
     hands = fleet.hands(fleet.sessions(Shell(row("ACME-1", "working", "busy"))).sessions)
-    assert reassign.stops(feature, ME, hands) == [Stop("hand-ACME-1", "id-ACME-1", STOPPED, say=STOPPED)]
+    stopped = Stop("hand-ACME-1", "id-ACME-1", STOPPED, say=STOPPED, reassigned="s1")
+    assert reassign.stops(feature, ME, hands) == [stopped]
 
 
 def test_a_hand_of_a_story_still_mine_or_unassigned_is_not_stopped(clone: Path):
@@ -118,3 +119,102 @@ def test_a_reassignment_stop_keeps_the_worktree_and_reads_under_team(clone: Path
     hands = standing.live(read.sessions)
     kinds = [(e.kind, e.ref) for e in standing.classify(found.facts | {"stories": found.facts["order"]}, hands)]
     assert (standing.TEAM, "ACME-1") in kinds
+
+
+BACKUP = "refs/deckhand/stale/ACME-1/id-ACME-1"
+CAME_BACK = f"ACME-1 came back; a fresh hand starts, and any earlier local work is kept at {BACKUP}"
+
+
+def came_back(*claims_by: str) -> FakeStore:
+    store = in_progress(ME, *claims_by)
+    started(store)
+    return store
+
+
+def fresh(store: FakeStore, clone: Path) -> Launch:
+    return replace(launch(store, clone), backup=BACKUP, say=CAME_BACK)
+
+
+def test_a_story_reassigned_away_and_back_removes_the_old_session_and_launches_fresh(clone: Path):
+    store = came_back(ME, "bob")
+    found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(restarts=1),)), store)
+    assert found == [Remove("hand-ACME-1", "id-ACME-1", stop=False), fresh(store, clone)]
+
+
+def test_a_story_back_with_mail_for_its_old_hand_is_never_resumed(clone: Path):
+    store = came_back(ME, "bob")
+    found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),), pending=(mail(),)), store)
+    assert not any(isinstance(action, Resume) for action in found)
+    assert found == [Remove("hand-ACME-1", "id-ACME-1", stop=False), fresh(store, clone)]
+
+
+def test_a_hand_stopped_for_another_reason_still_resumes(clone: Path):
+    store = came_back(ME, "bob", ME)
+    assert reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),)), store) == [nudge(store)]
+
+
+def test_a_hand_stopped_for_a_reassignment_starts_fresh_even_when_its_own_claim_won(clone: Path, tmp_path: Path):
+    store = in_progress("bob", "bob", ME)
+    [stop] = reconcile(facts(store, row("ACME-1", "working", "busy"), hands=(held(),)), store)
+    assert stop == Stop("hand-ACME-1", "id-ACME-1", STOPPED, say=STOPPED, reassigned="s1")
+    db = tmp_path / "deckhand.db"
+    with LocalState(db) as rows:
+        assert Acts(rows, LocalRecords(db), lambda: store, Shell(row("ACME-1", "working"))).run(stop) is None
+    assert [r.kind for r in LocalRecords(db).records("s1")] == [reassign.STOPPED]
+    store.assign("s1", ME)
+    started(store)
+    store.put_record("s1", reassign.marker("s1"))
+    found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),)), store)
+    assert found == [Remove("hand-ACME-1", "id-ACME-1", stop=False), fresh(store, clone)]
+
+
+def test_the_fresh_hand_keeps_the_old_work_on_a_ref_and_builds_from_the_pushed_branch(clone: Path, tmp_path: Path):
+    store = came_back(ME, "bob")
+    worktree = clone / ".worktrees" / OLD
+    worktree.mkdir(parents=True)
+    shell = Shell(row("ACME-1", "stopped"), pushed=(OLD,), branches=(OLD,))
+    db = tmp_path / "deckhand.db"
+    LocalRecords(db).put_record("s1", reassign.marker("s1"))
+    with LocalState(db) as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, str(worktree))
+        rows.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
+        rows.restarted("hand-ACME-1")
+        acts = Acts(rows, LocalRecords(db), lambda: store, shell)
+        assert acts.run(Remove("hand-ACME-1", "id-ACME-1", stop=False)) is None
+        assert acts.run(fresh(store, clone)) is None
+        hand = rows.hands()["hand-ACME-1"]
+        assert (hand.restarts, hand.short, hand.session) == (0, "1444880d", None)
+    calls = shell.calls
+    aside = [
+        (["git", "stash", "create"], worktree),
+        (["git", "update-ref", BACKUP, "HEAD"], worktree),
+        (["git", "reset", "--hard", f"origin/{OLD}"], worktree),
+    ]
+    assert [call for call in calls if call in aside] == aside
+    assert (["claude", "rm", "id-ACME-1"], None) in calls and (["claude", "stop", "id-ACME-1"], None) not in calls
+    assert not any(argv[:3] == ["git", "worktree", "add"] for argv, _ in calls)
+    assert len(shell.launches()) == 1
+    latest = claims.latest(store.records("s1"))
+    assert latest is not None and latest.data["by"] == ME
+    assert reassign.STOPPED not in [r.kind for r in LocalRecords(db).records("s1")]
+
+
+def test_a_back_branch_never_on_origin_keeps_its_commits_and_starts_from_the_base(clone: Path, tmp_path: Path):
+    store = came_back(ME, "bob")
+    shell = Shell(branches=(OLD,))
+    db = tmp_path / "deckhand.db"
+    with LocalState(db) as rows:
+        assert Acts(rows, LocalRecords(db), lambda: store, shell).run(fresh(store, clone)) is None
+    aside = [
+        (["git", "update-ref", BACKUP, f"refs/heads/{OLD}"], clone),
+        (["git", "branch", "-f", OLD, "origin/HEAD"], clone),
+        (["git", "worktree", "add", str(clone / ".worktrees" / OLD), OLD], clone),
+    ]
+    assert [call for call in shell.calls if call in aside] == aside
+
+
+def test_after_the_fresh_claim_a_stopped_hand_resumes_without_a_reset(clone: Path):
+    store = came_back(ME, "bob")
+    store.put_record("s1", claimed(ME))
+    found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),)), store)
+    assert found == [nudge(store)]

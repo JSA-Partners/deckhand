@@ -22,7 +22,7 @@ from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
 from tests.shell import Shell, World, row
 from tests.test_mirror import CONTRACT, named
-from tests.test_reconcile import story
+from tests.test_reconcile import facts, story
 from tests.test_shared import PROJECT, STORY, A, Flaky, approval, creates, legacy, team
 from tests.test_step_hand import ME, building, clone, state
 
@@ -192,6 +192,39 @@ def test_a_failed_claim_keeps_the_hand_start_and_the_row(clone: Path, rows: Loca
     assert line == "ACME-1: unreachable: Linear did not answer"
     assert shell.launches() == []
     assert asks.HAND_START in kinds(db) and NAME in rows.hands()
+
+
+def taken(store: FakeStore, clone: Path) -> Launch:
+    found = a_launch(store, clone)
+    store.assign("s1", "bob")
+    return found
+
+
+def test_a_refused_claim_takes_back_its_row_hand_start_and_new_worktree(clone: Path, rows: LocalState, db: Path):
+    store, shell = building(), Shell()
+    line = acts(rows, db, shell, store).run(taken(store, clone))
+    assert line == "ACME-1: ACME-1 was just taken by bob"
+    assert shell.launches() == [] and rows.hands() == {} and kinds(db) == []
+    worktree = clone.joinpath(*WORKTREE[1:])
+    undo = [
+        (["git", "worktree", "add", "-b", "acme-1-orders", str(worktree), "origin/HEAD"], clone),
+        (["git", "worktree", "remove", str(worktree)], clone),
+        (["git", "branch", "-D", "acme-1-orders"], clone),
+    ]
+    assert [call for call in shell.calls if call in undo] == undo
+    assert [a for a in reconcile(facts(store, hands=tuple(rows.hands().values())), store) if a.name == NAME] == []
+
+
+def test_a_refused_claim_keeps_what_was_there_before_it(clone: Path, rows: LocalState, db: Path, held: Path):
+    store, shell = building(), Shell(branches=("acme-1-orders",))
+    held.mkdir(parents=True)
+    rows.want(NAME, "ACME-1", "s1", queue.STORY_HAND, str(held))
+    start = asks.hand_start(story(store, "ACME-1"), [], queue.STORY_HAND)
+    LocalRecords(db).put_record("s1", start)
+    store.put_record("s1", start)
+    assert acts(rows, db, shell, store).run(taken(store, clone)) == "ACME-1: ACME-1 was just taken by bob"
+    assert NAME in rows.hands() and asks.HAND_START in kinds(db)
+    assert not any(argv[:3] in (["git", "worktree", "remove"], ["git", "branch", "-D"]) for argv in argvs(shell))
 
 
 def test_a_restart_launch_raises_the_count(clone: Path, rows: LocalState, db: Path):

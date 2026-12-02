@@ -28,7 +28,7 @@ from deckhand.features import Feature, Phase, phase
 from deckhand.launch import SPIKE
 from deckhand.policy import Policy
 from deckhand.reading import Reading
-from deckhand.reassign import held_elsewhere, stops
+from deckhand.reassign import came_back, handed_back, held_elsewhere, retired, stops
 from deckhand.records import Record, epoch
 from deckhand.store import Store
 from deckhand.store.state import HandRow, Message
@@ -284,20 +284,25 @@ def _start(tick: _Tick, feature: Feature, works: list[startable.Work]) -> list[A
             continue
         if not tick.free() or work.clone not in tick.facts.policies:
             continue
+        back = not chore and row is not None and handed_back(records, tick.me)
         restarts = row.restarts if row is not None else None
-        if not chore and not startable.due(work, feature, hands, tick.policy_for, restarts):
+        if not chore and not back and not startable.due(work, feature, hands, tick.policy_for, restarts):
             continue
         launch = startable.launch_of(work.kind)
         restart = queue.last_start(records, launch) is not None
         if tick.backing_off(name):
             continue
-        if not chore and row is not None and row.session and row.kind == launch and tick.listed(row.session):
+        held = row if not chore and not back else None
+        if held is not None and held.session and held.kind == launch and tick.listed(held.session):
             start = asks.hand_start(story, records, launch)
-            nudge = Resume(name, row.session, row.cwd, wakes.nudge_body(), (), start, restart)
+            nudge = Resume(name, held.session, held.cwd, wakes.nudge_body(), (), start, restart)
             found.append(tick.take(nudge, slot=True))
         else:
-            ref = story["identifier"]
-            found.append(tick.take(Launch(name, ref, launch, work.clone, story, tick.me, restart), slot=True))
+            fresh = Launch(name, story["identifier"], launch, work.clone, story, tick.me, restart)
+            if back and row is not None:
+                found += retired(tick.sessions, row)
+                fresh = came_back(fresh, row)
+            found.append(tick.take(fresh, slot=True))
     return found
 
 

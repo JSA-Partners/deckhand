@@ -39,9 +39,11 @@ class Shell:
         fail: tuple[tuple[str, ...], ...] = (),
         version: str = CLAUDE,
         pushed: tuple[str, ...] = (),
+        branches: tuple[str, ...] = (),
     ) -> None:
         self.rows = list(rows)
         self.pushed = pushed
+        self.branches = branches
         self.version = version
         self.fleet_fails = fleet_fails
         self.short = short
@@ -66,7 +68,7 @@ class Shell:
         elif argv[:2] == ["claude", "--bg"]:
             out, err = self._backgrounded(argv)
         elif argv[:2] == ["git", "show-ref"]:
-            code = 1
+            code = 0 if argv[-1].removeprefix("refs/heads/") in self.branches else 1
         elif argv[:2] == ["git", "rev-parse"] and argv[-1].startswith(REMOTE):
             code = 0 if argv[-1].removeprefix(REMOTE) in self.pushed else 1
         return subprocess.CompletedProcess(argv, code, out, err)

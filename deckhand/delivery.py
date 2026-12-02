@@ -76,9 +76,10 @@ def resumable_session(facts: Facts, name: str) -> str | None:
     feature, story = story_of(facts.reading.held if facts.reading is not None else [], name)
     if feature is None or story is None:
         return session
-    if facts.reading is not None and facts.reading.me is not None and reassign.elsewhere_owned(story, facts.reading.me):
-        return None
+    me = facts.reading.me if facts.reading is not None else None
     records = feature.records.get(story["id"], [])
+    if me is not None and (reassign.elsewhere_owned(story, me) or reassign.handed_back(records, me)):
+        return None
     start = queue.last_start(records)
     return None if start is not None and chores.finished(story, records, start) else session
 
