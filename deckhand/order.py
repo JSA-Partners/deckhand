@@ -3,10 +3,8 @@ from __future__ import annotations
 import heapq
 from collections import defaultdict
 
-from deckhand.features import Feature
+from deckhand.features import Feature, done
 from deckhand.store import Store
-
-DONE = "Done"
 
 
 def edges(store: Store, feature: Feature) -> list[tuple[str, str]]:
@@ -56,7 +54,7 @@ def unblocks(story_id: str, edges: list[tuple[str, str]], open_ids: set[str]) ->
 
 def ready(story: dict, edges: list[tuple[str, str]], by_id: dict[str, dict]) -> bool:
     blockers = [blocker for blocker, blocked in edges if blocked == story["id"]]
-    return all(by_id.get(blocker, {}).get("state") == DONE for blocker in blockers)
+    return all(blocker in by_id and done(by_id[blocker]) for blocker in blockers)
 
 
 def _reaches_itself(id: str, after: dict[str, set[str]]) -> bool:

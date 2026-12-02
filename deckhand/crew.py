@@ -141,7 +141,7 @@ def pick(found: list[Feature], me: str | None) -> Feature | None:
 def _open_story(store: Store, feature: Feature) -> bool:
     edges = order.edges(store, feature)
     by_id = {s["id"]: s for s in feature.live}
-    unstarted = [s for s in feature.live if s["state"] not in features.FINISHED and s["assignee"] is None]
+    unstarted = [s for s in feature.live if not features.finished(s) and s["assignee"] is None]
     return any(order.ready(s, edges, by_id) for s in unstarted)
 
 

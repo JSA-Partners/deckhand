@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from deckhand import asks, checks, claims, implplan, order, queue, review, signoff, versions
+from deckhand import asks, checks, claims, features, implplan, queue, review, signoff, versions
 from deckhand.records import Record
 
 DRAFTING, PLANNING, PLAN_REVIEW, BUILDING = "drafting", "planning", "plan review", "building"
@@ -75,7 +75,7 @@ def _planning(records: list[Record], approval: Record | None) -> Stage:
 
 def of(story: dict, records: list[Record], approval: Record | None = None) -> Stage:
     id = story["id"]
-    if story["state"] == order.DONE:
+    if features.done(story):
         return Stage(MERGED, None, None)
     checked = versions.held(records, checks.KIND, id)
     signing = _signing(records, id, checked.version) if checked is not None else None
@@ -91,7 +91,7 @@ def of(story: dict, records: list[Record], approval: Record | None = None) -> St
 
 def visible(story: dict, records: list[Record]) -> Stage | None:
     id = story["id"]
-    if story["state"] == order.DONE:
+    if features.done(story):
         return Stage(MERGED, None, None)
     sign = signoff.signed(records, id)
     if sign is not None and sign.data.get("answer") == signoff.SIGN and signoff.voided(records, id, sign) is None:

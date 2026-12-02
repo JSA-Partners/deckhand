@@ -121,7 +121,7 @@ def _closing(store: Store, team: str, primary: Feature | None, me: str | None, h
     if me is None:
         return []
     loaded = {primary.project["id"]: primary} if primary is not None else {}
-    projects = [p for p in close.closing(features.team_features(store, team), held) if p["lead"] in (None, me)]
+    projects = [p for p in close.closing(store, features.team_features(store, team), held) if p["lead"] in (None, me)]
     found = [loaded.get(p["id"]) or features.load(store, p) for p in projects]
     return [f for f in found if features.owner(f)[0] == me]
 
@@ -196,7 +196,7 @@ def _budget(store: Store, held: tuple[str, datetime], feature: Feature) -> dict 
 
 def _blockers(story: dict, edges: list[tuple[str, str]], by_id: dict[str, dict]) -> list[str]:
     held = [by_id[blocker] for blocker, blocked in edges if blocked == story["id"] and blocker in by_id]
-    return sorted(s["identifier"] for s in held if s["state"] != order.DONE)
+    return sorted(s["identifier"] for s in held if not features.done(s))
 
 
 def _draft_at(records: list[Record]) -> str | None:
@@ -359,7 +359,7 @@ def _facts(
 
 
 def _done(feature: Feature | None) -> bool:
-    return feature is not None and any(s["state"] == order.DONE for s in feature.live)
+    return feature is not None and any(features.done(s) for s in feature.live)
 
 
 def empty(notes: list[str], read: fleet.Fleet, local: config.LocalConfig) -> dict:

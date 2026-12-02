@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from deckhand import features, gh, git, ops, order, signoff, versions
+from deckhand import features, gh, git, ops, signoff, versions
 from deckhand.actions import SettleMerge
 from deckhand.records import Record
 from deckhand.store import Store
@@ -18,20 +18,18 @@ def record(story: str, pr: dict) -> Record:
     return Record(KIND, story, str(pr["number"]), AUTHOR, {"number": pr["number"], "url": pr["url"]})
 
 
-# deckhand reads a story GitHub reports merged as Done and leaves Linear's own state to Linear.
+# The story keeps Linear's state; the mark is what features.done and features.finished read.
 def view(story: dict, records: list[Record]) -> dict:
     held = versions.held(records, KIND, story["id"])
     if held is None or story["state"] in features.FINISHED:
         return story
-    done = {"state": order.DONE, "linear_state": story["state"]}
-    return story | done | {"completed_at": story.get("completed_at") or held.at}
+    return story | {features.MERGED: held.data["number"], "completed_at": story.get("completed_at") or held.at}
 
 
 def drift(story: dict) -> str | None:
-    if not story.get("linear_state"):
+    if features.MERGED not in story:
         return None
-    ref, state = story["identifier"], story["linear_state"]
-    return f"{ref} merged on GitHub; Linear still shows {state}, which is Linear's to move"
+    return f"{story['identifier']} merged on GitHub; Linear still shows {story['state']}, which is Linear's to move"
 
 
 def number_of(store: Store, story: dict) -> int | None:
@@ -58,7 +56,7 @@ def settle(store: Store, story: dict, pr: dict) -> None:
 
 def _due(story: dict, records: list[Record], me: str) -> bool:
     signed = signoff.signed(records, story["id"]) is not None
-    return story["state"] not in features.FINISHED and story["assignee"] == me and signed
+    return not features.finished(story) and story["assignee"] == me and signed
 
 
 def checks(held: list[features.Feature], me: str, clones: Mapping[str, Path]) -> list[SettleMerge]:

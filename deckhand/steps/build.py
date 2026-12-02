@@ -16,7 +16,6 @@ from deckhand import (
     inputs,
     merged,
     ops,
-    order,
     proof,
     reassign,
     review,
@@ -155,7 +154,7 @@ class StoryStep:
     def merged(self, ref: str, team_key: str) -> str | None:
         store = self._store_for_run()
         story = features.story(store, features.owning(store, team_key, ref), ref)
-        if story["state"] != order.DONE:
+        if not features.done(story):
             return None
         ref = story["identifier"]
         said = f"{ref} has merged; do its after-merge items from deckhand after context {ref}"

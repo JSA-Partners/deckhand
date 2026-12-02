@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from deckhand import asks, chores, claims, features, fleet, order, queue, stalls, startable, wakes
+from deckhand import asks, chores, claims, features, fleet, queue, stalls, startable, wakes
 from deckhand.actions import Action, Post, Stop
 from deckhand.features import Feature
 from deckhand.idle import over
@@ -78,10 +78,10 @@ def nudges(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
         elif stalls.auto_restart(records, launch, row.restarts):
             start = asks.hand_start(story, records, launch)
             found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start, restart=True))
-        elif story["state"] != order.DONE and stalls.stall_answer(records, launch) == stalls.RESTART:
+        elif not features.done(story) and stalls.stall_answer(records, launch) == stalls.RESTART:
             start = asks.hand_start(story, records, launch)
             found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start))
-        elif story["state"] == order.DONE or stalls.stall_answer(records, launch) is not None:
+        elif features.done(story) or stalls.stall_answer(records, launch) is not None:
             found.append(tick.take(Stop(name, session.id, "idle"), slot=False))
     return found
 
@@ -89,11 +89,11 @@ def nudges(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
 def sync(tick: _Tick, feature: Feature) -> list[Action]:
     found: list[Action] = []
     for done in feature.live:
-        if done["state"] != order.DONE or not done.get("completed_at"):
+        if not features.done(done) or not done.get("completed_at"):
             continue
         labels = set(tick.facts.labels.get(done["team"], [])) & set(done["labels"])
         for other in feature.live:
-            if other["state"] == order.DONE or not labels & set(other["labels"]):
+            if features.done(other) or not labels & set(other["labels"]):
                 continue
             name = fleet.hand_name(other["identifier"])
             row, key = tick.facts.hands.get(name), f"sync:{done['id']}:{name}"

@@ -79,7 +79,7 @@ def _stories(facts: Facts) -> Stories | None:
         return None
     live = [s for feature in found.worked for s in feature.live]
     names = {s["id"]: fleet.hand_name(s["identifier"]) for s in live}
-    finished = frozenset(names[s["id"]] for s in live if s["state"] in features.FINISHED)
+    finished = frozenset(names[s["id"]] for s in live if features.finished(s))
     mine = frozenset(names[s["id"]] for s in live if s["assignee"] in (None, found.me))
     return Stories(finished, mine, frozenset(names.values()) | frozenset(facts.hands))
 

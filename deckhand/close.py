@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from deckhand import chores, clock, crew, cuts, features, ops, order, review, settings
+from deckhand import chores, clock, crew, cuts, features, ops, review, settings
 from deckhand.features import Feature, Phase
 from deckhand.records import Record, epoch
 from deckhand.step import Refusal
@@ -52,13 +52,10 @@ def due(feature: Feature) -> bool:
     return features.phase(feature) is Phase.RELEASED and not chores.open_in(feature)
 
 
-def closing(team_projects: list[dict], team_records: Iterable[Record]) -> list[dict]:
+def closing(store: Store, team_projects: list[dict], team_records: Iterable[Record]) -> list[dict]:
     held = {(r.kind, r.subject) for r in team_records}
-    return [
-        p
-        for p in team_projects
-        if features.is_feature(p) and p["finished"] and (clock.CLOCK, p["id"]) in held and (CLOSED, p["id"]) not in held
-    ]
+    unclosed = [p for p in team_projects if (clock.CLOCK, p["id"]) in held and (CLOSED, p["id"]) not in held]
+    return [p for p in unclosed if features.is_feature(p) and features.finished_project(store, p)]
 
 
 def _missed(feature: Feature, story: dict) -> str | None:
@@ -183,7 +180,7 @@ def report(store: Store, team: str, feature: Feature, team_records: Iterable[Rec
 
 # A stale read can send the close again, so a feature already closed is left as it is.
 def write(store: Store, team: str, feature: Feature, now: datetime) -> None:
-    if not any(s["state"] == order.DONE for s in feature.live):
+    if not any(features.done(s) for s in feature.live):
         cuts.retire(store, feature)
         return
     home, project = settings.issue_id(team), feature.project["id"]

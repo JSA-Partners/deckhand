@@ -4,7 +4,9 @@ from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from deckhand import close, cuts, features, learning, review, settings
+from deckhand import close, cuts, features, learning, merged, reading, review, settings
+from deckhand.config import LocalConfig
+from deckhand.fleet import Fleet
 from deckhand.ops import create_id
 from deckhand.queue import Item
 from deckhand.records import HAND, Record
@@ -57,6 +59,23 @@ def test_a_feature_closes_once_its_last_chore_settles():
     for story in ("s1", "s2"):
         canceled.set_issue_state(story, "Canceled")
     assert close.due(alpha(canceled)) is True
+
+
+def test_a_feature_whose_last_merge_linear_lags_on_closes_and_keeps_its_label():
+    store = closed_feature()
+    store.set_issue_state("s1", "In Review")
+    store.set_issue_state("s2", "Canceled")
+    pr = {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "headRefOid": "c1"}
+    merged.settle(store, store.issues(["s1"])[0], pr)
+    released = features.released(store, "ACME")
+    assert released is not None and released.project["id"] == P1
+    found = reading.read(store, lambda: store, "ACME", Fleet(), LocalConfig(), NOW)
+    assert [f.project["id"] for f in found.closing] == [P1]
+    close.write(store, "ACME", alpha(store), NOW)
+    assert [r.subject for r in team_records(store) if r.kind == close.CLOSED] == [P1]
+    cuts.retire(store, alpha(store))
+    project = store.project(P1) or {}
+    assert (project["labels"], project["start_date"]) == ([features.FEATURE_LABEL], "2026-11-16")
 
 
 def test_the_report_totals_planned_discovered_cut_and_reshaped():

@@ -15,7 +15,6 @@ from deckhand import (
     fleet,
     merged,
     mirror,
-    order,
     queue,
     retry,
     review_gaps,
@@ -290,7 +289,7 @@ def _start(tick: _Tick, store: Store, feature: Feature, works: list[startable.Wo
         row = tick.facts.hands.get(name)
         if name in tick.acted or tick.alive(name) is not None or held_elsewhere(story, records, tick.me):
             continue
-        chore = story["state"] == order.DONE
+        chore = features.done(story)
         if chore and stalls.waiting(story, records, False, queue.approved_of(store, feature, story)):
             continue
         # A chore hand starts fresh once after the merge; once that hand is gone, its items go to the person.

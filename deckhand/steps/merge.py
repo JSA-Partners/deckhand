@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from deckhand import gh, git, merged, ops, order, proof, signoff, wakes
+from deckhand import features, gh, git, merged, ops, proof, signoff, wakes
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import Located, StoryStep, branch_of, parse
@@ -76,7 +76,7 @@ class Merge(StoryStep):
         at = self.locate(parsed["words"][0], team_key(parsed))
         self.owned(at)
         sid, ref = at.story["id"], at.story["identifier"]
-        if at.story["state"] == order.DONE:
+        if features.done(at.story):
             print(f"done: {ref} has merged")
             return
         approved = proof.approved(self._store_for_run(), at.feature, at.story)

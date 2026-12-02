@@ -4,7 +4,7 @@ import os
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from deckhand import chores, config, features, git, ops, order
+from deckhand import chores, config, features, git, ops
 from deckhand.features import Feature
 from deckhand.hosts import SEMVER
 from deckhand.reading import Reading
@@ -84,12 +84,12 @@ def start(state: LocalState, now: str, runner: git.Runner) -> tuple[str, list[st
         return mark, []
 
 
-def merged_before(features: Iterable[Feature], me: str, since: str) -> list[tuple[str, Record]]:
+def merged_before(held: Iterable[Feature], me: str, since: str) -> list[tuple[str, Record]]:
     found = []
-    for feature in features:
+    for feature in held:
         for story in feature.live:
             records = feature.records.get(story["id"], [])
-            done = story["state"] == order.DONE and story.get("completed_at")
+            done = features.done(story) and story.get("completed_at")
             if story["assignee"] != me or not done or epoch(story["completed_at"]) >= epoch(since):
                 continue
             if chores.open_chores(story, records):

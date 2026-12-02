@@ -26,11 +26,11 @@ def clone_of(story: dict, clones: Mapping[str, Path]) -> Path | None:
 
 def _blocked_by(story: dict, edges: list[tuple[str, str]], by_id: dict[str, dict]) -> list[str]:
     blockers = [by_id[blocker] for blocker, blocked in edges if blocked == story["id"] and blocker in by_id]
-    return [s["identifier"] for s in blockers if s["state"] != order.DONE]
+    return [s["identifier"] for s in blockers if not features.done(s)]
 
 
 def kind(feature: Feature, story: dict) -> str:
-    if story["state"] == order.DONE:
+    if features.done(story):
         return AFTER
     return DRAFT if features.phase(feature) is Phase.PLANNING or features.needs_draft(feature, story) else BUILD
 
@@ -53,7 +53,7 @@ def why_not(
     ref = story["identifier"]
     if story["assignee"] not in (None, me):
         return f"{ref} belongs to {story['assignee_name']}"
-    if story["state"] == order.DONE:
+    if features.done(story):
         if story["assignee"] != me:
             return f"{ref} is Done and not yours"
         if not chores.open_chores(story, feature.records.get(story["id"], [])):
@@ -80,13 +80,13 @@ def startable(store: Store, feature: Feature, me: str, clones: Mapping[str, Path
     edges = order.edges(store, feature)
     ordered, _ = order.build_order(feature.live, edges)
     found = [s for s in ordered if why_not(store, feature, s, me, edges, clones) is None]
-    build = [Work(s, kind(feature, s), clone_of(s, clones)) for s in found if s["state"] != order.DONE]
-    after = [Work(s, AFTER, clone_of(s, clones)) for s in found if s["state"] == order.DONE]
+    build = [Work(s, kind(feature, s), clone_of(s, clones)) for s in found if not features.done(s)]
+    after = [Work(s, AFTER, clone_of(s, clones)) for s in found if features.done(s)]
     return [w for w in build + after if w.clone is not None]
 
 
 def _chores(feature: Feature, me: str) -> list[dict]:
-    done = [s for s in feature.live if s["state"] == order.DONE]
+    done = [s for s in feature.live if features.done(s)]
     return [s for s in done if s["assignee"] == me and chores.open_chores(s, feature.records.get(s["id"], []))]
 
 

@@ -214,7 +214,7 @@ def _check_cut(feature: features.Feature, held: dict[str, dict], key: str, cut: 
     gone = held.get(_cut_id(feature, cut))
     if gone is None:
         raise Refusal(f"{key} cuts {cut}, which is not a story of this feature")
-    if gone["state"] in features.FINISHED:
+    if features.finished(gone):
         raise Refusal(f"{key} cuts {cut}, which is already {gone['state']}")
 
 

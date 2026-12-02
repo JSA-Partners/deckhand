@@ -16,8 +16,10 @@ if TYPE_CHECKING:
 APPROVAL = "feature-approval"
 PURPOSE = "feature"
 FEATURE_LABEL = "deckhand"
-FINISHED = ("Done", "Canceled", "Duplicate")
+DONE = "Done"
+FINISHED = (DONE, "Canceled", "Duplicate")
 DROPPED = ("Canceled", "Duplicate")
+MERGED = "merged"
 STATE_CHART_TIERS = (2, 3)
 
 
@@ -54,11 +56,20 @@ class Feature:
         return self.version is not None and self.approval is not None and self.approval.version != self.version
 
 
+# Linear's state stays as Linear wrote it; a merge GitHub reports that Linear lags on counts as Done too.
+def done(story: dict) -> bool:
+    return story["state"] == DONE or MERGED in story
+
+
+def finished(story: dict) -> bool:
+    return story["state"] in FINISHED or MERGED in story
+
+
 def phase(feature: Feature) -> Phase:
     if not feature.project["start_date"]:
         return Phase.PARKED
     stories = feature.stories
-    if stories and all(s["state"] in FINISHED for s in stories):
+    if stories and all(finished(s) for s in stories):
         return Phase.RELEASED
     return Phase.BUILDING if feature.approved_once else Phase.PLANNING
 
@@ -84,7 +95,7 @@ def needs_draft(feature: Feature, story: dict) -> bool:
 
     records = feature.records.get(story["id"], [])
     unstarted = not drafts.built(records) and not drafts.drafted(records)
-    return feature.reapproval_due and story["state"] not in (*FINISHED, *drafts.PUSHED) and unstarted
+    return feature.reapproval_due and not finished(story) and story["state"] not in drafts.PUSHED and unstarted
 
 
 def _map_gaps(feature: Feature, story: dict, skeletons: Skeletons | None) -> list[str]:
@@ -234,7 +245,7 @@ def feature_records(held: list[list[Record]]) -> dict[tuple[str, str], Record]:
 
 # A story reassigned mid-build starts its plan, review and sign-off again; a finished one keeps those its merge used.
 def owned(story: dict, records: list[Record]) -> list[Record]:
-    if story["state"] in FINISHED:
+    if finished(story):
         return records
     return claims.of_tenure(implplan.owned(signoff.by_owner(records, story["assignee"]), story["assignee"]))
 
@@ -252,6 +263,18 @@ def read_stories(store: Store, issues: list[dict]) -> tuple[list[dict], dict[str
     raw = {s["id"]: store.records(s["id"]) for s in issues}
     stories = [merged.view(s, raw[s["id"]]) for s in issues]
     return stories, {s["id"]: owned(s, raw[s["id"]]) for s in stories}
+
+
+def viewed(store: Store, project: str) -> list[dict]:
+    return read_stories(store, store.project_issues(project))[0]
+
+
+# Linear finishes a project only once it finishes every story, so a merge it lags on is read from the stories.
+def finished_project(store: Store, project: dict) -> bool:
+    if project["finished"]:
+        return True
+    stories = viewed(store, project["id"])
+    return bool(stories) and all(finished(s) for s in stories)
 
 
 def load(store: Store, project: dict) -> Feature:
@@ -274,11 +297,6 @@ def is_feature(project: dict) -> bool:
 
 def team_features(store: Store, team: str) -> list[dict]:
     return [p for p in store.team_projects(team) if is_feature(p)]
-
-
-def _started(store: Store, team: str, finished: bool) -> list[Feature]:
-    held = [p for p in team_features(store, team) if p["start_date"] and p["finished"] is finished]
-    return [load(store, p) for p in held]
 
 
 def _open(feature: Feature) -> bool:
@@ -354,7 +372,7 @@ def current(store: Store, team: str, me: Callable[[], str | None] = lambda: None
 
 
 def released(store: Store, team: str) -> Feature | None:
-    held = [p for p in team_features(store, team) if p["start_date"] and p["finished"]]
+    held = [p for p in team_features(store, team) if p["start_date"] and finished_project(store, p)]
     latest = max((_dates(p) for p in held), default=None)
     # Features released on the same dates are told apart by their last merge, so only those are loaded.
     tied = [p for p in held if _dates(p) == latest]

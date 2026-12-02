@@ -4,7 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from deckhand import features, merged, order
+from deckhand import cuts, features, merged, order
 from deckhand.actions import SettleMerge
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
@@ -47,12 +47,14 @@ class Gh:
         return subprocess.CompletedProcess(argv, 0, out, "")
 
 
-def test_a_merge_github_reports_reads_as_done_and_names_the_drift():
+def test_a_merge_github_reports_keeps_linears_state_and_reads_as_finished():
     store = alpha()
     merged.settle(store, store.issues(["s1"])[0], PR)
     feature = loaded(store)
     one, two = feature.live
-    assert (one["state"], one["linear_state"]) == (order.DONE, "Backlog")
+    assert one["state"] == "Backlog"
+    assert (features.done(one), features.finished(one)) == (True, True)
+    assert (features.done(two), cuts.open_stories(feature)) == (False, [two])
     assert merged.drift(one) == "ACME-1 merged on GitHub; Linear still shows Backlog, which is Linear's to move"
     assert merged.drift(two) is None
     assert order.ready(two, order.edges(store, feature), {s["id"]: s for s in feature.live})
@@ -62,7 +64,7 @@ def test_a_story_linear_already_finished_is_left_as_it_is():
     store = alpha()
     store.set_issue_state("s1", "Done")
     merged.settle(store, store.issues(["s1"])[0], PR)
-    assert "linear_state" not in loaded(store).live[0]
+    assert features.MERGED not in loaded(store).live[0]
 
 
 def test_settle_writes_the_record_and_the_link_once():

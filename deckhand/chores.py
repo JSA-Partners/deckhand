@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from deckhand import asks, features, implplan, ops, order, review, signoff, versions
+from deckhand import asks, features, implplan, ops, review, signoff, versions
 from deckhand.records import HAND, Record, content_hash
 from deckhand.store import Store
 
@@ -113,7 +113,7 @@ def finished(story: dict, records: list[Record], start: Record) -> bool:
 
     if start.data.get("kind") == queue.DRAFT_HAND and any(r.kind == queue.DRAFT and r.at >= start.at for r in records):
         return True
-    if story["state"] != order.DONE:
+    if not features.done(story):
         return False
     chores = after_items(records, story["id"])
     statuses = [after_status(records, story["id"], n, text)[0] for n, text in enumerate(chores, start=1)]

@@ -237,7 +237,7 @@ def last_start(records: list[Record], launch: str | None = None) -> Record | Non
 
 
 def merged_at(story: dict) -> str:
-    return (story.get("completed_at") or "") if story["state"] == order.DONE else ""
+    return (story.get("completed_at") or "") if features.done(story) else ""
 
 
 def _after_merge(held: list[Feature], me: str) -> list[Item]:
@@ -277,7 +277,7 @@ def items(
 # A chore hand in an older feature still asks the person, so its asks and prompts reach the queue.
 def _chore_items(feature: Feature, me: str, read: fleet.Fleet) -> list[Item]:
     hands, found = fleet.hands(read.sessions), []
-    for story in (s for s in feature.live if s["state"] == order.DONE and s["assignee"] == me):
+    for story in (s for s in feature.live if features.done(s) and s["assignee"] == me):
         records = feature.records.get(story["id"], [])
         found += for_person(story, records, 2)
         found += [] if read.note else _prompt(story, records, hands.get(story["identifier"]), 2)
@@ -306,7 +306,7 @@ def _feature_items(
     building = features.phase(feature) is Phase.BUILDING
     rank = 2 if building else 4
     edges = order.edges(store, feature)
-    open_ids = {s["id"] for s in feature.live if s["state"] not in features.FINISHED}
+    open_ids = {s["id"] for s in feature.live if not features.finished(s)}
     hands = fleet.hands(read.sessions)
     weights = {s["identifier"]: order.unblocks(s["id"], edges, open_ids) for s in feature.live}
     found: list[Item] = []
@@ -318,7 +318,7 @@ def _feature_items(
             if not read.note:
                 session = hands.get(story["identifier"])
                 second = second_due(store, feature, story, policy_for) is not None
-                drafting = not building and story["state"] != order.DONE or features.needs_draft(feature, story)
+                drafting = not building and not features.done(story) or features.needs_draft(feature, story)
                 launch = DRAFT_HAND if drafting else STORY_HAND
                 found += _prompt(story, records, session, rank)
                 ref = story["identifier"]

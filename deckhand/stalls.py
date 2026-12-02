@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, fleet, order, queue
+from deckhand import asks, chores, features, fleet, queue
 from deckhand.records import Record
 
 STALLED = "stalled"
@@ -61,7 +61,7 @@ def items(
 ) -> list[queue.Item]:
     from deckhand import turns
 
-    if story["state"] == order.DONE or not stalled(story, records, session, launch, second, idle, approved):
+    if features.done(story) or not stalled(story, records, session, launch, second, idle, approved):
         return []
     if auto_restart(records, launch, restarts) or (idle and turns.failed_turn(failures)):
         return []

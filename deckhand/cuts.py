@@ -27,7 +27,7 @@ def of(team_records: list[Record], project: str) -> list[Record]:
 
 
 def open_stories(feature: Feature) -> list[dict]:
-    return [s for s in feature.live if s["state"] not in features.FINISHED]
+    return [s for s in feature.live if not features.finished(s)]
 
 
 def drop(store: Store, story: dict) -> None:
@@ -70,7 +70,7 @@ def note(store: Store, team: str, feature: Feature, story: dict, cause: str, by:
 # A feature left with no Done story has nothing to release, so it leaves every read and its documents stay.
 def retire(store: Store, feature: Feature) -> None:
     project = store.project(feature.project["id"])
-    if project is None or any(s["state"] == "Done" for s in store.project_issues(project["id"])):
+    if project is None or any(features.done(s) for s in features.viewed(store, project["id"])):
         return
     ops.ensure_project_dates(store, project["id"], None, None)
     if features.FEATURE_LABEL in project["labels"]:
