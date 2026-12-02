@@ -396,3 +396,39 @@ def test_a_waiting_launch_of_a_story_cut_from_a_retired_feature_is_taken_back(cl
     assert [a for a in reconcile(seen, store) if isinstance(a, Withdraw)] == []
     cut = replace(seen, reading=replace(seen.reading, team_records=recorded))
     assert [a for a in reconcile(cut, store) if isinstance(a, Withdraw)] == [Withdraw(NAME, "s1", False)]
+
+
+def test_a_waiting_launch_is_kept_when_chores_hold_its_project_with_only_a_sibling(
+    clone: Path, rows: LocalState, db: Path
+):
+    from dataclasses import replace
+
+    from deckhand import features
+    from tests.test_feature_approval import P1
+
+    store = building()
+    queue_claims(store)
+    assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is Waiting.CLAIM
+    seen = facts(store, hands=tuple(rows.hands().values()), launching=claiming.launching(rows))
+    assert seen.reading is not None
+    whole = features.of_project(store, "ACME", P1)
+    partial = features.Feature(whole.project, [s for s in whole.stories if s["id"] == "s2"], {})
+    skipped = replace(seen, reading=replace(seen.reading, crewed=[], chores=[partial]))
+    assert not any(isinstance(a, Withdraw) for a in reconcile(skipped, store))
+
+
+def test_a_saved_launch_with_no_project_is_kept_despite_a_cut_record(clone: Path, rows: LocalState, db: Path):
+    from dataclasses import replace
+
+    from deckhand import cuts
+
+    store = building()
+    queue_claims(store)
+    assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is Waiting.CLAIM
+    saved = rows.get("launching:" + NAME)
+    rows.put("launching:" + NAME, {key: value for key, value in saved.items() if key != "project"})
+    old = Record(cuts.KIND, cuts.subject("p-old", "s1"), "n0", cuts.AUTHOR, {"cause": cuts.RESHAPED})
+    seen = facts(store, hands=tuple(rows.hands().values()), launching=claiming.launching(rows))
+    assert seen.reading is not None
+    skipped = replace(seen, reading=replace(seen.reading, crewed=[], team_records={(old.kind, old.subject): old}))
+    assert not any(isinstance(a, Withdraw) for a in reconcile(skipped, store))

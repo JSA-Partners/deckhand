@@ -127,7 +127,8 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         stopped += timebox.stops(facts.boxes, fleet.spikes(sessions))
         tick.acted.update(stop.name for stop in stopped)
         left = [m for held in reading.held for m in marks(held, tick.me, facts.hands, hands, facts.launching)]
-        left += gone(reading.held, reading.team_records, facts.hands, hands, facts.launching) if facts.readable else []
+        read = (reading.held, reading.worked, reading.team_records)
+        left += gone(*read, facts.hands, hands, facts.launching) if facts.readable else []
         found += stopped + left
         for feature in reading.worked:
             found += turns.finished(tick, feature) + turns.answers(tick, feature)

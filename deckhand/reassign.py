@@ -111,6 +111,7 @@ def marks(
 # A waiting launch is taken back only on evidence its story left: a read feature dropped or lost it, or a cut.
 def gone(
     held: list[Feature],
+    worked: list[Feature],
     team_records: Mapping[tuple[str, str], Record],
     rows: Mapping[str, HandRow],
     hands: Mapping[str, fleet.Session],
@@ -122,18 +123,26 @@ def gone(
         row, session = rows.get(name), hands.get(fleet.ref_of(name))
         if row is None or (session is not None and fleet.alive(session)):
             continue
-        if _left(row.issue, launching[name].get("project"), held, team_records):
+        if _left(row.issue, launching[name].get("project"), held, worked, team_records):
             found.append(Withdraw(name, row.issue, False))
     return found
 
 
-def _left(issue: str, project: object, held: list[Feature], team_records: Mapping[tuple[str, str], Record]) -> bool:
+# A chores feature lists only some of its stories, so only a whole feature read can show one missing.
+def _left(
+    issue: str,
+    project: object,
+    held: list[Feature],
+    worked: list[Feature],
+    team_records: Mapping[tuple[str, str], Record],
+) -> bool:
     if any(s["id"] == issue and s["state"] in features.DROPPED for f in held for s in f.stories):
         return True
-    if any(f.project["id"] == project and all(s["id"] != issue for s in f.stories) for f in held):
+    if not project:
+        return False
+    if any(f.project["id"] == project and all(s["id"] != issue for s in f.stories) for f in worked):
         return True
-    cut = [subject for kind, subject in team_records if kind == cuts.KIND and subject.endswith(f":{issue}")]
-    return any(subject == cuts.subject(str(project), issue) for subject in cut) if project else bool(cut)
+    return (cuts.KIND, cuts.subject(str(project), issue)) in team_records
 
 
 def marker(issue: str, backup: str = "", tenure: int | None = None) -> Record:
