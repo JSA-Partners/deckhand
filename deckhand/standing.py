@@ -55,6 +55,11 @@ def dicts(found: object, key: str) -> list[dict]:
     return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
 
 
+# A sign-off held with a bare Not yet still needs the person, but is asked again only once a head or words change it.
+def asked(items: list[dict]) -> dict | None:
+    return next((item for item in items if item.get("put_off") is not True), None)
+
+
 def strings(found: object, key: str) -> list[str]:
     value = found.get(key) if isinstance(found, dict) else None
     return [entry for entry in value if isinstance(entry, str)] if isinstance(value, list) else []

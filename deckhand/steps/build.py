@@ -42,6 +42,9 @@ MESSAGE_RULE = (
     "the commit message takes a conventional subject under 72 characters, a blank line before any body, and no trailer"
 )
 WORKTREE = "worktree"
+# The sandbox denies writes under the clone's .git, so add, fetch, checkout and stash fail in a hand.
+GIT = "git: read only here (log, show, diff, status); build apply {ref} commit --message FILE stages and commits,"
+GIT += " build apply {ref} sync fetches and merges, build apply {ref} push pushes"
 DEFAULT_BASE = ORIGIN
 
 
@@ -341,6 +344,7 @@ def _worktree_of(at: Located) -> Path:
 
 def _print(facts: dict, approved: str, proved: list[str]) -> None:
     first = [f"story: {facts['story']} {facts['title']}", f"worktree: {facts['worktree']} (branch {facts['branch']})"]
+    first.append(GIT.format(ref=facts["story"]))
     rest = [f"tier: {facts['tier'] if facts['tier'] is not None else 'not in the story map'}", "tools:"]
     rest += [f"- {tool['key']}: {tool['command']}" for tool in facts["tools"]]
     rest += ["checks:", *(f"- {check}" for check in facts["checks"]), *proved]

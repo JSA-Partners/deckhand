@@ -39,6 +39,11 @@ def question(qid: str, at: str = "2026-11-20T09:30:00.000Z") -> Item:
     return Item("question", 2, "ACME-1", "Orders", at, 0, ["ACME-1 Orders"], next)
 
 
+def put_off(at: str = "2026-11-20T09:00:00.000Z") -> Item:
+    lines = ["ACME-1 Orders", "Not yet has no words for the hand; say what it should change"]
+    return Item("sign-off", 0, "ACME-1", "Orders", at, 0, lines, ["/deckhand:signoff ACME-1"], "c2", put_off=True)
+
+
 def session(name: str, state: str = "working", waiting_for: str | None = None) -> Session:
     return Session(f"id-{name}", name, f"sid-{name}", "/w", "2026-11-20T08:00:00.000Z", state, "busy", waiting_for)
 
@@ -70,6 +75,7 @@ def test_snapshot_shape():
                 "next": ["decide context question q1 --story ACME-1"],
                 "head": None,
                 "lines": ["ACME-1 Orders"],
+                "put_off": False,
             }
         ],
         "stories": [ROW],

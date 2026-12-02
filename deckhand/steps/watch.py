@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 
-from deckhand import answers, fleet, queue, stage, status, watch
+from deckhand import answers, fleet, queue, stage, standing, status, watch
 from deckhand.step import Refusal, own_ref, register
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
@@ -69,7 +69,7 @@ def _captain_facts(rows: LocalState) -> Facts:
     read, top, spikes, drafts, notes = status.read(answers.state_dir()), None, (), (), ()
     if read is not None:
         items = read.get("items") or []
-        top = items[0]["key"] if items else ""
+        top = (standing.asked(items) or {}).get("key", "")
         spikes, drafts, notes = _spikes(read), _drafts(read), _notes(read)
     beat = rows.heartbeat()
     stale = read is not None and bool(read.get("stale_since"))

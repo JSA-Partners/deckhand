@@ -7,7 +7,7 @@ import sys
 import time
 from collections.abc import Callable
 
-from deckhand import answers, board, brief, close, config, fleet, frame, git, launch, status, watch
+from deckhand import answers, board, brief, close, config, fleet, frame, git, launch, standing, status, watch
 from deckhand.step import Refusal, register
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState, alive
@@ -16,6 +16,7 @@ USAGE = "captain takes context [--json] [--line [--color]] [--board [--no-color]
 FLAGS = ("--json", "--line", "--color", "--board", "--no-color")
 RUNNING, STOPPED = "engine: running", "engine: not running"
 UNREAD = "the engine has not read Linear yet"
+PUT_OFF = "put off until the person gives words for it:"
 OUTDATED = f"the captain's settings are out of date; {brief.SETUP}, then restart the captain"
 
 
@@ -99,12 +100,15 @@ def _encoding() -> str | None:
 
 # A frozen snapshot would ask an answered item again, so a stopped engine shows no item.
 def _facts(shown: dict | None, running: bool, now: float) -> dict:
-    facts: dict = {"engine": RUNNING if running else STOPPED, "brief": None, "top": None, "release": None, "cycle": []}
+    facts: dict = {"engine": RUNNING if running else STOPPED, "brief": None, "top": None, "put_off": []}
+    facts |= {"release": None, "cycle": []}
     if not running or shown is None:
         return facts
     items = shown["items"]
     facts["brief"] = brief.text(shown, now, brief.glyphs(_encoding()))
-    facts["top"] = {"lines": items[0]["lines"], "next": items[0]["next"]} if items else None
+    top = standing.asked(items)
+    facts["top"] = {"lines": top["lines"], "next": top["next"]} if top else None
+    facts["put_off"] = [command for item in items if item.get("put_off") is True for command in item["next"]]
     closing = any(item["kind"] == close.KIND for item in items)
     facts["release"] = shown["feature"] if shown["release"] and not closing else None
     facts["cycle"] = shown.get("cycle", [])
@@ -138,6 +142,8 @@ def _print(facts: dict) -> None:
             print(brief.clean(line))
         for command in facts["top"]["next"]:
             print(f"next: {command}")
+    for command in facts["put_off"]:
+        print(f"{PUT_OFF} {command}")
     if facts["cycle"]:
         print(status.cycle_line(facts["cycle"]))
     if facts["release"]:

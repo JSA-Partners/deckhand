@@ -97,6 +97,11 @@ def test_two_waiting_name_the_count_and_the_oldest():
     assert found[2] == "◐ 0 working · ○ 1 queued · slots 1/2 · Alpha day 4 of 7"
 
 
+def test_a_put_off_item_alone_asks_for_words():
+    found = lines(brief.text(held([item("ACME-2", "sign-off", 14) | {"put_off": True}]), NOW, brief.UNICODE))
+    assert found[:2] == ["## ● ACME-2 needs you", "sign-off ACME-2 put off; give words"]
+
+
 def test_nothing_waiting_is_only_the_quiet_line():
     found = brief.text(held([], hands=[hand("working")]), NOW, brief.UNICODE)
     assert lines(found) == ["◐ 1 working · ○ 2 queued · nothing needs you · slots 1/2 · Alpha day 4 of 7"]

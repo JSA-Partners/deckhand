@@ -310,7 +310,12 @@ def test_a_bare_second_not_yet_asks_the_second_signer_for_words(
     data = {"answer": signoff.NOT_YET, "by": OTHER}
     store.put_record("s1", Record(signoff.SECOND, "s1", signoff.second_version(held), "person:s2", data))
     [item] = waiting(store, me=OTHER, second=True)
-    assert (item.kind, item.rank, item.lines[1:]) == (signoff.SECOND, queue.WORDS_RANK, [signoff.WORDS])
+    assert (item.kind, item.rank, item.lines[1:], item.put_off) == (
+        signoff.SECOND,
+        queue.WORDS_RANK,
+        [signoff.WORDS],
+        True,
+    )
 
 
 def signed_at_c2(store: FakeStore, nonce: str = "n1") -> Record:

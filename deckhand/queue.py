@@ -58,6 +58,7 @@ class Item:
     lines: list[str]
     next: list[str]
     head: str = ""
+    put_off: bool = False
 
 
 def policy_items(feature: Feature | None, clones: Mapping[str, Path], broken: Mapping[Path, str]) -> list[Item]:
@@ -88,8 +89,8 @@ def _signoff(story: dict, records: list[Record], approved: Approved) -> list[Ite
         line = f"the sign-off at {head[:12]} is void: {void.data.get('reason')}; {again}"
         return [story_item(signoff.KIND, 0, story, void.at, [line], next, head)]
     if sign is not None and sign.version == version:
-        found = [story_item(signoff.KIND, WORDS_RANK, story, sign.at, [signoff.WORDS], next, head)]
-        return found if signoff.wants_words(sign) else []
+        words = story_item(signoff.KIND, WORDS_RANK, story, sign.at, [signoff.WORDS], next, head)
+        return [replace(words, put_off=True)] if signoff.wants_words(sign) else []
     ready = [story_item(signoff.KIND, 0, story, summary.at, [f"ready to sign off at {head[:12]}"], next, head)]
     return [] if signoff.hand_gaps(records, story["id"], head, approved() if approved else None) else ready
 
@@ -118,7 +119,8 @@ def _second(store: Store, feature: Feature, story: dict, policy_for: Callable[[d
     due = f"signed off at {head[:12]} by {story['assignee_name']}; a second sign-off is due"
     lines = [signoff.WORDS if words else due]
     next = [f"decide context second-sign-off {story['identifier']}"]
-    return [story_item(signoff.SECOND, WORDS_RANK if words else 0, story, sign.at, lines, next, head)]
+    item = story_item(signoff.SECOND, WORDS_RANK if words else 0, story, sign.at, lines, next, head)
+    return [replace(item, put_off=words)]
 
 
 def finding_line(records: list[Record], finding: str) -> tuple[str, str]:

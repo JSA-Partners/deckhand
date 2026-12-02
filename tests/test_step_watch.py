@@ -14,7 +14,7 @@ from deckhand import status, watch
 from deckhand.step import Refusal, hand_may_apply
 from deckhand.steps.watch import POLL, USAGE, Watch
 from deckhand.store.state import LocalState
-from tests.test_status import AT, ROW, question, snapshot, write
+from tests.test_status import AT, ROW, put_off, question, snapshot, write
 
 
 @pytest.fixture
@@ -102,6 +102,17 @@ def test_an_item_rings_through_a_hold_older_than_ten_minutes(db: Path, capsys):
     with pytest.raises(StopIteration):
         Watch(sleep=passes({2: newer}, 4)).apply(["captain"])
     assert capsys.readouterr().out == watch.QUEUE + "\n"
+
+
+def test_the_captain_watcher_stays_silent_for_a_put_off_item(db: Path, capsys):
+    write(db.parent, snapshot([question("q1")]))
+
+    def held() -> None:
+        write(db.parent, snapshot([put_off(), question("q1")]))
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: held}, 4)).apply(["captain"])
+    assert capsys.readouterr().out == ""
 
 
 def test_the_captain_watcher_keeps_its_top_across_a_failed_snapshot_read(db: Path, capsys):

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, checks, close, config, features, fleet, launch, reading, status, watch
+from deckhand import answers, checks, close, config, features, fleet, launch, reading, signoff, status, watch
 from deckhand.git import GitError
 from deckhand.records import HAND, Record, iso
 from deckhand.step import REGISTRY, Refusal
@@ -27,7 +27,7 @@ from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
 from tests.test_clock import started
 from tests.test_feature_approval import P1, TEAM, approve_everything, setup
-from tests.test_queue import asked
+from tests.test_queue import SUMMARY, asked, summarized
 from tests.test_status import write
 from tests.test_step_hand import ME, building, clone, state
 from tests.test_step_review import answer
@@ -130,6 +130,7 @@ def test_captain_context_with_a_stale_heartbeat_withholds_every_item(clone: Path
         "engine": "engine: not running",
         "brief": None,
         "top": None,
+        "put_off": [],
         "release": None,
         "cycle": [],
         "settings": None,
@@ -262,6 +263,39 @@ def test_the_json_carries_the_brief_the_engine_and_the_top_item(clone: Path, cap
     assert facts["brief"].startswith("## ● ACME-1 needs you")
     assert facts["top"]["lines"][0] == "ACME-1 Orders"
     assert facts["top"]["next"][0].startswith("decide context question ")
+
+
+def not_yet(store: FakeStore, head: str, note: str = "") -> None:
+    data = {"answer": signoff.NOT_YET, "by": ME} | ({"note": note} if note else {})
+    store.put_record("s1", Record(signoff.KIND, "s1", signoff.version(head, SUMMARY), "person:pat", data))
+
+
+def test_a_bare_not_yet_is_not_asked_again_at_its_head_but_still_needs_you(
+    clone: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = owned()
+    summarized(store, "s1", "c2")
+    engine_wrote(store)
+    assert json.loads(output(["--json"], capsys))["top"]["next"] == ["/deckhand:signoff ACME-1"]
+    not_yet(store, "c2")
+    engine_wrote(store)
+    facts = json.loads(output(["--json"], capsys))
+    assert (facts["top"], facts["put_off"]) == (None, ["/deckhand:signoff ACME-1"])
+    assert facts["brief"].startswith("## ● ACME-1 needs you")
+    summarized(store, "s1", "c3")
+    engine_wrote(store)
+    facts = json.loads(output(["--json"], capsys))
+    assert (facts["top"]["next"], facts["put_off"]) == (["/deckhand:signoff ACME-1"], [])
+
+
+def test_words_for_a_held_sign_off_leave_nothing_put_off(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = owned()
+    summarized(store, "s1", "c2")
+    not_yet(store, "c2")
+    not_yet(store, "c2", "Split the migration out.")
+    engine_wrote(store)
+    facts = json.loads(output(["--json"], capsys))
+    assert (facts["top"], facts["put_off"]) == (None, [])
 
 
 def test_an_unknown_person_is_never_an_all_clear(clone: Path, capsys: pytest.CaptureFixture[str]):
