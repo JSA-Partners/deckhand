@@ -239,7 +239,7 @@ class Engine:
             cap=local.slot_cap,
             busy=busy,
             holds=frozenset(self._holding | self._settled()),
-            failed=self._lines.failed(),
+            backoff=self._lines.backoff(),
             clones=local.clones,
             policies=good.policies if good is not None else {},
             unheard=acts.unheard(self._state),

@@ -99,7 +99,7 @@ def test_a_launch_waiting_on_its_queued_claim_shows_no_failure_and_never_grows_i
     for now in (100.0, 101.0):
         action = a_launch(store, clone)
         lines.heard(action, acts(rows, db, Shell(), store).run(action), now)
-    assert (lines.failed(), lines.newest()) == ({NAME: (1, 101.0)}, "")
+    assert (lines.backoff(), lines.newest()) == ({NAME: (1, 101.0)}, "")
 
 
 def test_a_queued_claim_then_taken_leaves_nothing_of_the_launch(clone: Path, rows: LocalState, db: Path):
@@ -288,7 +288,7 @@ def test_a_waiting_launch_reads_the_assignee_once_a_minute(clone: Path, rows: Lo
 
     store.assignee = counted
     for now in [T + second for second in range(0, 65, 5)]:
-        seen = facts(store, hands=tuple(rows.hands().values()), failed=lines.failed(), now=now)
+        seen = facts(store, hands=tuple(rows.hands().values()), backoff=lines.backoff(), now=now)
         for action in [a for a in reconcile(seen, store) if a.name == NAME]:
             lines.heard(action, acts(rows, db, Shell(), store).run(action), now)
     assert len(reads) == 2

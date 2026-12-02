@@ -45,7 +45,7 @@ class Facts:
     cap: int
     busy: frozenset[str] = frozenset()
     holds: frozenset[str] = frozenset()
-    failed: Mapping[str, tuple[int, float]] = field(default_factory=dict)
+    backoff: Mapping[str, tuple[int, float]] = field(default_factory=dict)
     clones: Mapping[str, Path] = field(default_factory=dict)
     policies: Mapping[Path, Policy] = field(default_factory=dict)
     unheard: frozenset[int] = frozenset()
@@ -84,10 +84,10 @@ class _Tick:
         return bool(session) and any(s.session_id == session for s in self.sessions)
 
     def backing_off(self, name: str) -> bool:
-        failed = self.facts.failed.get(name)
-        if failed is None:
+        held = self.facts.backoff.get(name)
+        if held is None:
             return False
-        tries, last = failed
+        tries, last = held
         return self.facts.now - last < retry.wait(tries)
 
     def mail(self, name: str) -> list[Message]:

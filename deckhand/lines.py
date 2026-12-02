@@ -76,7 +76,7 @@ class Lines:
         self._held.pop(key, None)
         self._tries.pop(key, None)
 
-    def failed(self) -> dict[str, tuple[int, float]]:
+    def backoff(self) -> dict[str, tuple[int, float]]:
         found = {name: (1, at) for name, at in self._waits.items()}
         for (kind, name, _), (tries, last) in self._tries.items():
             if kind.startswith(START):
