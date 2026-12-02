@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import chores, implplan
+from deckhand import chores, implplan, merged
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.after import After
@@ -202,9 +202,9 @@ def test_a_story_merged_on_github_opens_its_after_merge_work_while_linear_lags(
     tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
 ):
     store = labeled(tmp_path, repo)
-    pr = {"number": 7, "url": "https://github.com/acme/widgets/pull/7"}
-    store.put_record("s1", Record("merged", "s1", "7", "agent:merge", pr))
+    store.put_record("s1", Record("sign-off", "s1", "c2:v", "person:s", {"answer": "Sign off", "by": "viewer-1"}))
     [issue] = store.issues(["s1"])
+    merged.settle(store, issue, {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "headRefOid": "c2"})
     assert issue["state"] != "Done"
     shell = Shell()
     capsys.readouterr()

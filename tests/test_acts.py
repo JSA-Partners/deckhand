@@ -967,18 +967,23 @@ def test_close_of_a_feature_with_no_done_story_retires_it(rows: LocalState, db: 
     assert features.team_features(store, "ACME") == []
 
 
-def test_settle_merge_records_a_merge_github_reports_and_asks_once_a_minute(rows: LocalState, db: Path, tmp_path: Path):
+def test_settle_merge_asks_the_sign_offs_repository_once_a_minute(rows: LocalState, db: Path):
     store = building()
+    store.assign("s1", ME)
     [before] = store.issues(["s1"])
-    pr = {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "state": "MERGED", "headRefOid": "c2"}
+    signed = {"answer": "Sign off", "by": ME, "repo": "acme/widgets"}
+    store.put_record("s1", Record("sign-off", "s1", "c2:v", "person:s", signed))
+    pr = {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "state": "MERGED"}
+    pr |= {"headRefName": "acme-1-orders", "headRefOid": "c2"}
     shell, now = Gh([pr]), [datetime(2026, 12, 2, 16, 40, tzinfo=UTC)]
     executor = Acts(rows, LocalRecords(db), lambda: store, shell, now=lambda: now[0])
-    action = SettleMerge("merged:ACME-1", "s1", "ACME-1", tmp_path, "acme-1-orders")
+    action = SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-orders")
     line = executor.run(action)
     assert line == f"ACME-1 merged on GitHub; Linear still shows {before['state']}, which is Linear's to move"
     listed = ["gh", "pr", "list", "--repo", "acme/widgets", "--head", "acme-1-orders", "--state", "merged"]
-    assert argvs(shell)[1] == [*listed, "--json", "number,url,state,headRefOid", "--limit", "1"]
-    assert [r.data for r in store.records("s1") if r.kind == "merged"] == [{"number": 7, "url": pr["url"]}]
+    assert argvs(shell) == [[*listed, "--json", "number,url,state,headRefName,headRefOid"]]
+    held = {"number": 7, "url": pr["url"], "head": "c2", "linear_state": before["state"]}
+    assert [r.data for r in store.records("s1") if r.kind == "merged"] == [held]
     assert [a["url"] for a in store.attachments_of("s1")] == [pr["url"]]
     assert [w for w in store.writes if w[0] == "set_issue_state"] == []
     asked = len(shell.calls)

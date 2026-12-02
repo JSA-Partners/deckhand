@@ -180,10 +180,10 @@ class Acts:
         if last and now - datetime.fromisoformat(last) < SETTLE_EVERY:
             return None
         self._state.put(key, {"at": now.isoformat()})
-        store, repo = self._app(), gh.repo_name(action.clone, self._runner)
+        store = self._app()
         story = next(iter(store.issues([action.story])), None)
-        found = merged.find(store, story, action.branch, repo, self._runner) if story is not None else None
-        if found is None:
+        found = merged.find(store, story, store.records(action.story), action.branch, self._runner) if story else None
+        if story is None or found is None:
             return None
         merged.settle(store, story, found)
         return Said(merged.drift(merged.view(story, store.records(action.story))) or f"{action.ref} merged on GitHub")

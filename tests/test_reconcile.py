@@ -1617,4 +1617,4 @@ def test_a_signed_story_linear_has_not_finished_is_checked_against_github(tmp_pa
     signed(store)
     found = facts(store, clones={"widgets": clone}, policies={clone: Policy("widgets")})
     settles = [a for a in reconcile(found, store) if isinstance(a, SettleMerge)]
-    assert settles == [SettleMerge("merged:ACME-1", "s1", "ACME-1", clone, "acme-1-one")]
+    assert settles == [SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-one")]

@@ -660,20 +660,32 @@ def test_merge_marks_ready_only_on_a_current_sign_off(tmp_path: Path, repo: Path
     readies()
 
 
+WIDGETS = "https://github.com/acme/widgets/pull/"
+PULL = {"number": 7, "url": f"{WIDGETS}7", "state": "MERGED", "headRefName": "acme-1-orders", "headRefOid": "c2"}
+
+
 class Merged(Gh):
-    def __init__(self, attached: bool = False) -> None:
+    def __init__(self, *prs: dict, listed: bool = True) -> None:
         super().__init__()
-        self.pr = {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "state": "MERGED", "headRefOid": "c2"}
+        self.prs, self.listed = [{"repo": "acme/widgets"} | pr for pr in prs or [PULL]], listed
 
     def __call__(self, argv, cwd=None, stdin=None):
+        repo = argv[argv.index("--repo") + 1] if "--repo" in argv else ""
+        mine = [pr for pr in self.prs if pr["repo"] == repo]
         if argv[:3] == ["gh", "pr", "list"]:
             self.argvs.append(argv)
-            found = [self.pr] if argv[argv.index("--state") + 1] == "merged" else []
-            return subprocess.CompletedProcess(argv, 0, json.dumps(found), "")
+            head, wanted = argv[argv.index("--head") + 1], argv[argv.index("--state") + 1]
+            found = [pr for pr in mine if pr["headRefName"] == head and pr["state"].lower() == wanted]
+            return subprocess.CompletedProcess(argv, 0, json.dumps(found if self.listed else []), "")
         if argv[:3] == ["gh", "pr", "view"]:
             self.argvs.append(argv)
-            return subprocess.CompletedProcess(argv, 0, json.dumps(self.pr), "")
+            found = next(pr for pr in mine if pr["number"] == int(argv[3]))
+            return subprocess.CompletedProcess(argv, 0, json.dumps(found), "")
         return super().__call__(argv, cwd, stdin)
+
+
+def merged_records(store: FakeStore) -> list[dict]:
+    return [r.data for r in store.records("s1") if r.kind == "merged"]
 
 
 def test_a_merge_github_took_but_linear_never_linked_is_settled_with_no_status(
@@ -685,9 +697,8 @@ def test_a_merge_github_took_but_linear_never_linked_is_settled_with_no_status(
     capsys.readouterr()
     merge(store, repo, Merged())
     assert capsys.readouterr().out == "done: ACME-1 merged in pull request #7\n"
-    [held] = [r for r in store.records("s1") if r.kind == "merged"]
-    assert held.data == {"number": 7, "url": "https://github.com/acme/widgets/pull/7"}
-    assert [a["url"] for a in store.attachments_of("s1")] == ["https://github.com/acme/widgets/pull/7"]
+    assert merged_records(store) == [{"number": 7, "url": PULL["url"], "head": "c2", "linear_state": before}]
+    assert [a["url"] for a in store.attachments_of("s1")] == [PULL["url"]]
     assert store.issues(["s1"])[0]["state"] == before
     assert [w for w in store.writes if w[0] == "set_issue_state"] == []
     written = list(store.writes)
@@ -702,6 +713,49 @@ def test_a_merge_records_the_fact_and_links_the_pull_request(
     store = ready(tmp_path, repo, state, capsys)
     sign(store, repo, state, capsys)
     merge(store, repo, Gh())
-    [held] = [r for r in store.records("s1") if r.kind == "merged"]
-    assert held.data == {"number": 7, "url": "https://example.test/pull/7"}
+    assert merged_records(store) == [
+        {"number": 7, "url": "https://example.test/pull/7", "head": "c2", "linear_state": "Backlog"}
+    ]
     assert [a["url"] for a in store.attachments_of("s1")] == ["https://example.test/pull/7"]
+
+
+def test_a_linked_pull_request_of_another_repository_is_not_this_storys_merge(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    store.attach("s1", "https://github.com/acme/infra/pull/7", "Pull request #7", "", {})
+    other = PULL | {"headRefName": "acme-9-other", "headRefOid": "c9"}
+    infra = PULL | {"repo": "acme/infra", "url": "https://github.com/acme/infra/pull/7"}
+    with pytest.raises(Refusal, match="ACME-1 has no open pull request"):
+        merge(store, repo, Merged(other, infra))
+    assert merged_records(store) == []
+
+
+def test_a_closed_pull_request_linked_first_does_not_hide_the_merged_one(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    closed = PULL | {"number": 5, "url": f"{WIDGETS}5", "state": "CLOSED", "headRefOid": "c1"}
+    for pr in (closed, PULL):
+        store.attach("s1", pr["url"], f"Pull request #{pr['number']}", "", {})
+    capsys.readouterr()
+    merge(store, repo, Merged(closed, PULL, listed=False))
+    assert capsys.readouterr().out == "done: ACME-1 merged in pull request #7\n"
+    assert [r["number"] for r in merged_records(store)] == [7]
+
+
+def test_a_story_linear_reopens_after_its_merge_is_not_merged_again(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    merge(store, repo, Merged())
+    store.set_issue_state("s1", "In Progress")
+    [story] = load(store).live[:1]
+    assert features.done(story) is False
+    written = list(store.writes)
+    with pytest.raises(Refusal, match="ACME-1 has no open pull request"):
+        merge(store, repo, Merged())
+    assert store.writes == written

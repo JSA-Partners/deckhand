@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 
-from deckhand import cuts, features, merged, order
+from deckhand import claims, cuts, features, merged, order
 from deckhand.actions import SettleMerge
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
@@ -13,8 +12,9 @@ from deckhand.store.fake import FakeStore
 
 P1 = create_id("ACME:Alpha", "feature")
 ME = "viewer-1"
-PR = {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "state": "MERGED", "headRefOid": "c2"}
-CLONES = {"widgets": Path("/w/widgets")}
+WIDGETS = "https://github.com/acme/widgets/pull/"
+PR = {"number": 7, "url": f"{WIDGETS}7", "state": "MERGED", "headRefName": "acme-1-one", "headRefOid": "c2"}
+SIGNED = {"answer": "Sign off", "by": ME, "repo": "acme/widgets"}
 
 
 def alpha() -> FakeStore:
@@ -28,8 +28,8 @@ def alpha() -> FakeStore:
     return store
 
 
-def signed(store: FakeStore) -> None:
-    store.put_record("s1", Record("sign-off", "s1", "c2:v", "person:s", {"answer": "Sign off", "by": ME}))
+def signed(store: FakeStore, head: str = "c2", **data: str) -> None:
+    store.put_record("s1", Record("sign-off", "s1", f"{head}:v", "person:s", SIGNED | data))
     store.put_record("s1", Record("worktree", "s1", "1", "agent:build", {"branch": "acme-1-one"}))
 
 
@@ -37,19 +37,41 @@ def loaded(store: FakeStore) -> features.Feature:
     return features.of_project(store, "ACME", P1)
 
 
+def claimed(store: FakeStore, tenure: int) -> None:
+    store.put_record("s1", Record(claims.KIND, "s1", ME, claims.AUTHOR, {"by": ME, claims.TENURE: tenure}))
+
+
+def settled(store: FakeStore) -> None:
+    merged.settle(store, store.issues(["s1"])[0], PR)
+
+
+def first(store: FakeStore) -> dict:
+    return loaded(store).live[0]
+
+
 class Gh:
-    def __init__(self, found: dict | None) -> None:
-        self.found, self.argvs = found, []
+    def __init__(self, *prs: dict) -> None:
+        self.prs, self.argvs = [{"repo": "acme/widgets"} | pr for pr in prs], []
 
     def __call__(self, argv, cwd=None, stdin=None):
         self.argvs.append(argv)
-        out = json.dumps(self.found if argv[2] == "view" else [self.found] if self.found else [])
-        return subprocess.CompletedProcess(argv, 0, out, "")
+        mine = [pr for pr in self.prs if pr["repo"] == argv[argv.index("--repo") + 1]]
+        if argv[2] == "view":
+            out = next(pr for pr in mine if pr["number"] == int(argv[3]))
+        else:
+            out = [pr for pr in mine if pr["headRefName"] == argv[argv.index("--head") + 1] and pr["state"] == "MERGED"]
+        return subprocess.CompletedProcess(argv, 0, json.dumps(out), "")
+
+
+def found(store: FakeStore, shell: Gh, repo: str = "") -> dict | None:
+    story = store.issues(["s1"])[0]
+    return merged.find(store, story, store.records("s1"), "acme-1-one", shell, repo)
 
 
 def test_a_merge_github_reports_keeps_linears_state_and_reads_as_finished():
     store = alpha()
-    merged.settle(store, store.issues(["s1"])[0], PR)
+    signed(store)
+    settled(store)
     feature = loaded(store)
     one, two = feature.live
     assert one["state"] == "Backlog"
@@ -62,13 +84,15 @@ def test_a_merge_github_reports_keeps_linears_state_and_reads_as_finished():
 
 def test_a_story_linear_already_finished_is_left_as_it_is():
     store = alpha()
+    signed(store)
     store.set_issue_state("s1", "Done")
-    merged.settle(store, store.issues(["s1"])[0], PR)
+    settled(store)
     assert features.MERGED not in loaded(store).live[0]
 
 
 def test_settle_writes_the_record_and_the_link_once():
     store = alpha()
+    signed(store)
     story = store.issues(["s1"])[0]
     merged.settle(store, story, PR)
     written = list(store.writes)
@@ -78,23 +102,66 @@ def test_settle_writes_the_record_and_the_link_once():
     assert [w for w in written if w[0] == "set_issue_state"] == []
 
 
-def test_find_asks_by_the_linked_pull_request_first_then_by_the_branch():
+def test_a_merge_record_counts_only_in_its_tenure_at_the_signed_head_and_linears_state():
+    store = alpha()
+    signed(store)
+    claimed(store, 1)
+    settled(store)
+    assert features.done(first(store)) is True
+    claimed(store, 2)
+    assert features.done(first(store)) is False
+    store, moved, reopened = alpha(), alpha(), alpha()
+    for held in (store, moved, reopened):
+        signed(held)
+        settled(held)
+    signed(moved, head="c3")
+    reopened.set_issue_state("s1", "In Progress")
+    assert [features.done(first(held)) for held in (store, moved, reopened)] == [True, False, False]
+
+
+def test_find_tries_every_linked_pull_request_of_the_sign_offs_repository_then_the_branch():
+    store = alpha()
+    signed(store)
+    closed = PR | {"number": 5, "url": f"{WIDGETS}5", "state": "CLOSED", "headRefOid": "c1"}
+    store.attach("s1", "https://github.com/acme/infra/pull/9", "Pull request #9", "", {})
+    for pr in (closed, PR):
+        store.attach("s1", pr["url"], f"Pull request #{pr['number']}", "", {})
+    shell = Gh(closed, PR, PR | {"repo": "acme/infra", "number": 9})
+    assert found(store, shell) == {"repo": "acme/widgets"} | PR
+    assert [argv[3] for argv in shell.argvs] == ["5", "7"]
+
+
+def test_find_by_the_branch_takes_only_the_signed_head():
+    store = alpha()
+    signed(store)
+    older = PR | {"number": 4, "url": f"{WIDGETS}4", "headRefOid": "c0"}
+    shell = Gh(older, PR)
+    assert found(store, shell) == {"repo": "acme/widgets"} | PR
+    listed = ["gh", "pr", "list", "--repo", "acme/widgets", "--head", "acme-1-one", "--state", "merged"]
+    assert shell.argvs == [[*listed, "--json", "number,url,state,headRefName,headRefOid"]]
+    assert found(store, Gh(older)) is None
+
+
+def test_find_asks_nothing_without_a_repository_or_once_a_merge_is_recorded():
     store, shell = alpha(), Gh(PR)
-    story = store.issues(["s1"])[0]
-    assert merged.find(store, story, "acme-1-one", "acme/widgets", shell) == PR
-    assert shell.argvs[-1][:4] == ["gh", "pr", "list", "--repo"]
-    store.attach("s1", PR["url"], "Pull request #7", "", {})
-    assert merged.find(store, story, "acme-1-one", "acme/widgets", shell) == PR
-    assert shell.argvs[-1][:4] == ["gh", "pr", "view", "7"]
-    assert merged.find(store, story, "acme-1-one", "acme/widgets", Gh(PR | {"state": "OPEN"})) is None
+    signed(store, repo="")
+    assert (found(store, shell), shell.argvs) == (None, [])
+    assert found(store, shell, "acme/widgets") == {"repo": "acme/widgets"} | PR
+    signed(store)
+    settled(store)
+    store.set_issue_state("s1", "In Progress")
+    shell = Gh(PR)
+    assert (found(store, shell), shell.argvs) == (None, [])
 
 
 def test_checks_names_only_my_signed_stories_linear_has_not_finished():
     store = alpha()
-    assert merged.checks([loaded(store)], ME, CLONES) == []
+    assert merged.checks([loaded(store)], ME) == []
     signed(store)
-    expected = SettleMerge("merged:ACME-1", "s1", "ACME-1", CLONES["widgets"], "acme-1-one")
-    assert merged.checks([loaded(store)], ME, CLONES) == [expected]
-    assert merged.checks([loaded(store)], "viewer-2", CLONES) == []
-    merged.settle(store, store.issues(["s1"])[0], PR)
-    assert merged.checks([loaded(store)], ME, CLONES) == []
+    expected = SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-one")
+    assert merged.checks([loaded(store)], ME) == [expected]
+    assert merged.checks([loaded(store)], "viewer-2") == []
+    settled(store)
+    assert merged.checks([loaded(store)], ME) == []
+    store.set_issue_state("s1", "In Review")
+    assert merged.checks([loaded(store)], ME) == []

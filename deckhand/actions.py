@@ -128,7 +128,6 @@ class SettleMerge:
     name: str
     story: str
     ref: str
-    clone: Path
     branch: str
 
 

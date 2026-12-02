@@ -98,7 +98,7 @@ class Merge(StoryStep):
             if not moved:
                 raise
             repo, pr = "", None
-        if pr is None and branch and self._settled(at.story, branch, repo):
+        if pr is None and branch and self._settled(at.story, at.records, branch, repo):
             return
         if moved:
             self._void(at.story, held, f"head moved: the worktree is at {at.head}", signoff.HEAD_MOVED, pr, repo)
@@ -158,8 +158,8 @@ class Merge(StoryStep):
         raise Refusal(f"the sign-off at {head} is void, {reason}; {ref} needs a new sign-off{then}{note}")
 
     # A merge GitHub already took counts, whether or not Linear has caught up with it.
-    def _settled(self, story: dict, branch: str, repo: str) -> bool:
-        found = merged.find(self._store_for_run(), story, branch, repo, self._runner) if repo else None
+    def _settled(self, story: dict, records: list[Record], branch: str, repo: str) -> bool:
+        found = merged.find(self._store_for_run(), story, records, branch, self._runner, repo)
         if found is None:
             return False
         merged.settle(self._store_for_run(), story, found)

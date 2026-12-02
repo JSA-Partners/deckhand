@@ -47,21 +47,18 @@ def pr_for(branch: str, repo: str, runner: Runner = run) -> dict | None:
     return found[0] if found else None
 
 
-# GitHub's own fact that a pull request merged, read by its number or by its branch.
-def merged_pr(repo: str, runner: Runner = run, number: int | None = None, branch: str = "") -> dict | None:
-    fields = "number,url,state,headRefOid"
-    if number is not None:
-        found = json.loads(gh(["pr", "view", str(number), "--repo", repo, "--json", fields], runner))
-        return found if isinstance(found, dict) and found.get("state") == "MERGED" else None
-    if not branch:
-        return None
-    out = gh(
-        ["pr", "list", "--repo", repo, "--head", branch, "--state", "merged",
-         "--json", fields, "--limit", "1"],
-        runner,
-    )  # fmt: skip
-    found = json.loads(out)
-    return found[0] if found else None
+MERGED_FIELDS = "number,url,state,headRefName,headRefOid"
+
+
+def pr_view(number: int, repo: str, runner: Runner = run) -> dict:
+    found = json.loads(gh(["pr", "view", str(number), "--repo", repo, "--json", MERGED_FIELDS], runner))
+    return found if isinstance(found, dict) else {}
+
+
+def merged_prs(branch: str, repo: str, runner: Runner = run) -> list[dict]:
+    argv = ["pr", "list", "--repo", repo, "--head", branch, "--state", "merged", "--json", MERGED_FIELDS]
+    found = json.loads(gh(argv, runner))
+    return found if isinstance(found, list) else []
 
 
 def ensure_pr(branch: str, repo: str, title: str, body: str, draft: bool, runner: Runner = run) -> dict:
