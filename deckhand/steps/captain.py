@@ -12,8 +12,7 @@ from deckhand.step import Refusal, register
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState, alive
 
-USAGE = "captain takes context [--json] [--line [--color]] [--board [--no-color]], or apply hold|release"
-ACTIONS = ("hold", "release")
+USAGE = "captain takes context [--json] [--line [--color]] [--board [--no-color]], or apply hold"
 FLAGS = ("--json", "--line", "--color", "--board", "--no-color")
 RUNNING, STOPPED = "engine: running", "engine: not running"
 UNREAD = "the engine has not read Linear yet"
@@ -87,14 +86,10 @@ class Captain:
         print(frame.text(frame.render(found, g, cols), color and terminal))
 
     def apply(self, args: list[str]) -> None:
-        words = _parse(args)["words"]
-        if words != args or len(words) != 1 or words[0] not in ACTIONS:
-            raise Refusal(f"captain apply takes hold or release; {USAGE}")
+        if args != ["hold"]:
+            raise Refusal(f"captain apply takes hold; {USAGE}")
         with LocalState(default_path()) as rows:
-            if args == ["hold"]:
-                rows.put(watch.HOLD, {})
-            else:
-                rows.drop(watch.HOLD)
+            rows.put(watch.HOLD, {"at": self._clock()})
         print("done")
 
 

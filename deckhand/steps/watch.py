@@ -15,7 +15,7 @@ POLL = 1.0
 
 
 Rings = tuple[tuple[str, str], ...]
-Facts = tuple[str | None, bool, float | None, bool, Rings, Rings, Rings]
+Facts = tuple[str | None, dict | None, float | None, bool, Rings, Rings, Rings]
 
 
 def _ring(item: dict, stuck: str) -> tuple[str, str]:
@@ -73,7 +73,7 @@ def _captain_facts(rows: LocalState) -> Facts:
         spikes, drafts, notes = _spikes(read), _drafts(read), _notes(read)
     beat = rows.heartbeat()
     stale = read is not None and bool(read.get("stale_since"))
-    return top, rows.get(watch.HOLD) is not None, beat[1] if beat else None, stale, spikes, drafts, notes
+    return top, rows.get(watch.HOLD), beat[1] if beat else None, stale, spikes, drafts, notes
 
 
 def _newest(rows: LocalState, hand: str) -> int:
@@ -114,7 +114,7 @@ class Watch:
     def _captain(self) -> None:
         with LocalState(default_path()) as rows:
             rows.changed()
-            top, held, beat, stale, spikes, drafts, notes = _captain_facts(rows)
+            top, hold, beat, stale, spikes, drafts, notes = _captain_facts(rows)
             keys = tuple(key for key, _ in spikes), tuple(key for key, _ in drafts)
             seen = watch.Seen(top or "", None, 0, self._clock(), stale, spikes=keys[0], drafts=keys[1])
             seen = replace(seen, notes=_said(rows))
@@ -124,8 +124,9 @@ class Watch:
                 if self._clock() - beaten >= watch.BEAT_EVERY:
                     beaten = _beat(rows, self._clock())
                 if rows.changed():
-                    top, held, beat, stale, spikes, drafts, notes = _captain_facts(rows)
+                    top, hold, beat, stale, spikes, drafts, notes = _captain_facts(rows)
                 before = seen.notes
+                held = watch.holding(hold, self._clock())
                 seen, lines = watch.captain(seen, top, held, beat, self._clock(), stale, spikes, drafts, notes)
                 if seen.notes != before:
                     rows.put(watch.SAID, {"keys": list(seen.notes)})

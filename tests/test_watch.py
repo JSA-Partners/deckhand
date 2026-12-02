@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from deckhand import watch
 from deckhand.fleet import Fleet, Session
 from deckhand.records import iso
@@ -244,3 +246,19 @@ def test_a_note_rings_once_even_while_held():
     assert lines == []
     _, lines = watch.captain(seen, "k1", False, T + 2, T + 3, notes=note + (("half:p2", "later"),))
     assert lines == ["later"]
+
+
+@pytest.mark.parametrize(
+    ("body", "held"),
+    [
+        ({"at": 1000.0}, True),
+        ({"at": 1000.0 - watch.HOLD_FOR}, True),
+        ({"at": 999.0 - watch.HOLD_FOR}, False),
+        ({}, False),
+        ({"at": True}, False),
+        ({"at": "1000"}, False),
+        (None, False),
+    ],
+)
+def test_a_hold_lapses_ten_minutes_after_it_was_taken(body, held):
+    assert watch.holding(body, 1000.0) is held

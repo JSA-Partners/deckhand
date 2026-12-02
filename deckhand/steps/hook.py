@@ -194,6 +194,12 @@ class Hook(StoryStep):
         print(buffer.getvalue(), end="")
 
     def _turn(self, action: str) -> None:
+        # A hold lapses with the captain's turn, so an item withheld during it rings once the captain waits.
+        if os.environ.get("DECKHAND_ROLE") == "captain":
+            if action == "stop":
+                with LocalState(default_path()) as rows:
+                    rows.drop(HOLD)
+            return
         ref = own_ref()
         if hand_role() and ref:
             with LocalState(default_path()) as rows:

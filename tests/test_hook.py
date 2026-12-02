@@ -553,6 +553,22 @@ def test_a_captain_startup_clears_the_hold_and_a_compact_keeps_it(tmp_path: Path
     assert capsys.readouterr().err == ""
 
 
+@pytest.mark.parametrize(("role", "kept"), [("captain", False), ("hand", True), (None, True)])
+def test_only_the_captains_stop_ends_its_hold(tmp_path: Path, monkeypatch, capsys, role, kept):
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+    from deckhand.watch import HOLD
+
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    with LocalState(default_path()) as rows:
+        rows.put(HOLD, {})
+    turn_ended(tmp_path, monkeypatch, role)
+    with LocalState(default_path()) as rows:
+        assert (rows.get(HOLD) is not None) is kept
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", "")
+
+
 @pytest.mark.parametrize("payload", ["", "not json", "[1]"])
 def test_a_captain_session_with_unreadable_input_still_prints_its_context_as_a_startup(
     tmp_path: Path, monkeypatch, capsys, payload
@@ -723,18 +739,12 @@ def test_a_plain_session_starts_deckhand_only_for_the_question_dialog(tmp_path, 
     assert marker.exists() == (matcher == "AskUserQuestion")
 
 
+@pytest.mark.parametrize("role", ["hand", "captain"])
 @pytest.mark.parametrize("event", ["Stop", "StopFailure"])
-def test_a_captain_does_not_start_deckhand_on_a_stop(tmp_path, event):
-    marker = tmp_path / "started"
-    run_hook(tmp_path, event, None, "captain", f"#!/bin/sh\ntouch '{marker}'\n")
-    assert not marker.exists()
-
-
-@pytest.mark.parametrize("event", ["Stop", "StopFailure"])
-def test_a_hand_starts_deckhand_on_a_stop(tmp_path, event):
-    marker = tmp_path / "started"
-    run_hook(tmp_path, event, None, "hand", f"#!/bin/sh\ntouch '{marker}'\n")
-    assert marker.exists()
+def test_a_hand_and_the_captain_start_deckhand_on_a_stop(tmp_path, event, role):
+    argv = tmp_path / "argv"
+    run_hook(tmp_path, event, None, role, f"#!/bin/sh\necho \"$@\" >> '{argv}'\n")
+    assert argv.read_text() == "hook apply stop\n"
 
 
 PER_TURN = ["SessionStart", "Stop", "StopFailure", "UserPromptSubmit", "PermissionRequest", "PermissionDenied"]
