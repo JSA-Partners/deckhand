@@ -120,7 +120,9 @@ def _heading(items: list[dict], now: float, g: Glyphs) -> str:
 
 
 def _top(items: list[dict], stories: list[dict], now: float, g: Glyphs) -> str:
-    top = items[0]
+    top = standing.asked(items)
+    if top is None:
+        return ""
     line = f"**{top['kind']}**" + (f" {clean(top['ref'])}" if len(items) > 1 else "")
     detail, waited = _detail(top, stories), _waited(top, now)
     line += f" at {detail}" if detail else ""
@@ -190,7 +192,8 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
     if status is not None:
         items = status["items"]
         if items:
-            blocks += [_heading(items, now, g), _top(items, status["stories"], now, g)]
+            top = _top(items, status["stories"], now, g)
+            blocks += [_heading(items, now, g), *([top] if top else [])]
         blocks.append(_quiet(status, now, g))
         blocks += feature_lines(status, g)
         blocks += _unrecorded(status)
@@ -211,7 +214,7 @@ def _line_parts(status: dict, now: float, g: Glyphs, entries: list[standing.Entr
         entries = standing.classify(status, standing.filed(status)) if entries is None else entries
         working = standing.counts(entries)[standing.WORKING]
         return f"{working} working", "nothing needs you"
-    top = items[0]
+    top = standing.asked(items) or items[0]
     waited = _waited(top, now) if standing.timestamp(standing.text(top, "since")) is not None else ""
     head = f"{len(items)} {'needs' if len(items) == 1 else 'need'} you"
     kind, ref = clean(standing.text(top, "kind")), clean(standing.text(top, "ref"))
@@ -236,7 +239,7 @@ def segment(
     if paused and limited is not None:
         limit = f"limited until {clock(limited)}"
         room = LINE_LIMIT - len(glyph) - 1 - len(head) - 2 * len(g.sep) - len(limit)
-        ref = clean(standing.text(items[0], "ref"))[: max(1, room)] if items else ""
+        ref = clean(standing.text(standing.asked(items) or items[0], "ref"))[: max(1, room)] if items else ""
         return glyph, g.sep.join(part for part in (head, ref, limit) if part), tone
     return glyph, f"{head}{g.sep}{tail}", tone
 

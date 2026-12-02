@@ -22,7 +22,8 @@ def item_key(item: Item) -> str:
 
 def _item(item: Item) -> dict:
     keys = {"key": item_key(item), "kind": item.kind, "ref": item.ref, "title": item.title}
-    return keys | {"since": item.at or None, "next": item.next, "head": item.head or None, "lines": item.lines}
+    found = keys | {"since": item.at or None, "next": item.next, "head": item.head or None, "lines": item.lines}
+    return found | {"put_off": item.put_off}
 
 
 def _hands(sessions: list[fleet.Session], idle: frozenset[str], resuming: frozenset[str]) -> list[dict]:
@@ -102,7 +103,8 @@ def _item_ok(found: object) -> bool:
     if not isinstance(found, dict) or not all(isinstance(found.get(key), str) for key in ("key", "kind", "ref")):
         return False
     timed = found.get("since") is None or _when(found["since"])
-    return timed and _maybe(found.get("head"), str) and _strings(found.get("lines", []))
+    held = isinstance(found.get("put_off", False), bool)
+    return timed and held and _maybe(found.get("head"), str) and _strings(found.get("lines", []))
 
 
 def _stage_ok(found: object) -> bool:

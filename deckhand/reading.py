@@ -340,7 +340,7 @@ def _facts(
     local: config.LocalConfig,
     notes: list[str],
 ) -> dict:
-    top = waiting[0] if waiting else None
+    top = next((item for item in waiting if not item.put_off), None)
     released = feature is not None and features.phase(feature) is Phase.RELEASED
     facts = empty(notes, read, local) | {
         "top": {"lines": top.lines, "next": top.next} if top else None,
