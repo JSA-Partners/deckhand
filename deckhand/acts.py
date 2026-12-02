@@ -201,7 +201,8 @@ class Acts:
             if first:
                 ops.ensure_record(self._records, story["id"], start)
             person = self._person()
-            claims.claim(person, story, action.me, person.viewer()["name"], branch, action.kind)
+            tenure = claims.next_tenure(records, self._fresh_tenure(action, records, kept))
+            claims.claim(person, story, action.me, person.viewer()["name"], branch, action.kind, tenure)
         except Refusal:
             if not kept:
                 self._state.forget(action.name)
@@ -210,9 +211,17 @@ class Acts:
             if added:
                 self._unmake(action.clone, worktree, branch, story["id"], tracked)
             raise
+        landed = claims.latest(person.records(story["id"]))
+        self._records.put_record(story["id"], reassign.seen(story["id"], landed.seq if landed is not None else 0))
         if any(r.kind == reassign.STOPPED for r in self._records.records(story["id"])):
             self._records.drop(story["id"], reassign.STOPPED, story["id"])
         return command
+
+    # A row kept here, or a visible claim of mine, continues a tenure; a story that came back starts a new one.
+    @staticmethod
+    def _fresh_tenure(action: Launch, records: list[Record], kept: bool) -> bool:
+        latest = claims.latest(records)
+        return bool(action.backup) or not (kept or (latest is not None and latest.data.get("by") == action.me))
 
     # The old row lasts until the claim lands, so a retry names the same ref; a new hand reads contexts, not mail.
     def _fresh(self, action: Launch, issue: str, worktree: str) -> None:

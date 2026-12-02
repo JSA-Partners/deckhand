@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from deckhand import versions
+from deckhand import claims, versions
 from deckhand.records import Record
 from deckhand.step import Refusal
 
@@ -116,13 +116,14 @@ def plan_checks(manifest: dict, paths_at_base: set[str]) -> list[str]:
 
 
 def version(plan: bytes, manifest: dict) -> str:
-    planned = {name: value for name, value in manifest.items() if name != OWNER}
+    planned = {name: value for name, value in manifest.items() if name not in (OWNER, claims.TENURE)}
     canonical = json.dumps(planned, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(plan + b"\0" + canonical).hexdigest()
 
 
 def owned(records: list[Record], assignee: str | None) -> list[Record]:
-    return [r for r in records if r.kind != PURPOSE or r.data.get(OWNER) in (None, assignee)]
+    mine = [r for r in records if r.kind != PURPOSE or r.data.get(OWNER) in (None, assignee)]
+    return [r for r in mine if r.kind != PURPOSE or claims.current(records, r)]
 
 
 def held(records: list[Record], story: dict) -> Record | None:

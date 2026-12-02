@@ -34,8 +34,8 @@ def test_me_is_the_viewer_of_the_given_store():
 
 def test_claim_is_idempotent():
     store = store_with_story()
-    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story")
-    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story")
+    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story", 1)
+    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story", 1)
     assert store.writes == [("assign", "s1", "ann"), ("put_record", "s1", claims.KIND, "s1")]
     assert store.issue("s1")["assignee"] == "ann"
 
@@ -45,7 +45,7 @@ def test_claim_refuses_taken_story():
     store.assign("s1", "bob")
     store.writes.clear()
     with pytest.raises(Refusal, match="^ACME-1 belongs to bob$"):
-        claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story")
+        claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story", 1)
     assert store.writes == []
 
 
@@ -55,7 +55,7 @@ def test_claim_reads_the_assignee_uncached_and_refuses_a_newer_one():
     store.assign("s1", "bob")
     store.writes.clear()
     with pytest.raises(Refusal, match="^ACME-1 was just taken by bob$"):
-        claims.claim(store, seen, "ann", "Ann", BRANCH, "story")
+        claims.claim(store, seen, "ann", "Ann", BRANCH, "story", 1)
     assert store.writes == []
 
 
@@ -63,15 +63,16 @@ def test_claim_refuses_when_the_response_names_someone_else(monkeypatch: pytest.
     store = store_with_story()
     monkeypatch.setattr(store, "assign", lambda issue, user: FakeStore.assign(store, issue, "bob"))
     with pytest.raises(Refusal, match="^ACME-1 was just taken by bob$"):
-        claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story")
+        claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story", 1)
     assert claims.latest(store.records("s1")) is None
 
 
 def test_claim_writes_a_claim_record_with_the_branch():
     store = store_with_story()
-    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story")
+    claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "story", 1)
     latest = claims.latest(store.records("s1"))
-    assert latest is not None and latest.data == {"by": "ann", "name": "Ann", "branch": BRANCH, "launch": "story"}
+    wanted = {"by": "ann", "name": "Ann", "branch": BRANCH, "launch": "story", claims.TENURE: 1}
+    assert latest is not None and latest.data == wanted
 
 
 def test_owned_now_refuses_anyone_but_the_assignee_read_now():
@@ -104,7 +105,7 @@ def test_owned_passes_the_owner_and_an_unclaimed_story():
 
 def test_race_loser_next_write_refuses(tmp_path: Path, repo: Path):
     store = planned(tmp_path, repo)
-    claims.claim(store, store.issue("s1"), "ann", "ann", BRANCH, "story")
+    claims.claim(store, store.issue("s1"), "ann", "ann", BRANCH, "story", 1)
     store.assign("s1", "bob")
     assert store.issue("s1")["assignee"] == "bob"
     plan, found = tmp_path / "again.md", tmp_path / "again.json"
@@ -127,3 +128,28 @@ def test_latest_breaks_a_tie_on_seq_and_at_by_the_writer():
     second = replace(Record(claims.KIND, "s1", "bob", "agent:engine", {"by": "bob"}), at=AT, seq=2)
     assert claims.latest([second, first]) == second
     assert claims.latest([first, second]) == second
+
+
+def claim_by(by: str, tenure: int | None) -> Record:
+    return Record(claims.KIND, "s1", by, "agent:engine", {"by": by} | ({claims.TENURE: tenure} if tenure else {}))
+
+
+def test_a_fresh_tenure_follows_the_visible_one_and_a_continued_claim_keeps_it():
+    assert claims.next_tenure([], fresh=True) == 1
+    assert claims.next_tenure([claim_by("ann", None)], fresh=True) == 1
+    assert claims.next_tenure([claim_by("bob", 4)], fresh=True) == 5
+    assert claims.next_tenure([claim_by("bob", 4)], fresh=False) == 4
+    assert claims.stamp([claim_by("bob", 4)]) == {claims.TENURE: 4} and claims.stamp([]) == {}
+
+
+def test_a_plan_saved_after_a_claim_carries_its_tenure(tmp_path: Path, repo: Path):
+    store = planned(tmp_path, repo)
+    claims.claim(store, store.issue("s1"), "ann", "ann", BRANCH, "story", 7)
+    plan, found = tmp_path / "again.md", tmp_path / "again.json"
+    plan.write_text(PLAN + "- [ ] more\n")
+    found.write_text(json.dumps(manifest()))
+    ImplPlan(store, Git(BASE), repo, me=lambda: "ann").apply(
+        ["s1", *TEAM, "--plan", str(plan), "--manifest", str(found)]
+    )
+    [held] = [r for r in store.records("s1") if r.kind == "implplan"]
+    assert held.data[claims.TENURE] == 7

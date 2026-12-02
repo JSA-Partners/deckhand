@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from deckhand import queue, wakes
-from deckhand.actions import Resume, Stop
+from deckhand import queue, reassign, wakes
+from deckhand.actions import Leave, Resume, Stop
 from deckhand.reconcile import reconcile, reserved
 from deckhand.records import HAND, Record
 from deckhand.steps.after import After
@@ -174,12 +174,15 @@ def test_an_unheard_nudge_for_a_done_prompt_stops_a_working_hand_with_no_turn_en
     assert reconcile(facts(store, asking, hands=(unended,), pending=(nudge,), now=T + 601), store) == []
 
 
+MARKED = Leave("hand-ACME-1", "s1", (reassign.marker("s1"),))
+
+
 def test_a_reassigned_hand_with_mail_is_never_resumed_nor_holds_a_slot(clone: Path):
     store = alone()
     store.assign("s1", "bob")
     stopped = (row("ACME-1", "stopped"),)
     found = facts(store, *stopped, hands=(held(),), pending=(mail(),), unheard=frozenset({1}))
-    assert reconcile(found, store) == []
+    assert reconcile(found, store) == [MARKED]
     assert reserved(found) == frozenset()
 
 
@@ -191,4 +194,4 @@ def test_a_reassigned_hand_is_never_restarted_for_its_mail(clone: Path):
     [restart] = reconcile(facts(store, *stopped, hands=(held(),), pending=(mail(),)), store)
     assert isinstance(restart, Resume) and restart.restart and restart.record is not None
     store.assign("s1", "bob")
-    assert reconcile(facts(store, *stopped, hands=(held(),), pending=(mail(),)), store) == []
+    assert reconcile(facts(store, *stopped, hands=(held(),), pending=(mail(),)), store) == [MARKED]

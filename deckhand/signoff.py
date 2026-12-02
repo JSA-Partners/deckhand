@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 
-from deckhand import implplan, review, review_gaps, tuicr, versions
+from deckhand import claims, implplan, review, review_gaps, tuicr, versions
 from deckhand.checks import passing
 from deckhand.records import Record
 from deckhand.review_gaps import Gap, both
@@ -130,7 +130,8 @@ def version_at(records: list[Record], story: str, head: str) -> str | None:
 
 
 def by_owner(records: list[Record], assignee: str | None) -> list[Record]:
-    return [r for r in records if r.kind != KIND or not r.data.get("by") or r.data["by"] == assignee]
+    mine = [r for r in records if r.kind != KIND or not r.data.get("by") or r.data["by"] == assignee]
+    return [r for r in mine if r.kind != KIND or claims.current(records, r)]
 
 
 def signed(records: list[Record], story: str) -> Record | None:

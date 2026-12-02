@@ -63,6 +63,8 @@ def _parse(args: list[str]) -> dict:
 
 
 def _made(store: Store, pending: decisions.Pending, team: str, answer: str) -> dict:
+    if pending.kind == signoff.KIND:
+        return claims.stamp(store.records(pending.stories[0]))
     if pending.kind != chores.AFTER:
         return {}
     story = store.issue(pending.stories[0])

@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, claims, config, features, fleet, git, queue, reading, reassign, standing
-from deckhand.actions import Launch, Remove, Resume, Stop
+from deckhand import asks, claims, config, features, fleet, git, implplan, queue, reading, reassign, signoff, standing
+from deckhand.actions import Launch, Leave, Remove, Resume, Stop
 from deckhand.acts import Acts
 from deckhand.linear.client import LinearError
 from deckhand.reconcile import reconcile
@@ -83,7 +83,8 @@ def test_reassigned_story_starts_fresh_for_the_new_owner_from_the_pushed_branch(
     worktree = clone / ".worktrees" / OLD
     assert ["git", "worktree", "add", "-b", OLD, str(worktree), f"origin/{OLD}"] in [argv for argv, _ in shell.calls]
     latest = claims.latest(store.records("s1"))
-    assert latest is not None and latest.data == {"by": ME, "name": ME, "branch": OLD, "launch": "story"}
+    wanted = {"by": ME, "name": ME, "branch": OLD, "launch": "story", claims.TENURE: 1}
+    assert latest is not None and latest.data == wanted
     assert ("assign", "s1", ME) not in store.writes
 
 
@@ -301,3 +302,92 @@ def test_a_landed_fresh_launch_settles_the_old_hands_mail_and_takes_later_mail(c
     found = reconcile(facts(store, stopped, hands=hands, pending=pending), store)
     [resume] = [action for action in found if isinstance(action, Resume)]
     assert (resume.session, resume.seqs) == ("sid-new", tuple(m.seq for m in pending))
+
+
+def landed_at(store: FakeStore) -> int:
+    latest = claims.latest(store.records("s1"))
+    assert latest is not None
+    return latest.seq
+
+
+def test_a_claim_by_another_at_the_version_mine_landed_at_is_a_tie_and_resumes(clone: Path):
+    store = came_back(ME, "bob")
+    store.put_record("s1", reassign.seen("s1", landed_at(store)))
+    found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),)), store)
+    assert found == [nudge(store)]
+
+
+def test_a_claim_by_another_above_the_version_mine_landed_at_starts_fresh(clone: Path):
+    store = came_back(ME, "bob")
+    store.put_record("s1", reassign.seen("s1", landed_at(store) - 1))
+    found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),)), store)
+    assert found == [Remove("hand-ACME-1", "id-ACME-1", stop=False), fresh(store, clone)]
+
+
+def test_a_landed_claim_keeps_the_version_it_saw_and_drops_the_marker(clone: Path, tmp_path: Path):
+    store = came_back(ME, "bob")
+    db = tmp_path / "deckhand.db"
+    LocalRecords(db).put_record("s1", reassign.marker("s1"))
+    with LocalState(db) as rows:
+        assert Acts(rows, LocalRecords(db), lambda: store, Shell()).run(fresh(store, clone)) is None
+    assert {r.kind: r.data for r in LocalRecords(db).records("s1")}.get(reassign.SEEN) == {"seq": landed_at(store)}
+    assert reassign.STOPPED not in [r.kind for r in LocalRecords(db).records("s1")]
+
+
+def test_a_story_assigned_away_from_a_stopped_or_gone_hand_is_marked(clone: Path):
+    store = in_progress("bob", ME, "bob")
+    leave = Leave("hand-ACME-1", "s1", (reassign.marker("s1"),))
+    for sessions in ((row("ACME-1", "stopped"),), ()):
+        assert leave in reconcile(facts(store, *sessions, hands=(held(),)), store)
+    store.put_record("s1", reassign.marker("s1"))
+    assert leave not in reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),)), store)
+    assert not any(isinstance(a, Leave) for a in reconcile(facts(store, row("ACME-1", "stopped")), store))
+
+
+def planned_and_signed(store: FakeStore) -> None:
+    stamp = claims.stamp(store.records("s1"))
+    store.put_record("s1", Record(implplan.PURPOSE, "s1", "v1", "agent:implplan", {implplan.OWNER: ME} | stamp))
+    signed = {"answer": signoff.SIGN, "by": ME} | stamp
+    store.put_record("s1", Record(signoff.KIND, "s1", "c1:d1", "person:session-1", signed))
+
+
+def held_and_signed(store: FakeStore) -> tuple[bool, bool]:
+    found = story(store, "ACME-1")
+    records = features.owned(found, store.records("s1"))
+    return implplan.held(records, found) is not None, signoff.signed(records, "s1") is not None
+
+
+@pytest.mark.parametrize("bob_claims", [False, True])
+def test_a_plan_and_sign_off_from_before_a_handover_never_count_after_it(clone: Path, tmp_path: Path, bob_claims: bool):
+    store = building()
+    db = tmp_path / "deckhand.db"
+    with LocalState(db) as rows:
+        acts = Acts(rows, LocalRecords(db), lambda: store, Shell())
+        assert acts.run(launch(store, clone)) is None
+        planned_and_signed(store)
+        assert held_and_signed(store) == (True, True)
+        store.assign("s1", "bob")
+        if bob_claims:
+            tenure = claims.next_tenure(store.records("s1"), fresh=True)
+            claims.claim(store, story(store, "ACME-1"), "bob", "bob", OLD, queue.STORY_HAND, tenure)
+        store.assign("s1", ME)
+        LocalRecords(db).put_record("s1", reassign.marker("s1"))
+        assert acts.run(fresh(store, clone)) is None
+    assert held_and_signed(store) == (False, False)
+
+
+def test_a_relaunch_and_a_claim_tie_keep_the_tenure_and_the_plan(clone: Path, tmp_path: Path):
+    store = building()
+    db = tmp_path / "deckhand.db"
+    with LocalState(db) as rows:
+        acts = Acts(rows, LocalRecords(db), lambda: store, Shell())
+        assert acts.run(launch(store, clone)) is None
+        planned_and_signed(store)
+        tie = claims.next_tenure([], fresh=True)
+        store.put_record("s1", replace(claimed("bob"), data=claimed("bob").data | {claims.TENURE: tie}))
+        assert held_and_signed(store) == (True, True)
+        assert acts.run(replace(launch(store, clone, restart=True), kind=queue.DRAFT_HAND)) is None
+    latest = claims.latest(store.records("s1"))
+    assert latest is not None and latest.data["by"] == ME and latest.data["launch"] == queue.DRAFT_HAND
+    assert claims.stamp(store.records("s1")) == {claims.TENURE: tie}
+    assert held_and_signed(store) == (True, True)

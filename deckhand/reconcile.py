@@ -28,7 +28,7 @@ from deckhand.features import Feature, Phase, phase
 from deckhand.launch import SPIKE
 from deckhand.policy import Policy
 from deckhand.reading import Reading
-from deckhand.reassign import came_back, handed_back, held_elsewhere, retired, stops
+from deckhand.reassign import came_back, handed_back, held_elsewhere, marks, retired, stops
 from deckhand.records import Record, epoch
 from deckhand.store import Store
 from deckhand.store.state import HandRow, Message
@@ -116,9 +116,10 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
     reading = facts.reading
     if reading is not None and reading.me is not None:
         tick = _Tick(facts, sessions, reading.me, used(facts), set(facts.busy), set(reserved(facts)))
-        stopped = [s for held in reading.held for s in stops(held, tick.me, fleet.hands(sessions))]
+        hands = fleet.hands(sessions)
+        stopped = [s for held in reading.held for s in stops(held, tick.me, hands)]
         tick.acted.update(stop.name for stop in stopped)
-        found += stopped
+        found += stopped + [m for held in reading.held for m in marks(held, tick.me, facts.hands, hands)]
         for feature in reading.worked:
             found += turns.finished(tick, feature) + turns.answers(tick, feature)
             found += turns.nudges(tick, feature) + turns.sync(tick, feature)

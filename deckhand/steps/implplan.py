@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, git, implplan, inputs, ops, review, versions
+from deckhand import answers, claims, git, implplan, inputs, ops, review, versions
 from deckhand.records import Record
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import StoryStep
@@ -62,7 +62,7 @@ class ImplPlan(StoryStep):
         if failures:
             raise Refusal("the plan fails its checks: " + "; ".join(failures))
         ops.ensure_document(store, story["id"], implplan.PURPOSE, story["id"], TITLE, plan_text)
-        data = manifest | {implplan.OWNER: story["assignee"]}
+        data = manifest | {implplan.OWNER: story["assignee"]} | claims.stamp(at.records)
         record = Record(implplan.PURPOSE, story["id"], implplan.version(plan, manifest), "agent:implplan", data)
         ops.ensure_record(store, story["id"], record)
         review.save_text(answers.state_dir(), story["id"], record.version, plan_text)

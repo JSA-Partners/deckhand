@@ -8,7 +8,20 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, asks, decisions, features, implplan, mirror, review, settings, signoff, versions, wakes
+from deckhand import (
+    answers,
+    asks,
+    claims,
+    decisions,
+    features,
+    implplan,
+    mirror,
+    review,
+    settings,
+    signoff,
+    versions,
+    wakes,
+)
 from deckhand.actions import Attach
 from deckhand.policy import ORIGIN
 from deckhand.records import Record
@@ -1355,3 +1368,15 @@ def test_a_failed_check_tail_is_copy_safe_and_the_sign_off_round_trips(
     assert copy_safe(text) and "AssertionError" in text
     sign(store, repo, state, capsys, signoff.NOT_YET)
     assert [r for r in store.records("s1") if r.kind == signoff.KIND]
+
+
+def test_a_sign_off_carries_the_tenure_of_the_claim(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    me = store.viewer()["id"]
+    claims.claim(store, store.issue("s1"), me, me, "acme-1-orders", "story", 3)
+    sign(store, repo, state, capsys)
+    [held] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    assert held.data[claims.TENURE] == 3
+    assert signoff.current(signoff.by_owner(store.records("s1"), me), "s1", "c2")

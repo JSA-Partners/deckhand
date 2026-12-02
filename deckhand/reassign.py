@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from deckhand import claims, fleet, git, queue
-from deckhand.actions import Launch, Remove, Stop
+from deckhand.actions import Launch, Leave, Remove, Stop
 from deckhand.records import Record
 from deckhand.store.state import HandRow
 
@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 IN_PROGRESS = "In Progress"
 STOPPED = "reassigned"
+SEEN = "claim-seen"
 
 
 def elsewhere_owned(story: dict, me: str) -> bool:
@@ -50,10 +51,29 @@ def branch(story: dict, records: list[Record]) -> str | None:
     return found if isinstance(found, str) and found else None
 
 
-# A stop for a reassignment, or a later claim by someone else, means this machine's old hand is stale.
+# A claim by someone else counts only above the version this machine saw its own land at; an equal one is a tie.
 def handed_back(records: list[Record], me: str) -> bool:
+    if any(r.kind == STOPPED for r in records):
+        return True
     latest = claims.latest(records)
-    return any(r.kind == STOPPED for r in records) or (latest is not None and latest.data.get("by") != me)
+    seen = max((r.data.get("seq", 0) for r in records if r.kind == SEEN), default=0)
+    return latest is not None and latest.data.get("by") != me and latest.seq > seen
+
+
+def seen(issue: str, seq: int) -> Record:
+    return Record(SEEN, issue, "", claims.AUTHOR, {"seq": seq})
+
+
+# A story that leaves while its hand is stopped or gone leaves the same mark a stop for a reassignment does.
+def marks(feature: Feature, me: str, rows: Mapping[str, HandRow], hands: Mapping[str, fleet.Session]) -> list[Leave]:
+    found = []
+    for story in feature.live:
+        name, session = fleet.hand_name(story["identifier"]), hands.get(story["identifier"])
+        if name not in rows or not elsewhere_owned(story, me) or (session is not None and fleet.alive(session)):
+            continue
+        if not any(r.kind == STOPPED for r in feature.records.get(story["id"], [])):
+            found.append(Leave(name, story["id"], (marker(story["id"]),)))
+    return found
 
 
 def marker(issue: str) -> Record:

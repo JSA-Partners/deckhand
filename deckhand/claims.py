@@ -3,12 +3,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from deckhand import answers, ops, status
+from deckhand import answers, ops
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.store import Store
 
 KIND = "claim"
+TENURE = "tenure"
 AUTHOR = "agent:engine"
 
 
@@ -33,7 +34,7 @@ def _name(store: Store, story: dict, who: str) -> str:
 
 
 # Linear has no conditional update, so the claim reads the assignee uncached and trusts the assignment's response.
-def claim(person: Store, story: dict, me: str, name: str, branch: str, launch: str) -> None:
+def claim(person: Store, story: dict, me: str, name: str, branch: str, launch: str, tenure: int) -> None:
     owned(story, me)
     ref = story["identifier"]
     who = person.assignee(story["id"])
@@ -45,7 +46,7 @@ def claim(person: Store, story: dict, me: str, name: str, branch: str, launch: s
             raise Refusal(f"Linear did not assign {ref}")
         if who != me:
             raise Refusal(f"{ref} was just taken by {_name(person, story, who)}")
-    data = {"by": me, "name": name, "branch": branch, "launch": launch}
+    data = {"by": me, "name": name, "branch": branch, "launch": launch, TENURE: tenure}
     ops.ensure_record(person, story["id"], Record(KIND, story["id"], me, AUTHOR, data))
 
 
@@ -64,6 +65,31 @@ def latest(records: list[Record]) -> Record | None:
 
 
 def local_me(state_dir: Path | None = None) -> str | None:
+    from deckhand import status
+
     found = status.read(state_dir if state_dir is not None else answers.state_dir())
     me = found.get("me") if found is not None else None
     return me if isinstance(me, str) else None
+
+
+def tenure(records: list[Record]) -> int | None:
+    held = latest(records)
+    found = held.data.get(TENURE) if held is not None else None
+    return found if type(found) is int else None
+
+
+# Racing claims see one visible tenure, so both take the same next one and a tie never splits it.
+def next_tenure(records: list[Record], fresh: bool) -> int:
+    held = tenure(records)
+    return (held or 0) + 1 if fresh or held is None else held
+
+
+def stamp(records: list[Record]) -> dict:
+    held = tenure(records)
+    return {TENURE: held} if held is not None else {}
+
+
+# A record from before this tenure began never counts; one with no stamp predates tenures and still does.
+def current(records: list[Record], record: Record) -> bool:
+    found = record.data.get(TENURE)
+    return found is None or found == tenure(records)
