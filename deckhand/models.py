@@ -131,7 +131,7 @@ def _serialized(model: Model) -> str:
     return json.dumps(asdict(model), sort_keys=True)
 
 
-def _no_folder_is_a_file(paths: set[str]) -> None:
+def no_folder_is_a_file(paths: set[str]) -> None:
     for path in sorted(paths):
         parts = path.split("/")
         for end in range(1, len(parts)):
@@ -140,7 +140,7 @@ def _no_folder_is_a_file(paths: set[str]) -> None:
                 raise Refusal(f"path {prefix} is both a file and a folder")
 
 
-def _no_two_differ_in_case(paths: set[str]) -> None:
+def no_two_differ_in_case(paths: set[str]) -> None:
     names = {"/".join(path.split("/")[:end]) for path in paths for end in range(1, path.count("/") + 2)}
     seen: dict[str, str] = {}
     for name in sorted(names):
@@ -157,8 +157,8 @@ def parse(text: str) -> Model:
     paths = {*model.files, *(p for i in model.invariants for p in i.broken)}
     for path in [*paths, model.model, model.config, *(i.config for i in model.invariants)]:
         _inside(path)
-    _no_folder_is_a_file(paths)
-    _no_two_differ_in_case(paths)
+    no_folder_is_a_file(paths)
+    no_two_differ_in_case(paths)
     if model.model not in model.files or model.config not in model.files:
         raise Refusal("model and config must be paths in files")
     if not model.invariants:

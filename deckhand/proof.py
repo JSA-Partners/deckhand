@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import contextlib
+import os
+import secrets
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
@@ -45,7 +48,8 @@ def plan(policy: Policy, store: Store, feature: Feature, story: dict, worktree: 
     found = [commands.Command(CHECKS, line, worktree, scrubbed=False) for line in policy.checks]
     tools = _tools(policy, level.level, lean) if level else []
     found += [commands.Command(key, tool, worktree) for key, tool in tools]
-    carried = models.carried(models.skeletons(store, feature), feature, story)
+    tier_three = any(models.tier_three(feature, other) for other in feature.live)
+    carried = models.carried(models.skeletons(store, feature), feature, story) if tier_three else {}
     own = models.checked(records, story["id"]) if models.tier_three(feature, story) else None
     if own is not None:
         carried[story["identifier"]] = own
@@ -95,27 +99,89 @@ def run(found: Plan, policy: Policy, worktree: Path, runner: commands.Runner) ->
     return ran
 
 
+def _union(found: Plan) -> dict[str, str]:
+    files: dict[str, str] = {}
+    owner: dict[str, str] = {}
+    for ref, model in found.models.items():
+        for path, text in model.files.items():
+            if files.setdefault(path, text) != text:
+                raise Refusal(f"{path} has different text in the models of {owner[path]} and {ref}")
+            owner.setdefault(path, ref)
+    models.no_folder_is_a_file(set(files))
+    models.no_two_differ_in_case(set(files))
+    return files
+
+
+def _outside(worktree: Path, path: str) -> bool:
+    target = worktree / path
+    folders = [folder for folder in target.parents if folder.is_relative_to(worktree) and folder != worktree]
+    return (
+        target.is_symlink()
+        or target.is_dir()
+        or any(folder.is_symlink() or (folder.exists() and not folder.is_dir()) for folder in folders)
+    )
+
+
+def _folder(root: int, parts: list[str]) -> int:
+    held = os.dup(root)
+    for name in parts:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(name, dir_fd=held)
+        try:
+            opened = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=held)
+        finally:
+            os.close(held)
+        held = opened
+    return held
+
+
+# A fresh entry renamed over the path never writes through a hard link or a symlink already there.
+def _put(root: int, path: str, text: str) -> None:
+    *parts, name = path.split("/")
+    folder = _folder(root, parts)
+    temporary = f".{name}.{secrets.token_hex(8)}"
+    try:
+        out = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=folder)
+        try:
+            with os.fdopen(out, "wb") as stream:
+                stream.write(text.encode("utf-8"))
+            os.replace(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
+        except BaseException:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temporary, dir_fd=folder)
+            raise
+    finally:
+        os.close(folder)
+
+
 def write(worktree: Path, found: Plan) -> list[str]:
     if not found.models:
         raise Refusal(f"{found.story} carries no model")
-    root = worktree.resolve()
-    files = {path: text for model in found.models.values() for path, text in model.files.items()}
+    files = _union(found)
     for path in sorted(files):
         if any(fnmatch(path.lower(), pattern) for pattern in launch.CLAUDE_CONFIG):
             raise Refusal(f"{path} is Claude Code's configuration; a model file may not write it")
-        target = worktree / path
-        folders = [folder for folder in target.parents if folder.is_relative_to(worktree) and folder != worktree]
-        if (
-            target.is_symlink()
-            or target.is_dir()
-            or any(folder.exists() and not folder.is_dir() for folder in folders)
-            or not target.resolve().is_relative_to(root)
-        ):
+        if _outside(worktree, path):
             raise Refusal(f"{path} is not a file inside the worktree {worktree}")
-    for path, text in sorted(files.items()):
-        (worktree / path).parent.mkdir(parents=True, exist_ok=True)
-        (worktree / path).write_bytes(text.encode("utf-8"))
+    root = os.open(worktree, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for path, text in sorted(files.items()):
+            try:
+                _put(root, path, text)
+            except OSError:
+                raise Refusal(f"{path} is not a file inside the worktree {worktree}") from None
+    finally:
+        os.close(root)
     return sorted(files)
+
+
+def runs(found: Plan, policy: Policy) -> list[dict]:
+    listed = [{"key": c.key, "command": c.run} for c in found.commands]
+    if policy.model is not None:
+        listed += [
+            {"key": models.KEY, "command": f"{policy.model.check} on the model of {ref}"} for ref in found.models
+        ]
+    return listed
 
 
 def _own(found: Plan) -> dict | None:

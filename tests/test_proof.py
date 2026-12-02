@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import json
+import os
+import re
 from pathlib import Path
 
 import pytest
 
-from deckhand import proof
+from deckhand import models, proof
 from deckhand.commands import Command, Outcome
 from deckhand.policy import ModelTools, Policy
 from deckhand.records import Record
@@ -238,3 +241,67 @@ def test_write_refuses_a_folder_that_is_a_file(tmp_path: Path):
     (worktree / "spec").write_text("a file")
     with pytest.raises(Refusal, match="^spec/A.cfg is not a file inside the worktree"):
         proof.write(worktree, carried_by_b(worktree))
+
+
+def test_write_replaces_a_hard_link_instead_of_writing_through_it(tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    (worktree / "spec").mkdir(parents=True)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep me")
+    os.link(outside, worktree / "spec" / "A.cfg")
+    proof.write(worktree, carried_by_b(worktree))
+    assert outside.read_text() == "keep me"
+    assert (worktree / "spec" / "A.cfg").read_text() == FILES["spec/A.cfg"]
+    assert proof.drift(worktree, carried_by_b(worktree)) == []
+
+
+def test_a_parent_swapped_for_a_symlink_writes_nothing_outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    (tmp_path / "outside").mkdir()
+    found = carried_by_b(worktree)
+    folder = proof._folder
+
+    def swapped(root: int, parts: list[str]) -> int:
+        if not (worktree / "spec").is_symlink():
+            (worktree / "spec").symlink_to(tmp_path / "outside")
+        return folder(root, parts)
+
+    monkeypatch.setattr(proof, "_folder", swapped)
+    with pytest.raises(Refusal, match="^spec/A.cfg is not a file inside the worktree"):
+        proof.write(worktree, found)
+    assert list((tmp_path / "outside").iterdir()) == []
+
+
+def two_models(extra: dict[str, str]) -> proof.Plan:
+    moved = json.loads(json.dumps(shape()).replace("spec/", "other/"))
+    other = models.parse(json.dumps(moved | {"files": moved["files"] | extra}))
+    return proof.Plan("ACME-2", [], {"ACME-3": model(), "ACME-4": other}, [], False)
+
+
+@pytest.mark.parametrize(
+    "files,rule",
+    [
+        ({"spec/A.cfg": "other"}, "spec/A.cfg has different text in the models of ACME-3 and ACME-4"),
+        ({"spec/Lock.cfg/x": "x"}, "path spec/Lock.cfg is both a file and a folder"),
+        ({"spec/a.cfg": "a"}, "paths spec/A.cfg and spec/a.cfg differ only in case"),
+    ],
+)
+def test_two_carried_models_that_collide_refuse_before_any_write(tmp_path: Path, files: dict, rule: str):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    with pytest.raises(Refusal, match=f"^{re.escape(rule)}$"):
+        proof.write(worktree, two_models(files))
+    assert list(worktree.iterdir()) == []
+
+
+def test_a_plan_without_a_tier_three_story_reads_no_dependencies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from deckhand import order
+
+    read: list[str] = []
+    edges = order.edges
+    monkeypatch.setattr(order, "edges", lambda store, found: read.append("edges") or edges(store, found))
+    lean_plan(tmp_path, None)
+    assert read == []
+    carried_by_b(tmp_path)
+    assert read == ["edges"]

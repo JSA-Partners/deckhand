@@ -307,3 +307,21 @@ def test_model_runs_leave_a_real_worktree_clean(tmp_path: Path, monkeypatch: pyt
     Checks(store, git.run, clone, runs.run).apply(["s1", *TEAM])
     assert held(store).data["keys"] == ["model.check"] and held(store).data["passed"] is True
     assert git.call(["git", "status", "--porcelain", "--ignored"], worktree, git.run) == ""
+
+
+def test_checks_context_lists_every_command_apply_runs(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
+    store = modeled(tmp_path, repo)
+    capsys.readouterr()
+    Checks(store, Shell(), repo, Commands()).context(["s1", *TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["runs"] == [
+        {"key": "checks", "command": "make lint"},
+        {"key": "tier_tools.3", "command": "tlc"},
+        {"key": "model.check", "command": "check the model on the model of ACME-1"},
+    ]
+    Checks(store, Shell(), repo, Commands()).context(["s1", *TEAM])
+    out = capsys.readouterr().out
+    assert "- tier_tools.3: tlc\n- model.check: check the model on the model of ACME-1\n" in out
+    (repo / ".claude" / "deckhand.toml").write_text('repository_label = "widgets"\n[tier_tools]\n"3" = ["tlc"]\n')
+    Checks(store, Shell(), repo, Commands()).context(["s1", *TEAM])
+    out = capsys.readouterr().out
+    assert "no checks are configured" not in out and "- tier_tools.3: tlc\n" in out

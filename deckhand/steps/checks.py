@@ -41,11 +41,14 @@ class Checks(StoryStep):
         at, path, head = self._worktree(args)
         story, records, policy = at.story, at.records, at.policy
         held = versions.held(records, KIND, story["id"])
+        planned = proof.plan(policy, self._store_for_run(), at.feature, story, path)
         facts = {
             "story": story["identifier"],
             "worktree": str(path),
             "head": head,
             "commands": policy.checks,
+            "runs": proof.runs(planned, policy),
+            "gaps": planned.gaps,
             "passed_at_head": passing(records, story["id"], head),
             "last": held.data if held else None,
         }
@@ -53,10 +56,12 @@ class Checks(StoryStep):
             print(json.dumps(facts, indent=2))
             return
         print(f"checks for {facts['story']} in {facts['worktree']} at {head}")
-        if not policy.checks:
+        if not facts["runs"]:
             print("no checks are configured; apply records a pass")
-        for line in policy.checks:
-            print(f"- {line}")
+        for run in facts["runs"]:
+            print(f"- {run['key']}: {run['command']}")
+        for gap in planned.gaps:
+            print(f"gap: {gap}")
         print("passed at this head" if facts["passed_at_head"] else "no passing record for this head")
 
     def apply(self, args: list[str]) -> None:
