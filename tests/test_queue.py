@@ -23,6 +23,7 @@ from deckhand import (
     review_gaps,
     signoff,
     spikes,
+    stalls,
 )
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet, Session
@@ -823,3 +824,21 @@ def test_a_model_revised_before_the_sign_off_holds_the_sign_off_item(
     assert [i.kind for i in waiting(store)] == [signoff.KIND]
     revised(store)
     assert signoff.KIND not in [i.kind for i in waiting(store)]
+
+
+def test_the_approved_models_are_read_only_for_a_sign_off_to_offer(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    from deckhand import proof
+
+    reads: list[str] = []
+    real = proof.approved
+    monkeypatch.setattr(
+        proof, "approved", lambda store, feature, story: reads.append(story["id"]) or real(store, feature, story)
+    )
+    store = alpha()
+    started(store, "s1")
+    assert [i.kind for i in waiting(store)] == [stalls.STALLED] and reads == []
+    store = ready(tmp_path, repo, state, capsys)
+    assert [i.kind for i in waiting(store)] == [signoff.KIND]
+    assert reads == ["s1"]

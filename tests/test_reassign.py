@@ -11,6 +11,7 @@ from deckhand import (
     asks,
     claims,
     config,
+    cuts,
     drafts,
     features,
     fleet,
@@ -161,6 +162,15 @@ def test_a_story_reassigned_away_and_back_removes_the_old_session_and_launches_f
     store = came_back(ME, "bob")
     found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(restarts=1),)), store)
     assert found == [Remove("hand-ACME-1", "id-ACME-1", stop=False), fresh(store, clone)]
+
+
+def test_a_story_reassigned_back_and_reshaped_retires_the_old_session_and_launches_fresh(clone: Path):
+    store = came_back(ME, "bob")
+    store.put_record("s1", Record(cuts.RESHAPED, "p2", "n1", cuts.AUTHOR, {"from": "p1", "by": ME}))
+    assert queue.last_start(store.records("s1")) is None
+    found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(restarts=1),)), store)
+    assert found == [Remove("hand-ACME-1", "id-ACME-1", stop=False), fresh(store, clone)]
+    assert not any(isinstance(action, Resume) for action in found)
 
 
 def test_a_story_back_with_mail_for_its_old_hand_is_never_resumed(clone: Path):

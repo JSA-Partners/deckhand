@@ -11,6 +11,7 @@ from deckhand import (
     answers,
     asks,
     chores,
+    claims,
     clock,
     close,
     crew,
@@ -1267,6 +1268,22 @@ def test_a_prompt_answer_is_still_timed_when_two_features_are_open(state: Path, 
     Decide(store).apply([shown["nonce"], *TEAM])
     [held] = store.records(learning.QUEUE_TIME)
     assert held.data["project"] == ""
+
+
+def test_a_prompt_answer_with_no_snapshot_is_timed_under_the_feature_i_own(state: Path, capsys):
+    prompting_spike()
+    shown = ask_prompt(capsys)
+    record_answer(state, shown["tool_input"]["questions"][0], "Later")
+    store = feature_store()
+    beta = create_id("ACME:Beta", "feature")
+    store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
+    store.set_project_lead(beta, store.viewer()["id"])
+    assert claims.local_me() is None
+    Decide(store).apply([shown["nonce"], *TEAM])
+    [held] = store.records(learning.QUEUE_TIME)
+    assert held.data["project"] == beta
 
 
 def box_row(key: str, **changes: object) -> dict:
