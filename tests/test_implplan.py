@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import implplan, review
+from deckhand import claims, implplan, review
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.implplan import USAGE, ImplPlan
@@ -259,3 +259,10 @@ def test_a_previous_owners_implementation_plan_is_not_the_new_owners(tmp_path: P
 def test_a_plan_with_no_owner_is_held_for_any_assignee():
     record = Record(implplan.PURPOSE, "s1", "v1", "agent:implplan", manifest())
     assert implplan.held([record], {"id": "s1", "assignee": "bob"}) == record
+
+
+def test_a_finished_story_keeps_its_plan_from_an_earlier_tenure():
+    claim = Record(claims.KIND, "s1", "ann", "agent:engine", {"by": "ann", claims.TENURE: 2})
+    plan = Record(implplan.PURPOSE, "s1", "v1", "agent:implplan", {implplan.OWNER: "ann", claims.TENURE: 1})
+    done = {"id": "s1", "state": "Done", "assignee": "ann"}
+    assert implplan.held([claim, plan], done) == plan

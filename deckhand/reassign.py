@@ -80,12 +80,14 @@ def marker(issue: str) -> Record:
     return Record(STOPPED, issue, "", claims.AUTHOR, {})
 
 
-def backup(ref: str, row: HandRow) -> str:
-    return f"refs/deckhand/stale/{ref}/{row.short or row.session or row.kind}"
+# Each fresh claim lands a new version, so the claim seen at a set-aside names it once and a retry reuses it.
+def backup(ref: str, row: HandRow, records: list[Record]) -> str:
+    latest = claims.latest(records)
+    return f"refs/deckhand/stale/{ref}/{latest.seq if latest is not None else 0}-{row.short or row.session or row.kind}"
 
 
-def came_back(launch: Launch, row: HandRow) -> Launch:
-    kept = backup(launch.ref, row)
+def came_back(launch: Launch, row: HandRow, records: list[Record]) -> Launch:
+    kept = backup(launch.ref, row, records)
     line = f"{launch.ref} came back; a fresh hand starts, and any earlier local work is kept at {kept}"
     return replace(launch, restart=False, backup=kept, say=line)
 
@@ -94,15 +96,15 @@ def retired(sessions: list[fleet.Session], row: HandRow) -> list[Remove]:
     return [Remove(row.name, s.id, stop=False) for s in sessions if row.session and s.session_id == row.session]
 
 
-def _exists(clone: Path, ref: str, runner: git.Runner) -> bool:
+def exists(clone: Path, ref: str, runner: git.Runner) -> bool:
     return runner(["git", "show-ref", "--verify", "--quiet", ref], clone, None).returncode == 0
 
 
 # A kept ref is never moved, so a retried fresh start cannot replace the old work with the reset state.
 def set_aside(clone: Path, branch: str, base: str, backup: str, runner: git.Runner) -> None:
-    if not _exists(clone, f"refs/heads/{branch}", runner):
+    if not exists(clone, f"refs/heads/{branch}", runner):
         return
-    kept = _exists(clone, backup, runner)
+    kept = exists(clone, backup, runner)
     path = git.worktree_path(clone, branch)
     if not path.exists():
         if not kept:

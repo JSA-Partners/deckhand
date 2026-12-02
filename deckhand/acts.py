@@ -175,8 +175,9 @@ class Acts:
         else:
             start = asks.hand_start(story, records, action.kind)
             command = self._claim(action, story, records, branch, start, kept)
+            # The old row lasts until the claim lands, so a retried start names the same kept ref.
             if action.backup:
-                self._fresh(action, story["id"], str(worktree))
+                self._fresh(action, story["id"], worktree)
         output = git.call(command, worktree, self._runner)
         if start is not None:
             ops.ensure_record(self._records, start.subject, start)
@@ -186,7 +187,7 @@ class Acts:
         if short is not None:
             self._state.launched(action.name, short)
 
-    # A refused claim takes back what this start wrote here, so the story shows no hand of this operator.
+    # On a refusal the start takes back what it wrote here, so the story shows no hand of this operator.
     def _claim(
         self, action: Launch, story: dict, records: list[Record], branch: str, start: Record, kept: bool
     ) -> list[str]:
@@ -202,17 +203,20 @@ class Acts:
                 ops.ensure_record(self._records, story["id"], start)
             person = self._person()
             tenure = claims.next_tenure(records, self._fresh_tenure(action, records, kept))
-            claims.claim(person, story, action.me, person.viewer()["name"], branch, action.kind, tenure)
-        except Refusal:
+            version = claims.claim(person, story, action.me, person.viewer()["name"], branch, action.kind, tenure)
+        except Refusal as refusal:
             if not kept:
                 self._state.forget(action.name)
             if first:
                 self._records.drop(story["id"], asks.HAND_START, story["id"])
             if added:
                 self._unmake(action.clone, worktree, branch, story["id"], tracked)
-            raise
+            raise Refusal(refusal.rule + self._kept(action)) from None
+        # Others must see the claim before a fresh hand starts; a queued one is sent and the start tried again.
         landed = claims.latest(person.records(story["id"]))
-        self._records.put_record(story["id"], reassign.seen(story["id"], landed.seq if landed is not None else 0))
+        if action.backup and (landed is None or landed.seq < version):
+            raise Refusal(f"Linear has not taken the claim on {action.ref} yet{self._kept(action)}")
+        self._records.put_record(story["id"], reassign.seen(story["id"], version))
         if any(r.kind == reassign.STOPPED for r in self._records.records(story["id"])):
             self._records.drop(story["id"], reassign.STOPPED, story["id"])
         return command
@@ -223,13 +227,21 @@ class Acts:
         latest = claims.latest(records)
         return bool(action.backup) or not (kept or (latest is not None and latest.data.get("by") == action.me))
 
-    # The old row lasts until the claim lands, so a retry names the same ref; a new hand reads contexts, not mail.
-    def _fresh(self, action: Launch, issue: str, worktree: str) -> None:
+    def _kept(self, action: Launch) -> str:
+        if not action.backup or not reassign.exists(action.clone, action.backup, self._runner):
+            return ""
+        return f"; earlier local work is kept at {action.backup}"
+
+    # A fresh hand reads its contexts, so only a branch behind main still needs a message.
+    def _fresh(self, action: Launch, issue: str, worktree: Path) -> None:
         old = self._state.pending(action.name)
         if old:
             self._state.ack(action.name, old[-1].seq)
         self._state.forget(action.name)
-        self._state.want(action.name, action.ref, issue, action.kind, worktree)
+        self._state.want(action.name, action.ref, issue, action.kind, str(worktree))
+        behind = ["git", "merge-base", "--is-ancestor", DEFAULT_BASE, "HEAD"]
+        if self._runner(behind, worktree, None).returncode != 0:
+            self._state.post(f"sync:{action.backup}", action.name, wakes.SYNC, wakes.behind_body())
 
     def _branch(self, clone: Path, branch: str) -> bool:
         command = ["git", "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"]

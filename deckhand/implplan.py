@@ -122,8 +122,7 @@ def version(plan: bytes, manifest: dict) -> str:
 
 
 def owned(records: list[Record], assignee: str | None) -> list[Record]:
-    mine = [r for r in records if r.kind != PURPOSE or r.data.get(OWNER) in (None, assignee)]
-    return [r for r in mine if r.kind != PURPOSE or claims.current(records, r)]
+    return [r for r in records if r.kind != PURPOSE or r.data.get(OWNER) in (None, assignee)]
 
 
 def held(records: list[Record], story: dict) -> Record | None:

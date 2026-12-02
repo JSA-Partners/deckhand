@@ -7,7 +7,21 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, claims, config, features, fleet, git, implplan, queue, reading, reassign, signoff, standing
+from deckhand import (
+    asks,
+    claims,
+    config,
+    features,
+    fleet,
+    git,
+    implplan,
+    queue,
+    reading,
+    reassign,
+    signoff,
+    standing,
+    wakes,
+)
 from deckhand.actions import Launch, Leave, Remove, Resume, Stop
 from deckhand.acts import Acts
 from deckhand.linear.client import LinearError
@@ -127,7 +141,7 @@ def test_a_reassignment_stop_keeps_the_worktree_and_reads_under_team(clone: Path
     assert (standing.TEAM, "ACME-1") in kinds
 
 
-BACKUP = "refs/deckhand/stale/ACME-1/id-ACME-1"
+BACKUP = "refs/deckhand/stale/ACME-1/2-id-ACME-1"
 CAME_BACK = f"ACME-1 came back; a fresh hand starts, and any earlier local work is kept at {BACKUP}"
 
 
@@ -271,18 +285,24 @@ class Unreachable(FakeStore):
         raise LinearError("unreachable", "Linear did not answer")
 
 
-def test_a_fresh_launch_retried_after_a_linear_error_names_the_same_kept_ref(clone: Path, tmp_path: Path):
+def updates(shell: Shell) -> list[list[str]]:
+    return [argv for argv, _ in shell.calls if argv[:2] == ["git", "update-ref"]]
+
+
+def test_a_fresh_launch_retried_after_a_linear_error_names_and_keeps_the_same_ref(clone: Path, tmp_path: Path):
     store = came_back(ME, "bob")
     store.put_record("s1", reassign.marker("s1"))
-    db = tmp_path / "deckhand.db"
+    db, shell = tmp_path / "deckhand.db", Shell(branches=(OLD,))
     with LocalState(db) as rows:
         rows.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, str(clone / ".worktrees" / OLD))
         rows.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
-        line = Acts(rows, LocalRecords(db), lambda: Unreachable(), Shell(), lambda: store).run(fresh(store, clone))
+        line = Acts(rows, LocalRecords(db), lambda: Unreachable(), shell, lambda: store).run(fresh(store, clone))
         assert line == "ACME-1: unreachable: Linear did not answer"
         hands = tuple(rows.hands().values())
-    found = reconcile(facts(store, hands=hands), store)
-    assert [a.backup for a in found if isinstance(a, Launch)] == [BACKUP]
+        [again] = [a for a in reconcile(facts(store, hands=hands), store) if isinstance(a, Launch)]
+        assert again.backup == BACKUP
+        assert Acts(rows, LocalRecords(db), lambda: store, shell).run(again) is None
+    assert [argv[2] for argv in updates(shell)] == [BACKUP]
 
 
 def test_a_landed_fresh_launch_settles_the_old_hands_mail_and_takes_later_mail(clone: Path, tmp_path: Path):
@@ -391,3 +411,77 @@ def test_a_relaunch_and_a_claim_tie_keep_the_tenure_and_the_plan(clone: Path, tm
     assert latest is not None and latest.data["by"] == ME and latest.data["launch"] == queue.DRAFT_HAND
     assert claims.stamp(store.records("s1")) == {claims.TENURE: tie}
     assert held_and_signed(store) == (True, True)
+
+
+def test_two_handovers_keep_both_works_on_their_own_refs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    clone, worktree, base = worked(tmp_path, monkeypatch)
+    bare = held(short=None, session=None)
+    first = reassign.backup("ACME-1", bare, [claimed("bob", seq=2)])
+    reassign.set_aside(clone, OLD, base, first, git.run)
+    (worktree / "second.txt").write_text("second\n")
+    second = reassign.backup("ACME-1", bare, [claimed(ME, seq=3)])
+    reassign.set_aside(clone, OLD, base, second, git.run)
+    assert out(clone, "show", f"{first}:new.txt") == "new\n"
+    assert out(clone, "show", f"{second}:second.txt") == "second\n"
+
+
+def queue_claims(store: FakeStore) -> None:
+    put = store.put_record
+
+    def held_back(issue: str, record: Record) -> int:
+        if record.kind != claims.KIND:
+            return put(issue, record)
+        visible = claims.latest(store.records(issue))
+        return (visible.seq if visible is not None else 0) + 1
+
+    store.put_record = held_back
+
+
+def test_a_tie_on_the_version_my_queued_claim_was_written_at_is_no_handover(clone: Path, tmp_path: Path):
+    store = building()
+    queue_claims(store)
+    db = tmp_path / "deckhand.db"
+    with LocalState(db) as rows:
+        assert Acts(rows, LocalRecords(db), lambda: store, Shell()).run(launch(store, clone)) is None
+    del store.put_record
+    store.put_record("s1", claimed("bob"))
+    assert landed_at(store) == 1
+    assert not reassign.handed_back([*store.records("s1"), *LocalRecords(db).records("s1")], ME)
+
+
+def test_a_fresh_launch_waits_for_its_claim_to_land_and_keeps_its_ref(clone: Path, tmp_path: Path):
+    store = came_back(ME, "bob")
+    queue_claims(store)
+    db, shell = tmp_path / "deckhand.db", Shell(branches=(OLD,))
+    LocalRecords(db).put_record("s1", reassign.marker("s1"))
+    with LocalState(db) as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, str(clone / ".worktrees" / OLD))
+        rows.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
+        acts = Acts(rows, LocalRecords(db), lambda: store, shell)
+        line = acts.run(fresh(store, clone))
+        assert line == f"ACME-1: Linear has not taken the claim on ACME-1 yet; earlier local work is kept at {BACKUP}"
+        assert shell.launches() == [] and rows.hands()["hand-ACME-1"].short == "id-ACME-1"
+        assert reassign.STOPPED in [r.kind for r in LocalRecords(db).records("s1")]
+        del store.put_record
+        assert acts.run(fresh(store, clone)) is None
+    assert len(shell.launches()) == 1 and [argv[2] for argv in updates(shell)] == [BACKUP]
+
+
+def test_a_refused_fresh_launch_names_the_kept_ref(clone: Path, tmp_path: Path):
+    store = came_back(ME, "bob")
+    action = fresh(store, clone)
+    store.assign("s1", "bob")
+    db = tmp_path / "deckhand.db"
+    with LocalState(db) as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, str(clone / ".worktrees" / OLD))
+        rows.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
+        line = Acts(rows, LocalRecords(db), lambda: store, Shell(branches=(OLD,))).run(action)
+    assert line == f"ACME-1: ACME-1 was just taken by bob; earlier local work is kept at {BACKUP}"
+
+
+def test_a_fresh_hand_on_a_branch_behind_main_is_told_to_bring_main_in(clone: Path, tmp_path: Path):
+    store = came_back(ME, "bob")
+    db, shell = tmp_path / "deckhand.db", Shell(fail=(("git", "merge-base", "--is-ancestor"),))
+    with LocalState(db) as rows:
+        assert Acts(rows, LocalRecords(db), lambda: store, shell).run(fresh(store, clone)) is None
+        assert [m.kind for m in rows.pending("hand-ACME-1")] == [wakes.SYNC]

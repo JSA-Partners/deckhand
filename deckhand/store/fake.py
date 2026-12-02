@@ -190,7 +190,7 @@ class FakeStore(Store):
             for d in sorted(held, key=lambda d: d["id"])
         ]
 
-    def put_record(self, issue: str, record: Record) -> None:
+    def put_record(self, issue: str, record: Record) -> int:
         require_id(issue)
         shared = is_shared(record.kind)
         seq = 1 + max(
@@ -208,6 +208,7 @@ class FakeStore(Store):
         self._writers[issue, record.kind, record.subject] = self._viewer
         held.sort(key=lambda r: (r.kind, r.subject))
         self._wrote("put_record", issue, record.kind, record.subject)
+        return seq if shared else 0
 
     def records(self, issue: str) -> list[Record]:
         require_id(issue)

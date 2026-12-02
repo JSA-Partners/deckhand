@@ -144,7 +144,7 @@ class LocalRecords:
     def path(self) -> Path:
         return self._path
 
-    def put_record(self, issue: str, record: Record) -> None:
+    def put_record(self, issue: str, record: Record) -> int:
         require_id(issue)
         if is_shared(record.kind):
             raise ValueError(f"a {record.kind} record is shared and goes through the store")
@@ -152,6 +152,7 @@ class LocalRecords:
             db.execute("BEGIN IMMEDIATE")
             db.execute(_UPSERT, (issue, record.kind, record.subject, record.to_json(), self._now()))
             db.execute("COMMIT")
+        return 0
 
     def drop(self, issue: str, kind: str, subject: str) -> None:
         with opened(self._path) as db:

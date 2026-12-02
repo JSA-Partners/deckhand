@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import git
+from deckhand import claims, git
 from deckhand.step import Refusal
 from deckhand.steps.checks import Checks, run_command
 from deckhand.steps.review import Review
@@ -200,3 +200,12 @@ def test_a_check_added_only_in_the_worktree_never_runs(tmp_path: Path, repo: Pat
     Checks(store, runner, repo).apply(["s1", *TEAM])
     assert held(store).data["commands"] == ["true"]
     assert not (worktree / "MARKER").exists() and not (repo / "MARKER").exists()
+
+
+def test_checks_carry_the_tenure_of_the_claim(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    me = store.viewer()["id"]
+    claims.claim(store, store.issue("s1"), me, me, BRANCH, "story", 5)
+    configured(repo, "make lint")
+    run(store, repo, Commands())
+    assert held(store).data[claims.TENURE] == 5

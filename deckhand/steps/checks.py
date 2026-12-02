@@ -96,7 +96,7 @@ class Checks(StoryStep):
             "command": failed,
             "tail": tail if failed else None,
             "commands": commands,
-        }
+        } | claims.stamp(records)
         store = self._store_for_run()
         store.put_record(story["id"], Record(KIND, story["id"], head, "agent:checks", data))
         if failed:

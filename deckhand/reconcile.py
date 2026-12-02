@@ -302,7 +302,7 @@ def _start(tick: _Tick, feature: Feature, works: list[startable.Work]) -> list[A
             fresh = Launch(name, story["identifier"], launch, work.clone, story, tick.me, restart)
             if back and row is not None:
                 found += retired(tick.sessions, row)
-                fresh = came_back(fresh, row)
+                fresh = came_back(fresh, row, records)
             found.append(tick.take(fresh, slot=True))
     return found
 

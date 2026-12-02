@@ -112,8 +112,8 @@ class CachedStore(Store):
     def document(self, id: str) -> dict | None:
         return self._read("document", id)
 
-    def put_record(self, issue: str, record: Record) -> None:
-        self._inner.put_record(issue, record)
+    def put_record(self, issue: str, record: Record) -> int:
+        return self._inner.put_record(issue, record)
 
     def records(self, issue: str) -> list[Record]:
         return self._inner.records(issue)

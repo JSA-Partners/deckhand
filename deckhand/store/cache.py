@@ -179,17 +179,17 @@ class SharedCache:
         body = json.dumps({"record": record.to_json(), "at": record.at})
         with self._locked() as db:
             last = db.execute(
-                "SELECT seq, body FROM outbox WHERE issue = ? AND kind = ? AND subject = ? ORDER BY seq DESC LIMIT 1",
+                "SELECT version, body FROM outbox WHERE issue = ? AND kind = ? AND subject = ? "
+                "ORDER BY seq DESC LIMIT 1",
                 (issue, record.kind, record.subject),
             ).fetchone()
             if last is not None and json.loads(last[1])["record"] == record.to_json():
                 return last[0]
-            cursor = db.execute(
+            db.execute(
                 "INSERT INTO outbox (issue, kind, subject, version, body) VALUES (?, ?, ?, ?, ?)",
                 (issue, record.kind, record.subject, version, body),
             )
-        assert cursor.lastrowid is not None
-        return cursor.lastrowid
+        return version
 
     # A token once sent carries exactly its own rows on every retry; the rows queued since wait for the next build.
     def build(self, issue: str, writer: str) -> tuple[list[Shared], list[str], list[int], str]:

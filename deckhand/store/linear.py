@@ -229,11 +229,10 @@ class LinearStore(Store):
             "body": node["content"],
         }
 
-    def put_record(self, issue: str, record: Record) -> None:
+    def put_record(self, issue: str, record: Record) -> int:
         if shared.is_shared(record.kind):
-            self._snapshots.put(issue, record)
-        else:
-            self._records.put_record(issue, record)
+            return self._snapshots.put(issue, record)
+        return self._records.put_record(issue, record)
 
     def records(self, issue: str) -> list[Record]:
         return shared.merged(self._cache.held(issue), self._records.records(issue))

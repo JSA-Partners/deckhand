@@ -5,7 +5,21 @@ import shlex
 from dataclasses import replace
 from pathlib import Path
 
-from deckhand import answers, gh, git, implplan, inputs, ops, review, screens, signoff, tuicr, versions, wakes
+from deckhand import (
+    answers,
+    claims,
+    gh,
+    git,
+    implplan,
+    inputs,
+    ops,
+    review,
+    screens,
+    signoff,
+    tuicr,
+    versions,
+    wakes,
+)
 from deckhand.checks import passing
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
@@ -235,6 +249,7 @@ class Signoff(StoryStep):
         base = git.merge_base(at.path, "HEAD", DEFAULT_BASE, self._runner)
         signoff.check_to_check(summary, tuicr.parse_hunks(git.diff(at.path, base, runner=self._runner)))
         record = signoff.summary_record(at.story["id"], at.head, summary)
+        record = replace(record, data=record.data | claims.stamp(at.records))
         ops.ensure_record(self._store_for_run(), at.story["id"], record)
         print(f"done: saved the change summary for {at.story['identifier']} at {at.head}")
 

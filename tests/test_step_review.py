@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, asks, features, planning, review, review_gaps
+from deckhand import answers, asks, claims, features, planning, review, review_gaps
 from deckhand.features import FEATURE_LABEL
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -822,3 +822,12 @@ def test_only_the_owner_records_a_feature_round(tmp_path: Path):
     with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
         FeatureReview(store).apply(["round", *TEAM, "--findings", findings_file(tmp_path), "--target", "x"])
     assert store.writes == []
+
+
+def test_a_story_round_carries_the_tenure_of_the_claim(tmp_path: Path, repo: Path):
+    store = planned(tmp_path, repo)
+    me = store.viewer()["id"]
+    claims.claim(store, store.issue("s1"), me, me, "acme-1-orders", "story", 5)
+    record_round(Review(store, Git(BASE), repo), tmp_path, raw())
+    [held] = rounds(store)
+    assert held.data[claims.TENURE] == 5

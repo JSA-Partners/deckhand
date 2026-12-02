@@ -66,18 +66,19 @@ class Snapshots:
             raise Refusal("a shared record is written as the person, and no person store is open")
         return self._person()
 
-    def put(self, issue: str, record: Record) -> None:
+    def put(self, issue: str, record: Record) -> int:
         require_id(issue)
         writer = self._writer()
         if writer is not None:
-            writer.put_record(issue, record)
-            return
-        version = self._cache.next_version(record.kind, record.subject)
-        self._cache.queue(issue, replace(record, at=self._now()), version)
+            return writer.put_record(issue, record)
+        version = self._cache.queue(
+            issue, replace(record, at=self._now()), self._cache.next_version(record.kind, record.subject)
+        )
         failed = self._attempt(issue, record=False)
         if failed is not None:
             line = f"Linear did not take the {record.kind} record for {failed.ref} yet; the engine sends it"
             print(line, file=sys.stderr)
+        return version
 
     def flush(self, home: Callable[[str], str | None]) -> list[str]:
         if self._role != "person":

@@ -34,7 +34,7 @@ def _name(store: Store, story: dict, who: str) -> str:
 
 
 # Linear has no conditional update, so the claim reads the assignee uncached and trusts the assignment's response.
-def claim(person: Store, story: dict, me: str, name: str, branch: str, launch: str, tenure: int) -> None:
+def claim(person: Store, story: dict, me: str, name: str, branch: str, launch: str, tenure: int) -> int:
     owned(story, me)
     ref = story["identifier"]
     who = person.assignee(story["id"])
@@ -47,7 +47,7 @@ def claim(person: Store, story: dict, me: str, name: str, branch: str, launch: s
         if who != me:
             raise Refusal(f"{ref} was just taken by {_name(person, story, who)}")
     data = {"by": me, "name": name, "branch": branch, "launch": launch, TENURE: tenure}
-    ops.ensure_record(person, story["id"], Record(KIND, story["id"], me, AUTHOR, data))
+    return ops.ensure_record(person, story["id"], Record(KIND, story["id"], me, AUTHOR, data))
 
 
 def owned_now(store: Store, story: dict, me: str) -> None:
@@ -92,4 +92,8 @@ def stamp(records: list[Record]) -> dict:
 # A record from before this tenure began never counts; one with no stamp predates tenures and still does.
 def current(records: list[Record], record: Record) -> bool:
     found = record.data.get(TENURE)
-    return found is None or found == tenure(records)
+    return record.kind == KIND or found is None or found == tenure(records)
+
+
+def of_tenure(records: list[Record]) -> list[Record]:
+    return [r for r in records if current(records, r)]

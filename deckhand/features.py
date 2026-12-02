@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import Enum
 
-from deckhand import implplan, ops, planning, review_gaps, signoff, versions
+from deckhand import claims, implplan, ops, planning, review_gaps, signoff, versions
 from deckhand.records import Record, content_hash, epoch
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
@@ -219,11 +219,11 @@ def feature_records(held: list[list[Record]]) -> dict[tuple[str, str], Record]:
     return found
 
 
-# A story reassigned mid-build starts its plan and sign-off again; a finished one keeps those its merge used.
+# A story reassigned mid-build starts its plan, review and sign-off again; a finished one keeps those its merge used.
 def owned(story: dict, records: list[Record]) -> list[Record]:
     if story["state"] in FINISHED:
         return records
-    return implplan.owned(signoff.by_owner(records, story["assignee"]), story["assignee"])
+    return claims.of_tenure(implplan.owned(signoff.by_owner(records, story["assignee"]), story["assignee"]))
 
 
 def refreshed(feature: Feature, records: dict[str, list[Record]]) -> Feature:

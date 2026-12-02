@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from deckhand import asks, checks, features, implplan, queue, review, signoff, stage
+from deckhand import asks, checks, claims, features, implplan, queue, review, signoff, stage
 from deckhand.records import HAND, Record, iso
 from deckhand.review import Finding, RoundPlan
 
@@ -303,3 +303,22 @@ def test_a_done_story_is_merged_with_no_time():
 def test_as_data_carries_the_round_alone():
     assert stage.as_data(stage.Stage(stage.PLAN_REVIEW, 2, "t")) == {"name": "plan review", "round": 2, "since": "t"}
     assert stage.as_data(stage.Stage(stage.BUILDING, None, "t")) == {"name": "building", "round": None, "since": "t"}
+
+
+def on_tenure(records: list[Record], tenure: int) -> list[Record]:
+    claim = Record(claims.KIND, "s1", "viewer-1", "agent:engine", {"by": "viewer-1", claims.TENURE: tenure})
+    kinds = (implplan.PURPOSE, review.KIND, checks.KIND, signoff.SUMMARY)
+    return [claim, *(replace(r, data=r.data | {claims.TENURE: 1}) if r.kind in kinds else r for r in records)]
+
+
+def test_a_story_back_on_a_new_tenure_with_an_unchanged_head_reviews_its_branch_again():
+    log = Log()
+    built(log)
+    checked(log)
+    branch_round(log, 1, [])
+    summarized(log)
+    story = {**STORY, "assignee": "viewer-1"}
+    assert stage.of(story, features.owned(story, on_tenure(log.records, 1))).name == stage.SIGN_OFF
+    back = features.owned(story, on_tenure(log.records, 2))
+    assert stage.of(story, back).name == stage.PLANNING
+    assert review.counted(back, "s1:branch")[0] == []

@@ -289,6 +289,8 @@ class Review(StoryStep):
             carried = [f["id"] for f in review.carried(subject.records, subject.prefix)] if plan.scoped else []
             ordered = review.ordered(found)
             record = review.round_record(owner, subject.stage, plan, target.hash, ordered, target.head, carried)
+        if subject.story is not None:
+            record = replace(record, data=record.data | claims.stamp(subject.records))
         for story in subject.stories:
             ops.ensure_record(store, story, record)
         _share(store, subject)

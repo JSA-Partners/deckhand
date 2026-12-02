@@ -40,6 +40,10 @@ def nudge_body() -> str:
     return "Carry on from the first step the contexts show undone."
 
 
+def behind_body() -> str:
+    return "Main moved on since this branch was pushed. Bring main in before your next commit."
+
+
 def sync_body(merged: dict) -> str:
     return f"{merged['identifier']} merged. Bring main in before your next commit."
 

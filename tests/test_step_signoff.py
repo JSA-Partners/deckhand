@@ -1380,3 +1380,12 @@ def test_a_sign_off_carries_the_tenure_of_the_claim(
     [held] = [r for r in store.records("s1") if r.kind == signoff.KIND]
     assert held.data[claims.TENURE] == 3
     assert signoff.current(signoff.by_owner(store.records("s1"), me), "s1", "c2")
+
+
+def test_a_change_summary_carries_the_tenure_of_the_claim(tmp_path: Path, repo: Path):
+    store = signable(tmp_path, repo)
+    me = store.viewer()["id"]
+    claims.claim(store, store.issue("s1"), me, me, "acme-1-orders", "story", 5)
+    save_summary(store, tmp_path, repo)
+    [held] = [r for r in store.records("s1") if r.kind == signoff.SUMMARY]
+    assert held.data[claims.TENURE] == 5
