@@ -8,7 +8,7 @@
   or a git error on stderr at exit 1, and never prints the text of an unexpected exception;
   `step.py` the registry, `Refusal`, and the shared TOML read
 - `steps/` one module per command, each registered by name: setup, the feature and its planning
-  (`feature`, `plan`, `stories`, `decide`, `hook`), and the build (`build`, `implplan`,
+  (`feature`, `plan`, `stories`, `decide`, `hook`), and the build (`build`, `model`, `implplan`,
   `review` and `feature-review`, `checks`, `signoff`, `merge` and `after`), `upgrade`, which
   prints the move from 5.x and the 5.x work a clone still holds for the `next` skill to explain, a
   hand's planning work (`spike`, `draft`), its questions (`ask`) and its messages (`mail`), and the
@@ -52,6 +52,8 @@
   stops, `feature_items.py` the items of a feature, by whether the reader plans or only crews it,
   `drafts.py` a story's draft state as every machine reads it, `strays.py` a feature record left
   on a story that moved out of its feature, which its writer's engine writes again on the anchor
+- `spec/` the TLA+ model of the lifecycle, its one- and two-story configs, its checker and the
+  replay exporter
 - `monitors/monitors.json` registers `watch.sh`, the watcher every session runs; in a session that
   is neither captain nor hand it parks rather than exits, since an exit costs a model turn
 - The budget and the close: `clock.py` a feature's clock, its budget in weeks and its days,
@@ -79,6 +81,10 @@
   entries are trusted, which environment names are secret and where the SSH agent's socket is kept,
   and `gh.py` every `gh` call, each behind an injected runner; `policy.py` a repository's
   `.claude/deckhand.toml` and `policyfile.py` the file setup renders and proposes in a pull request;
+  `commands.py` every policy command and its environment, `models.py` a tier 3 model, its check and
+  its skeleton, `proof.py` what checks run for a story and the model files a skeleton commits,
+  `contracts.py` the other side of a repository boundary, `invariants.py` the lifecycle invariants
+  that tests and replays assert;
   `config.py` and `credentials.py` what stays on one person's machine; `launch.py` the sandboxed
   settings a hand or the captain runs under, and `sandbox.py` the paths in them a hand may read or
   write; `upgrade.py` the 5.x work a clone still holds, the first run of this machine and the newer

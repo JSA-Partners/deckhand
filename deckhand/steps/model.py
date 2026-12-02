@@ -11,6 +11,7 @@ from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import StoryStep, parse
 from deckhand.store import Store
 
+SAVE = "deckhand model apply REF --file MODEL.json"
 USAGE = "model takes REF and [--team-key KEY] on both verbs, --json on context, and --file MODEL.json on apply"
 
 
@@ -99,6 +100,8 @@ class ModelStep(StoryStep):
             print(f"failed: {facts['failed']}")
         print(f"clone: {facts['clone'] or 'none'}")
         print(f"policy: {facts['policy']}")
+        print(f"write MODEL.json in this shape, with one broken copy per invariant, and save it with: {SAVE}")
+        print("fix what a refusal names and save again")
         print("shape of MODEL.json:")
         for key, says in models.SHAPE.items():
             print(f"- {key}: {says}")

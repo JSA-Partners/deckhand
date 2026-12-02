@@ -9,12 +9,12 @@ allowed-tools: Bash(deckhand *) Read Grep Glob Agent AskUserQuestion Skill(super
 
 !`deckhand feature context`
 
-Above: the feature, its phase, next step, input folder.
-
 Open a feature with `deckhand feature apply new --name N [--park] [--reference REF]`
 (`--park` parks an idea while a feature is open); pick or park one with
 `deckhand feature apply pick --project ID` or `deckhand feature apply park --project ID`. Read
 code only with Read and Grep in the planning worktree; on resuming, `deckhand feature apply fetch`.
+A story marked `algorithm` needs the Lean question; a tier 3 story needs a model, as
+`deckhand model context REF` says.
 Shape it with superpowers:brainstorming before its Frame; save what is settled to the Frame
 after each answer. Use impeccable:impeccable for a story a person sees.
 For every decision, run `deckhand decide context KIND SUBJECT`, pass its JSON unchanged to the

@@ -17,6 +17,9 @@ claude --plugin-dir .        # try the skills in a repository; /reload-plugins a
 Python under `deckhand/`; every step has a test module of its own under `tests/`, driven through the
 fake `gh` in `tests/fakes/`.
 
+The lifecycle model lives in `spec/`. Check it with a JDK 11 or later and the TLA+ tools jar through
+`spec/check.py`, and add `--config Stories2.cfg` for two stories. CI runs both.
+
 ## Watching deckhand
 
 `.claude/skills/lookout/` is a skill for contributors, not part of the plugin. It reads the sessions

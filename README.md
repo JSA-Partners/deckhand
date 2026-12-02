@@ -131,7 +131,17 @@ branch and never from a checkout. The keys:
 
 - `repository_label`: the label the repository carries on the team's board
 - `checks`: the commands that lint and test the repository
-- `tier_tools`: tools a hand may add at a risk tier, keyed `0` to `4`
+- `tier_tools`: the commands checks run for a story at that risk tier, keyed `0` to `4`. Tier `4`
+  runs when the person chose a Lean proof
+- `model`: `check` is the model checker. It receives `DECKHAND_MODEL` and `DECKHAND_MODEL_CONFIG`
+  (files in a temporary directory), `DECKHAND_REPOSITORY` (a checkout of the repository) and, for
+  the runs of one invariant, `DECKHAND_INVARIANT`. `violation` lists the exit codes that mean an
+  invariant was violated
+- `contract`: `generate` makes the contract tests of a story that crosses to another repository,
+  and `test` runs them. On this side both receive `DECKHAND_REPOSITORY`, an empty
+  `DECKHAND_CONTRACT_PEER` and `DECKHAND_CONTRACT_PEERS` (the labels of the other sides). The other
+  side's `test` receives `DECKHAND_CONTRACT_PEER` (this story's worktree) and
+  `DECKHAND_CONTRACT_PEER_LABEL`
 - `sensitive_paths`: path globs whose change a review flags
 - `extra_lenses`: lenses a review adds at the `plan` or `branch` stage, named from
   `.claude/deckhand/lenses/`
@@ -140,6 +150,18 @@ branch and never from a checkout. The keys:
   still loads and changes nothing
 - `ignored_checks`: GitHub check names merge leaves out, for a check that fails by design
 - `sandbox.domains`: the hosts the tests reach, open to a hand's sandbox
+
+**Proof tiers.** A tier 2 story needs a state chart before code. A tier 3 story needs a model of its
+concurrency, with one broken copy per invariant, saved to the story. A tier 4 story, which you
+choose when you decide to prove it in Lean, needs a Lean proof and a property-based test. Deckhand
+runs the commands the policy names and never chooses a tool. A model is limited to 64 KiB
+serialized. The first story of the model's repository in build order is its skeleton. Its worktree
+gets the approved model files for the hand to commit, and checks refuse while a model file differs.
+Tier, model and contract commands run with deckhand's access, like `checks`, but without secrets or
+the SSH agent in their environment, because a Lean file or a model can run code while it is
+checked. Plain `checks` keep their environment. `contract.test` with an empty `DECKHAND_CONTRACT_PEER` tests this side alone and must pass on
+a default branch that holds no contract yet. When a story crosses to another repository, each
+operator needs a clone of that repository in `config.toml`.
 
 Three keys in `~/.config/deckhand/config.toml` are yours alone. `operator` names you in a shared
 team, and is described under Several operators. `sandbox_read` lists absolute paths a hand may also
