@@ -267,3 +267,34 @@ def test_a_feature_level_item_for_another_operator_reads_waiting_on_name():
 def test_a_lone_unowned_feature_adds_no_line():
     found = brief.text(held([], features=[feature("Alpha", None)]), NOW, brief.UNICODE)
     assert "Alpha, " not in found and lines(found) == lines(brief.text(held([]), NOW, brief.UNICODE))
+
+
+def teammate(ref: str, title: str, blocked_by: list[str], stage: dict | None) -> dict:
+    found = {"ref": ref, "title": title, "state": "In Progress", "owner": "Sam", "mine": False}
+    return found | {"blocked_by": blocked_by, "stage": stage}
+
+
+TEAM = [
+    teammate("ACME-30", "Receipts", [], STAGE | {"name": "building", "round": None}),
+    teammate("ACME-31", "Refunds by email", ["ACME-30"], None),
+]
+
+
+def test_the_brief_lists_a_teammates_stories_with_owner_blockers_and_stage():
+    found = lines(brief.text(held([], team_stories=TEAM), NOW, brief.ASCII))
+    assert found[-1].splitlines() == [
+        "ACME-30 Receipts | Sam | building",
+        "ACME-31 Refunds by email | Sam | blocked by ACME-30",
+    ]
+
+
+def test_the_brief_renders_the_team_section_once(monkeypatch: pytest.MonkeyPatch):
+    calls, team_lines = [], brief.team_lines
+
+    def counted(status: dict, g: brief.Glyphs) -> str:
+        calls.append(status)
+        return team_lines(status, g)
+
+    monkeypatch.setattr(brief, "team_lines", counted)
+    brief.text(held([], team_stories=TEAM), NOW, brief.ASCII)
+    assert len(calls) == 1

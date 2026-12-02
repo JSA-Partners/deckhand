@@ -330,6 +330,17 @@ def test_board_lists_a_team_features_stories_under_team():
     assert [t.split()[1] for t in section(lines, "team")] == ["ACME-30", "ACME-31"]
 
 
+def test_the_board_shows_a_teammates_blocked_story_without_a_default_stage():
+    team = [
+        story("ACME-30", "Receipts", owner="Sam", mine=False, stage=stage("building", 5)),
+        story("ACME-31", "Refunds by email", owner="Sam", mine=False, blocked_by=["ACME-30"]),
+    ]
+    lines = shown(sample(items=[], stories=[], hands=[], team_stories=team), sessions=[])
+    rows = section(lines, "team")
+    assert rows[0].split()[1:] == ["ACME-30", "Receipts", "Sam", "|", "building", "5m"]
+    assert " ".join(rows[1].split()[1:]) == "ACME-31 Refunds by email Sam | blocked by ACME-30"
+
+
 def test_a_stale_board_says_what_was_waiting_not_an_all_clear():
     unreachable = section(shown(sample(items=[], written_at=at(5), stale_since=at(1))), "needs you")
     assert unreachable == ["   nothing was waiting as of 5m ago; 2 working"]

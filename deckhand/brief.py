@@ -180,7 +180,8 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
             blocks += [_heading(items, now, g), _top(items, status["stories"], now, g)]
         blocks.append(_quiet(status, now, g))
         blocks += feature_lines(status, g)
-        blocks += [team_lines(status, g)] if team_lines(status, g) else []
+        team = team_lines(status, g)
+        blocks += [team] if team else []
     blocks += [clean(note) for note in notes]
     return "\n\n".join("\\" + block if block[:1] in MARKERS and block[1:2] == " " else block for block in blocks)
 
