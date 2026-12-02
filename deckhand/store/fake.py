@@ -9,12 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from deckhand.features import FINISHED
-from deckhand.linear.client import CONFLICT_PREFIX, DuplicateId
+from deckhand.linear.client import CONFLICT_PREFIX, DuplicateId, LinearError
 from deckhand.ops import create_id
 from deckhand.records import Clock, Record
 from deckhand.ref import Ref
 from deckhand.store import Store, require_flat
 from deckhand.store.local import require_id
+from deckhand.store.nodes import NOT_FOUND
 from deckhand.store.shared import Shared, is_shared, project_of
 
 
@@ -242,6 +243,8 @@ class FakeStore(Store):
     def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict:
         require_id(issue)
         require_flat(metadata)
+        if self._issues.get(issue, {}).get("archived"):
+            raise LinearError("INPUT_ERROR", f"{NOT_FOUND}: Issue")
         held = self._attachments.setdefault(issue, {})
         entry = {"url": url, "title": title, "subtitle": subtitle, "metadata": dict(metadata)}
         entry["id"] = create_id(issue, f"attachment {url}")

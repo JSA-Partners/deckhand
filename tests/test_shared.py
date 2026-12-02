@@ -931,3 +931,64 @@ def test_linear_down_with_nothing_waiting_shows_no_viewer_line(tmp_path: Path) -
     client.blind = [down()]
     assert store.flush(lambda _: None) == []
     assert store.waiting() == 0
+
+
+def archive(fake: FakeStore, issue: str = STORY) -> None:
+    fake.archive_issue(issue)
+
+
+def test_a_queued_approval_on_an_archived_issue_lands_on_the_live_anchor(tmp_path: Path) -> None:
+    fake = two_stories()
+    store, client = opened(tmp_path, fake)
+    client.fail = [down()]
+    store.put_record(STORY, approval("fv3"))
+    archive(fake)
+    restarted, client = opened(tmp_path, fake)
+    assert restarted.flush(homed(restarted)) == [] and entries_of(fake, "s2") == []
+    assert restarted.flush(homed(restarted)) == []
+    assert entries_of(fake, "s2") == [[(features.APPROVAL, PROJECT)]] and entries_of(fake, STORY) == []
+    [sent] = [c for c in creates(client) if c["issueId"] == "s2"]
+    assert [(e["content"], e["version"]) for e in json.loads(sent["metadata"]["records"])] == [("fv3", 1)]
+    other, _ = opened(tmp_path, fake, "other")
+    assert (phase(restarted), phase(other)) == (features.Phase.BUILDING, features.Phase.BUILDING)
+
+
+def test_a_queued_story_record_on_an_archived_issue_is_dropped_with_its_ref(tmp_path: Path) -> None:
+    fake = two_stories()
+    store, client = opened(tmp_path, fake)
+    client.fail = [down()]
+    store.put_record(STORY, item())
+    archive(fake)
+    restarted, _ = opened(tmp_path, fake)
+    assert restarted.flush(homed(restarted)) == [
+        "the decision-item records of ACME-1, an issue Linear no longer takes writes for, are dropped"
+    ]
+    assert restarted.waiting() == 0 and restarted.flush(homed(restarted)) == []
+    assert entries_of(fake, "s2") == [] and entries_of(fake, STORY) == []
+
+
+def test_legacy_rows_on_an_archived_issue_rehome_feature_kinds_and_drop_story_kinds(tmp_path: Path) -> None:
+    fake = two_stories()
+    store, client = opened(tmp_path, fake)
+    legacy(tmp_path / "a.db", STORY, item())
+    legacy(tmp_path / "a.db", STORY, approval("fv2"))
+    archive(fake)
+    line = "the decision-item records of ACME-1, an issue Linear no longer takes writes for, are dropped"
+    assert store.flush(homed(store)) == [line]
+    assert store.flush(homed(store)) == [] and store.flush(homed(store)) == []
+    assert entries_of(fake, "s2") == [[(features.APPROVAL, PROJECT)]] and entries_of(fake, STORY) == []
+    [sent] = [c for c in creates(client) if c["issueId"] == "s2"]
+    assert sent["issueId"] == "s2"
+    assert [e["content"] for e in json.loads(sent["metadata"]["records"])] == ["fv2"]
+    assert store.waiting() == 0 and phase(store) is features.Phase.BUILDING
+
+
+def test_records_already_on_an_archived_issue_are_still_read(tmp_path: Path) -> None:
+    fake = two_stories()
+    store, _ = opened(tmp_path, fake)
+    store.put_record(STORY, approval("fv1"))
+    assert store.flush(homed(store)) == []
+    archive(fake)
+    reader, _ = opened(tmp_path, fake, "other")
+    assert phase(reader) is features.Phase.BUILDING
+    assert reader.records(STORY) == [approval("fv1")]

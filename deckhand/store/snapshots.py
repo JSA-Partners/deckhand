@@ -130,7 +130,12 @@ class Snapshots:
             self._cache.failed(f"issue:{issue}", failed.ref, _problem(error), self._clock())
             return f"Linear did not take the records for {failed.ref} yet: {_problem(error)}"
         kinds = ", ".join(self._cache.drop(issue, anchors))
-        return f"the {kinds} records of an issue Linear no longer has are dropped" if kinds else None
+        what = (
+            "an issue Linear no longer has"
+            if failed.ref == "an issue"
+            else f"{failed.ref}, an issue Linear no longer takes writes for,"
+        )
+        return f"the {kinds} records of {what} are dropped" if kinds else None
 
     def _anchors(self, issue: str, home: Callable[[str], str | None]) -> dict[str, str]:
         projects = {subject.partition(":")[0] for subject in self._cache.feature_subjects(issue)}
@@ -197,9 +202,9 @@ class Snapshots:
             built = self._cache.build(issue, me["id"])
             if not built[2]:
                 return None
-            problem = self._land(issue, ref, link, *built)
-            if problem is not None:
-                return Failed(ref, problem)
+            failed = self._land(issue, ref, link, *built)
+            if failed is not None:
+                return failed
 
     def _land(
         self,
@@ -210,7 +215,7 @@ class Snapshots:
         replaced: list[str],
         seqs: list[int],
         token: str,
-    ) -> str | None:
+    ) -> Failed | None:
         assert self._me is not None
         me = self._me["id"]
         title = f"deckhand records ({self._me['name']})"
@@ -221,12 +226,14 @@ class Snapshots:
             self._cache.landed(issue, None, seqs, [])
             return None
         except LinearError as error:
-            return _problem(error)
+            if nodes.missing(error):
+                self._places.pop(issue, None)
+            return Failed(ref, _problem(error), gone=nodes.missing(error))
         # Readers drop a snapshot whose creator is not its writer, so it has not landed.
         if made["creator"] != me:
             self._me = None
             self._cache.know(None)
-            return f"Linear recorded the snapshot under {made['creator']}, not {me}"
+            return Failed(ref, f"Linear recorded the snapshot under {made['creator']}, not {me}")
         for id in self._cache.landed(issue, made, seqs, replaced):
             self._delete(id)
         return None
