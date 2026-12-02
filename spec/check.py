@@ -56,6 +56,10 @@ def main(argv: list[str] | None = None) -> int:
         if named != broken:
             print(f"{MAIN} names {sorted(named)} but spec/mutants holds {sorted(broken)}", file=sys.stderr)
             return 1
+        for name in sorted(broken):
+            if invariants(SPEC / "mutants" / f"{name}.cfg") != {name}:
+                print(f"mutants/{name}.cfg must check {name} alone", file=sys.stderr)
+                return 1
         runs = [(MAIN, MAIN, CLEAN)] + [(name, f"mutants/{name}.cfg", VIOLATED) for name in sorted(broken)]
     for name, config, expected in runs:
         code, output = tlc(args.java, args.jar.resolve(), config)
