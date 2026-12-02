@@ -36,6 +36,7 @@ from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
 from tests.shell import Shell, World, row
 from tests.test_mirror import CONTRACT, named
+from tests.test_reassign import queue_claims
 from tests.test_reconcile import facts, story
 from tests.test_shared import PROJECT, STORY, A, Flaky, approval, creates, legacy, team
 from tests.test_step_hand import ME, building, clone, state
@@ -283,6 +284,43 @@ def test_a_claim_retried_after_a_failure_starts_a_tenure_of_its_own(clone: Path,
     del store.assignee
     assert acts(rows, db, Shell(), store).run(action) is None
     assert claims.tenure(store.records("s1")) == 2
+
+
+def test_a_launch_whose_claim_is_queued_starts_no_hand_and_keeps_its_start(clone: Path, rows: LocalState, db: Path):
+    store, shell = building(), Shell()
+    queue_claims(store)
+    line = acts(rows, db, shell, store).run(a_launch(store, clone))
+    assert line == "ACME-1: Linear has not taken the claim on ACME-1 yet"
+    assert shell.launches() == [] and NAME in rows.hands() and asks.HAND_START in kinds(db)
+
+
+def test_a_queued_claim_then_taken_leaves_nothing_of_the_launch(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    queue_claims(store)
+    action = a_launch(store, clone)
+    assert acts(rows, db, Shell(), store).run(action) is not None
+    store.assign("s1", "bob")
+    assert acts(rows, db, Shell(), store).run(action) == "ACME-1: ACME-1 was just taken by bob"
+    assert rows.hands() == {} and kinds(db) == []
+
+
+def test_a_queued_claim_retried_keeps_the_tenure_it_was_written_with(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    bobs(store)
+    queued = queue_claims(store)
+    for _ in range(2):
+        assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is not None
+    assert [record.data[claims.TENURE] for _, record in queued] == [2]
+
+
+def test_a_launch_starts_its_hand_once_its_queued_claim_lands(clone: Path, rows: LocalState, db: Path):
+    store, shell = building(), Shell()
+    queue_claims(store)
+    assert acts(rows, db, shell, store).run(a_launch(store, clone)) is not None
+    del store.put_record
+    assert acts(rows, db, shell, store).run(a_launch(store, clone)) is None
+    assert len(shell.launches()) == 1 and claims.tenure(store.records("s1")) == 1
+    assert rows.get("launching:" + NAME) is None
 
 
 def taken(store: FakeStore, clone: Path) -> Launch:

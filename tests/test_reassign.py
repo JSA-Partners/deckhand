@@ -466,15 +466,20 @@ def queue_claims(store: FakeStore) -> list[tuple[str, Record]]:
     return queued
 
 
-def test_a_tie_on_the_version_my_queued_claim_was_written_at_is_no_handover(clone: Path, tmp_path: Path):
+def test_a_claim_tied_with_mine_at_its_version_starts_the_hand_and_is_no_handover(clone: Path, tmp_path: Path):
     store = building()
-    queue_claims(store)
-    db = tmp_path / "deckhand.db"
+    put = store.put_record
+
+    def tied(issue: str, record: Record) -> int:
+        if record.kind != claims.KIND:
+            return put(issue, record)
+        return put(issue, replace(record, data=record.data | {"by": "bob", "name": "bob"}))
+
+    store.put_record = tied
+    db, shell = tmp_path / "deckhand.db", Shell()
     with LocalState(db) as rows:
-        assert Acts(rows, LocalRecords(db), lambda: store, Shell()).run(launch(store, clone)) is None
-    del store.put_record
-    store.put_record("s1", claimed("bob"))
-    assert landed_at(store) == 1
+        assert Acts(rows, LocalRecords(db), lambda: store, shell).run(launch(store, clone)) is None
+    assert len(shell.launches()) == 1 and landed_at(store) == 1
     assert not reassign.handed_back([*store.records("s1"), *LocalRecords(db).records("s1")], ME)
 
 
