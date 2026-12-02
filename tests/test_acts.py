@@ -26,6 +26,7 @@ from deckhand import (
 from deckhand.actions import Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
+from deckhand.lines import Lines, Waiting
 from deckhand.policy import Policy
 from deckhand.reading import Reading
 from deckhand.reconcile import Facts, reconcile
@@ -290,9 +291,19 @@ def test_a_claim_retried_after_a_failure_starts_a_tenure_of_its_own(clone: Path,
 def test_a_launch_whose_claim_is_queued_starts_no_hand_and_keeps_its_start(clone: Path, rows: LocalState, db: Path):
     store, shell = building(), Shell()
     queue_claims(store)
-    line = acts(rows, db, shell, store).run(a_launch(store, clone))
-    assert line == "ACME-1: Linear has not taken the claim on ACME-1 yet"
+    assert acts(rows, db, shell, store).run(a_launch(store, clone)) is Waiting.CLAIM
     assert shell.launches() == [] and NAME in rows.hands() and asks.HAND_START in kinds(db)
+
+
+def test_a_launch_waiting_on_its_queued_claim_shows_no_failure_and_never_backs_off(
+    clone: Path, rows: LocalState, db: Path
+):
+    store, lines = building(), Lines()
+    queue_claims(store)
+    for now in (100.0, 101.0):
+        action = a_launch(store, clone)
+        lines.heard(action, acts(rows, db, Shell(), store).run(action), now)
+    assert (lines.failed(), lines.newest()) == ({}, "")
 
 
 def test_a_queued_claim_then_taken_leaves_nothing_of_the_launch(clone: Path, rows: LocalState, db: Path):

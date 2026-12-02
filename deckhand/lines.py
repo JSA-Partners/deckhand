@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 
 from deckhand import fleet
 from deckhand.actions import Action, Attach, Flush, Launch, PutDocument, Remove, Resume, Stop
@@ -12,6 +13,14 @@ LAUNCH = f"{START}:Launch"
 # Only a write that lands clears a failed mirror. A flush backs off per issue inside the store.
 MIRRORS = (Attach.__name__, PutDocument.__name__)
 FLUSH = Flush.__name__
+
+
+# A launch whose claim Linear has not taken yet is no failure: it is retried next tick, unshown and with no backoff.
+class Waiting(Enum):
+    CLAIM = "claim"
+
+
+Heard = str | Waiting | None
 
 
 @dataclass(frozen=True)
@@ -45,8 +54,11 @@ class Lines:
     def clear(self, key: str) -> None:
         self._held.pop((key, "", ""), None)
 
-    def heard(self, action: Action, line: str | None, now: float) -> None:
+    def heard(self, action: Action, line: Heard, now: float) -> None:
         key = _key(action)
+        if isinstance(line, Waiting):
+            self._forget(key)
+            return
         if line is None:
             self._forget(key)
             if isinstance(action, Stop | Launch) and action.say:

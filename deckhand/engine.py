@@ -30,7 +30,7 @@ from deckhand import (
 )
 from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Resume, Stop
 from deckhand.linear.client import LinearError
-from deckhand.lines import Lines, Stories
+from deckhand.lines import Heard, Lines, Stories
 from deckhand.linker import Linked
 from deckhand.reading import Reading
 from deckhand.reconcile import Facts, reconcile
@@ -74,7 +74,7 @@ class Works(Protocol):
 
     def busy(self) -> frozenset[str]: ...
 
-    def results(self) -> list[tuple[Action, str | None]]: ...
+    def results(self) -> list[tuple[Action, Heard]]: ...
 
     def stop(self) -> None: ...
 

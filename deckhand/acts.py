@@ -7,6 +7,7 @@ from pathlib import Path
 from deckhand import answers, asks, claims, config, features, fleet, git, launch, ops, queue, reassign, strays, wakes
 from deckhand.actions import Action, Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.linear.client import LinearError
+from deckhand.lines import Heard, Waiting
 from deckhand.policy import Policy
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -49,6 +50,10 @@ def _one_line(text: str) -> str:
     return "; ".join(line.strip() for line in text.splitlines() if line.strip())
 
 
+class _Queued(Exception):
+    pass
+
+
 def _heard_not(state: LocalState, seqs: Sequence[int]) -> None:
     pending = {m.seq for m in state.pending()}
     state.put(UNHEARD, {"seqs": sorted((unheard(state) | set(seqs)) & pending)})
@@ -70,11 +75,13 @@ class Acts:
         self._app = app or person
         self._claude_checked = False
 
-    def run(self, action: Action) -> str | None:
+    def run(self, action: Action) -> Heard:
         try:
             if isinstance(action, Flush):
                 return self._flush(action)
             self._run(action)
+        except _Queued:
+            return Waiting.CLAIM
         except Refusal as refusal:
             problem = refusal.rule
         except git.GitError as error:
@@ -226,7 +233,7 @@ class Acts:
         landed = claims.latest(person.records(story["id"]), draft=action.kind == queue.DRAFT_HAND)
         if landed is None or landed.data.get("by") != action.me or landed.seq < version:
             self._state.put(key, made)
-            raise Refusal(f"Linear has not taken the claim on {action.ref} yet{self._kept(action)}")
+            raise _Queued
         self._state.drop(key)
         self._records.drop(story["id"], reassign.TRIED, story["id"])
         if action.kind != queue.DRAFT_HAND:

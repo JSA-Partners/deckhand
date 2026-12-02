@@ -26,6 +26,7 @@ from deckhand import (
 from deckhand.actions import Launch, Leave, Remove, Resume, Stop
 from deckhand.acts import Acts
 from deckhand.linear.client import LinearError
+from deckhand.lines import Waiting
 from deckhand.reconcile import reconcile
 from deckhand.records import HAND, Record
 from deckhand.store.fake import FakeStore
@@ -479,7 +480,7 @@ def test_a_claim_tied_with_my_queued_one_is_waited_out_on_a_tenure_of_its_own(cl
     db, shell = tmp_path / "deckhand.db", Shell()
     with LocalState(db) as rows:
         acts = Acts(rows, LocalRecords(db), lambda: store, shell)
-        assert acts.run(launch(store, clone)) == "ACME-1: Linear has not taken the claim on ACME-1 yet"
+        assert acts.run(launch(store, clone)) is Waiting.CLAIM
         del store.put_record
         assert acts.run(launch(store, clone)) is None
     mine = claims.latest(store.records("s1"))
@@ -498,8 +499,7 @@ def test_a_fresh_launch_waits_for_its_claim_to_land_and_keeps_its_ref(clone: Pat
         rows.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, str(clone / ".worktrees" / OLD))
         rows.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
         acts = Acts(rows, LocalRecords(db), lambda: store, shell)
-        line = acts.run(fresh(store, clone))
-        assert line == f"ACME-1: Linear has not taken the claim on ACME-1 yet; earlier local work is kept at {BACKUP}"
+        assert acts.run(fresh(store, clone)) is Waiting.CLAIM
         assert shell.launches() == [] and rows.hands()["hand-ACME-1"].short == "id-ACME-1"
         assert reassign.STOPPED in [r.kind for r in LocalRecords(db).records("s1")]
         del store.put_record
@@ -553,7 +553,7 @@ def test_a_fresh_launch_completes_on_the_tick_after_its_claim_lands(clone: Path,
 
         for _ in range(2):
             [(first, line)] = [(a, line) for a, line in tick() if isinstance(a, Launch)]
-            assert first.backup == BACKUP and line is not None and line.endswith(f"kept at {BACKUP}")
+            assert (first.backup, line) == (BACKUP, Waiting.CLAIM)
         del store.put_record
         [(issue, claim)] = queued
         store.put_record(issue, claim)
