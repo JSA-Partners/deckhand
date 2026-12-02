@@ -78,9 +78,20 @@ def test_claim_writes_a_claim_record_with_the_branch():
 def test_a_draft_claim_writes_its_record_and_assigns_nobody():
     store = store_with_story()
     claims.claim(store, store.issue("s1"), "ann", "Ann", BRANCH, "draft", 1)
-    held = claims.latest(store.records("s1"))
-    assert store.issue("s1")["assignee"] is None and store.writes == [("put_record", "s1", claims.KIND, "s1")]
+    held = claims.latest(store.records("s1"), draft=True)
+    assert claims.latest(store.records("s1")) is None
+    assert store.issue("s1")["assignee"] is None and store.writes == [("put_record", "s1", claims.KIND, "s1:draft")]
     assert held is not None and (held.data["by"], held.data["launch"]) == ("ann", "draft")
+
+
+def test_a_draft_claim_from_a_stale_read_refuses_a_story_now_someone_elses():
+    store = store_with_story()
+    seen = store.issue("s1")
+    store.assign("s1", "bob")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^ACME-1 was just taken by bob$"):
+        claims.claim(store, seen, "ann", "Ann", BRANCH, "draft", 1)
+    assert store.writes == []
 
 
 def test_a_build_claim_after_a_draft_claim_assigns_its_operator():
@@ -102,6 +113,8 @@ def test_an_unassigned_story_is_held_only_under_the_readers_own_draft_claim():
     claims.claim(store, store.issue("s1"), "bob", "Bob", BRANCH, "story", 2)
     records = store.records("s1")
     assert claims.holds(store.issue("s1"), records, "bob") and not claims.holds(store.issue("s1"), records, "ann")
+    unassigned = {**store.issue("s1"), "assignee": None, "assignee_name": None}
+    assert not claims.holds(unassigned, records, "ann")
 
 
 def test_owned_now_refuses_anyone_but_the_assignee_read_now():

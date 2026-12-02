@@ -217,10 +217,11 @@ class Acts:
                 self._unmake(action.clone, worktree, branch, story["id"], tracked)
             raise Refusal(refusal.rule + self._kept(action)) from None
         # Others must see the claim before a fresh hand starts; a queued one is sent and the start tried again.
-        landed = claims.latest(person.records(story["id"]))
+        landed = claims.latest(person.records(story["id"]), draft=action.kind == queue.DRAFT_HAND)
         if action.backup and (landed is None or landed.data.get("by") != action.me or landed.seq < version):
             raise Refusal(f"Linear has not taken the claim on {action.ref} yet{self._kept(action)}")
-        self._records.put_record(story["id"], reassign.seen(story["id"], version))
+        if action.kind != queue.DRAFT_HAND:
+            self._records.put_record(story["id"], reassign.seen(story["id"], version))
         if any(r.kind == reassign.STOPPED for r in self._records.records(story["id"])):
             self._records.drop(story["id"], reassign.STOPPED, story["id"])
         return command

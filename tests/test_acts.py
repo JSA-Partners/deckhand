@@ -97,23 +97,28 @@ def test_a_draft_launch_claims_the_story_and_leaves_it_unassigned(clone: Path, r
     draft = Launch(NAME, "ACME-1", queue.DRAFT_HAND, clone, story(store, "ACME-1"), ME, False)
     assert acts(rows, db, shell, store).run(draft) is None
     [(argv, _)] = shell.launches()
-    held = claims.latest(store.records("s1"))
+    held = claims.latest(store.records("s1"), draft=True)
     assert argv[-1] == "/deckhand:draft ACME-1" and store.issue("s1")["assignee"] is None
     assert held is not None and (held.data["by"], held.data["launch"]) == (ME, queue.DRAFT_HAND)
 
 
+@pytest.mark.parametrize("legacy", [False, True])
 def test_a_build_launch_after_the_owners_draft_claim_takes_the_story_on_its_own_branch(
-    clone: Path, rows: LocalState, db: Path
+    clone: Path, rows: LocalState, db: Path, legacy: bool
 ):
     store, shell = building(), Shell()
     owner = store.operator("viewer-9", "Owner")
-    claims.claim(owner, owner.issue("s1"), "viewer-9", "Owner", "owner-draft", queue.DRAFT_HAND, 1)
+    if legacy:
+        data = {"by": "viewer-9", "name": "Owner", "branch": "owner-draft", "launch": queue.DRAFT_HAND}
+        owner.put_record("s1", Record(claims.KIND, "s1", "viewer-9", claims.AUTHOR, data | {claims.TENURE: 1}))
+    else:
+        claims.claim(owner, owner.issue("s1"), "viewer-9", "Owner", "owner-draft", queue.DRAFT_HAND, 1)
     assert acts(rows, db, shell, store).run(a_launch(store, clone)) is None
     held = claims.latest(store.records("s1"))
     worktree = clone.joinpath(*WORKTREE[1:])
     assert ["git", "worktree", "add", "-b", "acme-1-orders", str(worktree), "origin/HEAD"] in argvs(shell)
     assert store.issue("s1")["assignee"] == ME and held is not None
-    assert (held.data["by"], held.data["launch"], held.data[claims.TENURE]) == (ME, queue.STORY_HAND, 2)
+    assert (held.data["by"], held.data["launch"], held.data[claims.TENURE]) == (ME, queue.STORY_HAND, 1)
 
 
 @pytest.mark.parametrize("spiked", [False, True])

@@ -11,6 +11,7 @@ from deckhand import (
     asks,
     claims,
     config,
+    drafts,
     features,
     fleet,
     git,
@@ -378,6 +379,30 @@ def held_and_signed(store: FakeStore) -> tuple[bool, bool]:
     return implplan.held(records, found) is not None, signoff.signed(records, "s1") is not None
 
 
+def test_a_stale_draft_claim_landing_after_my_build_claim_is_no_handover(clone: Path, monkeypatch: pytest.MonkeyPatch):
+    store = came_back()
+    claims.claim(store, story(store, "ACME-1"), ME, ME, "acme-1-orders", queue.STORY_HAND, 1)
+    store.put_record("s1", reassign.seen("s1", landed_at(store)))
+    planned_and_signed(store)
+    owner = store.operator("viewer-9", "Owner")
+    monkeypatch.setattr(owner, "assignee", lambda issue: None)
+    stale = {**story(owner, "ACME-1"), "assignee": None, "assignee_name": None}
+    claims.claim(owner, stale, "viewer-9", "Owner", "owner-draft", queue.DRAFT_HAND, 1)
+    assert reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),)), store) == [nudge(store)]
+    assert held_and_signed(store) == (True, True)
+    records = store.records("s1")
+    assert (drafts.built(records), drafts.writing(records)) == (True, False)
+
+
+def test_a_draft_claim_in_the_build_claims_place_names_no_owner_branch_or_handover():
+    store = building()
+    data = {"by": "viewer-9", "name": "Owner", "branch": "owner-draft", "launch": queue.DRAFT_HAND}
+    store.put_record("s1", Record(claims.KIND, "s1", "viewer-9", claims.AUTHOR, data))
+    records = store.records("s1")
+    assert claims.latest(records) is None and reassign.branch(story(store, "ACME-1"), records) is None
+    assert not reassign.handed_back(records, ME)
+
+
 @pytest.mark.parametrize("bob_claims", [False, True])
 def test_a_plan_and_sign_off_from_before_a_handover_never_count_after_it(clone: Path, tmp_path: Path, bob_claims: bool):
     store = building()
@@ -408,7 +433,7 @@ def test_a_relaunch_and_a_claim_tie_keep_the_tenure_and_the_plan(clone: Path, tm
         store.put_record("s1", replace(claimed("bob"), data=claimed("bob").data | {claims.TENURE: tie}))
         assert held_and_signed(store) == (True, True)
         assert acts.run(replace(launch(store, clone, restart=True), kind=queue.DRAFT_HAND)) is None
-    latest = claims.latest(store.records("s1"))
+    latest = claims.latest(store.records("s1"), draft=True)
     assert latest is not None and latest.data["by"] == ME and latest.data["launch"] == queue.DRAFT_HAND
     assert claims.stamp(store.records("s1")) == {claims.TENURE: tie}
     assert held_and_signed(store) == (True, True)

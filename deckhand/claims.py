@@ -43,17 +43,21 @@ def _drafts(launch: object) -> bool:
 def holds(story: dict, records: list[Record], me: str) -> bool:
     if story["assignee"] is not None:
         return story["assignee"] == me
-    held = latest(records)
-    return held is not None and held.data.get("by") == me and _drafts(held.data.get("launch"))
+    held = latest(records, draft=True)
+    return latest(records) is None and held is not None and held.data.get("by") == me
 
 
 # Linear has no conditional update, so the claim reads the assignee uncached and trusts the assignment's response.
-def _assign(person: Store, story: dict, me: str) -> None:
+def _check(person: Store, story: dict, me: str) -> str | None:
     owned(story, me)
-    ref = story["identifier"]
     who = person.assignee(story["id"])
     if who not in (None, me):
-        raise Refusal(f"{ref} was just taken by {_name(person, story, who)}")
+        raise Refusal(f"{story['identifier']} was just taken by {_name(person, story, who)}")
+    return who
+
+
+def _assign(person: Store, story: dict, me: str, who: str | None) -> None:
+    ref = story["identifier"]
     if who != me:
         who = person.assign(story["id"], me)
         if who is None:
@@ -62,12 +66,15 @@ def _assign(person: Store, story: dict, me: str) -> None:
             raise Refusal(f"{ref} was just taken by {_name(person, story, who)}")
 
 
-# A draft hand only plans, so its claim leaves the story unassigned for whoever crews the build.
+# A draft claim keeps a subject of its own and assigns nobody, so it never takes the place of a build claim.
 def claim(person: Store, story: dict, me: str, name: str, branch: str, launch: str, tenure: int) -> int:
-    if not _drafts(launch):
-        _assign(person, story, me)
+    who = _check(person, story, me)
+    draft = _drafts(launch)
+    if not draft:
+        _assign(person, story, me, who)
     data = {"by": me, "name": name, "branch": branch, "launch": launch, TENURE: tenure}
-    return ops.ensure_record(person, story["id"], Record(KIND, story["id"], me, AUTHOR, data))
+    subject = f"{story['id']}:{launch}" if draft else story["id"]
+    return ops.ensure_record(person, story["id"], Record(KIND, subject, me, AUTHOR, data))
 
 
 def owned_now(store: Store, story: dict, me: str) -> None:
@@ -78,10 +85,10 @@ def owned_now(store: Store, story: dict, me: str) -> None:
         raise Refusal(f"{story['identifier']} belongs to {_name(store, story, who)}")
 
 
-def latest(records: list[Record]) -> Record | None:
-    return max(
-        (r for r in records if r.kind == KIND), key=lambda r: (r.seq, r.at, str(r.data.get("by", ""))), default=None
-    )
+# A draft claim never moves the assignee, so only a build claim says whose build a story is.
+def latest(records: list[Record], draft: bool = False) -> Record | None:
+    held = (r for r in records if r.kind == KIND and _drafts(r.data.get("launch")) == draft)
+    return max(held, key=lambda r: (r.seq, r.at, str(r.data.get("by", ""))), default=None)
 
 
 def local_me(state_dir: Path | None = None) -> str | None:

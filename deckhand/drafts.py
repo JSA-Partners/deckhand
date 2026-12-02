@@ -19,21 +19,21 @@ def untaken(records: list[Record]) -> Record | None:
 
 
 # A claim names the hand it started on any machine; a hand start is only this machine's.
-def _claimed(records: list[Record]) -> str | None:
+def _claimed(records: list[Record]) -> bool:
     held = claims.latest(records)
-    launch = held.data.get("launch") if held is not None else None
-    return launch if isinstance(launch, str) else None
+    return held is not None and held.data.get("launch") == queue.STORY_HAND
 
 
 def built(records: list[Record]) -> bool:
     started = any(r.kind == asks.HAND_START and r.data.get("kind") == queue.STORY_HAND for r in records)
-    return started or _claimed(records) == queue.STORY_HAND
+    return started or _claimed(records)
 
 
 def writing(records: list[Record]) -> bool:
-    launch = _claimed(records)
-    if launch is not None:
-        return launch == queue.DRAFT_HAND
+    if _claimed(records):
+        return False
+    if claims.latest(records, draft=True) is not None:
+        return True
     return queue.last_start(records, queue.DRAFT_HAND) is not None
 
 

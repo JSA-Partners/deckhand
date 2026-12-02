@@ -233,6 +233,18 @@ def test_a_chore_launch_with_no_parsed_id_does_not_leave_within_the_grace(clone:
     assert [type(action).__name__ for action in late] == ["Leave"]
 
 
+def test_an_idle_draft_hand_is_nudged_on_a_story_its_claim_left_unassigned(clone: Path):
+    store = drafting_approved()
+    store.assign("s2", "someone-else")
+    store.relate("s1", "s2")
+    claims.claim(store, store.issue("s1"), ME, ME, "acme-1-orders", queue.DRAFT_HAND, 1)
+    idle, name = row("ACME-1", "idle", "idle"), frozenset({"hand-ACME-1"})
+    hand = held(kind=queue.DRAFT_HAND, turn_ended=at(T - 200))
+    found = reconcile(facts(store, idle, hands=(hand,), idle=name), store)
+    assert store.issue("s1")["assignee"] is None
+    assert [(a.name, a.kind) for a in found if isinstance(a, Post)] == [("hand-ACME-1", wakes.NUDGE)]
+
+
 def test_an_idle_chore_hand_past_its_nudge_is_stopped(clone: Path):
     store = released(CHORES[:1])
     started(store)
