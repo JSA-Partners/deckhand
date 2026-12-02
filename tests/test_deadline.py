@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from deckhand import crew, deadline, decisions, features, queue, settings
+from deckhand import crew, deadline, decisions, features, merged, queue, settings
 from deckhand.questions import as_tool_input
 from deckhand.records import Record
 from deckhand.store.fake import FakeStore
@@ -63,3 +63,17 @@ def test_before_the_deadline_the_dialog_offers_keep_building():
         described = dict(zip(deadline.OPTIONS_EARLY, deadline.DESCRIPTIONS, strict=True))
         assert [o["description"] for o in asked["options"]] == [described[o] for o in options]
         assert asked["question"].startswith("Cut or reshape the open stories of Alpha? [")
+
+
+def test_a_story_merged_on_github_while_linear_lags_is_neither_counted_open_nor_cut():
+    store = owned()
+    store.assign("s1", ME)
+    data = {"answer": "Sign off", "by": ME, "repo": "acme/widgets"}
+    store.put_record("s1", Record("sign-off", "s1", "c2:v", "person:s", data))
+    [issue] = store.issues(["s1"])
+    merged.settle(store, issue, {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "headRefOid": "c2"})
+    [one] = deadline.items(store, "ACME", feature(store), ME, OVER)
+    assert one.lines[0] == "Alpha passed its 7-day budget with 1 story open"
+    made = deadline.made(store, "ACME", feature(store), deadline.CUT, ME, "n1", OVER)
+    assert made["stories"] == ["s2"]
+    assert [s["id"] for s in store.project_issues(P1)] == ["s1"]
