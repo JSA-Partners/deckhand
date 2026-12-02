@@ -214,8 +214,11 @@ class Acts:
             self._records.drop(story["id"], reassign.STOPPED, story["id"])
         return command
 
-    # The old row stays until the claim lands, so a retried start keeps the name of the ref it kept.
+    # The old row lasts until the claim lands, so a retry names the same ref; a new hand reads contexts, not mail.
     def _fresh(self, action: Launch, issue: str, worktree: str) -> None:
+        old = self._state.pending(action.name)
+        if old:
+            self._state.ack(action.name, old[-1].seq)
         self._state.forget(action.name)
         self._state.want(action.name, action.ref, issue, action.kind, worktree)
 

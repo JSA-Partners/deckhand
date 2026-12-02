@@ -282,3 +282,22 @@ def test_a_fresh_launch_retried_after_a_linear_error_names_the_same_kept_ref(clo
         hands = tuple(rows.hands().values())
     found = reconcile(facts(store, hands=hands), store)
     assert [a.backup for a in found if isinstance(a, Launch)] == [BACKUP]
+
+
+def test_a_landed_fresh_launch_settles_the_old_hands_mail_and_takes_later_mail(clone: Path, tmp_path: Path):
+    store = came_back(ME, "bob")
+    db = tmp_path / "deckhand.db"
+    with LocalState(db) as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, str(clone / ".worktrees" / OLD))
+        rows.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
+        for kind in (asks.ANSWER, "nudge", "sync"):
+            rows.post(f"{kind}:old", "hand-ACME-1", kind, f"old {kind}")
+        assert Acts(rows, LocalRecords(db), lambda: store, Shell(branches=(OLD,))).run(fresh(store, clone)) is None
+        assert rows.pending("hand-ACME-1") == []
+        rows.post("wake:new", "hand-ACME-1", asks.ANSWER, "new")
+        rows.adopt("hand-ACME-1", "1444880d", "sid-new")
+        pending, hands = tuple(rows.pending()), tuple(rows.hands().values())
+    stopped = row("ACME-1", "stopped") | {"id": "1444880d", "sessionId": "sid-new"}
+    found = reconcile(facts(store, stopped, hands=hands, pending=pending), store)
+    [resume] = [action for action in found if isinstance(action, Resume)]
+    assert (resume.session, resume.seqs) == ("sid-new", tuple(m.seq for m in pending))
