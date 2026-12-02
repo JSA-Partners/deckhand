@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 
 from deckhand import crew, features, ops, startable
+from deckhand.features import FEATURE_LABEL
+from deckhand.ops import create_id
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
@@ -139,3 +141,14 @@ def test_a_lead_with_no_name_reads_as_a_teammate_wherever_the_owner_is_named():
     with pytest.raises(Refusal) as refusal:
         crew.planned(store, "ACME", BEA)
     assert refusal.value.rule == "only a teammate, who owns Alpha, plans it"
+
+
+def test_a_map_goes_to_the_one_open_feature_the_person_plans():
+    store = owned(BEA)
+    mine = create_id("ACME:Beta", "feature")
+    store.create_project(mine, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(mine, "2026-11-30", "2026-12-07")
+    assert crew.mapped(store, "ACME", ME).project["id"] == mine
+    store.set_project_lead(mine, CY)
+    with pytest.raises(Refusal, match=f"^you plan none of the open features: Beta \\({mine}\\), Alpha \\({P1}\\)$"):
+        crew.mapped(store, "ACME", ME)

@@ -9,7 +9,9 @@ from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
 from deckhand.store.open import Stores
 
-USAGE = "stories takes [--team-key KEY] on both verbs, --json on context only, and --file MAP.json on apply"
+USAGE = (
+    "stories takes [--team-key KEY] [--project ID] on both verbs, --json on context only, and --file MAP.json on apply"
+)
 MISSED_BY = ("rule", "example", "invariant", "spike", "external")
 _LISTS = ("depends_on", "unknowns", "new_here")
 _REQUIRED = ("key", "title", "outcome", "repository", "tier")
@@ -48,7 +50,7 @@ def _parse(args: list[str]) -> dict:
     for arg in rest:
         if arg == "--json":
             found["json"] = True
-        elif arg in ("--team-key", "--file"):
+        elif arg in ("--team-key", "--project", "--file"):
             found[arg[2:].replace("-", "_")] = next(rest, "")
         else:
             raise Refusal(f"unknown argument {arg}; {USAGE}")
@@ -263,7 +265,8 @@ class Stories:
     def context(self, args: list[str]) -> None:
         parsed = _parse(args)
         store = self._store_for_run()
-        feature = crew.planned(store, team_key(parsed), claims.here(self._stores.person))
+        me = claims.here(self._stores.person)
+        feature = crew.mapped(store, team_key(parsed), me, parsed.get("project", ""))
         facts = {
             "feature": feature.project["name"],
             "stories": len(feature.stories),
@@ -292,7 +295,8 @@ class Stories:
         store = self._store_for_run()
         team = team_key(parsed)
         me = claims.here(self._stores.person)
-        feature = crew.planned(store, team, me)
+        cut = tuple(e["cuts"] for e in entries if "cuts" in e)
+        feature = crew.mapped(store, team, me, parsed.get("project", ""), cut)
         self._refuse_running_spike(store, feature)
         known = store.repository_labels(team)
         for entry in entries:

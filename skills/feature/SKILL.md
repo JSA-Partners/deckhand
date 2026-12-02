@@ -32,9 +32,9 @@ At Facts, ask as a spike each fact that needs a command run, its one-line questi
 on it, then end the turn. On `deckhand: a spike was answered`, read it with
 `deckhand plan context spike KEY` and fold it in.
 
-Plan the stories from the fields `deckhand stories context` prints. Save the map with
-`deckhand stories apply --file MAP.json`, which names each REF; ask each item with
-`deckhand decide context decision-item ITEM --story REF`.
+Plan the stories from the fields `deckhand stories context [--project ID]` prints. Save the map
+with `deckhand stories apply --file MAP.json [--project ID]`, which names each REF; ask each item
+with `deckhand decide context decision-item ITEM --story REF`.
 
 Take each Draft, on `deckhand: a draft was saved`, with `deckhand draft apply REF take`,
 unasked. For a Change dropping a draft, run `deckhand draft apply REF drop`.

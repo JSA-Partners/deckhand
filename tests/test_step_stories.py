@@ -52,10 +52,10 @@ def setup() -> FakeStore:
     return store
 
 
-def run(store: FakeStore, tmp_path: Path, entries: object) -> None:
+def run(store: FakeStore, tmp_path: Path, entries: object, *more: str) -> None:
     path = tmp_path / "map.json"
     path.write_text(json.dumps(entries))
-    Stories(store).apply([*TEAM, "--file", str(path)])
+    Stories(store).apply([*TEAM, *more, "--file", str(path)])
 
 
 def test_map_creates_stubs_with_labels_and_blockers(tmp_path: Path):
@@ -547,4 +547,58 @@ def test_only_the_owner_maps_the_stories(tmp_path: Path):
     store.writes.clear()
     with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
         run(store, tmp_path, [entry("a")])
+    assert store.writes == []
+
+
+P2 = create_id("ACME:Beta", "feature")
+
+
+def two_open(tmp_path: Path) -> FakeStore:
+    store = setup()
+    store.set_project_lead(P1, "viewer-1")
+    run(store, tmp_path, [entry("a"), entry("c")])
+    approve(store, "a", "c")
+    store.create_project(P2, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(P2, "2026-11-30", "2026-12-07")
+    store.set_project_lead(P2, "viewer-1")
+    found, _ = features.open_features(store, "ACME")
+    assert [f.project["id"] for f in found] == [P2, P1]
+    store.writes.clear()
+    return store
+
+
+def test_a_discovered_story_lands_in_the_feature_of_the_story_it_cuts(tmp_path: Path):
+    store = two_open(tmp_path)
+    discovered = [entry("a"), entry("b", missed_by="example", cuts="c")]
+    run(store, tmp_path, discovered)
+    assert {s["id"] for s in store.project_issues(P1)} == {story_id("a"), story_id("b")}
+    assert store.project_issues(P2) == []
+    [record] = [r for r in store.records(story_id("b")) if r.kind == "discovered"]
+    assert record.data == {"missed_by": "example", "cuts": "c"}
+    store.writes.clear()
+    run(store, tmp_path, discovered)
+    assert store.writes == []
+
+
+def test_a_map_names_its_feature_with_project(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = two_open(tmp_path)
+    run(store, tmp_path, [entry("x")], "--project", P2)
+    assert [s["id"] for s in store.project_issues(P2)] == [create_id(P2, "story:x")]
+    capsys.readouterr()
+    Stories(store).context([*TEAM, "--project", P1, "--json"])
+    assert json.loads(capsys.readouterr().out)["feature"] == "Alpha"
+
+
+def test_a_map_with_two_features_open_and_none_named_is_refused(tmp_path: Path):
+    store = two_open(tmp_path)
+    many = f"^more than one feature you plan is open: Beta \\({P2}\\), Alpha \\({P1}\\); pass --project ID$"
+    for entries, more, match in [
+        ([entry("x")], (), many),
+        ([entry("b", missed_by="rule", cuts="ghost")], (), many),
+        ([entry("x")], ("--project", "nowhere"), "^no open feature has the id nowhere$"),
+    ]:
+        with pytest.raises(Refusal, match=match):
+            run(store, tmp_path, entries, *more)
+    with pytest.raises(Refusal, match=many):
+        Stories(store).context(TEAM)
     assert store.writes == []

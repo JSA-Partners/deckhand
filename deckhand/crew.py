@@ -59,6 +59,37 @@ def planned(store: Store, team: str, me: str) -> Feature:
     return feature
 
 
+def _names_key(feature: Feature, key: str) -> bool:
+    held = [r for found in feature.records.values() for r in found]
+    return any(r.kind == "stub" and r.subject == key for r in held) or any(
+        r.kind == "discovered" and r.data.get("cuts") == key for r in held
+    )
+
+
+# A story map may land in any feature the person plans, so a second one open needs the project named.
+def mapped(store: Store, team: str, me: str, project: str = "", cuts: tuple[str, ...] = ()) -> Feature:
+    found, _ = features.open_features(store, team)
+    if project:
+        named = next((f for f in found if f.project["id"] == project), None)
+        if named is None:
+            raise Refusal(f"no open feature has the id {project}")
+        only_planner(named, me)
+        return named
+    mine = [f for f in found if plans(f, me)]
+    if len(mine) > 1:
+        mine = [f for f in mine if any(_names_key(f, key) for key in cuts)] or mine
+    if len(mine) == 1:
+        return mine[0]
+    if not found:
+        raise Refusal("no feature is open")
+    if len(found) == 1:
+        only_planner(found[0], me)
+    names = ", ".join(features.describe(f.project) for f in mine or found)
+    if not mine:
+        raise Refusal(f"you plan none of the open features: {names}")
+    raise Refusal(f"more than one feature you plan is open: {names}; pass --project ID")
+
+
 def role(feature: Feature, me: str | None) -> str:
     return PLANS if plans(feature, me) else CREWS if crews(feature, me) else ""
 
