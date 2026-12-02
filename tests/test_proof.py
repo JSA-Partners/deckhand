@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from deckhand import models, proof
 from deckhand.commands import Command, Outcome
-from deckhand.policy import ModelTools, Policy
+from deckhand.policy import ContractTools, ModelTools, Policy
 from deckhand.records import Record
 from deckhand.step import Refusal
 from tests.test_models import layout, member, model, shape, with_model
@@ -305,3 +306,68 @@ def test_a_plan_without_a_tier_three_story_reads_no_dependencies(tmp_path: Path,
     assert read == []
     carried_by_b(tmp_path)
     assert read == ["edges"]
+
+
+CONTRACT = ContractTools("make contract", "make contract-test")
+CHANGED = "contract.generate changed the worktree; commit what it generates"
+
+
+def crossing(tmp_path: Path, **over: object) -> proof.Plan:
+    stories = [member("a", 1), member("b", 2, "gadgets")]
+    store, feature = layout(stories, {}, [("b", "a")])
+    return proof.plan(policy(**over), store, feature, stories[0], tmp_path)
+
+
+def test_a_crossing_story_runs_its_contract_after_its_checks(tmp_path: Path):
+    found = crossing(tmp_path, contract=CONTRACT)
+    assert [(c.key, c.run) for c in found.commands] == [
+        ("checks", "make lint"),
+        ("contract.generate", "make contract"),
+        ("contract.test", "make contract-test"),
+    ]
+    assert (found.peers, found.gaps) == (["gadgets"], [])
+    assert proof.runs(found, policy(contract=CONTRACT))[-1] == {
+        "key": "contract.test",
+        "command": "contract.test of gadgets at origin/HEAD against this worktree",
+    }
+
+
+def test_a_crossing_story_without_a_contract_table_is_a_gap(tmp_path: Path):
+    found = crossing(tmp_path)
+    assert found.gaps == ["contract.test is not set in .claude/deckhand.toml of clone widgets"]
+    assert [c.key for c in found.commands] == ["checks"]
+
+
+def status(changed: bool):
+    def runner(argv, cwd=None, stdin=None):
+        out = " M api.json\n" if changed and argv[:2] == ["git", "status"] else ""
+        return subprocess.CompletedProcess(argv, 0, out, "")
+
+    return runner
+
+
+def passing(command: Command) -> Outcome:
+    return Outcome(command, 0, "")
+
+
+def test_a_generate_that_changes_the_worktree_fails_before_the_test(tmp_path: Path):
+    found = crossing(tmp_path, contract=CONTRACT)
+    changed = proof.run(found, policy(contract=CONTRACT), tmp_path, passing, status(True))
+    assert [(o.command.key, o.passed, o.tail) for o in changed] == [
+        ("checks", True, ""),
+        ("contract.generate", False, CHANGED),
+    ]
+    clean = proof.run(found, policy(contract=CONTRACT), tmp_path, passing, status(False))
+    assert [o.command.key for o in clean] == ["checks", "contract.generate", "contract.test"]
+
+
+def test_build_context_names_the_crossing(tmp_path: Path):
+    found = crossing(tmp_path, contract=CONTRACT)
+    facts = proof.context(found, [])
+    assert facts["crossing"] == {"peers": ["gadgets"], "generate": "make contract", "test": "make contract-test"}
+    assert proof.lines(found, []) == [
+        "This story crosses to gadgets: write the contract source from the Contract above, run contract.generate"
+        " and commit what it makes. Checks run contract.test here and each other side's contract.test at its"
+        " default branch against this worktree."
+    ]
+    assert proof.context(lean_plan(tmp_path, None), [])["crossing"] is None

@@ -3,14 +3,17 @@ from __future__ import annotations
 import contextlib
 import os
 import secrets
-from dataclasses import dataclass
+from collections.abc import Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from deckhand import commands, launch, models, tiers, versions
+from deckhand import commands, config, contracts, git, launch, models, tiers, versions
+from deckhand.contracts import Side
 from deckhand.models import Model
-from deckhand.policy import Policy, key_gap
+from deckhand.policy import ORIGIN, Policy, key_gap
 from deckhand.step import Refusal
 
 if TYPE_CHECKING:
@@ -24,6 +27,12 @@ LEAN = (
     "At tier 4, write the Lean proof and a property-based test against a reference implementation;"
     " checks run them with the commands listed"
 )
+RECORDED = "the failure is recorded. Fix it and run checks again:\n"
+CHANGED = f"{contracts.GENERATE} changed the worktree; commit what it generates"
+CROSSING = (
+    "This story crosses to {labels}: write the contract source from the Contract above, run {generate} and commit"
+    " what it makes. Checks run {test} here and each other side's {test} at its default branch against this worktree."
+)
 
 
 @dataclass(frozen=True)
@@ -33,6 +42,7 @@ class Plan:
     models: dict[str, Model]
     gaps: list[str]
     lean: bool
+    peers: list[str] = field(default_factory=list)
 
 
 def _tools(policy: Policy, level: int, lean: bool) -> list[tuple[str, str]]:
@@ -55,7 +65,12 @@ def plan(policy: Policy, store: Store, feature: Feature, story: dict, worktree: 
         carried[story["identifier"]] = own
     gaps = [key_gap(LEAN_KEY, policy.repository_label)] if lean and not policy.tier_tools.get(tiers.LEAN) else []
     gaps += [key_gap(models.KEY, policy.repository_label)] if carried and policy.model is None else []
-    return Plan(story["identifier"], found, carried, gaps, lean)
+    peers = contracts.peers(store, feature, story)
+    if peers and policy.contract is None:
+        gaps.append(key_gap(contracts.TEST, policy.repository_label))
+    elif peers:
+        found += contracts.own(policy, policy.repository_label, worktree, peers)
+    return Plan(story["identifier"], found, carried, gaps, lean, peers)
 
 
 def _matches(worktree: Path, path: str, text: str) -> bool:
@@ -84,10 +99,31 @@ def ready(found: Plan, worktree: Path) -> None:
         raise Refusal("\n".join(refused))
 
 
-def run(found: Plan, policy: Policy, worktree: Path, runner: commands.Runner) -> list[commands.Outcome]:
+def sides(found: Plan, worktree: Path, label: str, runner: git.Runner = git.run) -> AbstractContextManager[list[Side]]:
+    clones = config.local().clones if found.peers else {}
+    return contracts.other_sides(found.peers, clones, worktree, label, runner)
+
+
+def _ran(
+    command: commands.Command, worktree: Path, runner: commands.Runner, git_runner: git.Runner
+) -> commands.Outcome:
+    outcome = runner(command)
+    if outcome.passed and command.key == contracts.GENERATE and git.dirty(worktree, git_runner):
+        return commands.Outcome(command, 1, CHANGED)
+    return outcome
+
+
+def run(
+    found: Plan,
+    policy: Policy,
+    worktree: Path,
+    runner: commands.Runner,
+    git_runner: git.Runner = git.run,
+    other: Sequence[Side] = (),
+) -> list[commands.Outcome]:
     ran: list[commands.Outcome] = []
     for command in found.commands:
-        ran.append(runner(command))
+        ran.append(_ran(command, worktree, runner, git_runner))
         if not ran[-1].passed:
             return ran
     for model in found.models.values():
@@ -96,7 +132,34 @@ def run(found: Plan, policy: Policy, worktree: Path, runner: commands.Runner) ->
         ran.append(models.main(model, policy.model, worktree, runner))
         if not ran[-1].passed:
             return ran
+    for side in other:
+        ran.append(runner(side.command))
+        if not ran[-1].passed:
+            return ran
     return ran
+
+
+def _side(other: Sequence[Side], outcome: commands.Outcome) -> Side | None:
+    return next((side for side in other if side.command == outcome.command), None)
+
+
+def crossed(other: Sequence[Side], ran: list[commands.Outcome]) -> list[dict]:
+    return [
+        {"label": side.label, "commit": side.commit, "passed": outcome.passed}
+        for outcome in ran
+        if (side := _side(other, outcome)) is not None
+    ]
+
+
+def refusal(failed: commands.Outcome, label: str, head: str, other: Sequence[Side]) -> str:
+    name, tail, side = failed.command.run, failed.tail, _side(other, failed)
+    if side is not None and failed.missing:
+        return f"{commands.missing_rule(failed, side.label)}: {name} at {side.commit}\n{tail}"
+    if failed.missing:
+        return f"{commands.missing_rule(failed, label)}: {name}\n{tail}"
+    if side is not None:
+        return f"{name} of clone {side.label} at {side.commit} failed against this worktree at {head}; {RECORDED}{tail}"
+    return f"{name} failed at {head}; {RECORDED}{tail}"
 
 
 def _union(found: Plan) -> dict[str, str]:
@@ -181,7 +244,10 @@ def runs(found: Plan, policy: Policy) -> list[dict]:
         listed += [
             {"key": models.KEY, "command": f"{policy.model.check} on the model of {ref}"} for ref in found.models
         ]
-    return listed
+    return listed + [
+        {"key": contracts.TEST, "command": f"{contracts.TEST} of {label} at {ORIGIN} against this worktree"}
+        for label in found.peers
+    ]
 
 
 def _own(found: Plan) -> dict | None:
@@ -191,8 +257,16 @@ def _own(found: Plan) -> dict | None:
     return {"states": model.states, "invariants": [{"name": i.name, "says": i.says} for i in model.invariants]}
 
 
+def _crossing(found: Plan) -> dict | None:
+    if not found.peers:
+        return None
+    named = {c.key: c.run for c in found.commands if c.key in (contracts.GENERATE, contracts.TEST)}
+    return {"peers": found.peers, "generate": named.get(contracts.GENERATE), "test": named.get(contracts.TEST)}
+
+
 def context(found: Plan, drifted: list[str]) -> dict:
     return {
+        "crossing": _crossing(found),
         "tools": [{"key": c.key, "command": c.run} for c in found.commands if c.key != CHECKS],
         "models": {ref: sorted(model.files) for ref, model in found.models.items()},
         "drift": drifted,
@@ -209,4 +283,8 @@ def lines(found: Plan, drifted: list[str]) -> list[str]:
     if own is not None:
         shown += ["states:", *(f"- {state}" for state in own["states"])]
         shown += ["invariants:", *(f"- {i['name']}: {i['says']}" for i in own["invariants"])]
-    return shown + ([LEAN] if found.lean else [])
+    shown += [LEAN] if found.lean else []
+    if found.peers:
+        labels = ", ".join(found.peers)
+        shown.append(CROSSING.format(labels=labels, generate=contracts.GENERATE, test=contracts.TEST))
+    return shown

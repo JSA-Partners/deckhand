@@ -12,7 +12,7 @@ from deckhand.steps.checks import Checks
 from deckhand.steps.review import Review
 from deckhand.store.fake import FakeStore
 from tests.origin import publish
-from tests.test_feature_approval import reapprove
+from tests.test_feature_approval import P1, reapprove
 from tests.test_step_build import BRANCH, Shell, labeled, repo, state
 from tests.test_step_review import TEAM, BranchGit, planned, raw, record_round
 
@@ -63,6 +63,7 @@ def test_checks_record_pins_head(tmp_path: Path, repo: Path):
         "tail": None,
         "commands": ["make lint", "make types"],
         "keys": ["checks", "checks"],
+        "sides": [],
     }
 
 
@@ -325,3 +326,169 @@ def test_checks_context_lists_every_command_apply_runs(tmp_path: Path, repo: Pat
     Checks(store, Shell(), repo, Commands()).context(["s1", *TEAM])
     out = capsys.readouterr().out
     assert "no checks are configured" not in out and "- tier_tools.3: tlc\n" in out
+
+
+CROSSING = (
+    'repository_label = "widgets"\nchecks = ["make lint"]\n'
+    '[contract]\ngenerate = "make contract"\ntest = "make contract-test"\n'
+)
+GADGETS = 'repository_label = "gadgets"\n[contract]\ngenerate = "make api"\ntest = "make api-test"\n'
+
+
+def crossing(store: FakeStore, tmp_path: Path, repo: Path) -> Path:
+    from deckhand import config
+
+    for label in ("widgets", "gadgets"):
+        if label not in store.repository_labels("ACME"):
+            store.add_repository_label("ACME", label)
+    store.create_issue("s3", "ACME", "Stock", "Outcome: stock is counted.", P1, ["gadgets"])
+    store.relate("s3", "s1")
+    reapprove(store)
+    (repo / ".claude" / "deckhand.toml").write_text(CROSSING)
+    gadgets = tmp_path / "gadgets"
+    publish(gadgets, {".claude/deckhand.toml": GADGETS})
+    config.config_dir().mkdir(parents=True, exist_ok=True)
+    (config.config_dir() / config.FILE).write_text(f'[clones]\ngadgets = "{gadgets}"\n')
+    return gadgets
+
+
+def routed(shell: Shell, repo: Path):
+    def runner(argv, cwd=None, stdin=None):
+        inside = cwd is not None and Path(cwd).is_relative_to(repo)
+        return shell(argv, cwd, stdin) if inside else git.run(argv, cwd, stdin)
+
+    return runner
+
+
+def worktrees(clone: Path) -> int:
+    return git.call(["git", "worktree", "list", "--porcelain"], clone, git.run).count("worktree ")
+
+
+def test_a_crossing_story_runs_both_sides_and_names_the_other_commit(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    gadgets = crossing(store, tmp_path, repo)
+    commands = Commands()
+    Checks(store, routed(Shell(), repo), repo, commands).apply(["s1", *TEAM])
+    worktree = repo / ".worktrees" / BRANCH
+    commit = git.call(["git", "rev-parse", "origin/HEAD"], gadgets, git.run).strip()
+    data = held(store).data
+    assert data["passed"] is True
+    assert data["keys"] == ["checks", "contract.generate", "contract.test", "contract.test"]
+    assert data["commands"] == ["make lint", "make contract", "make contract-test", "make api-test"]
+    assert data["sides"] == [{"label": "gadgets", "commit": commit, "passed": True}]
+    other = commands.ran[-1]
+    assert other.env == {"DECKHAND_CONTRACT_PEER": str(worktree), "DECKHAND_CONTRACT_PEER_LABEL": "widgets"}
+    assert not other.cwd.is_relative_to(repo) and not other.cwd.exists()
+    assert commands.ran[1].env["DECKHAND_CONTRACT_PEER"] == ""
+    assert worktrees(gadgets) == 1
+
+
+def test_a_story_that_crosses_nothing_records_no_sides(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    run(store, repo, Commands())
+    assert held(store).data["sides"] == []
+
+
+class Generating(Commands):
+    def __init__(self, shell: Shell) -> None:
+        super().__init__()
+        self.shell = shell
+
+    def __call__(self, command: Command) -> Outcome:
+        self.shell.dirty = self.shell.dirty or command.key == "contract.generate"
+        return super().__call__(command)
+
+
+def test_generate_that_changes_the_worktree_fails(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    crossing(store, tmp_path, repo)
+    shell = Shell()
+    commands = Generating(shell)
+    with pytest.raises(Refusal) as refused:
+        Checks(store, routed(shell, repo), repo, commands).apply(["s1", *TEAM])
+    changed = "contract.generate changed the worktree; commit what it generates"
+    assert str(refused.value).endswith(f"\n{changed}")
+    assert [c.run for c in commands.ran] == ["make lint", "make contract"]
+    data = held(store).data
+    assert (data["passed"], data["command"], data["tail"]) == (False, "make contract", changed)
+    assert (data["keys"], data["sides"]) == (["checks", "contract.generate"], [])
+
+
+def test_a_failed_other_side_fails_the_checks_and_blocks_the_sign_off(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from deckhand import signoff
+    from tests.test_step_signoff import gap_text, ready, sign, voids
+
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gadgets = crossing(store, tmp_path, repo)
+    commit = git.call(["git", "rev-parse", "origin/HEAD"], gadgets, git.run).strip()
+    with pytest.raises(Refusal) as refused:
+        Checks(store, routed(Shell(), repo), repo, Commands(failing="make api-test", output="schema differs")).apply(
+            ["s1", *TEAM]
+        )
+    assert str(refused.value) == (
+        f"make api-test of clone gadgets at {commit} failed against this worktree at c2; the failure is recorded."
+        " Fix it and run checks again:\nschema differs"
+    )
+    data = held(store).data
+    assert (data["passed"], data["command"], data["tail"]) == (False, "make api-test", "schema differs")
+    assert data["sides"] == [{"label": "gadgets", "commit": commit, "passed": False}]
+    [void] = voids(store)
+    assert void.data["reason"] == "checks failed: make api-test"
+    assert not signoff.current(store.records("s1"), "s1", "c2")
+    assert "checks are not passing at c2" in gap_text(store)
+    assert worktrees(gadgets) == 1
+
+
+def test_a_missing_command_on_the_other_side_names_that_clone(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    gadgets = crossing(store, tmp_path, repo)
+    commit = git.call(["git", "rev-parse", "origin/HEAD"], gadgets, git.run).strip()
+    commands = Commands(failing="make api-test", output="sh: make: command not found", code=127)
+    with pytest.raises(Refusal) as refused:
+        Checks(store, routed(Shell(), repo), repo, commands).apply(["s1", *TEAM])
+    assert str(refused.value) == (
+        "the command for contract.test in .claude/deckhand.toml of clone gadgets was not found (exit 127); "
+        f"install its tool or fix the key: make api-test at {commit}\nsh: make: command not found"
+    )
+
+
+def test_an_other_side_without_a_clone_refuses_before_any_write(tmp_path: Path, repo: Path):
+    from deckhand import config
+
+    store = labeled(tmp_path, repo)
+    gadgets = crossing(store, tmp_path, repo)
+    (config.config_dir() / config.FILE).write_text("")
+    commands, before = Commands(), list(store.writes)
+    with pytest.raises(Refusal) as refused:
+        Checks(store, routed(Shell(), repo), repo, commands).apply(["s1", *TEAM])
+    assert str(refused.value).startswith("no clone for gadgets in config.toml;")
+    assert commands.ran == [] and store.writes == before
+    assert worktrees(gadgets) == 1
+
+
+def test_an_other_side_without_a_contract_table_refuses_before_any_write(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    gadgets = crossing(store, tmp_path, repo)
+    publish(gadgets, {".claude/deckhand.toml": 'repository_label = "gadgets"\n'})
+    commands, before = Commands(), list(store.writes)
+    with pytest.raises(Refusal) as refused:
+        Checks(store, routed(Shell(), repo), repo, commands).apply(["s1", *TEAM])
+    assert str(refused.value) == "contract.test is not set in .claude/deckhand.toml of clone gadgets"
+    assert commands.ran == [] and store.writes == before
+    assert worktrees(gadgets) == 1
+
+
+def test_checks_context_lists_each_other_side(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
+    store = labeled(tmp_path, repo)
+    crossing(store, tmp_path, repo)
+    capsys.readouterr()
+    Checks(store, Shell(), repo, Commands()).context(["s1", *TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["runs"] == [
+        {"key": "checks", "command": "make lint"},
+        {"key": "contract.generate", "command": "make contract"},
+        {"key": "contract.test", "command": "make contract-test"},
+        {"key": "contract.test", "command": "contract.test of gadgets at origin/HEAD against this worktree"},
+    ]

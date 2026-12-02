@@ -375,6 +375,30 @@ def test_build_context_prints_the_spec_before_the_plan(tmp_path: Path, repo: Pat
     assert facts["decisions"] == []
 
 
+def test_build_context_names_the_contract_for_a_crossing_story(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_feature_approval import P1, reapprove
+
+    store = labeled(tmp_path, repo)
+    for label in ("widgets", "gadgets"):
+        if label not in store.repository_labels("ACME"):
+            store.add_repository_label("ACME", label)
+    store.create_issue("s3", "ACME", "Stock", "Outcome: stock is counted.", P1, ["gadgets"])
+    store.relate("s1", "s3")
+    reapprove(store)
+    (repo / ".claude" / "deckhand.toml").write_text(
+        'repository_label = "widgets"\n[contract]\ngenerate = "make contract"\ntest = "make contract-test"\n'
+    )
+    capsys.readouterr()
+    Build(store, Shell(), repo).context(["s1", *TEAM, "--json"])
+    facts = json.loads(capsys.readouterr().out)
+    assert facts["contract"] == "The Contract of Alpha."
+    assert facts["crossing"] == {"peers": ["gadgets"], "generate": "make contract", "test": "make contract-test"}
+    Build(store, Shell(), repo).context(["s1", *TEAM])
+    assert "This story crosses to gadgets: write the contract source from the Contract above" in capsys.readouterr().out
+
+
 def test_a_long_context_prints_the_spec_and_saves_the_whole(
     tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):

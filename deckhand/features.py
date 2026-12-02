@@ -212,13 +212,6 @@ def of_project(store: Store, team: str, project: str) -> Feature:
     return load(store, held)
 
 
-def crosses_repositories(store: Store, feature: Feature, story: dict) -> bool:
-    group = set(store.repository_labels(story["team"]))
-    edges = {end for pair in store.relations(story["id"]) for end in pair} - {story["id"]}
-    mine = group & set(story["labels"])
-    return any(group & set(other["labels"]) != mine for other in feature.live if other["id"] in edges)
-
-
 def _newest(record: Record) -> tuple[int, float, str]:
     return record.seq, (epoch(record.at) if record.at else 0.0), str(record.data.get("by", ""))
 

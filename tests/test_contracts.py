@@ -71,6 +71,14 @@ def test_peers_are_the_other_repositories_across_blocker_edges():
     assert contracts.peers(held, feature, same) == []
 
 
+def test_a_story_labeled_only_outside_the_repositories_is_not_a_peer():
+    held = store()
+    mine = story("a", 1, "widgets")
+    tagged = story("b", 2, "bug")
+    held.relate("b", "a")
+    assert contracts.peers(held, Feature(project(), [mine, tagged]), mine) == []
+
+
 def test_this_side_runs_with_an_empty_peer_and_the_labels(tmp_path: Path):
     policy = Policy("widgets", contract=ContractTools("make contract", "make contract-test"))
     found = contracts.own(policy, "widgets", tmp_path, ["gadgets", "sprockets"])

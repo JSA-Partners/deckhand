@@ -73,7 +73,8 @@ class Checks(StoryStep):
         store = self._store_for_run()
         planned = proof.plan(policy, store, at.feature, story, path)
         proof.ready(planned, path)
-        ran = proof.run(planned, policy, path, self._checker)
+        with proof.sides(planned, path, policy.repository_label, self._runner) as sides:
+            ran = proof.run(planned, policy, path, self._checker, self._runner, sides)
         failed = ran[-1] if ran and not ran[-1].passed else None
         data = {
             "head": head,
@@ -82,14 +83,12 @@ class Checks(StoryStep):
             "tail": failed.tail if failed else None,
             "commands": [outcome.command.run for outcome in ran],
             "keys": [outcome.command.key for outcome in ran],
+            "sides": proof.crossed(sides, ran),
         }
         store.put_record(story["id"], Record(KIND, story["id"], head, "agent:checks", data))
         if failed:
             _void(store, story["id"], records, head, failed.command.run)
-            name, tail = failed.command.run, failed.tail
-            if failed.missing:
-                raise Refusal(f"{commands.missing_rule(failed, policy.repository_label)}: {name}\n{tail}")
-            raise Refusal(f"{name} failed at {head}; the failure is recorded. Fix it and run checks again:\n{tail}")
+            raise Refusal(proof.refusal(failed, policy.repository_label, head, sides))
         print(f"done: {len(ran) or 'no'} checks passed for {story['identifier']} at {head}")
 
 

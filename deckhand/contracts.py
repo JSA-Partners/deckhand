@@ -5,7 +5,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from deckhand import commands, git, order, policy, versions
+from deckhand import commands, git, policy
 from deckhand.features import Feature
 from deckhand.policy import Policy, key_gap
 from deckhand.step import Refusal
@@ -23,9 +23,10 @@ class Side:
 
 
 def peers(store: Store, feature: Feature, story: dict) -> list[str]:
-    joined = {end for pair in order.edges(store, feature) if story["id"] in pair for end in pair} - {story["id"]}
-    found = {label for other in feature.live if other["id"] in joined for label in versions.repositories(store, other)}
-    return sorted(found - set(versions.repositories(store, story)))
+    group = set(store.repository_labels(story["team"]))
+    joined = {end for pair in store.relations(story["id"]) for end in pair} - {story["id"]}
+    found = {label for other in feature.live if other["id"] in joined for label in group & set(other["labels"])}
+    return sorted(found - set(story["labels"]))
 
 
 def own(policy: Policy, label: str, worktree: Path, peers: list[str]) -> list[commands.Command]:
