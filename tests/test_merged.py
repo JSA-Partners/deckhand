@@ -200,6 +200,8 @@ def test_once_linear_reports_done_the_record_retires_and_a_reopen_reads_linear()
     store = alpha()
     signed(store)
     settled(store)
+    store.set_issue_state("s1", "Shipped", "completed")
+    assert merged.checks([loaded(store)], ME, {}) == []
     store.set_issue_state("s1", "Done")
     retires = [a for a in merged.checks([loaded(store)], ME, {}) if isinstance(a, merged.RetireMerge)]
     for action in retires:
@@ -223,4 +225,6 @@ def test_a_custom_started_state_keeps_the_record_and_a_custom_unstarted_state_vo
     store.set_issue_state("s1", "QA", "started")
     assert features.done(first(store)) is True
     store.set_issue_state("s1", "Ready", "unstarted")
+    assert features.done(first(store)) is False
+    store.set_issue_state("s1", "Inbox", "triage")
     assert features.done(first(store)) is False

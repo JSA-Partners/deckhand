@@ -16,7 +16,7 @@ from deckhand.records import Clock, Record
 from deckhand.ref import Ref
 from deckhand.store import Store, require_flat
 from deckhand.store.local import require_id
-from deckhand.store.nodes import NOT_FOUND
+from deckhand.store.nodes import NOT_FOUND, STATE_KEYS
 from deckhand.store.shared import Shared, is_shared, project_of
 
 
@@ -27,9 +27,6 @@ def _branch_name(team: str, number: int, title: str) -> str:
 
 DOCUMENT_URL = "https://linear.invalid/document/"
 ISSUE_URL = "https://linear.invalid/issue/"
-
-
-STATE_KEYS = ("state", "state_type", "completed_at")
 
 
 class WriteFailed(Exception):

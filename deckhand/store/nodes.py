@@ -7,6 +7,7 @@ from deckhand.linear.client import LinearError
 from deckhand.step import Refusal
 
 NOT_FOUND = "Entity not found"
+STATE_KEYS = ("state", "state_type", "completed_at")
 
 
 def missing(error: LinearError) -> bool:

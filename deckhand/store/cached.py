@@ -7,6 +7,7 @@ from typing import Any
 from deckhand.records import Record
 from deckhand.ref import Ref
 from deckhand.store import Store
+from deckhand.store.nodes import STATE_KEYS
 from deckhand.store.shared import Shared
 
 READS = frozenset(
@@ -95,7 +96,7 @@ class CachedStore(Store):
         if key not in self._memo:
             self._memo[key] = self._inner.issues(list(ids))
             for found in self._memo[key]:
-                held = {name: value for name, value in found.items() if name not in ("state", "completed_at")}
+                held = {name: value for name, value in found.items() if name not in STATE_KEYS}
                 self._memo["issue", found["id"]] = self._memo["issue", found["identifier"]] = held
         return copy.deepcopy(self._memo[key])
 

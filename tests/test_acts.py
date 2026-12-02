@@ -19,6 +19,7 @@ from deckhand import (
     features,
     fleet,
     launch,
+    merged,
     mirror,
     planning,
     queue,
@@ -41,6 +42,7 @@ from deckhand.actions import (
     PutDocument,
     Remove,
     Resume,
+    RetireMerge,
     SettleMerge,
     Stop,
 )
@@ -1002,3 +1004,18 @@ def test_settle_merge_names_the_repository_from_the_clone_when_the_sign_off_has_
     executor.run(SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-orders", tmp_path))
     assert [argv[:3] for argv in argvs(shell)] == [["gh", "repo", "view"], ["gh", "pr", "list"]]
     assert [r.data["number"] for r in store.records("s1") if r.kind == "merged"] == [7]
+
+
+def test_retire_merge_marks_the_record_once_linear_finishes_the_story(rows: LocalState, db: Path):
+    store = building()
+    store.assign("s1", ME)
+    store.put_record("s1", Record("sign-off", "s1", "c2:v", "person:s", {"answer": "Sign off", "by": ME}))
+    pr = {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "headRefOid": "c2"}
+    merged.settle(store, store.issues(["s1"])[0], pr)
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell(), now=lambda: datetime(2026, 12, 2, tzinfo=UTC))
+    assert executor.run(RetireMerge("retire:ACME-1", "s1", "ACME-1")) is None
+    assert [r.data.get("retired") for r in store.records("s1") if r.kind == "merged"] == [None]
+    store.set_issue_state("s1", "Done")
+    executor.run(RetireMerge("retire:ACME-1", "s1", "ACME-1"))
+    assert [r.data.get("retired") for r in store.records("s1") if r.kind == "merged"] == [True]
+    assert executor.run(RetireMerge("retire:ACME-1", "missing", "ACME-9")) is None

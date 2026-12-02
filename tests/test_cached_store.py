@@ -120,9 +120,10 @@ def test_issues_seed_the_issue_read() -> None:
     inner, cached = seeded()
     [found] = cached.issues([ISSUE])
     held = cached.issue(ISSUE)
-    assert held == {k: v for k, v in found.items() if k not in ("state", "completed_at")}
+    assert held == {k: v for k, v in found.items() if k not in ("state", "state_type", "completed_at")}
     assert cached.issue_by_ref(Ref(TEAM, 1)) == held
     assert inner.calls == ["issues"]
+    assert held == inner.issue(ISSUE)
 
 
 def test_assignee_is_read_every_call() -> None:

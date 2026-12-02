@@ -108,10 +108,10 @@ def settle(store: Store, story: dict, pr: dict) -> None:
         store.attach(story["id"], pr["url"], f"Pull request #{pr['number']}", "merged", {})
 
 
-# Once Linear reports the story completed, Linear governs it and the record is retired for good.
+# Once Linear reports the story finished, Linear governs it and the record is retired for good.
 def retire(store: Store, story: dict) -> None:
     held = _held(story, store.records(story["id"]))
-    if _type(story) == "completed" and held is not None and not held.data.get(RETIRED):
+    if story["state"] in features.FINISHED and held is not None and not held.data.get(RETIRED):
         retired = Record(KIND, story["id"], held.version, AUTHOR, held.data | {RETIRED: True})
         ops.ensure_record(store, story["id"], retired)
 
@@ -123,7 +123,8 @@ def _due(story: dict, records: list[Record], me: str) -> bool:
 
 def _retiring(story: dict, records: list[Record], me: str) -> bool:
     held = _held(story, records)
-    return story["assignee"] == me and _type(story) == "completed" and held is not None and not held.data.get(RETIRED)
+    finished = story["state"] in features.FINISHED
+    return story["assignee"] == me and finished and held is not None and not held.data.get(RETIRED)
 
 
 def checks(held: list[features.Feature], me: str, clones: Mapping[str, Path]) -> list[SettleMerge | RetireMerge]:

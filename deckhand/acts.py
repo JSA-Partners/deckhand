@@ -171,7 +171,9 @@ class Acts:
         elif isinstance(action, SettleMerge):
             return self._settle(action)
         elif isinstance(action, RetireMerge):
-            merged.retire(self._app(), *self._app().issues([action.story]))
+            story = next(iter(self._app().issues([action.story])), None)
+            if story is not None:
+                merged.retire(self._app(), story)
         elif isinstance(action, Close):
             close.write(self._app(), action.team, action.feature, self._now())
         return None
