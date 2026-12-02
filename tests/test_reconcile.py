@@ -1580,19 +1580,24 @@ def test_a_stopped_hand_whose_story_moved_to_a_parked_feature_is_not_resumed(clo
     assert [a for a in reconcile(seen, store) if isinstance(a, Launch | Resume)] == []
 
 
-def parked_hand(store: FakeStore) -> tuple[str, Facts]:
+def parked_hand(store: FakeStore, at: int = 1795000000000) -> tuple[str, Facts]:
     parked = create_id("ACME:Guest book (reshaped)", features.PURPOSE)
     store.create_project(parked, "ACME", "Guest book (reshaped)", "", [features.FEATURE_LABEL])
     store.create_issue("s9", "ACME", "Guests", "Outcome: a guest signs.", parked, ["widgets"])
     ref = store.issue("s9")["identifier"]
     unheard = mail(hand=fleet.hand_name(ref))
-    return ref, facts(store, row(ref, "stopped"), hands=(held(ref, issue="s9"),), pending=(unheard,), unheard={1})
+    stopped = row(ref, "stopped", at=at)
+    return ref, facts(store, stopped, hands=(held(ref, issue="s9"),), pending=(unheard,), unheard={1})
+
+
+def cut_s9(store: FakeStore) -> None:
+    cut = {"cause": cuts.RESHAPED, "ref": "ACME-3"}
+    store.put_record(settings.issue_id("ACME"), Record(cuts.KIND, cuts.subject(P1, "s9"), "n1", cuts.AUTHOR, cut))
 
 
 def test_a_hand_moved_to_a_parked_feature_holds_no_slot_a_building_story_needs(clone: Path):
     store = alone()
-    cut = {"cause": cuts.RESHAPED, "ref": "ACME-3"}
-    store.put_record(settings.issue_id("ACME"), Record(cuts.KIND, cuts.subject(P1, "s9"), "n1", cuts.AUTHOR, cut))
+    cut_s9(store)
     _, found = parked_hand(store)
     found = replace(found, reading=replace(found.reading, team_records=reading_records(store)))
     assert reconcile(found, store) == [launch(store, clone)]
@@ -1601,6 +1606,16 @@ def test_a_hand_moved_to_a_parked_feature_holds_no_slot_a_building_story_needs(c
 def test_a_hand_in_a_feature_left_out_of_the_read_still_gets_its_mail(clone: Path):
     store = alone()
     ref, found = parked_hand(store)
+    body = f"body 1\n\nThen acknowledge with: deckhand mail apply {ref} ack 1"
+    resumed = Resume(fleet.hand_name(ref), f"sid-{ref}", f"/w/{ref.lower()}", body, (1,))
+    assert reconcile(found, store) == [resumed]
+
+
+def test_a_hand_started_after_its_story_was_cut_still_gets_its_mail(clone: Path):
+    store = alone()
+    cut_s9(store)
+    ref, found = parked_hand(store, at=4102444800000)
+    found = replace(found, reading=replace(found.reading, team_records=reading_records(store)))
     body = f"body 1\n\nThen acknowledge with: deckhand mail apply {ref} ack 1"
     resumed = Resume(fleet.hand_name(ref), f"sid-{ref}", f"/w/{ref.lower()}", body, (1,))
     assert reconcile(found, store) == [resumed]
