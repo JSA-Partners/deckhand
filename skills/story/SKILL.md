@@ -20,18 +20,18 @@ then stop. A Claude Code config change adds `--edit`. On `deckhand: a message wa
 with message text, do what `deckhand mail context REF` says, then `deckhand mail apply REF ack SEQ`.
 A rerun resumes at the first step the contexts show undone; `deckhand merge context REF` shows a
 sign-off. Fix the rule a refusing command names; on RATELIMITED, wait in-turn and rerun.
-Run each deckhand call alone, never after `cd`. Write input files in the input folder the context
-names, FOLDER, by its literal path, never through a variable. Never narrate reviewer returns or
-reread a context.
+Run commands from the worktree, no `cd` away, `time` or subshell. Write input files in the context's
+input folder, FOLDER, by literal path, never a variable. Never narrate reviewer returns or reread a
+context.
 
 Plan with superpowers:writing-plans and a manifest shaped as
 `deckhand implplan context REF` prints; save both with `deckhand implplan apply REF --plan FOLDER/PLAN.md --manifest FOLDER/MANIFEST.json`.
 
 Review the plan in rounds from `deckhand review context REF --stage plan`: one deckhand:reviewer per
-lens at once, each given its stage, scope, lens, target and spec paths, and carried findings, then
+lens at once, each given its stage, scope, lens, target, spec paths and carried findings, then
 deckhand:confidence on the joined list, target and spec. Save with
 `deckhand review apply REF round --stage plan --findings FOLDER/FILE --target HASH`.
-Resolve a round in one
+Resolve a round with one
 `deckhand review apply REF resolve --stage plan --accept ID --propose-accept ID --propose-decline ID --reason TEXT`,
 repeating ID flags under one `--reason`; a delivery-changing finding takes a proposal, never
 `--accept`. Declines, scope changes, caps and open findings are the person's; no docs decision

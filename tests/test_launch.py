@@ -209,6 +209,12 @@ def test_git_metadata_unwritable(layout: dict) -> None:
         assert str(worktree / ".git") in deny_write
 
 
+def test_the_story_worktree_is_a_working_directory(layout: dict) -> None:
+    directories = layout["settings"]["permissions"]["additionalDirectories"]
+    for worktree in layout["worktree"]:
+        assert str(worktree) in directories
+
+
 def test_claude_config_denied_to_file_tools(layout: dict) -> None:
     deny = layout["settings"]["permissions"]["deny"]
     for worktree in layout["worktree"]:
@@ -663,7 +669,12 @@ def test_a_hand_reads_only_what_it_needs_in_home(tmp_path: Path, home: Path, rea
     assert hand["permissions"]["blockReadsOutsideWorkingDirectories"] is True
     assert hand["sandbox"]["filesystem"]["allowRead"] == [str(path) for path in expected]
     inputs = [str(path) for path in launch.input_roots()]
-    assert hand["permissions"]["additionalDirectories"] == [*inputs, *(str(path) for path in expected)]
+    worktrees = launch.forms(tmp_path / "clone" / ".worktrees" / "acme-7")
+    assert hand["permissions"]["additionalDirectories"] == [
+        *inputs,
+        *(str(path) for path in expected),
+        *(str(path) for path in worktrees),
+    ]
 
 
 def test_a_path_directory_under_home_stays_readable(tmp_path: Path, home: Path, reach: dict) -> None:

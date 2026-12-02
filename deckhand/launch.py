@@ -231,7 +231,7 @@ def hand_settings(
             "deny": guarded["deny"],
             "blockWritesOutsideWorkingDirectories": True,
             "blockReadsOutsideWorkingDirectories": True,
-            "additionalDirectories": [str(path) for path in [*input_roots(), *reopened, *writable]],
+            "additionalDirectories": [str(path) for path in [*input_roots(), *reopened, *writable, *worktrees]],
         },
         "crossSessionInbound": "refuse",
         "disableClaudeAiConnectors": True,
