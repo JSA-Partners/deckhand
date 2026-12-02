@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from deckhand.store import Store
 
 CHECKS = "checks"
+LISTED_ELSEWHERE = (CHECKS, contracts.GENERATE, contracts.TEST)
 LEAN_KEY = f"tier_tools.{tiers.LEAN}"
 WRITE = "run build apply {ref} models to write these files, then commit them; checks run the model checker on them"
 LEAN = (
@@ -51,23 +52,39 @@ def _tools(policy: Policy, level: int, lean: bool) -> list[tuple[str, str]]:
     return [(f"tier_tools.{level}", tool) for tool in own] + [(LEAN_KEY, tool) for tool in extra]
 
 
+def _carried(store: Store, feature: Feature, story: dict) -> dict[str, Model]:
+    tier_three = any(models.tier_three(feature, other) for other in feature.live)
+    carried = models.carried(models.skeletons(store, feature), feature, story) if tier_three else {}
+    own = (
+        models.checked(feature.records.get(story["id"], []), story["id"]) if models.tier_three(feature, story) else None
+    )
+    if own is not None:
+        carried[story["identifier"]] = own
+    return carried
+
+
+def stamps(found: dict[str, Model]) -> dict[str, str]:
+    return {ref: models.version(model) for ref, model in found.items()}
+
+
+def approved(store: Store, feature: Feature, story: dict) -> dict[str, str]:
+    return stamps(_carried(store, feature, story))
+
+
 def plan(policy: Policy, store: Store, feature: Feature, story: dict, worktree: Path) -> Plan:
     records = feature.records.get(story["id"], [])
     level = versions.tier(records, story["id"])
-    lean = versions.lean(records, story["id"]) is True
+    lean = versions.algorithm(records, story["id"]) and versions.lean(records, story["id"]) is True
     found = [commands.Command(CHECKS, line, worktree, scrubbed=False) for line in policy.checks]
     tools = _tools(policy, level.level, lean) if level else []
     found += [commands.Command(key, tool, worktree) for key, tool in tools]
-    tier_three = any(models.tier_three(feature, other) for other in feature.live)
-    carried = models.carried(models.skeletons(store, feature), feature, story) if tier_three else {}
-    own = models.checked(records, story["id"]) if models.tier_three(feature, story) else None
-    if own is not None:
-        carried[story["identifier"]] = own
+    carried = _carried(store, feature, story)
     gaps = [key_gap(LEAN_KEY, policy.repository_label)] if lean and not policy.tier_tools.get(tiers.LEAN) else []
     gaps += [key_gap(models.KEY, policy.repository_label)] if carried and policy.model is None else []
     peers = contracts.peers(store, feature, story)
     if peers and policy.contract is None:
         gaps.append(key_gap(contracts.TEST, policy.repository_label))
+        peers = []
     elif peers:
         found += contracts.own(policy, policy.repository_label, worktree, peers)
     return Plan(story["identifier"], found, carried, gaps, lean, peers)
@@ -162,19 +179,6 @@ def refusal(failed: commands.Outcome, label: str, head: str, other: Sequence[Sid
     return f"{name} failed at {head}; {RECORDED}{tail}"
 
 
-def _union(found: Plan) -> dict[str, str]:
-    files: dict[str, str] = {}
-    owner: dict[str, str] = {}
-    for ref, model in found.models.items():
-        for path, text in model.files.items():
-            if files.setdefault(path, text) != text:
-                raise Refusal(f"{path} has different text in the models of {owner[path]} and {ref}")
-            owner.setdefault(path, ref)
-    models.no_folder_is_a_file(set(files))
-    models.no_two_differ_in_case(set(files))
-    return files
-
-
 def _outside(worktree: Path, path: str) -> bool:
     target = worktree / path
     folders = [folder for folder in target.parents if folder.is_relative_to(worktree) and folder != worktree]
@@ -220,13 +224,17 @@ def _put(root: int, path: str, text: str) -> None:
 def write(worktree: Path, found: Plan) -> list[str]:
     if not found.models:
         raise Refusal(f"{found.story} carries no model")
-    files = _union(found)
+    files = models.union(found.models)
     for path in sorted(files):
+        models.inside(path)
         if any(fnmatch(path.lower(), pattern) for pattern in launch.CLAUDE_CONFIG):
             raise Refusal(f"{path} is Claude Code's configuration; a model file may not write it")
         if _outside(worktree, path):
             raise Refusal(f"{path} is not a file inside the worktree {worktree}")
-    root = os.open(worktree, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        root = os.open(worktree, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise Refusal(f"the worktree {worktree} must be a folder, not a symlink") from None
     try:
         for path, text in sorted(files.items()):
             try:
@@ -267,15 +275,16 @@ def _crossing(found: Plan) -> dict | None:
 def context(found: Plan, drifted: list[str]) -> dict:
     return {
         "crossing": _crossing(found),
-        "tools": [{"key": c.key, "command": c.run} for c in found.commands if c.key != CHECKS],
+        "tools": [{"key": c.key, "command": c.run} for c in found.commands if c.key not in LISTED_ELSEWHERE],
         "models": {ref: sorted(model.files) for ref, model in found.models.items()},
         "drift": drifted,
         "model": _own(found),
+        "gaps": found.gaps,
     }
 
 
 def lines(found: Plan, drifted: list[str]) -> list[str]:
-    shown: list[str] = []
+    shown = [f"gap: {gap}" for gap in found.gaps]
     if found.models:
         shown += ["models:", *(f"- {ref}: {', '.join(sorted(m.files))}" for ref, m in found.models.items())]
         shown += [WRITE.format(ref=found.story), *drifted]
@@ -287,4 +296,5 @@ def lines(found: Plan, drifted: list[str]) -> list[str]:
     if found.peers:
         labels = ", ".join(found.peers)
         shown.append(CROSSING.format(labels=labels, generate=contracts.GENERATE, test=contracts.TEST))
+        shown += [f"- {c.key}: {c.run}" for c in found.commands if c.key in (contracts.GENERATE, contracts.TEST)]
     return shown

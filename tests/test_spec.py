@@ -50,6 +50,16 @@ def test_an_unanswered_decision_item_is_left_out():
     assert spec.gather(store, *loaded(store)).decisions == [{"item": "Refunds wait", "answer": "Discuss", "note": None}]
 
 
+def test_a_decision_item_no_person_answered_is_left_out():
+    store = feature_store()
+    subject = versions.item_subject("Ids are UUIDs")
+    said = {"answer": "Keep", "item": "Ids are UUIDs"}
+    store.put_record("s1", Record("decision-item", subject, content_hash(subject), "agent:hand", said))
+    assert spec.gather(store, *loaded(store)).decisions == []
+    item(store, "s1", "Ids are UUIDs", {"answer": "Change", "item": "Ids are UUIDs"})
+    assert spec.gather(store, *loaded(store)).decisions == [{"item": "Ids are UUIDs", "answer": "Change", "note": None}]
+
+
 def test_each_story_reads_only_its_own_answers():
     store = feature_store()
     item(store, "s1", "Greeting wording", {"answer": "Bonjour", "item": "Greeting wording"})

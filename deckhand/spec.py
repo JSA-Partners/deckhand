@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from deckhand import launch, planning, sections, versions
+from deckhand import launch, planning, review, sections, versions
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.store import Store
@@ -54,7 +54,7 @@ def plain(text: str) -> str:
 def _answered(records: list[Record]) -> list[dict]:
     latest: dict[str, Record] = {}
     for record in records:
-        if record.kind == "decision-item":
+        if record.kind == "decision-item" and record.author.startswith(review.PERSON):
             latest[record.subject] = record
     return [
         {

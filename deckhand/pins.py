@@ -1,6 +1,20 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, crew, dialogs, features, queue, review, signoff, stalls, startable, timebox, versions
+from deckhand import (
+    asks,
+    chores,
+    crew,
+    dialogs,
+    features,
+    proof,
+    queue,
+    review,
+    signoff,
+    stalls,
+    startable,
+    timebox,
+    versions,
+)
 from deckhand.decisions import Pin
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -79,7 +93,8 @@ def _cap_pin(store: Store, feature: features.Feature, ref: str, stage: str) -> P
 def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str) -> Pin:
     story = features.story(store, feature, ref)
     records = feature.records.get(story["id"], [])
-    missing = [gap.person for gap in signoff.gaps(records, story["id"], head, story["identifier"])]
+    approved = proof.approved(store, feature, story)
+    missing = [gap.person for gap in signoff.gaps(records, story["id"], head, story["identifier"], approved)]
     version = signoff.version_at(records, story["id"], head)
     label = _label(story)
     if missing and version is None:
@@ -107,8 +122,11 @@ def _second_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
     records = feature.records.get(story["id"], [])
     held = signoff.signed(records, story["id"])
     head = signoff.signed_head(held) if held else ""
-    if held is None or not signoff.current(records, story["id"], head):
-        reason = signoff.standing(records, story["id"], head) if held else "the person has not signed off"
+    approved = proof.approved(store, feature, story)
+    if held is None or not signoff.current(records, story["id"], head, approved=approved):
+        reason = (
+            signoff.standing(records, story["id"], head, approved=approved) if held else "the person has not signed off"
+        )
         raise Refusal(f"{story['identifier']} has no current sign-off to second: {reason}")
     label = _label(story)
     return Pin(story["id"], signoff.second_version(held), [story["id"]], f"head {head}", label, [label])
@@ -245,6 +263,8 @@ def pin(
         return Pin(versions.item_subject(subject), version, ids, subject, "", labels, options, draft=draft)
     if kind in versions.STORY_KINDS:
         story = features.story(store, feature, subject)
+        if kind == "lean" and not versions.algorithm(feature.records.get(story["id"], []), story["id"]):
+            raise Refusal(f"{story['identifier']} is not marked algorithm in the story map")
         version = versions.version_for(store, feature, kind, story["id"])
         return Pin(story["id"], version, [story["id"]], "", _label(story), [_label(story)])
     project = feature.project["id"]

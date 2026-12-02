@@ -84,6 +84,7 @@ class Checks(StoryStep):
             "commands": [outcome.command.run for outcome in ran],
             "keys": [outcome.command.key for outcome in ran],
             "sides": proof.crossed(sides, ran),
+            "models": proof.stamps(planned.models),
         }
         store.put_record(story["id"], Record(KIND, story["id"], head, "agent:checks", data))
         if failed:

@@ -129,13 +129,19 @@ def test_pending_question_round_trips_through_context_and_apply(state: Path, cap
     assert not decisions.pending_path(nonce, state).exists()
 
 
+def algorithm(store: FakeStore, story: str) -> FakeStore:
+    for found in map_records(story, {"tier": "data_rule", "algorithm": True}):
+        ops.ensure_record(store, story, found)
+    return store
+
+
 def test_story_decision_pins_the_story_by_reference(state: Path, capsys):
-    store = feature_store()
+    store = algorithm(feature_store(), "s2")
     Decide(store).context(["lean", "ACME-2", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     record_answer(state, shown["tool_input"]["questions"][0], "Prove it in Lean")
     Decide(store).apply([shown["nonce"], *TEAM])
-    [record, _] = store.records("s2")
+    [record] = [r for r in store.records("s2") if r.kind == "lean"]
     feature = features.open_feature(store, "ACME")
     assert feature is not None
     assert (record.kind, record.subject) == ("lean", "s2")
@@ -144,9 +150,7 @@ def test_story_decision_pins_the_story_by_reference(state: Path, capsys):
 
 
 def test_not_needed_on_an_algorithm_story_is_recorded_through_decide(state: Path, capsys):
-    store = feature_store()
-    for found in map_records("s2", {"tier": "data_rule", "algorithm": True}):
-        ops.ensure_record(store, "s2", found)
+    store = algorithm(feature_store(), "s2")
     Decide(store).context(["lean", "ACME-2", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
@@ -274,6 +278,16 @@ def test_an_item_outside_the_map_or_with_two_drafts_is_refused(state: Path):
         Decide(store).context(["decision-item", "Greeting wording", "--story", "ACME-1", "--story", "ACME-2", *TEAM])
 
 
+def test_lean_refuses_a_story_the_map_does_not_mark_algorithm(state: Path):
+    store = feature_store()
+    for found in map_records("s2", {"tier": "data_rule"}):
+        ops.ensure_record(store, "s2", found)
+    with pytest.raises(Refusal) as refused:
+        Decide(store).context(["lean", "ACME-2", *TEAM])
+    assert refused.value.rule == "ACME-2 is not marked algorithm in the story map"
+    assert not (state / decisions.PENDING).exists()
+
+
 @pytest.mark.parametrize(
     "args,match",
     [
@@ -300,7 +314,7 @@ def test_questions_show_identifiers_titles_and_the_feature_name(state: Path, cap
     text = json.loads(capsys.readouterr().out)["tool_input"]["questions"][0]["question"]
     assert "Alpha" in text and "ACME-1 Orders, ACME-2 Receipts" in text
     assert P1 not in text and "s1" not in text
-    Decide(store).context(["lean", "ACME-2", *TEAM, "--json"])
+    Decide(algorithm(store, "s2")).context(["lean", "ACME-2", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)["tool_input"]["questions"][0]
     assert "ACME-2 Receipts" in shown["question"] and "s2" not in shown["question"]
     assert all("s2" not in option["description"] for option in shown["options"])
@@ -1169,7 +1183,7 @@ def test_decline_not_plannable_marks_the_finding_not_plannable(state: Path, caps
 
 @pytest.mark.parametrize("answer", ["Prove it in Lean", "Not needed"])
 def test_every_apply_leaves_a_queue_time_record(state: Path, capsys, answer: str):
-    store = feature_store()
+    store = algorithm(feature_store(), "s2")
     shown_at = datetime(2026, 11, 30, 9, 0, 30, tzinfo=UTC)
     Decide(store, now=lambda: shown_at).context(["lean", "ACME-2", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)

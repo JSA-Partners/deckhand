@@ -114,7 +114,7 @@ def _shaped(text: str) -> Model:
     return Model(found["files"], found["model"], found["config"], states, invariants)
 
 
-def _inside(path: str) -> None:
+def inside(path: str) -> None:
     parts = path.split("/")
     if (
         not path
@@ -124,6 +124,8 @@ def _inside(path: str) -> None:
         or any(part in ("", ".", "..") or part.lower() == ".git" for part in parts)
     ):
         raise Refusal(f"path {path} must be relative, inside the repository and outside .git")
+    if not path.isascii():
+        raise Refusal(f"path {path} must be ASCII")
 
 
 # Encoded as Record.to_json encodes it, so the cap bounds what the record carries.
@@ -149,6 +151,19 @@ def no_two_differ_in_case(paths: set[str]) -> None:
             raise Refusal(f"paths {first} and {name} differ only in case")
 
 
+def union(found: dict[str, Model]) -> dict[str, str]:
+    files: dict[str, str] = {}
+    owner: dict[str, str] = {}
+    for ref, model in found.items():
+        for path, text in model.files.items():
+            if files.setdefault(path, text) != text:
+                raise Refusal(f"{path} has different text in the models of {owner[path]} and {ref}")
+            owner.setdefault(path, ref)
+    no_folder_is_a_file(set(files))
+    no_two_differ_in_case(set(files))
+    return files
+
+
 def parse(text: str) -> Model:
     model = _shaped(text)
     size = len(_serialized(model).encode("utf-8"))
@@ -156,7 +171,7 @@ def parse(text: str) -> Model:
         raise Refusal(f"the model is {size} bytes; the limit is {LIMIT}")
     paths = {*model.files, *(p for i in model.invariants for p in i.broken)}
     for path in [*paths, model.model, model.config, *(i.config for i in model.invariants)]:
-        _inside(path)
+        inside(path)
     no_folder_is_a_file(paths)
     no_two_differ_in_case(paths)
     if model.model not in model.files or model.config not in model.files:
@@ -342,3 +357,12 @@ def skeleton_gap(found: Skeletons, feature: Feature, story: dict) -> str | None:
     if first["id"] == story["id"] or _reaches(first["id"], story["id"], found.edges):
         return None
     return f"{story['identifier']} at tier 3 must depend on {first['identifier']}, which commits its model"
+
+
+def union_gap(found: Skeletons, feature: Feature, story: dict) -> str | None:
+    held = carried(found, feature, story)
+    try:
+        union(held)
+    except Refusal as refused:
+        return f"{story['identifier']}: the models of {' and '.join(held)} cannot be written together: {refused.rule}"
+    return None

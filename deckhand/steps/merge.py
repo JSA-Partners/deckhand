@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from deckhand import gh, git, ops, signoff, wakes
+from deckhand import gh, git, ops, proof, signoff, wakes
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import Located, StoryStep, branch_of, parse
@@ -29,14 +29,14 @@ def _parse(args: list[str]) -> dict:
     return parsed
 
 
-def _standing(at: Located) -> str:
+def _standing(at: Located, approved: dict[str, str]) -> str:
     held = signoff.signed(at.records, at.story["id"])
     if held is None:
         return f"{at.story['identifier']}: the person has not signed off"
     head = signoff.signed_head(held)
     if at.head is not None and at.head != head:
         return f"{at.story['identifier']}: head moved: the worktree is at {at.head}, signed at {head}"
-    standing = signoff.standing(at.records, at.story["id"], head, at.policy.second_signoff)
+    standing = signoff.standing(at.records, at.story["id"], head, at.policy.second_signoff, approved)
     return f"{at.story['identifier']}: {standing or f'signed off at {head}, ready to merge pinned to it'}"
 
 
@@ -62,7 +62,7 @@ class Merge(StoryStep):
             print(json.dumps({"merged": merged}, indent=2) if parsed["json"] else merged)
             return
         at = self.locate(parsed["words"][0], team_key(parsed))
-        standing = _standing(at)
+        standing = _standing(at, proof.approved(self._store_for_run(), at.feature, at.story))
         unfixed = wakes.unfixed_lines(at.records) if hand_role() else []
         if parsed["json"]:
             print(json.dumps({"standing": standing, "unfixed": list(unfixed)}, indent=2))
@@ -76,13 +76,16 @@ class Merge(StoryStep):
         at = self.locate(parsed["words"][0], team_key(parsed))
         self.owned(at)
         sid, ref = at.story["id"], at.story["identifier"]
+        approved = proof.approved(self._store_for_run(), at.feature, at.story)
         held = signoff.signed(at.records, sid)
         head = signoff.signed_head(held) if held else ""
-        if held is None or not signoff.current(at.records, sid, head):
-            reason = signoff.standing(at.records, sid, head) if held else "the person has not signed off"
+        if held is None or not signoff.current(at.records, sid, head, approved=approved):
+            reason = (
+                signoff.standing(at.records, sid, head, approved=approved) if held else "the person has not signed off"
+            )
             raise Refusal(f"{ref} has no current sign-off: {reason}{self._redraft(at, held)}")
         moved = at.head is not None and at.head != head
-        if not moved and not signoff.current(at.records, sid, head, at.policy.second_signoff):
+        if not moved and not signoff.current(at.records, sid, head, at.policy.second_signoff, approved):
             raise Refusal(f"{ref} is waiting for a second sign-off")
         branch = branch_of(at.records, at.story)
         try:

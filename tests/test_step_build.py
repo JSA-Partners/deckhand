@@ -19,6 +19,7 @@ from deckhand.steps.commit import Commit
 from deckhand.steps.decide import Decide
 from deckhand.steps.implplan import ImplPlan
 from deckhand.steps.review import Review
+from deckhand.steps.stories import map_records
 from deckhand.store.fake import FakeStore
 from tests import origin
 from tests.shell import REMOTE
@@ -295,6 +296,8 @@ def test_only_a_persons_lean_choice_adds_the_tier_four_commands(
     (repo / ".claude" / "deckhand.toml").write_text(
         'repository_label = "widgets"\n[tier_tools]\n"0" = ["ruff"]\n"4" = ["lake build"]\n'
     )
+    for found in map_records("s1", {"tier": "none", "algorithm": True}):
+        store.put_record("s1", found)
     version = versions.lean_version(store.records("s1"), "s1")
     store.put_record("s1", Record("lean", "s1", version, author, {"answer": answer}))
     capsys.readouterr()

@@ -153,15 +153,17 @@ branch and never from a checkout. The keys:
 
 **Proof tiers.** A tier 2 story needs a state chart before code. A tier 3 story needs a model of its
 concurrency, with one broken copy per invariant, saved to the story. A tier 4 story, which you
-choose when you decide to prove it in Lean, needs a Lean proof and a property-based test. Deckhand
-runs the commands the policy names and never chooses a tool. A model is limited to 64 KiB
-serialized. The first story of the model's repository in build order is its skeleton. Its worktree
-gets the approved model files for the hand to commit, and checks refuse while a model file differs.
-Tier, model and contract commands run with deckhand's access, like `checks`, but without secrets or
-the SSH agent in their environment, because a Lean file or a model can run code while it is
-checked. Plain `checks` keep their environment. `contract.test` with an empty `DECKHAND_CONTRACT_PEER` tests this side alone and must pass on
-a default branch that holds no contract yet. When a story crosses to another repository, each
-operator needs a clone of that repository in `config.toml`.
+choose for a story the map marks `algorithm` when you decide to prove it in Lean, needs a Lean proof
+and a property-based test. Deckhand runs the commands the policy names and never chooses a tool. A
+model is limited to 64 KiB serialized. The first story of the model's repository in build order is
+its skeleton. Its worktree gets the approved model files for the hand to commit, and checks refuse
+while a model file differs. A model path must be ASCII, and sign-off waits until checks pass on the
+current version of every model the story carries. Tier, model and contract commands run with
+deckhand's access, like `checks`, but without secrets or the SSH agent in their environment, because
+a Lean file or a model can run code while it is checked. Plain `checks` keep their environment.
+`contract.test` with an empty `DECKHAND_CONTRACT_PEER` tests this side alone and must pass on a
+default branch that holds no contract yet. When a story crosses to another repository, each operator
+needs a clone of that repository in `config.toml`.
 
 Three keys in `~/.config/deckhand/config.toml` are yours alone. `operator` names you in a shared
 team, and is described under Several operators. `sandbox_read` lists absolute paths a hand may also

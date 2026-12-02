@@ -64,6 +64,7 @@ def test_checks_record_pins_head(tmp_path: Path, repo: Path):
         "commands": ["make lint", "make types"],
         "keys": ["checks", "checks"],
         "sides": [],
+        "models": {},
     }
 
 
@@ -492,3 +493,44 @@ def test_checks_context_lists_each_other_side(tmp_path: Path, repo: Path, capsys
         {"key": "contract.test", "command": "make contract-test"},
         {"key": "contract.test", "command": "contract.test of gadgets at origin/HEAD against this worktree"},
     ]
+
+
+def test_checks_context_without_a_contract_table_shows_the_gap_and_no_other_side(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = labeled(tmp_path, repo)
+    crossing(store, tmp_path, repo)
+    configured(repo, "make lint")
+    capsys.readouterr()
+    Checks(store, Shell(), repo, Commands()).context(["s1", *TEAM, "--json"])
+    facts = json.loads(capsys.readouterr().out)
+    assert facts["runs"] == [{"key": "checks", "command": "make lint"}]
+    assert facts["gaps"] == ["contract.test is not set in .claude/deckhand.toml of clone widgets"]
+
+
+MOVED = "checks at {head} ran another version of the model of ACME-1; write the approved model files, commit them"
+
+
+def test_a_model_revised_after_a_pass_is_a_sign_off_gap_until_checks_run_on_it(tmp_path: Path, repo: Path):
+    from deckhand import features, models, proof, signoff
+    from tests.test_models import TOOLS, model, shape
+
+    store = modeled(tmp_path, repo)
+    worktree = repo / ".worktrees" / BRANCH
+    model_files(worktree)
+    run(store, repo, Commands())
+    assert held(store).data["models"] == {"ACME-1": models.version(model())}
+
+    def gaps(head: str) -> list[str]:
+        feature = features.open_feature(store, "ACME")
+        assert feature is not None
+        approved = proof.approved(store, feature, features.story(store, feature, "ACME-1"))
+        return [gap.hand for gap in signoff.gaps(store.records("s1"), "s1", head, "ACME-1", approved)]
+
+    assert not [gap for gap in gaps("c2") if "another version" in gap]
+    revised = model(files=shape()["files"] | {"spec/A.cfg": "A revised"})
+    store.put_record("s1", models.record("s1", revised, models.Verdict(True, None, None, None, False), TOOLS))
+    assert MOVED.format(head="c2") + " and run checks again" in gaps("c2")
+    (worktree / "spec" / "A.cfg").write_text("A revised", encoding="utf-8")
+    run(store, repo, Commands(), head="c3")
+    assert not [gap for gap in gaps("c3") if "another version" in gap]

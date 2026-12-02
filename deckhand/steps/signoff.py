@@ -5,7 +5,7 @@ import shlex
 from dataclasses import replace
 from pathlib import Path
 
-from deckhand import answers, gh, git, implplan, inputs, ops, review, screens, signoff, tuicr, versions, wakes
+from deckhand import answers, gh, git, implplan, inputs, ops, proof, review, screens, signoff, tuicr, versions, wakes
 from deckhand.checks import passing
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
@@ -90,9 +90,10 @@ class Signoff(StoryStep):
             "what to check": f"{len(summary.to_check)} lines" if summary else "no change summary at this head",
             "tuicr": self._pr_diff(at) if at.path is None else _tuicr_status(at, built, comments),
         }
-        found_gaps = signoff.gaps(at.records, sid, head, at.story["identifier"])
+        approved = proof.approved(self._store_for_run(), at.feature, at.story)
+        found_gaps = signoff.gaps(at.records, sid, head, at.story["identifier"], approved)
         missing = [gap.hand if hand_role() else gap.person for gap in found_gaps]
-        standing = signoff.standing(at.records, sid, head, at.policy.second_signoff)
+        standing = signoff.standing(at.records, sid, head, at.policy.second_signoff, approved)
         missing += [standing] if standing and standing not in missing else []
         lines = ["missing:", *(f"- {m}" for m in missing)] if missing else []
         lines += [f"sign-off for {at.story['identifier']} at {head}"]

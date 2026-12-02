@@ -172,6 +172,13 @@ def test_a_model_path_that_escapes_is_refused(bad: str):
     assert caught.value.rule == rule
 
 
+@pytest.mark.parametrize("bad", [".claude/\u017fettings.json", "spec/caf\u00e9.cfg"])
+def test_a_model_path_outside_ascii_is_refused(bad: str):
+    with pytest.raises(Refusal) as caught:
+        model(files=shape()["files"] | {bad: "x"})
+    assert caught.value.rule == f"path {bad} must be ASCII"
+
+
 @pytest.mark.parametrize("bad", ["../../.ssh/x", "/etc/passwd"])
 def test_a_model_or_config_that_escapes_is_refused(bad: str):
     with pytest.raises(Refusal, match="must be relative, inside the repository and outside .git"):

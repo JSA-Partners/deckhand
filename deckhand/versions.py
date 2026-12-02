@@ -53,7 +53,7 @@ def lean(records: list[Record], story: str) -> bool | None:
     answers = [
         r
         for r in records
-        if r.kind == "lean" and r.subject == story and r.author.startswith("person:") and r.version == version
+        if r.kind == "lean" and r.subject == story and r.author.startswith(review.PERSON) and r.version == version
     ]
     said = answers[-1].data.get("answer") if answers else None
     return {tiers.LEAN_ANSWER: True, tiers.NOT_NEEDED: False}.get(said) if isinstance(said, str) else None

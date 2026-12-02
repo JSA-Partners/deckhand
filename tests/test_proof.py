@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -56,6 +57,17 @@ def test_a_tier_four_story_runs_lean_commands_after_its_checks(tmp_path: Path):
 def test_a_not_needed_answer_adds_no_tier_four_command(tmp_path: Path):
     for answer in ("Not needed", None):
         assert [c.key for c in lean_plan(tmp_path, answer).commands] == ["checks", "tier_tools.1"]
+
+
+def test_a_lean_answer_on_a_story_not_marked_algorithm_adds_nothing(tmp_path: Path):
+    stories = [member("a", 1)]
+    store, feature = layout(stories, {})
+    feature.records["a"] = data_rule("a", "Prove it in Lean")
+    feature.records["a"][0] = dataclasses.replace(
+        feature.records["a"][0], data=feature.records["a"][0].data | {"algorithm": False}
+    )
+    found = proof.plan(policy(tier_tools={1: ["ruff"]}), store, feature, stories[0], tmp_path)
+    assert ([c.key for c in found.commands], found.gaps, found.lean) == (["checks", "tier_tools.1"], [], False)
 
 
 def test_a_lean_command_already_at_the_tier_runs_once(tmp_path: Path):
@@ -236,6 +248,28 @@ def test_write_refuses_a_path_a_hand_may_not_edit(tmp_path: Path, path: str):
     assert list(worktree.iterdir()) == []
 
 
+def test_write_refuses_a_path_outside_ascii_that_folds_to_claude_settings(tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    path = ".claude/\u017fettings.json"
+    found = proof.Plan("ACME-2", [], {"ACME-3": dataclasses.replace(model(), files=FILES | {path: "x"})}, [], False)
+    with pytest.raises(Refusal) as caught:
+        proof.write(worktree, found)
+    assert caught.value.rule == f"path {path} must be ASCII"
+    assert list(worktree.iterdir()) == []
+
+
+def test_write_refuses_a_worktree_that_is_a_symlink(tmp_path: Path):
+    real = tmp_path / "real"
+    real.mkdir()
+    worktree = tmp_path / "worktree"
+    worktree.symlink_to(real)
+    with pytest.raises(Refusal) as caught:
+        proof.write(worktree, carried_by_b(worktree))
+    assert caught.value.rule == f"the worktree {worktree} must be a folder, not a symlink"
+    assert list(real.iterdir()) == []
+
+
 def test_write_refuses_a_folder_that_is_a_file(tmp_path: Path):
     worktree = tmp_path / "worktree"
     worktree.mkdir()
@@ -365,9 +399,21 @@ def test_build_context_names_the_crossing(tmp_path: Path):
     found = crossing(tmp_path, contract=CONTRACT)
     facts = proof.context(found, [])
     assert facts["crossing"] == {"peers": ["gadgets"], "generate": "make contract", "test": "make contract-test"}
+    assert facts["tools"] == [] and facts["gaps"] == []
     assert proof.lines(found, []) == [
         "This story crosses to gadgets: write the contract source from the Contract above, run contract.generate"
         " and commit what it makes. Checks run contract.test here and each other side's contract.test at its"
-        " default branch against this worktree."
+        " default branch against this worktree.",
+        "- contract.generate: make contract",
+        "- contract.test: make contract-test",
     ]
+
+
+def test_a_crossing_without_a_contract_table_shows_the_gap_and_no_crossing(tmp_path: Path):
+    found = crossing(tmp_path)
+    gap = "contract.test is not set in .claude/deckhand.toml of clone widgets"
+    facts = proof.context(found, [])
+    assert (facts["crossing"], facts["gaps"]) == (None, [gap])
+    assert proof.lines(found, []) == [f"gap: {gap}"]
+    assert proof.runs(found, policy()) == [{"key": "checks", "command": "make lint"}]
     assert proof.context(lean_plan(tmp_path, None), [])["crossing"] is None

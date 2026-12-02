@@ -127,6 +127,8 @@ def plain_gaps(store: Store, team: str, feature: Feature) -> list[str]:
     skeletons = models.skeletons(store, feature) if tier_three else None
     for story in live:
         gaps += _map_gaps(feature, story, skeletons) + _undecided_lines(feature, story)
+    firsts = {first["id"]: first for first in skeletons.first.values()} if skeletons is not None else {}
+    gaps += [gap for first in firsts.values() if (gap := models.union_gap(skeletons, feature, first))]
     return gaps + _open_items(feature)
 
 

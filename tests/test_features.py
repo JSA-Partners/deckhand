@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -7,7 +8,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from deckhand import chores, features, implplan, ops, signoff
+from deckhand import chores, features, implplan, models, ops, signoff
 from deckhand.features import (
     FEATURE_LABEL,
     Feature,
@@ -447,3 +448,25 @@ def test_only_a_person_approval_builds(writes: list[tuple[str, str, str]]):
     persons = sorted(w for w in held.values() if w[1].startswith("person:"))
     found = Feature({"id": "p1"}, shared=features.feature_records([store.records(i) for i in held])).approval
     assert (None if found is None else (found.author, found.version)) == (persons[-1][1:] if persons else None)
+
+
+@pytest.mark.parametrize(
+    "extra,rule",
+    [
+        ({"spec/A.cfg": "other"}, "spec/A.cfg has different text in the models of ACME-1 and ACME-2"),
+        ({"spec/Lock.cfg/x": "x"}, "path spec/Lock.cfg is both a file and a folder"),
+        ({"spec/a.cfg": "a"}, "paths spec/A.cfg and spec/a.cfg differ only in case"),
+    ],
+)
+def test_two_models_one_skeleton_cannot_write_together_are_a_gap(extra: dict, rule: str):
+    from tests.test_models import layout, member, model, shape, with_model
+
+    stories = [member("a", 1), member("b", 2)]
+    store, feature = layout(stories, {"a": 3, "b": 3}, [("a", "b")])
+    with_model(feature, "a", model())
+    moved = json.loads(json.dumps(shape()).replace("spec/", "other/"))
+    with_model(feature, "b", models.parse(json.dumps(moved | {"files": moved["files"] | extra})))
+    found = features.plain_gaps(store, "ACME", feature)
+    assert f"ACME-1: the models of ACME-1 and ACME-2 cannot be written together: {rule}" in found
+    with_model(feature, "b", models.parse(json.dumps(moved)))
+    assert not [gap for gap in features.plain_gaps(store, "ACME", feature) if "written together" in gap]

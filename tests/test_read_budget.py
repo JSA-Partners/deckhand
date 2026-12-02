@@ -71,14 +71,16 @@ def alpha(stories: int) -> FakeStore:
         store.relate(f"s{n}", f"s{n + 1}")
     reviewed(store)
     for story in load(store).live:
-        mapped(store, story["id"])
+        mapped(store, story["id"], algorithm=story["id"] == "s1")
     reapprove(store)
     return with_released(store)
 
 
 @pytest.fixture
 def team(tmp_path: Path, repo: Path) -> FakeStore:
-    return with_released(planned(tmp_path, repo))
+    store = planned(tmp_path, repo)
+    mapped(store, "s1", algorithm=True)
+    return with_released(store)
 
 
 @pytest.fixture

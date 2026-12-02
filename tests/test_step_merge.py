@@ -72,6 +72,27 @@ def test_a_signed_story_merges_while_reapproval_is_due(
     assert gh.ran("gh", "pr", "merge") == [merged]
 
 
+def test_a_model_revised_after_the_sign_off_never_merges(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from deckhand import models
+    from tests.test_feature_approval import mapped
+    from tests.test_models import TOOLS, model
+
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    mapped(store, "s1", "concurrency", "a chart")
+    store.put_record("s1", models.record("s1", model(), models.Verdict(True, None, None, None, False), TOOLS))
+    gh = Gh(buckets=[["pass"]])
+    with pytest.raises(Refusal) as refused:
+        merge(store, repo, gh)
+    assert (
+        str(refused.value) == "ACME-1 has no current sign-off: checks at c2 ran another version of the model of ACME-1"
+    )
+    assert gh.ran("gh", "pr", "merge") == []
+    assert "checks at c2 ran another version of the model of ACME-1" in overview(store, repo, capsys)["missing"]
+
+
 def test_merge_refuses_when_head_moved(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
     store = ready(tmp_path, repo, state, capsys)
     sign(store, repo, state, capsys)
