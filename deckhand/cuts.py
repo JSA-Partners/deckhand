@@ -30,6 +30,26 @@ def open_stories(feature: Feature) -> list[dict]:
     return [s for s in feature.live if not features.finished(s)]
 
 
+def cut_from(team_records: Mapping[tuple[str, str], Record], project: str, story: str) -> bool:
+    return (KIND, subject(project, story)) in team_records
+
+
+# A story moved back into a feature it was cut from starts no hand there, so the person is told why it waits.
+def returned(feature: Feature, team_records: Mapping[tuple[str, str], Record]) -> list[str]:
+    name, project = feature.project["name"], feature.project["id"]
+    return [
+        f"{s['identifier']} was cut from {name} and is back in it, so it starts no hand there"
+        for s in open_stories(feature)
+        if cut_from(team_records, project, s["id"])
+    ]
+
+
+# A hand started after its story's cut is the fresh one it was given, so only an older hand is held back.
+def left_since(team_records: Mapping[tuple[str, str], Record], issue: str, session: fleet.Session) -> bool:
+    held = [r for r in team_records.values() if r.kind == KIND and r.subject.partition(":")[2] == issue]
+    return any(before(session, r, r.data.get("cause") == RESHAPED) for r in held)
+
+
 def drop(store: Store, story: dict) -> None:
     store.set_issue_project(story["id"], None)
 
@@ -138,7 +158,7 @@ def actions(
         ref, name = str(data.get("ref", "")), str(data.get("feature", ""))
         reshaped = data.get("cause") == RESHAPED
         session = hands.get(ref)
-        if session is not None and fleet.alive(session) and _before(session, record, reshaped):
+        if session is not None and fleet.alive(session) and before(session, record, reshaped):
             line = f"{ref} moved to {reshaped_name(name)}" if reshaped else f"{ref} was cut from {name}"
             stops[ref] = Stop(fleet.hand_name(ref), session.id, line, say=line)
         branch, clone = str(data.get("branch", "")), clones.get(str(data.get("label", "")))
@@ -148,7 +168,7 @@ def actions(
 
 
 # A hand started after the record is the fresh one its story was given, so it is left running.
-def _before(session: fleet.Session, record: Record, reshaped: bool) -> bool:
+def before(session: fleet.Session, record: Record, reshaped: bool) -> bool:
     if not session.started_at:
         return not reshaped
     return epoch(session.started_at) < _at(record)

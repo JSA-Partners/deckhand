@@ -102,6 +102,7 @@ def read(
     counts = (restarts, failures)
     worked = ([*crewed, *assigned], others, elsewhere)
     team_records = {(r.kind, r.subject): r for r in store.records(settings.issue_id(team))}
+    notes += [line for f in found for line in cuts.returned(f, team_records)]
     waiting = _waiting(store, team, worked, me, fleet_read, local, notes, quiet, counts, idle, limits, now)
     waiting = queue.ranked([*waiting, *_closes(list(team_records.values()), me)])
     held = (team, now)

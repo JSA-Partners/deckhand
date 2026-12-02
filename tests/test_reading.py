@@ -458,3 +458,14 @@ def test_a_story_merged_while_linear_lags_shows_done_with_linears_state():
     rows = {row["ref"]: row for row in read(store).facts["order"]}
     assert (rows["ACME-1"]["state"], rows["ACME-1"].get("linear_state")) == ("Done", issue["state"])
     assert "linear_state" not in rows["ACME-2"]
+
+
+def test_a_story_moved_back_into_a_feature_it_was_cut_from_is_named_in_a_note():
+    store = building()
+    store.set_issue_state("s1", "Done")
+    cuts.cut(store, "ACME", features.of_project(store, "ACME", P1), "deadline", "viewer-1", "n1")
+    assert not [n for n in read(store).notes if "cut from" in n]
+    store.set_issue_project("s2", P1)
+    assert [n for n in read(store).notes if "cut from" in n] == [
+        "ACME-2 was cut from Alpha and is back in it, so it starts no hand there"
+    ]
