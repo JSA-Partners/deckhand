@@ -17,6 +17,7 @@ from deckhand import (
     launch,
     mirror,
     queue,
+    reassign,
     review_gaps,
     sandbox,
     stalls,
@@ -247,7 +248,7 @@ def test_a_failed_claim_takes_back_its_row_hand_start_and_new_worktree(
     setattr(store, call, unreachable)
     line = acts(rows, db, shell, store).run(action)
     assert line == "ACME-1: unreachable: Linear did not answer"
-    assert shell.launches() == [] and rows.hands() == {} and kinds(db) == []
+    assert shell.launches() == [] and rows.hands() == {} and kinds(db) == [reassign.TRIED]
     undo = worktree_undo(clone)
     assert [call for call in shell.calls if call in undo] == undo
 
@@ -327,6 +328,36 @@ def test_a_launch_refused_for_a_queued_claim_is_launched_again(clone: Path, rows
     assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is not None
     again = [a for a in reconcile(facts(store, hands=tuple(rows.hands().values())), store) if a.name == NAME]
     assert [type(a) for a in again] == [Launch]
+
+
+def test_a_claim_whose_assign_landed_unanswered_is_launched_again(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    with_local(store, db)
+    store.set_issue_state("s1", reassign.IN_PROGRESS)
+    action, assign = a_launch(store, clone), store.assign
+
+    def unanswered(issue: str, user: str) -> None:
+        assign(issue, user)
+        unreachable()
+
+    store.assign = unanswered
+    assert acts(rows, db, Shell(), store).run(action) == "ACME-1: unreachable: Linear did not answer"
+    again = [a for a in reconcile(facts(store, hands=tuple(rows.hands().values())), store) if a.name == NAME]
+    assert [type(a) for a in again] == [Launch]
+
+
+def test_a_claim_of_mine_after_a_failed_try_here_is_still_held_elsewhere(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    with_local(store, db)
+    store.set_issue_state("s1", reassign.IN_PROGRESS)
+    action = a_launch(store, clone)
+    store.assignee = unreachable
+    assert acts(rows, db, Shell(), store).run(action) is not None
+    del store.assignee
+    store.assign("s1", ME)
+    data = {"by": ME, "name": ME, "branch": "acme-1-orders", "launch": queue.STORY_HAND, claims.TENURE: 1}
+    store.put_record("s1", Record(claims.KIND, "s1", ME, claims.AUTHOR, data))
+    assert reassign.held_elsewhere(story(store, "ACME-1"), store.records("s1"), ME)
 
 
 def test_a_queued_claim_retried_keeps_the_tenure_it_was_written_with(clone: Path, rows: LocalState, db: Path):

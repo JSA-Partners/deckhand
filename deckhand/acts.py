@@ -219,6 +219,8 @@ class Acts:
                 self._undo(action, story["id"], branch, made)
             if isinstance(error, git.GitError):
                 raise
+            # The assign may have landed unanswered, so the story must not read as held by my other machine.
+            self._records.put_record(story["id"], reassign.tried(story["id"], records))
             raise LinearError(error.code, error.message + self._kept(action)) from None
         # Others must see the claim before a hand starts, so no record of its tenure is written unstamped.
         landed = claims.latest(person.records(story["id"]), draft=action.kind == queue.DRAFT_HAND)
@@ -226,6 +228,7 @@ class Acts:
             self._state.put(key, made)
             raise Refusal(f"Linear has not taken the claim on {action.ref} yet{self._kept(action)}")
         self._state.drop(key)
+        self._records.drop(story["id"], reassign.TRIED, story["id"])
         if action.kind != queue.DRAFT_HAND:
             self._records.put_record(story["id"], reassign.seen(story["id"], version))
         if any(r.kind == reassign.STOPPED for r in self._records.records(story["id"])):
@@ -234,6 +237,7 @@ class Acts:
 
     def _undo(self, action: Launch, issue: str, branch: str, made: dict) -> None:
         self._state.drop(f"{LAUNCHING}{action.name}")
+        self._records.drop(issue, reassign.TRIED, issue)
         if made["row"]:
             self._state.forget(action.name)
         if made["start"]:

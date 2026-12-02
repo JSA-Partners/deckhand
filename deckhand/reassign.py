@@ -16,18 +16,27 @@ if TYPE_CHECKING:
 IN_PROGRESS = "In Progress"
 STOPPED = "reassigned"
 SEEN = "claim-seen"
+TRIED = "claim-tried"
 
 
 def elsewhere_owned(story: dict, me: str) -> bool:
     return story["assignee"] not in (None, me)
 
 
-# The same operator's other machine holds it; a latest claim by someone else means it was handed over.
+# The same operator's other machine holds it, unless no claim landed since this machine's own claim failed.
 def held_elsewhere(story: dict, records: list[Record], me: str) -> bool:
     if story["state"] != IN_PROGRESS or story["assignee"] != me or queue.last_start(records) is not None:
         return False
     latest = claims.latest(records)
+    tried = max((r.data.get("seq", 0) for r in records if r.kind == TRIED), default=None)
+    if tried is not None and (latest is None or latest.seq <= tried):
+        return False
     return latest is None or latest.data.get("by") == me
+
+
+def tried(issue: str, records: list[Record]) -> Record:
+    latest = claims.latest(records)
+    return Record(TRIED, issue, "", claims.AUTHOR, {"seq": latest.seq if latest is not None else 0})
 
 
 # The assignee alone decides, so the loser of a claim race stops even when its claim record wins.
