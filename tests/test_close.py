@@ -81,11 +81,11 @@ def test_the_report_totals_planned_discovered_cut_and_reshaped():
         "0 branch findings were fixed with no decision and are not marked",
     ]
     assert section(report, "Budget") == ["Budget: 4 of 7 days, closed 2026-11-20"]
-    stories = "Stories: 2 planned, 1 discovered (example 1), 2 cut (deadline 1, discovered 1)"
+    stories = "Stories: 6 planned, 1 discovered (example 1), 2 cut (deadline 1, discovered 1)"
     assert section(report, "Stories") == [f"{stories}, 2 reshaped into Alpha (reshaped)"]
 
 
-def test_a_discovered_story_cut_at_the_deadline_still_counts_as_discovered():
+def test_a_discovered_story_cut_at_the_deadline_counts_once_as_discovered():
     store = closed_feature()
     store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
     store.put_record("s3", Record("discovered", "refunds", "1", "agent:map", {"missed_by": "example"}))
@@ -93,6 +93,29 @@ def test_a_discovered_story_cut_at_the_deadline_still_counts_as_discovered():
     held = close.tally(store, "ACME", alpha(store), team_records(store), NOW)
     assert (held.planned, held.missed, held.causes) == (2, {"example": 1}, {"deadline": 1})
     assert held.classes == {"missed:example": 1}
+    report = close.report(store, "ACME", alpha(store), team_records(store), NOW)
+    assert section(report, "Stories") == [
+        "Stories: 2 planned, 1 discovered (example 1), 1 cut (deadline 1), 0 reshaped"
+    ]
+
+
+def test_every_story_the_feature_had_is_planned_or_discovered_once():
+    store = closed_feature()
+    store.set_issue_state("s2", "Todo")
+    store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
+    store.create_issue("s4", "ACME", "Receipts", "Outcome: a receipt is sent.", P1, ["widgets"])
+    store.put_record("s4", Record("discovered", "receipts", "1", "agent:map", {"missed_by": "example"}))
+    feature = alpha(store)
+    s3 = next(s for s in feature.stories if s["id"] == "s3")
+    cuts.note(store, "ACME", feature, s3, "discovered", ME, "s4", **{"for": "receipts", "missed_by": "example"})
+    cuts.drop(store, s3)
+    cuts.reshape(store, "ACME", alpha(store), ME, "n2")
+    report = close.report(store, "ACME", alpha(store), team_records(store), NOW)
+    stories = "Stories: 3 planned, 1 discovered (example 1), 1 cut (discovered 1)"
+    assert section(report, "Stories") == [f"{stories}, 2 reshaped into Alpha (reshaped)"]
+    close.write(store, "ACME", alpha(store), NOW)
+    [record] = [r for r in store.records(SETTINGS) if r.kind == close.CLOSED]
+    assert [record.data[name] for name in ("planned", "discovered", "cut", "reshaped")] == [3, 1, 1, 2]
 
 
 def mark(story: str, finding: str, lens: str, plannable: bool) -> Record:

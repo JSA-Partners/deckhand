@@ -69,13 +69,15 @@ def tally(store: Store, team: str, feature: Feature, team_records: Iterable[Reco
     from deckhand import learning
 
     cut = cuts.of(list(team_records), feature.project["id"])
-    live = Counter(m for s in feature.live if (m := _missed(feature, s)) is not None)
-    missed = live + Counter(str(r.data["missed"]) for r in cut if r.data.get("missed"))
-    causes = Counter(str(r.data.get("cause", "")) for r in cut if r.data.get("cause") != cuts.RESHAPED)
-    reshaped = sum(r.data.get("cause") == cuts.RESHAPED for r in cut)
+    here = {cuts.subject(feature.project["id"], s["id"]) for s in feature.stories}
+    left = list({r.subject: r for r in sorted(cut, key=lambda r: r.at) if r.subject not in here}.values())
+    misses = [_missed(feature, s) for s in feature.live] + [str(r.data.get("missed", "")) or None for r in left]
+    missed = Counter(m for m in misses if m is not None)
+    causes = Counter(str(r.data.get("cause", "")) for r in left if r.data.get("cause") != cuts.RESHAPED)
+    reshaped = sum(r.data.get("cause") == cuts.RESHAPED for r in left)
     held = clock.of(store, team, feature.project, now)
     return Tally(
-        len(feature.live) - sum(live.values()),
+        misses.count(None),
         dict(sorted(missed.items())),
         dict(sorted(causes.items())),
         reshaped,
