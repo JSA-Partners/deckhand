@@ -444,3 +444,17 @@ def test_an_all_cut_feature_is_not_ready_to_release():
     assert found.facts["release"] is False
     store.set_issue_state("s1", "Done")
     assert read(store).facts["release"] is True
+
+
+def test_a_story_merged_while_linear_lags_shows_done_with_linears_state():
+    from deckhand import merged
+
+    store = alpha()
+    store.assign("s1", ME)
+    data = {"answer": "Sign off", "by": ME, "repo": "acme/widgets"}
+    store.put_record("s1", Record(signoff.KIND, "s1", "c2:v", "person:s", data))
+    [issue] = store.issues(["s1"])
+    merged.settle(store, issue, {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "headRefOid": "c2"})
+    rows = {row["ref"]: row for row in read(store).facts["order"]}
+    assert (rows["ACME-1"]["state"], rows["ACME-1"].get("linear_state")) == ("Done", issue["state"])
+    assert "linear_state" not in rows["ACME-2"]

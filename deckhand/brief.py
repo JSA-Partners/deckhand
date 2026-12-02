@@ -151,6 +151,11 @@ def team_lines(status: dict, g: Glyphs) -> str:
     return "\n".join(lines)
 
 
+def drift_lines(status: dict) -> list[str]:
+    stories = [*standing.dicts(status, "stories"), *standing.dicts(status, "team_stories")]
+    return [clean(line) for line in (standing.drift(s) for s in stories) if line]
+
+
 def _unrecorded(status: dict) -> list[str]:
     budget = status.get("budget")
     if not isinstance(budget, dict) or budget.get("recorded") is not False:
@@ -191,6 +196,7 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
         blocks += _unrecorded(status)
         team = team_lines(status, g)
         blocks += [team] if team else []
+        blocks += drift_lines(status)
     blocks += [clean(note) for note in notes]
     return "\n\n".join("\\" + block if block[:1] in MARKERS and block[1:2] == " " else block for block in blocks)
 

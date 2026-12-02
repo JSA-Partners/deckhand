@@ -386,3 +386,11 @@ def test_a_rejected_key_names_the_key_on_the_board():
 def test_the_header_says_past_its_deadline():
     over = sample(budget=sample()["budget"] | {"days_used": 8, "over": True})
     assert "| Alpha | day 8 of 7, past its deadline |" in texts(shown(over))[0]
+
+
+def test_a_merge_linear_lags_on_names_the_drift_in_its_details():
+    lagging = story("ACME-13", "Add a farewell line", "Done", completed_at=at(120), linear_state="In Review")
+    status = sample(stories=[lagging])
+    lines = shown(status, selected="story:ACME-13", expanded="story:ACME-13")
+    drift = "ACME-13 merged on GitHub; Linear still shows In Review, which is Linear's to move"
+    assert section(lines, "done today")[-1].strip() == drift

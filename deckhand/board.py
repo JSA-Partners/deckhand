@@ -131,7 +131,9 @@ def _team(entry: Entry, now: float, g: Glyphs) -> Row:
 def _done(entry: Entry, now: float) -> Row:
     at, ref = standing.text(entry.story, "completed_at"), brief.clean(entry.ref)
     stamp = standing.timestamp(at) or 0.0
+    drift = standing.drift(entry.story)
     detail = (("merged at", datetime.fromtimestamp(stamp).strftime("%H:%M"), ""),)
+    detail += (("", brief.clean(drift), ""),) if drift else ()
     return Row(f"story:{ref}", "done", ref, _clean(entry.story, "title"), "merged", _ago(at, now), detail)
 
 

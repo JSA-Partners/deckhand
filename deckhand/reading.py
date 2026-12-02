@@ -17,6 +17,7 @@ from deckhand import (
     features,
     fleet,
     git,
+    merged,
     order,
     queue,
     settings,
@@ -212,12 +213,11 @@ def _build_order(store: Store, feature: Feature, me: str | None) -> tuple[list[d
         {
             "ref": s["identifier"],
             "title": s["title"],
-            "state": s["state"],
+            **merged.row(s),
             "owner": s["assignee_name"],
             "mine": me is None or s["assignee"] in (None, me),
             "blocked_by": _blockers(s, edges, by_id),
             "stage": stage.as_data(stage.of(s, feature.records.get(s["id"], []), feature.approval)),
-            "completed_at": s.get("completed_at"),
             "draft": _draft_at(feature.records.get(s["id"], [])),
         }
         for s in placed
@@ -302,12 +302,11 @@ def _team_stories(store: Store, feature: Feature, me: str | None) -> list[dict]:
         {
             "ref": s["identifier"],
             "title": s["title"],
-            "state": s["state"],
+            **merged.row(s),
             "owner": s["assignee_name"] or features.owner_name(feature),
             "mine": me is not None and (s["assignee"] == me or (mine and s["assignee"] is None)),
             "blocked_by": _blockers(s, edges, by_id),
             "stage": _visible(s, feature),
-            "completed_at": s.get("completed_at"),
         }
         for s in sorted(feature.live, key=lambda s: s["number"])
     ]

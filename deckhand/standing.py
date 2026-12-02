@@ -6,6 +6,7 @@ from datetime import datetime
 from deckhand import fleet
 
 DONE = "Done"
+DRIFT = "{} merged on GitHub; Linear still shows {}, which is Linear's to move"
 NEEDS, WORKING, STOPPED, QUEUED, MERGED = "needs you", "working", "stopped", "queued", "done today"
 TEAM = "team"
 ORDER = (NEEDS, WORKING, STOPPED, QUEUED, TEAM, MERGED)
@@ -148,3 +149,8 @@ def classify(status: dict, hands: dict[str, Hand], today: float | None = None) -
 
 def counts(entries: list[Entry]) -> dict[str, int]:
     return {kind: sum(entry.kind == kind for entry in entries) for kind in ORDER}
+
+
+def drift(story: dict) -> str:
+    state = text(story, "linear_state")
+    return DRIFT.format(text(story, "ref"), state) if state else ""

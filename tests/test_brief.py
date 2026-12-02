@@ -293,3 +293,13 @@ def test_the_brief_lists_a_teammates_stories_with_owner_blockers_and_stage():
         "ACME-4 Refunds by email | viewer-2 | blocked by ACME-3",
     ]
     assert "Beta, owned by viewer-2" in text
+
+
+def test_a_merge_linear_lags_on_prints_its_drift_line():
+    lagging = story("ACME-4", "Done") | {"linear_state": "In Review"}
+    status = held([], stories=[lagging], team_stories=[story("ACME-9", "Done") | {"linear_state": "Backlog"}])
+    found = lines(brief.text(status, NOW, brief.UNICODE))
+    assert found[-2:] == [
+        "ACME-4 merged on GitHub; Linear still shows In Review, which is Linear's to move",
+        "ACME-9 merged on GitHub; Linear still shows Backlog, which is Linear's to move",
+    ]

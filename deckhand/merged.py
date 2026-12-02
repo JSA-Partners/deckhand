@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from deckhand import claims, features, gh, git, ops, signoff, versions
+from deckhand import claims, features, gh, git, ops, signoff, standing, versions
 from deckhand.actions import SettleMerge
 from deckhand.records import Record
 from deckhand.store import Store
@@ -41,9 +41,14 @@ def view(story: dict, records: list[Record]) -> dict:
 
 
 def drift(story: dict) -> str | None:
-    if features.MERGED not in story:
-        return None
-    return f"{story['identifier']} merged on GitHub; Linear still shows {story['state']}, which is Linear's to move"
+    return standing.DRIFT.format(story["identifier"], story["state"]) if features.MERGED in story else None
+
+
+# The snapshot shows the state deckhand reads, and Linear's own beside it while Linear lags.
+def row(story: dict) -> dict:
+    state = features.DONE if features.done(story) else story["state"]
+    shown = {"state": state, "completed_at": story.get("completed_at")}
+    return shown | ({"linear_state": story["state"]} if features.MERGED in story else {})
 
 
 def _numbers(store: Store, story: dict, repo: str) -> list[int]:
