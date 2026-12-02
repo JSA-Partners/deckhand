@@ -497,10 +497,10 @@ class Logged(FakeStore):
         self.log.append("delete_project")
         super().delete_project(id)
 
-    def put_record(self, issue: str, record: Record) -> None:
+    def put_record(self, issue: str, record: Record) -> int:
         if record.kind == chores.AFTER:
             self.log.append("record")
-        super().put_record(issue, record)
+        return super().put_record(issue, record)
 
 
 def made_story_dropped(state: Path, capsys) -> tuple[Logged, str]:

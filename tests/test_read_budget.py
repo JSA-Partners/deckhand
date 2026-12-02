@@ -102,8 +102,8 @@ class Seeded(LocalRecords):
         super().__init__(path)
         self._store = store
 
-    def put_record(self, issue: str, record: Record) -> None:
-        self._store.put_record(issue, record)
+    def put_record(self, issue: str, record: Record) -> int:
+        return self._store.put_record(issue, record)
 
     def records(self, issue: str) -> list[Record]:
         return self._store.records(issue)

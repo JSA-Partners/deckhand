@@ -76,14 +76,21 @@ def marks(feature: Feature, me: str, rows: Mapping[str, HandRow], hands: Mapping
     return found
 
 
-def marker(issue: str) -> Record:
-    return Record(STOPPED, issue, "", claims.AUTHOR, {})
+def marker(issue: str, backup: str = "", tenure: int | None = None) -> Record:
+    started = {"backup": backup, "next": tenure} if backup and tenure is not None else {}
+    return Record(STOPPED, issue, "", claims.AUTHOR, started)
 
 
-# Each fresh claim lands a new version, so the claim seen at a set-aside names it once and a retry reuses it.
+# A fresh start under way keeps the name and tenure it began with until its claim lands.
+def started(records: list[Record]) -> dict:
+    return next((r.data for r in records if r.kind == STOPPED and r.data.get("backup")), {})
+
+
+# The claim seen when a fresh start begins is the handover's, so a later handover never reuses the name.
 def backup(ref: str, row: HandRow, records: list[Record]) -> str:
     latest = claims.latest(records)
-    return f"refs/deckhand/stale/{ref}/{latest.seq if latest is not None else 0}-{row.short or row.session or row.kind}"
+    seq = latest.seq if latest is not None else 0
+    return started(records).get("backup") or f"refs/deckhand/stale/{ref}/{seq}-{row.short or row.session or row.kind}"
 
 
 def came_back(launch: Launch, row: HandRow, records: list[Record]) -> Launch:

@@ -297,7 +297,7 @@ def test_a_fresh_launch_retried_after_a_linear_error_names_and_keeps_the_same_re
         rows.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, str(clone / ".worktrees" / OLD))
         rows.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
         line = Acts(rows, LocalRecords(db), lambda: Unreachable(), shell, lambda: store).run(fresh(store, clone))
-        assert line == "ACME-1: unreachable: Linear did not answer"
+        assert line == f"ACME-1: unreachable: Linear did not answer; earlier local work is kept at {BACKUP}"
         hands = tuple(rows.hands().values())
         [again] = [a for a in reconcile(facts(store, hands=hands), store) if isinstance(a, Launch)]
         assert again.backup == BACKUP
@@ -425,16 +425,19 @@ def test_two_handovers_keep_both_works_on_their_own_refs(tmp_path: Path, monkeyp
     assert out(clone, "show", f"{second}:second.txt") == "second\n"
 
 
-def queue_claims(store: FakeStore) -> None:
-    put = store.put_record
+def queue_claims(store: FakeStore) -> list[tuple[str, Record]]:
+    put, queued = store.put_record, []
 
     def held_back(issue: str, record: Record) -> int:
         if record.kind != claims.KIND:
             return put(issue, record)
+        if (issue, record) not in queued:
+            queued.append((issue, record))
         visible = claims.latest(store.records(issue))
         return (visible.seq if visible is not None else 0) + 1
 
     store.put_record = held_back
+    return queued
 
 
 def test_a_tie_on_the_version_my_queued_claim_was_written_at_is_no_handover(clone: Path, tmp_path: Path):
@@ -485,3 +488,41 @@ def test_a_fresh_hand_on_a_branch_behind_main_is_told_to_bring_main_in(clone: Pa
     with LocalState(db) as rows:
         assert Acts(rows, LocalRecords(db), lambda: store, shell).run(fresh(store, clone)) is None
         assert [m.kind for m in rows.pending("hand-ACME-1")] == [wakes.SYNC]
+
+
+def claim_writes(store: FakeStore) -> int:
+    return sum(1 for write in store.writes if write[:3] == ("put_record", "s1", claims.KIND))
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_a_fresh_launch_completes_on_the_tick_after_its_claim_lands(clone: Path, tmp_path: Path, marked: bool):
+    store = came_back(ME, "bob")
+    if marked:
+        store.put_record("s1", reassign.marker("s1"))
+    queued = queue_claims(store)
+    stopped = row("ACME-1", "stopped")
+    shell = Shell(stopped, branches=(OLD,), fail=(("git", "merge-base", "--is-ancestor"),))
+    with LocalState(tmp_path / "deckhand.db") as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, str(clone / ".worktrees" / OLD))
+        rows.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
+        rows.post("wake:old", "hand-ACME-1", asks.ANSWER, "old")
+        acts = Acts(rows, store, lambda: store, shell)
+
+        def tick() -> list:
+            seen = facts(store, stopped, hands=tuple(rows.hands().values()), pending=tuple(rows.pending()))
+            found = reconcile(seen, store)
+            assert not any(isinstance(action, Resume) for action in found)
+            return [(action, acts.run(action)) for action in found]
+
+        for _ in range(2):
+            [(first, line)] = [(a, line) for a, line in tick() if isinstance(a, Launch)]
+            assert first.backup == BACKUP and line is not None and line.endswith(f"kept at {BACKUP}")
+        del store.put_record
+        [(issue, claim)] = queued
+        store.put_record(issue, claim)
+        landed = claim_writes(store)
+        [(second, line)] = [(a, line) for a, line in tick() if isinstance(a, Launch)]
+        assert (second.backup, second.say, line) == (BACKUP, CAME_BACK, None)
+        assert claim_writes(store) == landed and len(shell.launches()) == 1
+        assert [m.kind for m in rows.pending("hand-ACME-1")] == [wakes.SYNC]
+    assert [argv[2] for argv in updates(shell)] == [BACKUP]

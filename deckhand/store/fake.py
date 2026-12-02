@@ -210,6 +210,10 @@ class FakeStore(Store):
         self._wrote("put_record", issue, record.kind, record.subject)
         return seq if shared else 0
 
+    def drop(self, issue: str, kind: str, subject: str) -> None:
+        held = self._records.get(issue, [])
+        held[:] = [r for r in held if (r.kind, r.subject) != (kind, subject)]
+
     def records(self, issue: str) -> list[Record]:
         require_id(issue)
         return sorted([*self._records.get(issue, []), *self._shared.get(issue, [])], key=lambda r: (r.kind, r.subject))

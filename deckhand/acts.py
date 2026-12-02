@@ -194,6 +194,7 @@ class Acts:
         worktree = git.worktree_path(action.clone, branch)
         first, tracked = queue.last_start(records) is None, branch_of(records, story) is not None
         made, added = not worktree.exists() and not self._branch(action.clone, branch), False
+        tenure = self._tenure(action, story["id"], records, kept)
         try:
             claims.owned(story, action.me)
             make_worktree(self._records, story, action.clone, branch, self._runner, action.backup)
@@ -202,9 +203,12 @@ class Acts:
             if first:
                 ops.ensure_record(self._records, story["id"], start)
             person = self._person()
-            tenure = claims.next_tenure(records, self._fresh_tenure(action, records, kept))
             version = claims.claim(person, story, action.me, person.viewer()["name"], branch, action.kind, tenure)
+        except LinearError as error:
+            raise LinearError(error.code, error.message + self._kept(action)) from None
         except Refusal as refusal:
+            if action.backup:
+                self._records.put_record(story["id"], reassign.marker(story["id"]))
             if not kept:
                 self._state.forget(action.name)
             if first:
@@ -214,18 +218,23 @@ class Acts:
             raise Refusal(refusal.rule + self._kept(action)) from None
         # Others must see the claim before a fresh hand starts; a queued one is sent and the start tried again.
         landed = claims.latest(person.records(story["id"]))
-        if action.backup and (landed is None or landed.seq < version):
+        if action.backup and (landed is None or landed.data.get("by") != action.me or landed.seq < version):
             raise Refusal(f"Linear has not taken the claim on {action.ref} yet{self._kept(action)}")
         self._records.put_record(story["id"], reassign.seen(story["id"], version))
         if any(r.kind == reassign.STOPPED for r in self._records.records(story["id"])):
             self._records.drop(story["id"], reassign.STOPPED, story["id"])
         return command
 
-    # A row kept here, or a visible claim of mine, continues a tenure; a story that came back starts a new one.
-    @staticmethod
-    def _fresh_tenure(action: Launch, records: list[Record], kept: bool) -> bool:
+    # A row kept here, or a visible claim of mine, continues a tenure; a story that came back starts one new tenure.
+    def _tenure(self, action: Launch, issue: str, records: list[Record], kept: bool) -> int:
         latest = claims.latest(records)
-        return bool(action.backup) or not (kept or (latest is not None and latest.data.get("by") == action.me))
+        if not action.backup:
+            continuing = kept or (latest is not None and latest.data.get("by") == action.me)
+            return claims.next_tenure(records, fresh=not continuing)
+        found = reassign.started(self._records.records(issue)).get("next")
+        tenure = found if type(found) is int else claims.next_tenure(records, fresh=True)
+        self._records.put_record(issue, reassign.marker(issue, action.backup, tenure))
+        return tenure
 
     def _kept(self, action: Launch) -> str:
         if not action.backup or not reassign.exists(action.clone, action.backup, self._runner):
