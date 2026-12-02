@@ -9,9 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import git, implplan, launch, ops, review, spec, step
+from deckhand import git, implplan, launch, ops, review, spec, step, versions
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
+from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.build import Build
 from deckhand.steps.commit import Commit
@@ -277,6 +278,28 @@ def test_wrong_place_run_refuses(tmp_path: Path, repo: Path):
     with pytest.raises(Refusal, match="another repository"):
         Build(store, shell, repo).apply(["s1", "worktree", *TEAM])
     assert shell.ran("git", "worktree") == []
+
+
+@pytest.mark.parametrize(
+    "author,answer,tools",
+    [
+        ("person:s", "Prove it in Lean", ["ruff", "lake build"]),
+        ("person:s", "Not needed", ["ruff"]),
+        ("agent:story", "Prove it in Lean", ["ruff"]),
+    ],
+)
+def test_only_a_persons_lean_choice_adds_the_tier_four_commands(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str], author: str, answer: str, tools: list[str]
+):
+    store = labeled(tmp_path, repo)
+    (repo / ".claude" / "deckhand.toml").write_text(
+        'repository_label = "widgets"\n[tier_tools]\n"0" = ["ruff"]\n"4" = ["lake build"]\n'
+    )
+    version = versions.lean_version(store.records("s1"), "s1")
+    store.put_record("s1", Record("lean", "s1", version, author, {"answer": answer}))
+    capsys.readouterr()
+    Build(store, Shell(), repo).context(["s1", *TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["tools"] == tools
 
 
 def test_missing_origin_head_refuses(tmp_path: Path, repo: Path):

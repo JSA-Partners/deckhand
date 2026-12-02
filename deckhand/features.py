@@ -92,6 +92,8 @@ def _map_gaps(feature: Feature, story: dict) -> list[str]:
         found = [f"{ref}: tier {level.level} needs a state chart in the story map"]
     else:
         found = []
+    if versions.algorithm(records, story["id"]) and versions.lean(records, story["id"]) is None:
+        found.append(f"{ref}: whether to prove it in Lean is not decided")
     return found + drafts.gaps(records, ref, needs_draft(feature, story))
 
 

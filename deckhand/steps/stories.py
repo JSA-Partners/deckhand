@@ -13,7 +13,7 @@ USAGE = "stories takes [--team-key KEY] on both verbs, --json on context only, a
 MISSED_BY = ("rule", "example", "invariant", "spike", "external")
 _LISTS = ("depends_on", "unknowns", "new_here")
 _REQUIRED = ("key", "title", "outcome", "repository", "tier")
-_OPTIONAL = ("state_chart", "after_merge", "missed_by", "cuts", "decisions")
+_OPTIONAL = ("state_chart", "algorithm", "after_merge", "missed_by", "cuts", "decisions")
 _TIERS = ", ".join(f"{t.fact} ({t.label})" for t in tiers.TIERS)
 SHAPE = {
     "key": "a short name for the story, unique in the map",
@@ -25,6 +25,10 @@ SHAPE = {
     "new_here": "what is new to this codebase, a list of strings",
     "tier": f"the highest that applies, one of {_TIERS}",
     "state_chart": "the story's states and the moves between them, required at tiers 2 and 3, empty otherwise",
+    "algorithm": (
+        "optional, true when the story holds a costly pure algorithm a proof would pay for; "
+        "the person is asked whether to prove it in Lean"
+    ),
     "after_merge": (
         "optional, chores to do in the development environment once the story merges, a list of strings; "
         "a release or deploy to production is its own story"
@@ -84,6 +88,8 @@ def _check_entry(index: int, entry: object) -> None:
     if any(not item.strip() for item in entry.get("after_merge", [])):
         raise Refusal(f"entry {index} field after_merge holds an empty item")
     _check_tier(index, entry)
+    if not isinstance(entry.get("algorithm", False), bool):
+        raise Refusal(f"entry {index} field algorithm must be true or false")
     for name in ("missed_by", "cuts"):
         if name in entry and not isinstance(entry[name], str):
             raise Refusal(f"entry {index} field {name} must be a string")
@@ -125,8 +131,11 @@ def _check_tier(index: int, entry: dict) -> None:
 def map_records(id: str, entry: dict) -> list[Record]:
     tier = tiers.BY_FACT[entry["tier"]]
     chart = entry.get("state_chart", "")
+    algorithm = entry.get("algorithm") is True
+    data = {"level": tier.level, "fact": tier.fact} | ({"algorithm": True} if algorithm else {})
+    version = content_hash(tier.fact + "\0algorithm" if algorithm else tier.fact)
     return [
-        Record("tier", id, content_hash(tier.fact), versions.MAP_AUTHOR, {"level": tier.level, "fact": tier.fact}),
+        Record("tier", id, version, versions.MAP_AUTHOR, data),
         Record("state-chart", id, versions.chart_version(chart), versions.MAP_AUTHOR, {"chart": chart}),
     ]
 

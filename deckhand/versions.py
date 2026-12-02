@@ -38,6 +38,27 @@ def tier(records: list[Record], story: str) -> tiers.Tier | None:
     return tiers.from_record(found.data) if found else None
 
 
+def algorithm(records: list[Record], story: str) -> bool:
+    found = mapped(records, "tier", story)
+    return found is not None and found.data.get("algorithm") is True
+
+
+def lean_version(records: list[Record], story: str) -> str:
+    found = mapped(records, "tier", story)
+    return found.version if found else ""
+
+
+def lean(records: list[Record], story: str) -> bool | None:
+    version = lean_version(records, story)
+    answers = [
+        r
+        for r in records
+        if r.kind == "lean" and r.subject == story and r.author.startswith("person:") and r.version == version
+    ]
+    said = answers[-1].data.get("answer") if answers else None
+    return {tiers.LEAN_ANSWER: True, tiers.NOT_NEEDED: False}.get(said) if isinstance(said, str) else None
+
+
 def chart(records: list[Record], story: str) -> str:
     found = mapped(records, "state-chart", story)
     text = found.data.get("chart") if found else None
@@ -136,7 +157,7 @@ def version_for(store: Store, feature: Feature, kind: str, subject: str) -> str:
     if kind not in STORY_KINDS:
         raise Refusal(f"no version is defined for the decision kind {kind!r}")
     story = story_of(feature, subject)
-    return story_version(story, feature.records.get(story["id"], []))
+    return lean_version(feature.records.get(story["id"], []), story["id"])
 
 
 def current(store: Store, feature: Feature, record: Record) -> bool:

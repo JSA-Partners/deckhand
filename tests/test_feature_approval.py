@@ -71,8 +71,8 @@ def decided(store: FakeStore, kind: str, subject: str, answer: str, stories: lis
         ops.ensure_record(store, story, Record(kind, subject, version, "person:s", data))
 
 
-def mapped(store: FakeStore, story: str, tier: str = "none", chart: str = "") -> None:
-    for record in map_records(story, {"tier": tier, "state_chart": chart}):
+def mapped(store: FakeStore, story: str, tier: str = "none", chart: str = "", algorithm: bool = False) -> None:
+    for record in map_records(story, {"tier": tier, "state_chart": chart, "algorithm": algorithm}):
         ops.ensure_record(store, story, record)
 
 
@@ -458,3 +458,35 @@ def test_a_dead_draft_hand_left_stopped_holds_no_gap():
     assert features.approval_gaps(store, "ACME", load(store)) == ["ACME-2: its draft is being written"]
     store.put_record("s2", Record(stalls.STALLED, "s2", start.at, "person:session-1", {"answer": stalls.LEAVE}))
     assert features.approval_gaps(store, "ACME", load(store)) == []
+
+
+def ready_with_an_algorithm_story() -> FakeStore:
+    store = setup()
+    reviewed(store)
+    mapped(store, "s1", algorithm=True)
+    mapped(store, "s2")
+    for story in ("s1", "s2"):
+        taken(store, story)
+    return store
+
+
+def test_an_algorithm_story_waits_for_the_lean_answer():
+    store = ready_with_an_algorithm_story()
+    assert features.approval_gaps(store, "ACME", load(store)) == ["ACME-1: whether to prove it in Lean is not decided"]
+    ops.ensure_record(store, "s1", Record("lean", "s1", "v", "agent:story", {"answer": "Not needed"}))
+    assert features.approval_gaps(store, "ACME", load(store)) == ["ACME-1: whether to prove it in Lean is not decided"]
+    decided(store, "lean", "s1", "Not needed", ["s1"])
+    assert features.approval_gaps(store, "ACME", load(store)) == []
+
+
+@pytest.mark.parametrize(
+    "answer,line",
+    [(None, "proof: Lean not decided"), ("Not needed", "proof: no Lean proof"), ("Prove it in Lean", "proof: Lean")],
+)
+def test_the_approval_screen_shows_the_lean_choice(answer: str | None, line: str):
+    store = ready_with_an_algorithm_story()
+    if answer is not None:
+        decided(store, "lean", "s1", answer, ["s1"])
+    screen = approval.screen(store, load(store))
+    assert f"tier: None of these\n{line}\n" in screen
+    assert screen.count("proof:") == 1

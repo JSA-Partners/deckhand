@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import pytest
 
-from deckhand.records import Record
 from deckhand.tiers import FACTS, TIERS, from_record, named, tools
 
 
@@ -39,13 +38,12 @@ def test_from_record_refuses_a_missing_or_inconsistent_record(data: dict):
 TOOLS = {1: ["pytest"], 3: ["pytest", "hypothesis"], 4: ["lake build"]}
 
 
-def test_lean_decision_makes_tier_4():
-    lean = [Record("lean", "s1", "v1", "person:s", {"answer": "Prove it in Lean"})]
-    assert tools(TOOLS, 1, lean, "s1") == ["pytest", "lake build"]
-    assert tools(TOOLS, 3, lean, "s1") == ["pytest", "hypothesis", "lake build"]
+def test_lean_adds_tier_four_commands_only_when_chosen():
+    assert tools(TOOLS, 1, lean=True) == ["pytest", "lake build"]
+    assert tools(TOOLS, 3, lean=True) == ["pytest", "hypothesis", "lake build"]
+    assert tools(TOOLS, 1, lean=False) == ["pytest"]
+    assert tools(TOOLS, 0, lean=False) == []
 
 
-def test_tier_tools_without_a_lean_decision_for_this_story_stay_as_they_are():
-    other = [Record("lean", "s2", "v1", "person:s", {})]
-    assert tools(TOOLS, 1, other, "s1") == ["pytest"]
-    assert tools(TOOLS, 0, [], "s1") == []
+def test_a_lean_command_already_at_the_tier_is_listed_once():
+    assert tools({1: ["lake build"], 4: ["lake build"]}, 1, lean=True) == ["lake build"]

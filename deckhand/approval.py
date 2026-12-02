@@ -15,6 +15,13 @@ def item_answer(records: list[Record], item: str, draft: str) -> str:
     return f"{draft} (not decided)" if draft else "(not decided)"
 
 
+def proof_lines(records: list[Record], story: str) -> list[str]:
+    if not versions.algorithm(records, story):
+        return []
+    chosen = versions.lean(records, story)
+    return [{True: "proof: Lean", False: "proof: no Lean proof", None: "proof: Lean not decided"}[chosen]]
+
+
 def _listed(name: str, lines: list[str]) -> str:
     return f"{name}:\n" + "".join(f"{line}\n" for line in lines) if lines else f"{name}: none\n"
 
@@ -32,6 +39,7 @@ def _story(store: Store, feature: Feature, story: dict) -> str:
         f"repository: {', '.join(repositories) or 'none'}",
         f"depends on: {', '.join(blockers) or 'none'}",
         f"tier: {level.label if level else 'not given'}",
+        *proof_lines(records, story["id"]),
         "",
         (story["description"] or "").strip() or "no description",
         "",

@@ -189,12 +189,13 @@ class Build(StoryStep):
         plan = store.document(ops.create_id(story["id"], implplan.PURPOSE)) if held else None
         branch = branch_of(records, story) or reassign.branch(story, records) or story["branch_name"]
         approved = spec.gather(store, at.feature, story)
+        lean = versions.lean(records, story["id"]) is True
         facts = {
             "story": story["identifier"],
             "title": story["title"],
             "description": story["description"] or "",
             "tier": level.level if level else None,
-            "tools": tiers.tools(policy.tier_tools, level.level, records, story["id"]) if level else [],
+            "tools": tiers.tools(policy.tier_tools, level.level, lean) if level else [],
             "checks": policy.checks,
             "worktree": str(git.worktree_path(clone, branch)),
             "branch": branch,

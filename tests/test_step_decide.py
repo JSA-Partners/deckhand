@@ -38,6 +38,7 @@ from deckhand.records import HAND, Record, content_hash, iso
 from deckhand.step import Refusal
 from deckhand.steps.after import After
 from deckhand.steps.decide import Decide
+from deckhand.steps.stories import map_records
 from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
@@ -140,6 +141,21 @@ def test_story_decision_pins_the_story_by_reference(state: Path, capsys):
     assert (record.kind, record.subject) == ("lean", "s2")
     assert record.version == versions.version_for(store, feature, "lean", "s2")
     assert store.records("s1") == []
+
+
+def test_not_needed_on_an_algorithm_story_is_recorded_through_decide(state: Path, capsys):
+    store = feature_store()
+    for found in map_records("s2", {"tier": "data_rule", "algorithm": True}):
+        ops.ensure_record(store, "s2", found)
+    Decide(store).context(["lean", "ACME-2", *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    asked = shown["tool_input"]["questions"][0]
+    assert [o["label"] for o in asked["options"]] == ["Prove it in Lean", "Not needed"]
+    record_answer(state, asked, "Not needed")
+    Decide(store).apply([shown["nonce"], *TEAM])
+    [record] = [r for r in store.records("s2") if r.kind == "lean"]
+    assert (record.version, record.data["answer"]) == (versions.lean_version(store.records("s2"), "s2"), "Not needed")
+    assert versions.lean(store.records("s2"), "s2") is False
 
 
 def mapped_item(store: FakeStore, draft: str = "'Bonjour'", stories: tuple[str, ...] = ("s1",)) -> None:
@@ -1151,8 +1167,8 @@ def test_decline_not_plannable_marks_the_finding_not_plannable(state: Path, caps
     assert mark.data["plannable"] is False
 
 
-@pytest.mark.parametrize(("answer", "recorded"), [("Prove it in Lean", True), ("Not needed", False)])
-def test_every_apply_leaves_a_queue_time_record(state: Path, capsys, answer: str, recorded: bool):
+@pytest.mark.parametrize("answer", ["Prove it in Lean", "Not needed"])
+def test_every_apply_leaves_a_queue_time_record(state: Path, capsys, answer: str):
     store = feature_store()
     shown_at = datetime(2026, 11, 30, 9, 0, 30, tzinfo=UTC)
     Decide(store, now=lambda: shown_at).context(["lean", "ACME-2", *TEAM, "--json"])
@@ -1171,7 +1187,7 @@ def test_every_apply_leaves_a_queue_time_record(state: Path, capsys, answer: str
         "shown": "2026-11-30T09:00:30.000Z",
         "answered": iso(int(found.at * 1000)),
         "answer": answer,
-        "recorded": recorded,
+        "recorded": True,
         "by": "viewer-1",
     }
 

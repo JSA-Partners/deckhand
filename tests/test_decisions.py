@@ -154,13 +154,22 @@ def test_lean_is_a_choice_of_two_with_none_recommended():
     assert "(Recommended)" not in question.text
 
 
-@pytest.mark.parametrize("answer,written", [("Prove it in Lean", True), ("Not needed", False)])
-def test_only_proving_in_lean_records_a_lean_decision(tmp_path: Path, answer: str, written: bool):
+@pytest.mark.parametrize("answer", ["Prove it in Lean", "Not needed"])
+def test_not_needed_is_recorded_too(tmp_path: Path, answer: str):
     question, pending = ask(tmp_path, "lean")
     answered(tmp_path, question, answer)
     store = store_with("s1")
-    assert decisions.decide(store, pending, tmp_path, "viewer-1") is written
-    assert [r.kind for r in store.records("s1")] == (["lean"] if written else [])
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    assert [(r.kind, r.data["answer"]) for r in store.records("s1")] == [("lean", answer)]
+
+
+def test_a_lean_answer_in_own_words_refuses(tmp_path: Path):
+    question, pending = ask(tmp_path, "lean")
+    answered(tmp_path, question, "Only the pricing part")
+    store = store_with("s1")
+    with pytest.raises(Refusal, match="is not one of Prove it in Lean, Not needed"):
+        decisions.decide(store, pending, tmp_path, "viewer-1")
+    assert store.writes == []
 
 
 def test_question_text_is_ascii_and_names_what_is_asked():

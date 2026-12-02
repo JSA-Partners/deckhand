@@ -100,6 +100,22 @@ def test_map_keeps_expected_decisions_in_the_stub_and_reruns_write_nothing(tmp_p
     assert store.writes == []
 
 
+@pytest.mark.parametrize("bad", [1, "true", None])
+def test_algorithm_must_be_a_bool(tmp_path: Path, bad: object):
+    store = setup()
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^entry 1 field algorithm must be true or false$"):
+        run(store, tmp_path, [entry("api"), entry("ui", algorithm=bad)])
+    assert store.writes == []
+
+
+def test_an_algorithm_story_is_mapped_with_the_fact(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("api", algorithm=True)])
+    [tier] = [r for r in store.records(story_id("api")) if r.kind == "tier"]
+    assert tier.data["algorithm"] is True
+
+
 @pytest.mark.parametrize(
     "bad",
     [
@@ -368,6 +384,7 @@ def test_feature_context_names_the_next_planning_step(capsys: pytest.CaptureFixt
 
 
 FIELDS = {
+    "algorithm",
     "key",
     "title",
     "outcome",

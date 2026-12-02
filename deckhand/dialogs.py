@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, clock, close, crew, deadline, queue, review, signoff, stalls, timebox
+from deckhand import asks, chores, clock, close, crew, deadline, queue, review, signoff, stalls, tiers, timebox
 
 ITEM = "decision-item"
 
@@ -44,7 +44,7 @@ FINDING_DESCRIPTIONS = [
 OPTIONS = {
     "feature-approval": ["Approve", "Change"],
     ITEM: ["Yes", "Change"],
-    "lean": ["Prove it in Lean", "Not needed"],
+    "lean": [tiers.LEAN_ANSWER, tiers.NOT_NEEDED],
     "finding": [review.DECLINE, review.ACCEPT],
     review.CAP_DECISION: [review.PROCEED, review.REWORK],
     signoff.KIND: [signoff.SIGN, signoff.NOT_YET],
@@ -130,6 +130,7 @@ STAGE_CAP = {
     "feature": "Three review rounds left a P1 open. Proceed to approval or rework the feature",
 }
 RECORDED = (
+    "lean",
     "finding",
     review.CAP_DECISION,
     signoff.KIND,
@@ -144,6 +145,7 @@ RECORDED = (
     close.OFFER,
 )
 CHOSEN = (
+    "lean",
     "finding",
     review.CAP_DECISION,
     signoff.KIND,
@@ -166,7 +168,7 @@ SIGN_OFF_LABELS = [signoff.SIGN, signoff.NOT_YET, signoff.BACK]
 
 POSITIVE = {
     "feature-approval": "Approve",
-    "lean": "Prove it in Lean",
+    "lean": tiers.LEAN_ANSWER,
     signoff.IN_TUICR: signoff.DONE,
     close.KIND: close.DONE,
 }
