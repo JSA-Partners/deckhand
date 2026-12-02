@@ -224,17 +224,65 @@ def test_a_dead_hand_of_the_same_name_is_not_adopted_past_a_missing_folder(clone
     assert rows.hands() == {} and shell.launches() == []
 
 
-class Unreachable(FakeStore):
-    def assignee(self, issue: str) -> None:
-        raise LinearError("unreachable", "Linear did not answer")
+def unreachable(*_: object) -> None:
+    raise LinearError("unreachable", "Linear did not answer")
 
 
-def test_a_failed_claim_keeps_the_hand_start_and_the_row(clone: Path, rows: LocalState, db: Path):
+def worktree_undo(clone: Path) -> list[tuple[list[str], Path]]:
+    worktree = clone.joinpath(*WORKTREE[1:])
+    return [
+        (["git", "worktree", "add", "-b", "acme-1-orders", str(worktree), "origin/HEAD"], clone),
+        (["git", "worktree", "remove", str(worktree)], clone),
+        (["git", "branch", "-D", "acme-1-orders"], clone),
+    ]
+
+
+@pytest.mark.parametrize("call", ["assignee", "assign"])
+def test_a_failed_claim_takes_back_its_row_hand_start_and_new_worktree(
+    clone: Path, rows: LocalState, db: Path, call: str
+):
     store, shell = building(), Shell()
-    line = Acts(rows, LocalRecords(db), Unreachable, shell).run(a_launch(store, clone))
+    action = a_launch(store, clone)
+    setattr(store, call, unreachable)
+    line = acts(rows, db, shell, store).run(action)
     assert line == "ACME-1: unreachable: Linear did not answer"
-    assert shell.launches() == []
-    assert asks.HAND_START in kinds(db) and NAME in rows.hands()
+    assert shell.launches() == [] and rows.hands() == {} and kinds(db) == []
+    undo = worktree_undo(clone)
+    assert [call for call in shell.calls if call in undo] == undo
+
+
+def test_a_failed_worktree_takes_back_the_row(clone: Path, rows: LocalState, db: Path):
+    store, shell = building(), Shell(fail=(("git", "worktree", "add"),))
+    line = acts(rows, db, shell, store).run(a_launch(store, clone))
+    assert line == "ACME-1: git worktree failed: fatal: unable to access origin"
+    assert shell.launches() == [] and rows.hands() == {} and kinds(db) == []
+
+
+def test_a_claim_taken_after_a_failed_one_leaves_nothing_of_either(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    action = a_launch(store, clone)
+    store.assignee = unreachable
+    assert acts(rows, db, Shell(), store).run(action) is not None
+    del store.assignee
+    store.assign("s1", "bob")
+    assert acts(rows, db, Shell(), store).run(action) == "ACME-1: ACME-1 was just taken by bob"
+    assert rows.hands() == {} and kinds(db) == []
+
+
+def bobs(store: FakeStore) -> None:
+    data = {"by": "bob", "name": "bob", "branch": "acme-1-orders", "launch": queue.STORY_HAND, claims.TENURE: 1}
+    store.put_record("s1", Record(claims.KIND, "s1", "bob", claims.AUTHOR, data))
+
+
+def test_a_claim_retried_after_a_failure_starts_a_tenure_of_its_own(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    bobs(store)
+    action = a_launch(store, clone)
+    store.assignee = unreachable
+    assert acts(rows, db, Shell(), store).run(action) is not None
+    del store.assignee
+    assert acts(rows, db, Shell(), store).run(action) is None
+    assert claims.tenure(store.records("s1")) == 2
 
 
 def taken(store: FakeStore, clone: Path) -> Launch:
@@ -248,12 +296,7 @@ def test_a_refused_claim_takes_back_its_row_hand_start_and_new_worktree(clone: P
     line = acts(rows, db, shell, store).run(taken(store, clone))
     assert line == "ACME-1: ACME-1 was just taken by bob"
     assert shell.launches() == [] and rows.hands() == {} and kinds(db) == []
-    worktree = clone.joinpath(*WORKTREE[1:])
-    undo = [
-        (["git", "worktree", "add", "-b", "acme-1-orders", str(worktree), "origin/HEAD"], clone),
-        (["git", "worktree", "remove", str(worktree)], clone),
-        (["git", "branch", "-D", "acme-1-orders"], clone),
-    ]
+    undo = worktree_undo(clone)
     assert [call for call in shell.calls if call in undo] == undo
     assert [a for a in reconcile(facts(store, hands=tuple(rows.hands().values())), store) if a.name == NAME] == []
 

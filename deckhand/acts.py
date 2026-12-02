@@ -16,6 +16,7 @@ from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
 
 UNHEARD = "unheard"
+LAUNCHING = "launching:"
 
 
 def unheard(state: LocalState) -> frozenset[int]:
@@ -150,7 +151,7 @@ class Acts:
             short = session.id if session is not None else None
         return short
 
-    # A first hand-start lands before the claim, so a failed claim never reads as held elsewhere.
+    # A first hand-start lands before the claim, so a claim that lands later never reads as held elsewhere.
     def _launch(self, action: Launch) -> None:
         self._require_claude()
         story = action.story
@@ -187,44 +188,58 @@ class Acts:
         if short is not None:
             self._state.launched(action.name, short)
 
-    # On a refusal the start takes back what it wrote here, so the story shows no hand of this operator.
+    # A failed claim takes back what this start made; a queued one keeps it all, mine in Linear, until it lands.
     def _claim(
         self, action: Launch, story: dict, records: list[Record], branch: str, start: Record, kept: bool
     ) -> list[str]:
-        worktree = git.worktree_path(action.clone, branch)
-        first, tracked = queue.last_start(records) is None, branch_of(records, story) is not None
-        made, added = not worktree.exists() and not self._branch(action.clone, branch), False
-        tenure = self._tenure(action, story["id"], records, kept)
+        worktree, key = git.worktree_path(action.clone, branch), f"{LAUNCHING}{action.name}"
+        queued = self._state.get(key)
+        made = queued or {
+            "row": not kept,
+            "start": queue.last_start(records) is None,
+            "worktree": not worktree.exists() and not self._branch(action.clone, branch),
+        }
+        tracked = branch_of(records, story) is not None
+        tenure = self._tenure(action, story["id"], records, kept and not made["row"])
         try:
             claims.owned(story, action.me)
             make_worktree(self._records, story, action.clone, branch, self._runner, action.backup)
-            added = made
             command = argv(action.name, action.ref, action.clone, worktree, action.kind, self._runner)
-            if first:
+            if made["start"]:
                 ops.ensure_record(self._records, story["id"], start)
             person = self._person()
             version = claims.claim(person, story, action.me, person.viewer()["name"], branch, action.kind, tenure)
-        except LinearError as error:
-            raise LinearError(error.code, error.message + self._kept(action)) from None
         except Refusal as refusal:
             if action.backup:
                 self._records.put_record(story["id"], reassign.marker(story["id"], action.backup))
-            if not kept:
-                self._state.forget(action.name)
-            if first:
-                self._records.drop(story["id"], asks.HAND_START, story["id"])
-            if added:
-                self._unmake(action.clone, worktree, branch, story["id"], tracked)
+            self._undo(action, story["id"], branch, made, tracked)
             raise Refusal(refusal.rule + self._kept(action)) from None
+        except (LinearError, git.GitError) as error:
+            if queued is None:
+                self._undo(action, story["id"], branch, made, tracked)
+            if isinstance(error, git.GitError):
+                raise
+            raise LinearError(error.code, error.message + self._kept(action)) from None
         # Others must see the claim before a fresh hand starts; a queued one is sent and the start tried again.
         landed = claims.latest(person.records(story["id"]), draft=action.kind == queue.DRAFT_HAND)
         if action.backup and (landed is None or landed.data.get("by") != action.me or landed.seq < version):
+            self._state.put(key, made)
             raise Refusal(f"Linear has not taken the claim on {action.ref} yet{self._kept(action)}")
+        self._state.drop(key)
         if action.kind != queue.DRAFT_HAND:
             self._records.put_record(story["id"], reassign.seen(story["id"], version))
         if any(r.kind == reassign.STOPPED for r in self._records.records(story["id"])):
             self._records.drop(story["id"], reassign.STOPPED, story["id"])
         return command
+
+    def _undo(self, action: Launch, issue: str, branch: str, made: dict, tracked: bool) -> None:
+        self._state.drop(f"{LAUNCHING}{action.name}")
+        if made["row"]:
+            self._state.forget(action.name)
+        if made["start"]:
+            self._records.drop(issue, asks.HAND_START, issue)
+        if made["worktree"]:
+            self._unmake(action.clone, git.worktree_path(action.clone, branch), branch, issue, tracked)
 
     # A row kept here, or a visible claim of mine, continues a tenure; a story that came back starts one new tenure.
     def _tenure(self, action: Launch, issue: str, records: list[Record], kept: bool) -> int:
