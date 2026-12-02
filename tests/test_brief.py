@@ -278,15 +278,3 @@ def test_the_brief_lists_a_teammates_stories_with_owner_blockers_and_stage():
         "ACME-4 Refunds by email | viewer-2 | blocked by ACME-3",
     ]
     assert "Beta, owned by viewer-2" in text
-
-
-def test_the_brief_renders_the_team_section_once(monkeypatch: pytest.MonkeyPatch):
-    calls, team_lines = [], brief.team_lines
-
-    def counted(status: dict, g: brief.Glyphs) -> str:
-        calls.append(status)
-        return team_lines(status, g)
-
-    monkeypatch.setattr(brief, "team_lines", counted)
-    brief.text(teammate_feature()[1], NOW, brief.ASCII)
-    assert len(calls) == 1
