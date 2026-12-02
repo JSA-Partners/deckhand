@@ -249,6 +249,23 @@ def _waiting(
     return queue.ranked([*found, *crew.join_items(store, others, me)])
 
 
+def _team_stories(feature: Feature, me: str | None) -> list[dict]:
+    mine = crew.crews(feature, me)
+    return [
+        {
+            "ref": s["identifier"],
+            "title": s["title"],
+            "state": s["state"],
+            "owner": s["assignee_name"] or features.owner_name(feature),
+            "mine": me is not None and (s["assignee"] == me or (mine and s["assignee"] is None)),
+            "blocked_by": [],
+            "stage": stage.as_data(stage.of(s, feature.records.get(s["id"], []), feature.approval)),
+            "completed_at": s.get("completed_at"),
+        }
+        for s in sorted(feature.live, key=lambda s: s["number"])
+    ]
+
+
 def _listed(feature: Feature, me: str | None) -> dict:
     return {
         "name": feature.project["name"],
@@ -280,6 +297,7 @@ def _facts(
         "chores": sum(chores.unsettled(f) for f in elsewhere),
         "me": me,
         "features": [_listed(f, me) for f in opened],
+        "team_stories": [row for f in opened if f is not feature for row in _team_stories(f, me)],
     }
     if feature is not None:
         facts["budget"] = _budget(feature, today)
@@ -300,4 +318,5 @@ def empty(notes: list[str], read: fleet.Fleet, local: config.LocalConfig) -> dic
         "release": False,
         "chores": 0,
         "features": [],
+        "team_stories": [],
     }

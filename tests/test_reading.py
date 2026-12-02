@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import features, git, implplan, reading, settings, signoff
+from deckhand import board, brief, features, frame, git, implplan, reading, settings, signoff, status
 from deckhand.config import LocalConfig
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
@@ -65,6 +65,7 @@ def test_read_returns_the_building_facts():
         "slots": {"used": 0, "cap": 1},
         "feature": "Alpha",
         "features": [{"name": "Alpha", "owner": None, "phase": "building", "mine": True, "waiting_on": None}],
+        "team_stories": [],
         "budget": {"feature": "Alpha", "days_used": 1, "budget_days": 7, "planning_note": False},
         "order": [
             story("ACME-1", "Orders", "2026-11-18T11:06:57.000Z"),
@@ -303,3 +304,23 @@ def test_a_started_feature_with_every_story_finished_is_not_named_in_the_over_li
     found = read(store)
     assert found.notes == [] and found.facts["feature"] == "Alpha"
     assert [f["name"] for f in found.facts["features"]] == ["Alpha"]
+
+
+def test_the_board_lists_another_operators_stories_under_team_from_the_snapshot_the_engine_writes():
+    store = building()
+    settings.put(store, "ACME", settings.Settings(features_in_progress=2))
+    beta = opened_next(store)
+    store.set_project_lead(create_id("ACME:Alpha", "feature"), ME)
+    store.set_project_lead(beta, "viewer-2")
+    store.assign("s3", "viewer-2")
+    found = read(store)
+    snapshot = status.snapshot("2026-11-17T12:00:00.000Z", "ACME", found.facts, [], [])
+    assert status._valid(snapshot)
+    lines = frame.render(
+        board.build(snapshot, Fleet([]), 1795000000.0, 1794964000.0, brief.ASCII), brief.ASCII, 100, None
+    )
+    rows = [line.text.rstrip() for line in lines]
+    start = next(i for i, text in enumerate(rows) if text.startswith("-- team  "))
+    assert [text.split()[1] for text in rows[start + 1 : start + 2]] == ["ACME-3"]
+    assert "viewer-2" in rows[start + 1]
+    assert [row["ref"] for row in snapshot["stories"]] == ["ACME-1", "ACME-2"]

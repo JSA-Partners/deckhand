@@ -11,7 +11,7 @@ from deckhand.ops import create_id
 from deckhand.records import Clock, Record
 from deckhand.ref import Ref
 from deckhand.step import Refusal
-from deckhand.store import Store, nodes, require_flat, shared
+from deckhand.store import Store, merges, nodes, require_flat, shared
 from deckhand.store.attachments import Keep, Kept, parse
 from deckhand.store.cache import SharedCache
 from deckhand.store.canceled import CanceledStates
@@ -353,6 +353,9 @@ class LinearStore(Store):
 
     def archived_issues(self, project: str) -> list[str]:
         return list(self._archived.get(project, []))
+
+    def last_merges(self, projects: tuple[str, ...]) -> dict[str, str]:
+        return merges.last_merges(self._client, projects, self.project_issues)
 
     def project_documents(self, project: str) -> list[dict]:
         try:

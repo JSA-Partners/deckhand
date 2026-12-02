@@ -104,6 +104,17 @@ query Project($id: String!, $finished: [String!]!) {{
 }}
 """
 
+
+def last_merges(count: int) -> str:
+    variables = ", ".join(f"$p{n}: String!" for n in range(count))
+    fields = " ".join(
+        f"p{n}: project(id: $p{n}) {{ issues(first: {ISSUE_PAGE}, filter: {{ completedAt: {{ null: false }} }}) "
+        f"{{ nodes {{ completedAt }} {MORE} }} }}"
+        for n in range(count)
+    )
+    return f"query LastMerges({variables}) {{ {fields} }}"
+
+
 PROJECT_LABEL_IDS = """
 query ProjectLabelIds($names: [String!]!) {
   projectLabels(filter: { name: { in: $names } }) { nodes { id name } }

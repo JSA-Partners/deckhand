@@ -176,6 +176,12 @@ class FakeGraphQL:
         ]
         return {"project": {"issues": _page(nodes)}}
 
+    def _LastMerges(self, variables: dict[str, Any]) -> dict[str, Any]:
+        found = self.store.last_merges(tuple(variables.values()))
+        return {
+            name: {"issues": _page([{"completedAt": found[id]}] if found[id] else [])} for name, id in variables.items()
+        }
+
     def _ProjectDocuments(self, variables: dict[str, Any]) -> dict[str, Any]:
         found = self.store.project_documents(variables["id"])
         nodes = [

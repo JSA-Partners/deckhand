@@ -60,6 +60,7 @@ def snapshot(
         "slots": facts["slots"] if used is None else {**facts["slots"], "used": used},
         "items": [_item(item) for item in waiting],
         "stories": facts["order"],
+        "team_stories": facts.get("team_stories", []),
         "cycle": facts.get("cycle", []),
         "hands": _hands(sessions, idle, resuming),
         "release": facts["release"],
@@ -150,6 +151,8 @@ def _valid(found: dict) -> bool:
         and all(_feature_ok(entry) for entry in found.get("features", []))
         and isinstance(stories, list)
         and all(_story_ok(entry) for entry in stories)
+        and isinstance(found.get("team_stories", []), list)
+        and all(_story_ok(entry) for entry in found.get("team_stories", []))
     )
 
 
