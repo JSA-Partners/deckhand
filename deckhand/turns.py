@@ -69,7 +69,8 @@ def nudges(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
         second = known and queue.second_due(store, feature, story, tick.policy_for) is not None
         if not claims.holds(story, records, tick.me):
             continue
-        if not stalls.stalled(story, records, session, launch, second, idle=True):
+        approved = queue.approved_of(store, feature, story)
+        if not stalls.stalled(story, records, session, launch, second, idle=True, approved=approved):
             continue
         key = f"nudge:{story['id']}:{row.turn_ended}"
         if failed_turn(row.turn_failures):

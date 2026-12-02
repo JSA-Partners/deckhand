@@ -120,7 +120,7 @@ def due(
     if queue.last_start(records, launch) is None:
         return True
     second = queue.second_due(store, feature, story, policy_for) is not None
-    if not stalls.stalled(story, records, session, launch, second):
+    if not stalls.stalled(story, records, session, launch, second, approved=queue.approved_of(store, feature, story)):
         return False
     return stalls.auto_restart(records, launch, restarts) or stalls.stall_answer(records, launch) == stalls.RESTART
 

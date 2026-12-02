@@ -7,8 +7,8 @@ STALLED = "stalled"
 RESTART, LEAVE = "Restart", "Leave it stopped"
 
 
-def waiting(story: dict, records: list[Record], second: bool) -> bool:
-    asked = queue.for_person(story, records, 2) or asks.open_proposals(records)
+def waiting(story: dict, records: list[Record], second: bool, approved: queue.Approved = None) -> bool:
+    asked = queue.for_person(story, records, 2, approved=approved) or asks.open_proposals(records)
     if second or asked:
         return True
     return asks.wake_due(records, story["id"], queue.merged_at(story)) is not None
@@ -21,11 +21,12 @@ def stalled(
     launch: str,
     second: bool = False,
     idle: bool = False,
+    approved: queue.Approved = None,
 ) -> bool:
     start = queue.last_start(records, launch)
     if start is None or (session is not None and fleet.alive(session) and not idle):
         return False
-    return not waiting(story, records, second) and not chores.finished(story, records, start)
+    return not waiting(story, records, second, approved) and not chores.finished(story, records, start)
 
 
 def _new_since_start(records: list[Record], launch: str) -> bool:
@@ -56,10 +57,11 @@ def items(
     restarts: int | None,
     idle: bool = False,
     failures: int = 0,
+    approved: queue.Approved = None,
 ) -> list[queue.Item]:
     from deckhand import turns
 
-    if story["state"] == order.DONE or not stalled(story, records, session, launch, second, idle):
+    if story["state"] == order.DONE or not stalled(story, records, session, launch, second, idle, approved):
         return []
     if auto_restart(records, launch, restarts) or (idle and turns.failed_turn(failures)):
         return []

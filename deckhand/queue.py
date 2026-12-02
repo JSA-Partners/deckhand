@@ -42,6 +42,8 @@ POLICY = "policy"
 POLICY_RANK = 5
 POLICY_LINE = "its stories do not start until it is fixed"
 
+Approved = Callable[[], Mapping[str, str]] | None
+
 
 @dataclass(frozen=True)
 class Item:
@@ -70,7 +72,7 @@ def story_item(kind: str, rank: int, story: dict, at: str, lines: list[str], nex
     return Item(kind, rank, story["identifier"], story["title"], at, 0, [first, *lines], next, head)
 
 
-def _signoff(story: dict, records: list[Record], approved: Callable[[], Mapping[str, str]] | None) -> list[Item]:
+def _signoff(story: dict, records: list[Record], approved: Approved) -> list[Item]:
     summary = versions.held(records, signoff.SUMMARY, story["id"])
     head = summary.data.get("head") if summary else None
     version = signoff.version_at(records, story["id"], head) if isinstance(head, str) else None
@@ -209,13 +211,17 @@ def _prompt(story: dict, records: list[Record], session: fleet.Session | None, r
     return [story_item(PROMPT, rank, story, at, lines, [f"decide context {PROMPT} {session.id}"])]
 
 
+def approved_of(store: Store, feature: Feature, story: dict) -> Approved:
+    return partial(proof.approved, store, feature, story)
+
+
 # The approved model versions cost a read, so they are fetched only for a story with a sign-off to offer.
 def for_person(
     story: dict,
     records: list[Record],
     rank: int,
     replanning: bool = True,
-    approved: Callable[[], Mapping[str, str]] | None = None,
+    approved: Approved = None,
 ) -> list[Item]:
     findings = _findings(story, records)
     found = ([] if findings else _signoff(story, records, approved)) + findings
@@ -305,7 +311,7 @@ def _feature_items(
     for story in feature.live:
         records = feature.records.get(story["id"], [])
         if claims.holds(story, records, me):
-            approved = partial(proof.approved, store, feature, story)
+            approved = approved_of(store, feature, story)
             found += for_person(story, records, rank, features.replanning(feature), approved)
             if not read.note:
                 session = hands.get(story["identifier"])
@@ -316,7 +322,7 @@ def _feature_items(
                 ref = story["identifier"]
                 if ref not in quiet:
                     turn = (restarts.get(ref), ref in idle, failures.get(ref, 0))
-                    found += stalls.items(story, records, session, rank, launch, second, *turn)
+                    found += stalls.items(story, records, session, rank, launch, second, *turn, approved=approved)
         elif story["assignee"] is not None and crew.crews(feature, me):
             found += _second(store, feature, story, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found]

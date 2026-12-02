@@ -338,3 +338,67 @@ def test_an_idle_hand_whose_model_was_revised_after_the_sign_off_gets_the_nudge(
     assert nudged() == []
     revised(store)
     assert nudged() == [wakes.NUDGE]
+
+
+def unsigned_and_started(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]) -> FakeStore:
+    store = ready(tmp_path, repo, state, capsys)
+    started(store, "s1")
+    return store
+
+
+def test_a_dead_hand_whose_model_was_revised_before_the_sign_off_stalls(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = unsigned_and_started(tmp_path, repo, state, capsys)
+
+    def stalled() -> list[str]:
+        feature = features.open_feature(store, "ACME")
+        gone = Fleet([hand("ACME-1", "failed", None)])
+        found = queue.items(store, "ACME", feature, ME, gone, lambda _: Policy("widgets"), restarts={"ACME-1": 1})
+        return [i.kind for i in found if i.kind in (stalls.STALLED, signoff.KIND)]
+
+    assert stalled() == [signoff.KIND]
+    revised(store)
+    started(store, "s1")
+    assert stalled() == [stalls.STALLED]
+
+
+def test_a_stopped_hand_whose_model_was_revised_before_the_sign_off_is_due(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from deckhand import startable
+
+    store = unsigned_and_started(tmp_path, repo, state, capsys)
+
+    def due() -> bool:
+        feature = features.open_feature(store, "ACME")
+        assert feature is not None
+        work = startable.Work(features.story(store, feature, "ACME-1"), startable.BUILD, tmp_path)
+        return startable.due(store, work, feature, {}, lambda _: Policy("widgets"), 0)
+
+    assert not due()
+    revised(store)
+    assert due()
+
+
+def test_an_idle_hand_whose_model_was_revised_before_the_sign_off_gets_the_nudge(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from deckhand import wakes
+    from deckhand.actions import Post
+    from deckhand.reconcile import reconcile
+    from tests.shell import row
+    from tests.test_reconcile import ENDED, facts, held
+
+    store = unsigned_and_started(tmp_path, repo, state, capsys)
+    clone = tmp_path / "widgets"
+    rest = {"clones": {"widgets": clone}, "policies": {clone: Policy("widgets")}}
+    blocked, idle = row("ACME-1", "blocked", "busy"), frozenset({"hand-ACME-1"})
+
+    def nudged() -> list[str]:
+        found = reconcile(facts(store, blocked, hands=(held(turn_ended=ENDED),), idle=idle, **rest), store)
+        return [a.kind for a in found if isinstance(a, Post)]
+
+    assert nudged() == []
+    revised(store)
+    assert nudged() == [wakes.NUDGE]

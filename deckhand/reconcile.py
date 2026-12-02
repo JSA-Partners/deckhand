@@ -138,7 +138,7 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         for chore in reading.chores:
             found += _start(tick, store, chore, startable.after_merge(chore, tick.me, facts.clones))
         for held in reading.held if facts.configured else []:
-            found += _cloneless(tick, held)
+            found += _cloneless(tick, store, held)
         found += _mirrors(facts, reading) if facts.readable else []
         closing = [f for f in reading.closing if facts.readable and _closes(f, tick.me)]
         found += [Close(f.project["id"], reading.team, f) for f in closing]
@@ -285,7 +285,7 @@ def _start(tick: _Tick, store: Store, feature: Feature, works: list[startable.Wo
         if name in tick.acted or tick.alive(name) is not None or held_elsewhere(story, records, tick.me):
             continue
         chore = story["state"] == order.DONE
-        if chore and stalls.waiting(story, records, False):
+        if chore and stalls.waiting(story, records, False, queue.approved_of(store, feature, story)):
             continue
         # A chore hand starts fresh once after the merge; once that hand is gone, its items go to the person.
         if chore and _since_merge(story, records):
@@ -320,11 +320,12 @@ def _start(tick: _Tick, store: Store, feature: Feature, works: list[startable.Wo
 
 
 # No hand can start without a clone, so the chore goes to the person rather than holding the release.
-def _cloneless(tick: _Tick, feature: Feature) -> list[Action]:
+def _cloneless(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
     found: list[Action] = []
     for story in startable.cloneless(feature, tick.me, tick.facts.clones):
         name, records = fleet.hand_name(story["identifier"]), turns.records_of(feature, story)
-        if name in tick.acted or tick.alive(name) is not None or stalls.waiting(story, records, False):
+        approved = queue.approved_of(store, feature, story)
+        if name in tick.acted or tick.alive(name) is not None or stalls.waiting(story, records, False, approved):
             continue
         tick.acted.add(name)
         found.append(Leave(name, story["id"], chores.hand_over(story, records, "", chores.NO_CLONE_WHY)))
