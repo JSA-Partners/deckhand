@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -31,11 +32,21 @@ from deckhand.store.state import LocalState
 
 UNHEARD = "unheard"
 LAUNCHING = "launching:"
+MACHINE = "machine"
 
 
 def unheard(state: LocalState) -> frozenset[int]:
     body = state.get(UNHEARD)
     return frozenset(body["seqs"]) if body is not None else frozenset()
+
+
+# My claims carry this machine's id, so my other machine's claim at the same version is told apart.
+def machine(state: LocalState) -> str:
+    found = state.get(MACHINE)
+    if found is None:
+        found = {"id": secrets.token_hex(8)}
+        state.put(MACHINE, found)
+    return str(found["id"])
 
 
 def launching(state: LocalState) -> frozenset[str]:
@@ -238,7 +249,8 @@ class Acts:
             if made["start"]:
                 ops.ensure_record(self._records, story["id"], start)
             person = self._person()
-            version = claims.claim(person, story, action.me, person.viewer()["name"], branch, action.kind, tenure)
+            name, here = person.viewer()["name"], machine(self._state)
+            version = claims.claim(person, story, action.me, name, branch, action.kind, tenure, here)
         except Refusal as refusal:
             if action.backup:
                 self._records.put_record(story["id"], reassign.marker(story["id"], action.backup))

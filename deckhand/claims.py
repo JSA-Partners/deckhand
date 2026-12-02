@@ -10,6 +10,7 @@ from deckhand.store import Store
 
 KIND = "claim"
 TENURE = "tenure"
+MACHINE = "machine"
 AUTHOR = "agent:engine"
 
 
@@ -67,12 +68,16 @@ def _assign(person: Store, story: dict, me: str, who: str | None) -> None:
 
 
 # A draft claim keeps a subject of its own and assigns nobody, so it never takes the place of a build claim.
-def claim(person: Store, story: dict, me: str, name: str, branch: str, launch: str, tenure: int) -> int:
+def claim(
+    person: Store, story: dict, me: str, name: str, branch: str, launch: str, tenure: int, machine: str = ""
+) -> int:
     who = _check(person, story, me)
     draft = _drafts(launch)
     if not draft:
         _assign(person, story, me, who)
     data = {"by": me, "name": name, "branch": branch, "launch": launch, TENURE: tenure}
+    if machine:
+        data[MACHINE] = machine
     subject = f"{story['id']}:{launch}" if draft else story["id"]
     return ops.ensure_record(person, story["id"], Record(KIND, subject, me, AUTHOR, data))
 

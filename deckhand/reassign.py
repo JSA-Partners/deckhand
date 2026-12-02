@@ -28,15 +28,24 @@ def held_elsewhere(story: dict, records: list[Record], me: str) -> bool:
     if story["state"] != IN_PROGRESS or story["assignee"] != me or queue.last_start(records) is not None:
         return False
     latest = claims.latest(records)
-    tried = max((r.data.get("seq", 0) for r in records if r.kind == TRIED), default=None)
-    if tried is not None and (latest is None or latest.seq <= tried):
+    mark = max((r for r in records if r.kind == TRIED), key=lambda r: r.data.get("seq", 0), default=None)
+    if mark is not None and not _since(latest, mark):
         return False
     return latest is None or latest.data.get("by") == me
 
 
+# A claim at the tried version is new when another machine wrote it, since a stale cache can reuse a version.
+def _since(latest: Record | None, mark: Record) -> bool:
+    if latest is None:
+        return False
+    seq = mark.data.get("seq", 0)
+    return latest.seq > seq or (latest.seq == seq and latest.data.get(claims.MACHINE) != mark.data.get(claims.MACHINE))
+
+
 def tried(issue: str, records: list[Record]) -> Record:
     latest = claims.latest(records)
-    return Record(TRIED, issue, "", claims.AUTHOR, {"seq": latest.seq if latest is not None else 0})
+    seq, machine = (latest.seq, latest.data.get(claims.MACHINE)) if latest is not None else (0, None)
+    return Record(TRIED, issue, "", claims.AUTHOR, {"seq": seq, claims.MACHINE: machine})
 
 
 # The assignee alone decides, so the loser of a claim race stops even when its claim record wins.

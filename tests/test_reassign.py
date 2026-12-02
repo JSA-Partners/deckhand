@@ -24,7 +24,7 @@ from deckhand import (
     wakes,
 )
 from deckhand.actions import Launch, Leave, Remove, Resume, Stop
-from deckhand.acts import Acts
+from deckhand.acts import Acts, machine
 from deckhand.linear.client import LinearError
 from deckhand.lines import Waiting
 from deckhand.reconcile import reconcile
@@ -96,10 +96,11 @@ def test_reassigned_story_starts_fresh_for_the_new_owner_from_the_pushed_branch(
     db = tmp_path / "deckhand.db"
     with LocalState(db) as rows:
         assert Acts(rows, LocalRecords(db), lambda: store, shell).run(launch(store, clone)) is None
+        here = machine(rows)
     worktree = clone / ".worktrees" / OLD
     assert ["git", "worktree", "add", "-b", OLD, str(worktree), f"origin/{OLD}"] in [argv for argv, _ in shell.calls]
     latest = claims.latest(store.records("s1"))
-    wanted = {"by": ME, "name": ME, "branch": OLD, "launch": "story", claims.TENURE: 1}
+    wanted = {"by": ME, "name": ME, "branch": OLD, "launch": "story", claims.TENURE: 1, claims.MACHINE: here}
     assert latest is not None and latest.data == wanted
     assert ("assign", "s1", ME) not in store.writes
 
@@ -117,6 +118,14 @@ def test_a_story_with_a_local_start_or_the_latest_claim_by_another_is_not_held_e
     start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": "hand-ACME-1"})
     mine = in_progress(ME, ME)
     assert not reassign.held_elsewhere(story(mine, "ACME-1"), [*mine.records("s1"), start], ME)
+
+
+@pytest.mark.parametrize(("machine", "held"), [("here", False), ("there", True)])
+def test_a_claim_tied_with_a_failed_try_is_held_elsewhere_only_from_another_machine(machine: str, held: bool):
+    store = in_progress(ME)
+    tie = replace(claimed(ME), data=claimed(ME).data | {"machine": machine}, seq=3)
+    mark = Record(reassign.TRIED, "s1", "", claims.AUTHOR, {"seq": 3, "machine": "here"})
+    assert reassign.held_elsewhere(story(store, "ACME-1"), [tie, mark], ME) is held
 
 
 def test_the_branch_is_none_while_the_latest_claim_is_the_owners():
