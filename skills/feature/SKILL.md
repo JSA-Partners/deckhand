@@ -10,12 +10,12 @@ allowed-tools: Bash(deckhand *) Read Grep Glob Agent AskUserQuestion Skill(super
 !`deckhand feature context`
 
 Open a feature with `deckhand feature apply new --name N [--park] [--reference REF]`
-(`--park` parks an idea while a feature is open); pick or park one with
+(`--park` parks an idea mid-feature); pick or park one with
 `deckhand feature apply pick --project ID` or `deckhand feature apply park --project ID`. Read
 code only with Read and Grep in the planning worktree; on resuming, `deckhand feature apply fetch`.
 A story marked `algorithm` needs the `lean` decision; a tier 3 story needs a model, as
 `deckhand model context REF` says.
-Shape it with superpowers:brainstorming before its Frame; save what is settled to the Frame
+Shape it with superpowers:brainstorming before its Frame, its options carrying no pick or recommendation, in chat or dialog; save what is settled to the Frame
 after each answer. Use impeccable:impeccable for a story a person sees.
 For every decision, run `deckhand decide context KIND SUBJECT`, pass its JSON unchanged to the
 dialog, then `deckhand decide apply NONCE` once answered. At the Frame the person sets one or two
@@ -35,7 +35,7 @@ Plan the stories from the fields `deckhand stories context` prints. Save the map
 `deckhand stories apply --file MAP.json`, which names each REF; ask each item with
 `deckhand decide context decision-item ITEM --story REF`.
 
-Take each finished Draft, on `deckhand: a draft was saved`, with `deckhand draft apply REF take`,
+Take each Draft, on `deckhand: a draft was saved`, with `deckhand draft apply REF take`,
 unasked. For a Change dropping a draft, run `deckhand draft apply REF drop`.
 
 Settle each gap `deckhand feature context` names. For the feature review, pass the
