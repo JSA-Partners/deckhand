@@ -178,6 +178,7 @@ def test_project_round_trip() -> None:
         "lead_name": None,
         "start_date": None,
         "target_date": None,
+        "sort_order": 0.0,
         "labels": [],
         "finished": False,
     }
@@ -477,6 +478,15 @@ def test_cancel_issue_marks_it_canceled() -> None:
     store.cancel_issue("i1")
     assert store.issues(["i1"])[0]["state"] == "Canceled"
     assert store.writes[-1] == ("cancel_issue", "i1")
+
+
+def test_set_issue_project_moves_the_issue_and_records_the_write() -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "about")
+    make_issue(store, "i1", project="p1")
+    store.set_issue_project("i1", None)
+    assert store.project_issues("p1") == []
+    assert store.writes[-1] == ("set_issue_project", "i1", None)
 
 
 def test_an_archived_issue_leaves_project_issues_and_is_listed_apart() -> None:

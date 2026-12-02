@@ -28,6 +28,7 @@ def project(node: dict[str, Any]) -> dict[str, Any]:
         "lead_name": node["lead"]["name"] if node["lead"] else None,
         "start_date": node["startDate"],
         "target_date": node["targetDate"],
+        "sort_order": node["sortOrder"],
         "labels": sorted(
             n["name"] for n in nodes(node["labels"], node["id"], "project labels", queries.PROJECT_LABEL_LIMIT)
         ),

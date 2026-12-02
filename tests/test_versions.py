@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from deckhand import features, ops, versions
+from deckhand import features, models, ops, versions
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal
 from deckhand.steps import stories
 from deckhand.store.fake import FakeStore
+from tests.test_models import PASS, TOOLS, model
 
 P1 = create_id("ACME:Alpha", "feature")
 
@@ -37,14 +40,78 @@ def tiered(store: FakeStore, fact: str, chart: str = "") -> None:
         ops.ensure_record(store, "s1", found)
 
 
-def test_changed_story_voids_its_lean_decision():
+def test_a_lean_answer_survives_a_draft_take_that_rewrites_the_description():
     store = setup()
     tiered(store, "none")
     record(store, "lean", "Prove it in Lean")
     lean = next(r for r in store.records("s1") if r.kind == "lean")
+    store.set_issue_text("s1", "Orders", "Outcome: an order is placed and refunded.")
     assert versions.current(store, load(store), lean)
-    store.set_issue_text("s1", "Orders and refunds", "Outcome: an order is placed.")
-    assert not versions.current(store, load(store), lean)
+    assert versions.lean(store.records("s1"), "s1") is True
+
+
+def lean_record(records: list[Record], answer: str, author: str = "person:s", version: str | None = None) -> Record:
+    at = versions.lean_version(records, "s1") if version is None else version
+    return Record("lean", "s1", at, author, {"answer": answer})
+
+
+def test_only_a_current_persons_lean_answer_counts():
+    tier = stories.map_records("s1", {"tier": "data_rule", "algorithm": True})
+    old = stories.map_records("s1", {"tier": "none", "algorithm": True})[0].version
+    assert versions.lean(tier, "s1") is None
+    assert versions.lean([*tier, lean_record(tier, "Prove it in Lean", "agent:story")], "s1") is None
+    assert versions.lean([*tier, lean_record(tier, "Prove it in Lean", version=old)], "s1") is None
+    assert versions.lean([*tier, lean_record(tier, "Not needed")], "s1") is False
+    assert versions.lean([*tier, lean_record(tier, "Prove it in Lean")], "s1") is True
+    assert versions.lean([*tier, lean_record(tier, "Maybe later")], "s1") is None
+
+
+def test_a_later_agent_lean_record_leaves_the_persons_answer_standing():
+    tier = stories.map_records("s1", {"tier": "data_rule", "algorithm": True})
+    person = lean_record(tier, "Not needed")
+    assert versions.lean([*tier, person, lean_record(tier, "Prove it in Lean", "agent:story")], "s1") is False
+    stale = lean_record(tier, "Prove it in Lean", version="old")
+    assert versions.lean([*tier, person, stale], "s1") is False
+
+
+def test_the_lean_version_is_the_mapped_tier_version():
+    tier = stories.map_records("s1", {"tier": "data_rule", "algorithm": True})
+    assert versions.lean_version(tier, "s1") == content_hash("data_rule\0algorithm")
+    assert versions.lean_version([], "s1") == ""
+
+
+def test_algorithm_is_read_from_the_mapped_tier():
+    assert versions.algorithm(stories.map_records("s1", {"tier": "none", "algorithm": True}), "s1")
+    assert not versions.algorithm(stories.map_records("s1", {"tier": "none"}), "s1")
+    assert not versions.algorithm(stories.map_records("s1", {"tier": "none", "algorithm": False}), "s1")
+    agent = Record("tier", "s1", "v", "person:s", {"level": 0, "fact": "none", "algorithm": True})
+    assert not versions.algorithm([agent], "s1")
+
+
+def test_a_story_without_algorithm_keeps_its_version():
+    store = setup()
+    tiered(store, "data_rule")
+    tier = versions.held(store.records("s1"), "tier", "s1")
+    assert tier is not None
+    assert tier.version == "7cb8edaa0ecc535983a60e5336c3f94d699c9dea6b2b7cf5b335782e7d167ca3"
+    assert tier.data == {"level": 1, "fact": "data_rule"}
+    assert versions.feature_version(store, load(store)) == (
+        "ce272af2886036e95a9eed91313770a7837814021bc906000e2ef3d0a329b203"
+    )
+    assert stories.map_records("s1", {"tier": "data_rule", "algorithm": False}) == stories.map_records(
+        "s1", {"tier": "data_rule"}
+    )
+
+
+def test_marking_a_story_algorithm_moves_its_tier_version():
+    store = setup()
+    tiered(store, "data_rule")
+    before = versions.feature_version(store, load(store))
+    for found in stories.map_records("s1", {"tier": "data_rule", "algorithm": True}):
+        ops.ensure_record(store, "s1", found)
+    tier = versions.held(store.records("s1"), "tier", "s1")
+    assert tier is not None and tier.data == {"level": 1, "fact": "data_rule", "algorithm": True}
+    assert versions.feature_version(store, load(store)) != before
 
 
 def test_a_new_tier_in_the_map_voids_the_lean_decision():
@@ -117,3 +184,46 @@ def test_an_edited_after_merge_item_changes_the_feature_version():
     before = versions.feature_version(store, load(store))
     store.put_record("s1", Record("stub", "orders", "1", "agent:stories", {**stub, "after_merge": ["drop it"]}))
     assert versions.feature_version(store, load(store)) != before
+
+
+NO_MODEL = "7ccc663d0c0157850d32765b3cf36655b142c310e9bf7b1907dba9b953968a4c"
+
+
+def test_a_feature_without_a_model_keeps_its_version():
+    store = setup()
+    tiered(store, "concurrency", "idle -> held -> idle")
+    assert versions.feature_version(store, load(store)) == NO_MODEL
+
+
+def test_a_changed_model_changes_the_feature_version():
+    store = setup()
+    tiered(store, "concurrency", "idle -> held -> idle")
+    store.put_record("s1", models.record("s1", model(), PASS, TOOLS))
+    held = versions.feature_version(store, load(store))
+    store.put_record("s1", models.record("s1", model(states=["holder: none or p1"]), PASS, TOOLS))
+    changed = versions.feature_version(store, load(store))
+    assert len({NO_MODEL, held, changed}) == 3
+
+
+ITEM, DRAFT = "Support line wording", "Open an issue."
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    st.lists(
+        st.tuples(
+            st.sampled_from(("person:s", "agent:captain", "agent:stories")),
+            st.sampled_from((DRAFT, "Ask the owner for help.", "")),
+            st.sampled_from((DRAFT, "Mail the owner.")),
+        )
+    )
+)
+def test_only_a_person_answer_settles_an_item(answers: list[tuple[str, str, str]]):
+    subject = versions.item_subject(ITEM)
+    records = [
+        Record("decision-item", subject, versions.item_version(ITEM, drafted), author, {"answer": said, "item": ITEM})
+        for author, said, drafted in answers
+    ]
+    persons = [(said, drafted) for author, said, drafted in answers if author.startswith("person:")]
+    settled = persons and persons[-1][0] and DRAFT in persons[-1]
+    assert versions.answer(records, ITEM, DRAFT) == (persons[-1][0] if settled else None)

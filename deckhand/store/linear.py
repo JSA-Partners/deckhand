@@ -200,6 +200,9 @@ class LinearStore(Store):
         fields = {"title": title, "description": description}
         self._client.query(queries.ISSUE_UPDATE, {"id": self._uuid(issue), "input": fields})
 
+    def set_issue_project(self, issue: str, project: str | None) -> None:
+        self._client.query(queries.ISSUE_UPDATE, {"id": self._uuid(issue), "input": {"projectId": project}})
+
     def repository_labels(self, team: str) -> list[str]:
         found = self._team_paged(team, queries.TEAM_LABELS, {}, "labels")
         return sorted(n["name"] for n in found if (n.get("parent") or {}).get("name") == GROUP)

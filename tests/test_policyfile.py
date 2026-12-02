@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -56,7 +57,7 @@ def test_render_comments_every_policy_key() -> None:
 def test_render_examples_parse_once_uncommented() -> None:
     text = re.sub(r"^# (\w+(\.\w+)? = )", r"\1", policyfile.render("widgets", FACTS), flags=re.MULTILINE)
     read = Policy.parse(text, "uncommented")
-    assert read.tier_tools and read.extra_lenses
+    assert read.tier_tools and read.extra_lenses and read.model and read.contract
 
 
 def test_parse_reads_the_facts() -> None:
@@ -116,7 +117,7 @@ class Recorder:
 def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "scratch"
     path.mkdir()
-    monkeypatch.setattr(policyfile.tempfile, "mkdtemp", lambda prefix="": str(path))
+    monkeypatch.setattr(tempfile, "mkdtemp", lambda prefix="": str(path))
     return path
 
 

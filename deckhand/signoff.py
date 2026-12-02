@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import asdict
 
-from deckhand import implplan, review, review_gaps, tuicr, versions
+from deckhand import checks, implplan, review, review_gaps, tuicr, versions
 from deckhand.checks import passing
 from deckhand.records import Record
 from deckhand.review_gaps import Gap, both
@@ -95,7 +96,21 @@ def done_in_tuicr(records: list[Record], story: str, sha: str | None) -> bool:
     return bool(sha) and held is not None and held.version == sha and held.author.startswith(review.PERSON)
 
 
-def gaps(records: list[Record], story: str, head: str, ref: str) -> list[Gap]:
+def _models_gap(records: list[Record], story: str, head: str, approved: Mapping[str, str] | None) -> list[Gap]:
+    held = versions.held(records, checks.KIND, story)
+    if approved is None or held is None or held.version != head:
+        return []
+    ran = held.data.get("models") or {}
+    moved = sorted(ref for ref in {*ran, *approved} if ran.get(ref) != approved.get(ref))
+    if not moved:
+        return []
+    text = f"checks at {head} ran another version of the model of {', '.join(moved)}"
+    return [Gap("models", f"{text}; write the approved model files, commit them and run checks again", text)]
+
+
+def gaps(
+    records: list[Record], story: str, head: str, ref: str, approved: Mapping[str, str] | None = None
+) -> list[Gap]:
     summary = held_summary(records, story, head)
     found = [] if summary else [both("summary", f"no change summary is saved at {head}")]
     for stage in ("plan", "branch"):
@@ -105,7 +120,7 @@ def gaps(records: list[Record], story: str, head: str, ref: str) -> list[Gap]:
     found += _tuicr_gap(records, story, head)
     if not passing(records, story, head):
         found.append(both("checks", f"checks are not passing at {head}"))
-    return found
+    return found + _models_gap(records, story, head, approved)
 
 
 # The person closes the tuicr gap from the sign-off item itself, so only the rest hold the item back.
@@ -166,13 +181,13 @@ def resign_due(records: list[Record], story: str, head: str) -> Record | None:
     return void
 
 
-def _first(records: list[Record], story: str, head: str) -> bool:
+def _first(records: list[Record], story: str, head: str, approved: Mapping[str, str] | None) -> bool:
     held = signed(records, story)
     return (
         held is not None
         and held.data.get("answer") == SIGN
         and held.version == version_at(records, story, head)
-        and not gaps(records, story, head, story)
+        and not gaps(records, story, head, story, approved)
         and voided(records, story, held) is None
     )
 
@@ -193,17 +208,21 @@ def seconded(records: list[Record], story: str, sign: Record) -> bool:
     )
 
 
-def current(records: list[Record], story: str, head: str, second: bool = False) -> bool:
-    if not _first(records, story, head):
+def current(
+    records: list[Record], story: str, head: str, second: bool = False, approved: Mapping[str, str] | None = None
+) -> bool:
+    if not _first(records, story, head, approved):
         return False
     held = signed(records, story)
     return not second or (held is not None and seconded(records, story, held))
 
 
-def standing(records: list[Record], story: str, head: str, second: bool = False) -> str | None:
-    if current(records, story, head, second):
+def standing(
+    records: list[Record], story: str, head: str, second: bool = False, approved: Mapping[str, str] | None = None
+) -> str | None:
+    if current(records, story, head, second, approved):
         return None
-    if _first(records, story, head):
+    if _first(records, story, head, approved):
         return "waiting for a second sign-off"
     held = signed(records, story)
     if held is None:
@@ -217,6 +236,7 @@ def standing(records: list[Record], story: str, head: str, second: bool = False)
     if at != head:
         return f"the head moved to {head}"
     unreviewed = _plan_gap(records, story) + _branch_gap(records, story, head) + _tuicr_gap(records, story, head)
+    unreviewed += _models_gap(records, story, head, approved)
     if unreviewed and held.version == version_at(records, story, head):
         return unreviewed[0].hand if hand_role() else unreviewed[0].person
     return "the sign-off no longer matches the change summary"

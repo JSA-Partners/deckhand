@@ -2,13 +2,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import date
 from enum import Enum
+from typing import TYPE_CHECKING
 
-from deckhand import claims, implplan, ops, planning, review_gaps, signoff, versions
+from deckhand import claims, implplan, ops, planning, review, review_gaps, sections, signoff, versions
 from deckhand.records import Record, content_hash, epoch
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
+
+if TYPE_CHECKING:
+    from deckhand.models import Skeletons
 
 APPROVAL = "feature-approval"
 PURPOSE = "feature"
@@ -67,9 +70,10 @@ def replanning(feature: Feature) -> bool:
 
 def undecided(feature: Feature, story: dict) -> list[str]:
     records = feature.records.get(story["id"], [])
+    person = [r for r in records if r.author.startswith(review.PERSON)]
     found = []
     for item, draft in versions.drafts(records).items():
-        held = versions.held(records, "decision-item", versions.item_subject(item))
+        held = versions.held(person, "decision-item", versions.item_subject(item))
         if held is None or not versions.settles(held, item, draft):
             found.append(item)
     return found
@@ -83,8 +87,8 @@ def needs_draft(feature: Feature, story: dict) -> bool:
     return feature.reapproval_due and story["state"] not in (*FINISHED, *drafts.PUSHED) and unstarted
 
 
-def _map_gaps(feature: Feature, story: dict) -> list[str]:
-    from deckhand import drafts
+def _map_gaps(feature: Feature, story: dict, skeletons: Skeletons | None) -> list[str]:
+    from deckhand import drafts, models
 
     records, ref = feature.records.get(story["id"], []), story["identifier"]
     level = versions.tier(records, story["id"])
@@ -94,25 +98,38 @@ def _map_gaps(feature: Feature, story: dict) -> list[str]:
         found = [f"{ref}: tier {level.level} needs a state chart in the story map"]
     else:
         found = []
+    model = models.gap(records, story) if level is not None and level.level == models.LEVEL else None
+    found += [model] if model else []
+    edge = models.skeleton_gap(skeletons, feature, story) if skeletons is not None else None
+    found += [edge] if edge else []
+    if versions.algorithm(records, story["id"]) and versions.lean(records, story["id"]) is None:
+        found.append(f"{ref}: whether to prove it in Lean is not decided")
     return found + drafts.gaps(records, ref, needs_draft(feature, story))
 
 
-def approval_gaps(store: Store, feature: Feature, captain: bool = False) -> list[str]:
+def approval_gaps(store: Store, team: str, feature: Feature, captain: bool = False) -> list[str]:
     review = [gap.hand if captain else gap.person for gap in review_gap_list(store, feature)]
-    return [*plain_gaps(store, feature), *review]
+    return [*plain_gaps(store, team, feature), *review]
 
 
-def plain_gaps(store: Store, feature: Feature) -> list[str]:
+def plain_gaps(store: Store, team: str, feature: Feature) -> list[str]:
+    from deckhand import clock, models, timebox
+
     gaps = [
         f"the {name} section is not saved"
         for name in planning.SECTIONS
         if planning.section(store, feature, name) is None
-    ]
+    ] + clock.gaps(store, team, feature)
+    gaps += sections.gaps(store, feature, timebox.stopped(timebox.held()))
     live = feature.live
     if not live:
         return [*gaps, "the feature has no stories"]
+    tier_three = any(models.tier_three(feature, story) for story in live)
+    skeletons = models.skeletons(store, feature) if tier_three else None
     for story in live:
-        gaps += _map_gaps(feature, story) + _undecided_lines(feature, story)
+        gaps += _map_gaps(feature, story, skeletons) + _undecided_lines(feature, story)
+    firsts = {first["id"]: first for first in skeletons.first.values()} if skeletons is not None else {}
+    gaps += [gap for first in firsts.values() if (gap := models.union_gap(skeletons, feature, first))]
     return gaps + _open_items(feature)
 
 
@@ -138,7 +155,8 @@ def _open_items(feature: Feature) -> list[str]:
                 continue
             items.setdefault(record.subject, str(record.data.get("item", record.subject)))
             drafted = drafts.get(record.subject)
-            if story in live and (drafted is None or versions.settles(record, *drafted)):
+            by_person = record.author.startswith(review.PERSON)
+            if story in live and by_person and (drafted is None or versions.settles(record, *drafted)):
                 settled.add(record.subject)
     return [f"decision item {items[subject]} is open" for subject in sorted(items) if subject not in settled]
 
@@ -199,13 +217,6 @@ def of_project(store: Store, team: str, project: str) -> Feature:
     return load(store, held)
 
 
-def crosses_repositories(store: Store, feature: Feature, story: dict) -> bool:
-    group = set(store.repository_labels(story["team"]))
-    edges = {end for pair in store.relations(story["id"]) for end in pair} - {story["id"]}
-    mine = group & set(story["labels"])
-    return any(group & set(other["labels"]) != mine for other in feature.live if other["id"] in edges)
-
-
 def _newest(record: Record) -> tuple[int, float, str]:
     return record.seq, (epoch(record.at) if record.at else 0.0), str(record.data.get("by", ""))
 
@@ -213,6 +224,8 @@ def _newest(record: Record) -> tuple[int, float, str]:
 def feature_records(held: list[list[Record]]) -> dict[tuple[str, str], Record]:
     found: dict[tuple[str, str], Record] = {}
     for record in (r for records in held for r in records if r.kind in shared.FEATURE_KINDS):
+        if record.kind == APPROVAL and not record.author.startswith(review.PERSON):
+            continue
         key = (record.kind, record.subject)
         if key not in found or _newest(record) > _newest(found[key]):
             found[key] = record
@@ -338,7 +351,7 @@ def released(store: Store, team: str) -> Feature | None:
     latest = max((_dates(p) for p in held), default=None)
     # Features released on the same dates are told apart by their last merge, so only those are loaded.
     tied = [p for p in held if _dates(p) == latest]
-    merges = store.last_merges(tuple(p["id"] for p in tied))
+    merges = store.last_merges(tuple(p["id"] for p in tied)) if len(tied) > 1 else {p["id"]: "" for p in tied}
     winner = max(tied, key=lambda p: (merges[p["id"]], p["id"]), default=None)
     return load(store, winner) if winner is not None else None
 
@@ -349,39 +362,8 @@ def _dates(project: dict) -> tuple[str, str]:
 
 def parked(store: Store, team: str) -> list[dict]:
     held = [p for p in team_features(store, team) if not p["start_date"]]
-    return sorted(held, key=lambda p: (p["name"], p["id"]))
+    return sorted(held, key=lambda p: (p["sort_order"], p["name"], p["id"]))
 
 
 def describe(project: dict) -> str:
     return f"{project['name']} ({project['id']})"
-
-
-@dataclass(frozen=True)
-class Budget:
-    weeks: int
-    start: date
-    today: date
-
-    @property
-    def days_used(self) -> int:
-        return (self.today - self.start).days
-
-    @property
-    def budget_days(self) -> int:
-        return 7 * self.weeks
-
-    @property
-    def planning_note(self) -> bool:
-        return self.days_used > 3.5
-
-    @property
-    def over(self) -> bool:
-        return self.days_used > self.budget_days
-
-
-def budget_of(project: dict, today: date) -> Budget | None:
-    if not project["start_date"] or not project["target_date"]:
-        return None
-    start = date.fromisoformat(project["start_date"])
-    days = (date.fromisoformat(project["target_date"]) - start).days
-    return Budget(days // 7, start, today) if days in (7, 14) else None

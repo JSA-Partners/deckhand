@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from deckhand import fleet, standing
-from deckhand.queue import Item
 from deckhand.records import content_hash
 from deckhand.step import Refusal
 from deckhand.store.state import LocalState
 
+if TYPE_CHECKING:
+    from deckhand.queue import Item
+
 SNAPSHOT = "snapshot"
-SHAPE = 1
+SHAPE = 2
 
 
 def item_key(item: Item) -> str:
@@ -117,15 +120,21 @@ def _story_ok(found: object) -> bool:
 def _budget_ok(found: object) -> bool:
     if found is None:
         return True
-    shaped = isinstance(found, dict) and isinstance(found.get("feature"), str) and "planning_note" in found
-    return shaped and _count(found.get("days_used")) and _count(found.get("budget_days"))
+    if not isinstance(found, dict) or not all(isinstance(found.get(key), str) for key in ("feature", "project")):
+        return False
+    flags = all(isinstance(found.get(key), bool) for key in ("half", "over", "recorded"))
+    return flags and _count(found.get("days_used")) and _count(found.get("budget_days"))
 
 
 def _feature_ok(found: object) -> bool:
     if not isinstance(found, dict) or not all(isinstance(found.get(key), str) for key in ("name", "phase")):
         return False
     return (
-        _maybe(found.get("owner"), str) and _maybe(found.get("waiting_on"), str) and isinstance(found.get("mine"), bool)
+        _maybe(found.get("owner"), str)
+        and _maybe(found.get("waiting_on"), str)
+        and isinstance(found.get("mine"), bool)
+        and "budget" in found
+        and _budget_ok(found["budget"])
     )
 
 

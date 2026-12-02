@@ -2,16 +2,19 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 
 from deckhand import (
     asks,
     chores,
     claims,
+    cuts,
     features,
     fleet,
     gaps,
     order,
+    proof,
     review,
     review_gaps,
     signoff,
@@ -86,18 +89,22 @@ def _signoff(story: dict, records: list[Record]) -> list[Item]:
     return [] if signoff.hand_gaps(records, story["id"], head) else ready
 
 
-def second_due(story: dict, records: list[Record], policy_for: Callable[[dict], Policy]) -> Record | None:
+def second_due(store: Store, feature: Feature, story: dict, policy_for: Callable[[dict], Policy]) -> Record | None:
+    records = feature.records.get(story["id"], [])
     sign = signoff.signed(records, story["id"])
     if sign is None:
         return None
-    head = signoff.signed_head(sign)
-    if not signoff.current(records, story["id"], head) or signoff.current(records, story["id"], head, second=True):
+    head, approved = signoff.signed_head(sign), proof.approved(store, feature, story)
+    if not signoff.current(records, story["id"], head, approved=approved):
+        return None
+    if signoff.current(records, story["id"], head, True, approved):
         return None
     return sign if policy_for(story).second_signoff else None
 
 
-def _second(story: dict, records: list[Record], policy_for: Callable[[dict], Policy]) -> list[Item]:
-    sign = second_due(story, records, policy_for)
+def _second(store: Store, feature: Feature, story: dict, policy_for: Callable[[dict], Policy]) -> list[Item]:
+    records = feature.records.get(story["id"], [])
+    sign = second_due(store, feature, story, policy_for)
     if sign is None:
         return []
     head = signoff.signed_head(sign)
@@ -208,7 +215,8 @@ def for_person(story: dict, records: list[Record], rank: int, replanning: bool =
 
 
 def last_start(records: list[Record], launch: str | None = None) -> Record | None:
-    start = max((r for r in records if r.kind == asks.HAND_START), key=lambda r: r.at, default=None)
+    starts = (r for r in cuts.after_reshape(records) if r.kind == asks.HAND_START)
+    start = max(starts, key=lambda r: r.at, default=None)
     return start if start is None or launch is None or start.data.get("kind") == launch else None
 
 
@@ -238,10 +246,13 @@ def items(
     failures: Mapping[str, int] | None = None,
     idle: frozenset[str] = frozenset(),
     elsewhere: Sequence[Feature] = (),
+    now: datetime | None = None,
 ) -> list[Item]:
     found = _after_merge([*([feature] if feature is not None else []), *elsewhere], me)
     if feature is not None:
-        found += _feature_items(store, feature, me, read, policy_for, quiet, (restarts or {}, failures or {}), idle)
+        found += _feature_items(
+            store, team, feature, me, read, policy_for, quiet, (restarts or {}, failures or {}), idle, now
+        )
     for chore in elsewhere:
         found += _chore_items(chore, me, read)
     return ranked(found)
@@ -263,6 +274,7 @@ def ranked(found: list[Item]) -> list[Item]:
 
 def _feature_items(
     store: Store,
+    team: str,
     feature: Feature,
     me: str,
     read: fleet.Fleet,
@@ -270,8 +282,9 @@ def _feature_items(
     quiet: frozenset[str],
     counts: tuple[Mapping[str, int], Mapping[str, int]],
     idle: frozenset[str],
+    now: datetime | None,
 ) -> list[Item]:
-    from deckhand import crew, feature_items, stalls
+    from deckhand import crew, deadline, feature_items, stalls
 
     restarts, failures = counts
     building = features.phase(feature) is Phase.BUILDING
@@ -287,7 +300,7 @@ def _feature_items(
             found += for_person(story, records, rank, features.replanning(feature))
             if not read.note:
                 session = hands.get(story["identifier"])
-                second = second_due(story, records, policy_for) is not None
+                second = second_due(store, feature, story, policy_for) is not None
                 drafting = not building and story["state"] != order.DONE or features.needs_draft(feature, story)
                 launch = DRAFT_HAND if drafting else STORY_HAND
                 found += _prompt(story, records, session, rank)
@@ -296,6 +309,7 @@ def _feature_items(
                     turn = (restarts.get(ref), ref in idle, failures.get(ref, 0))
                     found += stalls.items(story, records, session, rank, launch, second, *turn)
         elif story["assignee"] is not None and crew.crews(feature, me):
-            found += _second(story, records, policy_for)
+            found += _second(store, feature, story, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found]
-    return found + feature_items.items(store, feature, read, counts, idle, quiet, crew.role(feature, me))
+    found += feature_items.items(store, team, feature, read, counts, idle, quiet, crew.role(feature, me), now)
+    return found + (deadline.items(store, team, feature, me, now) if now is not None else [])

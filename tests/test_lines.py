@@ -3,8 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from deckhand import fleet
-from deckhand.actions import Attach, Flush, Launch, Resume, Stop
-from deckhand.lines import Lines, Stories
+from deckhand.actions import Attach, Close, ClosePull, Flush, Launch, Resume, Stop
+from deckhand.features import Feature
+from deckhand.lines import Lines, Said, Stories
 from deckhand.retry import RETRY_AFTER
 
 NAME = "hand-ACME-1"
@@ -86,3 +87,36 @@ def test_a_landed_fresh_launch_shows_where_the_old_work_is_kept():
     lines.heard(Launch(NAME, "ACME-1", "story", Path("/c"), None, "me", backup="refs/x", say=said), None, 100.0)
     lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER / 2)
     assert lines.newest() == said
+
+
+def test_a_failed_pull_close_backs_off_across_a_settle_until_it_lands():
+    close = ClosePull("pull:ACME-2", "s2", "ACME-2", "Alpha", Path("/clone"), "acme-2-receipts")
+    lines = Lines()
+    lines.heard(close, "ACME-2: gh pr failed: HTTP 502", 100.0)
+    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()))
+    assert lines.backing_off(close, 110.0)
+    lines.heard(close, None, 200.0)
+    assert not lines.backing_off(close, 201.0)
+
+
+def test_a_pull_left_open_is_said_a_while_and_never_backs_off():
+    close = ClosePull("pull:ACME-2", "s2", "ACME-2", "Alpha", Path("/clone"), "acme-2-receipts")
+    lines, stories = Lines(), Stories(frozenset(), frozenset(), frozenset())
+    said = "ACME-2 was cut from Alpha; pull request #9 is not a draft and stays open for you to close or merge"
+    lines.heard(close, Said(said), 100.0)
+    assert not lines.backing_off(close, 101.0) and lines.failed() == {}
+    lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER / 2)
+    assert lines.newest() == said
+    lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER)
+    assert lines.newest() == ""
+
+
+def test_a_failed_close_backs_off_across_a_settle_until_it_lands():
+    close = Close("p1", "ACME", Feature({"id": "p1", "name": "Alpha"}))
+    lines = Lines()
+    lines.heard(close, "close:p1: network: Linear is unreachable", 100.0)
+    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()))
+    assert lines.backing_off(close, 110.0)
+    assert lines.newest() == "close:p1: network: Linear is unreachable"
+    lines.heard(close, None, 200.0)
+    assert not lines.backing_off(close, 201.0)

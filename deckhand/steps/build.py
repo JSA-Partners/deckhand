@@ -16,12 +16,12 @@ from deckhand import (
     inputs,
     ops,
     order,
+    proof,
     reassign,
     review,
     review_gaps,
     settings,
     spec,
-    tiers,
     versions,
 )
 from deckhand.features import Phase
@@ -33,9 +33,9 @@ from deckhand.store.open import Stores
 
 USAGE = (
     "build takes REF and [--team-key KEY] on both verbs; context [--json], apply worktree, commit --message FILE,"
-    " sync, or push after the plan review stopped clean"
+    " sync, models, or push after the plan review stopped clean"
 )
-ACTIONS = ("worktree", "commit", "sync", "push")
+ACTIONS = ("worktree", "commit", "sync", "models", "push")
 SUBJECT = re.compile(r"[a-z]+(\([^()\s]+\))?!?: \S.*")
 TRAILER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*: ")
 MESSAGE_RULE = (
@@ -189,12 +189,13 @@ class Build(StoryStep):
         plan = store.document(ops.create_id(story["id"], implplan.PURPOSE)) if held else None
         branch = branch_of(records, story) or reassign.branch(story, records) or story["branch_name"]
         approved = spec.gather(store, at.feature, story)
+        planned = proof.plan(policy, store, at.feature, story, at.path or git.worktree_path(clone, branch))
+        drifted = proof.drift(at.path, planned) if at.path else []
         facts = {
             "story": story["identifier"],
             "title": story["title"],
             "description": story["description"] or "",
             "tier": level.level if level else None,
-            "tools": tiers.tools(policy.tier_tools, level.level, records, story["id"]) if level else [],
             "checks": policy.checks,
             "worktree": str(git.worktree_path(clone, branch)),
             "branch": branch,
@@ -205,16 +206,17 @@ class Build(StoryStep):
             "after_merge": approved.after_merge,
             "state_chart": approved.state_chart,
             "plan": plan["body"] if plan else None,
+            **proof.context(planned, drifted),
         }
         if parsed["json"]:
             print(json.dumps(facts, indent=2))
             return
-        _print(facts, spec.text(approved))
+        _print(facts, spec.text(approved), proof.lines(planned, drifted))
 
     def apply(self, args: list[str]) -> None:
         parsed = parse(args, USAGE)
         if len(parsed["words"]) != 2 or parsed["words"][1] not in ACTIONS:
-            raise Refusal(f"apply takes REF and worktree, commit, sync or push; {USAGE}")
+            raise Refusal(f"apply takes REF and worktree, commit, sync, models or push; {USAGE}")
         ref, action = parsed["words"]
         message = message_of(parsed.get("message", "")) if action == "commit" else None
         at = self.locate(ref, team_key(parsed))
@@ -227,6 +229,10 @@ class Build(StoryStep):
             self._commit(at, message)
         elif action == "sync":
             sync(_worktree_of(at), story["identifier"], self._runner, branch=branch_of(at.records, story))
+        elif action == "models":
+            path = _worktree_of(at)
+            for written in proof.write(path, proof.plan(at.policy, self._store_for_run(), feature, story, path)):
+                print(f"done: wrote {written}")
         else:
             self._push(feature, story, clone)
 
@@ -331,11 +337,11 @@ def _worktree_of(at: Located) -> Path:
     return at.path
 
 
-def _print(facts: dict, approved: str) -> None:
+def _print(facts: dict, approved: str, proved: list[str]) -> None:
     first = [f"story: {facts['story']} {facts['title']}", f"worktree: {facts['worktree']} (branch {facts['branch']})"]
     rest = [f"tier: {facts['tier'] if facts['tier'] is not None else 'not in the story map'}", "tools:"]
-    rest += [f"- {tool}" for tool in facts["tools"]]
-    rest += ["checks:", *(f"- {check}" for check in facts["checks"])]
+    rest += [f"- {tool['key']}: {tool['command']}" for tool in facts["tools"]]
+    rest += ["checks:", *(f"- {check}" for check in facts["checks"]), *proved]
     rest += ["plan:", facts["plan"] or "none saved"]
     head, tail = "\n".join(first), "\n".join(rest)
     print(spec.fitted(f"{facts['story']}-build", f"{head}\n{approved}\n", f"{tail}\n"), end="")

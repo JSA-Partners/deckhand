@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -233,3 +234,61 @@ def test_ignored_checks_refuses_a_value_that_is_not_a_list_of_strings():
     for bad in ('"lint"', "[1]"):
         with pytest.raises(Refusal, match="ignored_checks must be a list of strings"):
             parse(f'repository_label = "acme/widgets"\nignored_checks = {bad}\n')
+
+
+def test_model_and_contract_tables_parse():
+    text = (
+        'repository_label = "acme/widgets"\n\n[model]\ncheck = "c"\nviolation = [12]\n\n'
+        '[contract]\ngenerate = "g"\ntest = "t"\n'
+    )
+    read = parse(text)
+    assert read.model == policies.ModelTools("c", (12,))
+    assert read.contract == policies.ContractTools("g", "t")
+
+
+@pytest.mark.parametrize(
+    ("table", "rule"),
+    [
+        ({"model": "x"}, "model must be a table with check and violation"),
+        ({"model": {"check": "c"}}, "model must be a table with check and violation"),
+        (
+            {"model": {"check": "c", "violation": []}},
+            "model.violation must be a non-empty list of exit codes from 1 to 125",
+        ),
+        (
+            {"model": {"check": "c", "violation": [0]}},
+            "model.violation must be a non-empty list of exit codes from 1 to 125",
+        ),
+        (
+            {"model": {"check": "c", "violation": [127]}},
+            "model.violation must be a non-empty list of exit codes from 1 to 125",
+        ),
+        (
+            {"model": {"check": "c", "violation": [True]}},
+            "model.violation must be a non-empty list of exit codes from 1 to 125",
+        ),
+        ({"model": {"check": "", "violation": [1]}}, "model.check must be a non-empty string"),
+        ({"model": {"check": "c", "violation": [1], "x": 1}}, "unknown key model.x"),
+        ({"contract": {"test": "t"}}, "contract must be a table with generate and test"),
+        ({"contract": {"generate": "", "test": "t"}}, "contract.generate must be a non-empty string"),
+        ({"contract": {"generate": "g", "test": 1}}, "contract.test must be a non-empty string"),
+        ({"contract": {"generate": "g", "test": "t", "x": 1}}, "unknown key contract.x"),
+    ],
+)
+def test_a_bad_model_or_contract_table_refuses(table, rule):
+    text = 'repository_label = "acme/widgets"\n' + "".join(
+        f"\n[{name}]\n" + "".join(f"{key} = {json.dumps(value)}\n" for key, value in body.items())
+        if isinstance(body, dict)
+        else f"{name} = {json.dumps(body)}\n"
+        for name, body in table.items()
+    )
+    assert refused_by(text) == f"{WHERE}: {rule}"
+
+
+def test_no_model_or_contract_table_reads_as_none():
+    read = parse('repository_label = "acme/widgets"\n')
+    assert read.model is None and read.contract is None
+
+
+def test_key_gap_names_the_key_and_the_clone():
+    assert policies.key_gap("model", "widgets") == "model is not set in .claude/deckhand.toml of clone widgets"

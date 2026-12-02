@@ -113,6 +113,7 @@ class FakeGraphQL:
             "lead": {"id": project["lead"], "name": project["lead_name"]} if project["lead"] else None,
             "startDate": project["start_date"],
             "targetDate": project["target_date"],
+            "sortOrder": project["sort_order"],
             "labels": _page([{"name": name} for name in project["labels"]]),
             "anyIssue": _page([{"id": s["id"]} for s in stories[:1]]),
             "unfinished": _page([] if project["finished"] else [{"id": s["id"]} for s in stories[:1]]),
@@ -237,6 +238,8 @@ class FakeGraphQL:
             self.store.set_issue_text(id, fields["title"], fields["description"])
         if "assigneeId" in fields:
             self.store.assign(id, fields["assigneeId"])
+        if "projectId" in fields:
+            self.store.set_issue_project(id, fields["projectId"])
         owner = self._issue(id)["assignee"]
         return {"issueUpdate": {"success": True, "issue": {"assignee": {"id": owner} if owner else None}}}
 

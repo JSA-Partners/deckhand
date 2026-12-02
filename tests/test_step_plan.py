@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
-from deckhand import features, planning, spikes, status
+from deckhand import answers, features, planning, sections, spikes, status
 from deckhand.step import Refusal
 from deckhand.steps.plan import Plan
 from deckhand.store.state import LocalState
 from tests.test_chores import opened_next
+from tests.test_sections import SAMPLES
 from tests.test_status import AT, FACTS
 from tests.test_step_decide import P1, feature_store
 
@@ -38,14 +40,14 @@ def test_plan_context_lists_and_prints_answered_spikes(capsys: pytest.CaptureFix
 def test_a_section_still_prints_by_name(capsys: pytest.CaptureFixture[str]):
     store = feature_store()
     Plan(store).context(["Contract", "--team-key", KEY])
-    assert capsys.readouterr().out == f"{planning.WRITTEN}\n\nPOST /orders.\n"
+    assert capsys.readouterr().out == "POST /orders.\n"
 
 
 def test_plan_context_approval_prints_the_screen(capsys: pytest.CaptureFixture[str]):
     store = feature_store()
     Plan(store).context(["approval", "--team-key", KEY])
     shown = capsys.readouterr().out
-    assert shown.startswith(f"# Contract\n\n{planning.WRITTEN}\n\nPOST /orders.\n\n# Examples\n\nnot written\n")
+    assert shown.startswith("# Contract\n\nPOST /orders.\n\n# Examples\n\nnot written\n")
     assert "# Story map\n\n## ACME-1 One\n" in shown
 
 
@@ -61,7 +63,7 @@ def test_open_feature_uses_the_engines_me_for_a_hand(
     with LocalState(tmp_path / "deckhand.db") as rows:
         status.put(rows, status.snapshot(AT, KEY, FACTS | {"me": "viewer-2"}, [], []))
     Plan(store).context(["Contract", "--team-key", KEY])
-    assert capsys.readouterr().out == f"{planning.WRITTEN}\n\nPOST /refunds.\n"
+    assert capsys.readouterr().out == "POST /refunds.\n"
 
 
 def test_only_the_owner_saves_a_section(tmp_path: Path):
@@ -73,3 +75,59 @@ def test_only_the_owner_saves_a_section(tmp_path: Path):
     with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
         Plan(store).apply(["Contract", "--file", str(path), "--team-key", KEY])
     assert store.writes == []
+
+
+def test_plan_context_prints_the_shape_of_a_structured_section(capsys: pytest.CaptureFixture[str]):
+    store = feature_store()
+    Plan(store).context(["Facts", "--team-key", KEY])
+    assert capsys.readouterr().out == (
+        "the Facts section is empty\n"
+        "Facts: a JSON object with these fields\n"
+        f"  facts: {sections.SHAPES['Facts']['facts']}\n"
+    )
+    Plan(store).context(["Shape", "--team-key", KEY, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    assert (shown["text"], shown["shape"]) == (None, sections.SHAPES["Shape"])
+    assert list(shown["shape"]) == ["flow", "unknowns", "ruled_out", "rejected", "notes"]
+
+
+def test_a_markdown_file_for_facts_refuses(tmp_path: Path):
+    store = feature_store()
+    path = tmp_path / "facts.md"
+    path.write_text("- the queue keeps order, read in the client source")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^Facts takes the JSON shape plan context Facts prints"):
+        Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY])
+    assert store.writes == []
+
+
+def test_a_structured_section_is_saved_as_markdown_with_its_tail(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = feature_store()
+    path = tmp_path / "facts.json"
+    path.write_text(json.dumps(SAMPLES["Facts"]))
+    Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY, "--drafted"])
+    feature = features.open_feature(store, KEY)
+    assert feature is not None
+    saved = planning.section(store, feature, "Facts")
+    assert saved == sections.render("Facts", SAMPLES["Facts"]).strip()
+    assert planning.provenance(store, feature, "Facts") == planning.DRAFTED
+    capsys.readouterr()
+    Plan(store).context(["Facts", "--team-key", KEY])
+    assert capsys.readouterr().out.startswith(f"{saved}\nFacts: a JSON object with these fields\n")
+
+
+def test_a_fact_may_name_a_spike_this_machine_asked(tmp_path: Path):
+    store = feature_store()
+    key = spikes.key(P1, "Does the queue keep order?")
+    facts = {"facts": [{"fact": "the queue keeps order", "verified_by": None, "spike": key}]}
+    path = tmp_path / "facts.json"
+    path.write_text(json.dumps(facts))
+    store.writes.clear()
+    with pytest.raises(Refusal, match=f"^Facts fact 1 names spike {key}, which was not asked"):
+        Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY])
+    assert store.writes == []
+    question = spikes.question_path(answers.state_dir(), key)
+    question.parent.mkdir(parents=True)
+    question.write_text("Does the queue keep order?")
+    Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY])
+    assert len(store.writes) == 1

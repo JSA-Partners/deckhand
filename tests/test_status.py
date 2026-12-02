@@ -18,10 +18,11 @@ def write(state: Path, found: dict) -> None:
 
 
 AT = "2026-11-20T10:00:00.000Z"
-BUDGET = {"feature": "Alpha", "days_used": 4, "budget_days": 7, "planning_note": False}
+BUDGET = {"feature": "Alpha", "project": "p1", "days_used": 4, "budget_days": 7}
+BUDGET |= {"half": True, "over": False, "recorded": True}
 STAGE = {"name": "plan review", "round": 2, "since": "2026-11-20T09:00:00.000Z"}
 ROW = {"ref": "ACME-1", "title": "Orders", "state": "In Progress", "owner": "Pat", "blocked_by": [], "stage": STAGE}
-FEATURE = {"name": "Alpha", "owner": None, "phase": "building", "mine": True, "waiting_on": None}
+FEATURE = {"name": "Alpha", "owner": None, "phase": "building", "mine": True, "waiting_on": None, "budget": BUDGET}
 FACTS = {
     "feature": "Alpha",
     "features": [FEATURE],
@@ -51,7 +52,7 @@ def test_snapshot_shape():
     spike = session(fleet.spike_name("0123456789ab"))
     found = snapshot([question("q1")], [hand, spike])
     assert found == {
-        "shape": 1,
+        "shape": 2,
         "written_at": AT,
         "team": "ACME",
         "feature": "Alpha",
@@ -220,3 +221,22 @@ def test_a_snapshot_with_a_malformed_feature_is_not_read(tmp_path: Path):
         assert status.get(rows) is None
         status.put(rows, snapshot([]))
         assert status.get(rows) is not None
+
+
+@pytest.mark.parametrize(
+    "budget",
+    [{"feature": "Alpha", "days_used": 4, "budget_days": 7, "planning_note": False}, BUDGET | {"over": "no"}],
+)
+def test_a_budget_of_another_shape_is_not_read(tmp_path: Path, budget: dict):
+    write(tmp_path, snapshot([]) | {"budget": budget})
+    assert status.read(tmp_path) is None
+    write(tmp_path, snapshot([]) | {"features": [FEATURE | {"budget": budget}]})
+    assert status.read(tmp_path) is None
+
+
+def test_a_feature_row_carries_its_budget(tmp_path: Path):
+    row = {key: value for key, value in FEATURE.items() if key != "budget"}
+    write(tmp_path, snapshot([]) | {"features": [row]})
+    assert status.read(tmp_path) is None
+    write(tmp_path, snapshot([]) | {"features": [FEATURE | {"budget": None}]})
+    assert status.read(tmp_path) is not None

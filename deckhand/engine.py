@@ -5,7 +5,6 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import date
 from pathlib import Path
 from typing import IO, Protocol
 
@@ -24,11 +23,12 @@ from deckhand import (
     shown,
     spikes,
     status,
+    timebox,
     upgrade,
     wakes,
     watch,
 )
-from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Resume, Stop
+from deckhand.actions import Action, Adopt, Attach, Close, Launch, Leave, MarkApproved, Post, PutDocument, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines, Stories
 from deckhand.linker import Linked
@@ -101,7 +101,6 @@ class Engine:
         linear: Polled[Linked],
         worker: Works,
         clock: Callable[[], float] = time.time,
-        today: Callable[[], date] = date.today,
         pid: int | None = None,
         runner: git.Runner = git.run,
     ) -> None:
@@ -118,7 +117,7 @@ class Engine:
         self._good: Linked | None = None
         self._reading: reading.Reading | None = None
         self._lines = Lines()
-        self._shown = shown.Shown(team, state, self._lines, today)
+        self._shown = shown.Shown(team, state, self._lines)
         self._settling: dict[str, tuple[float, bool]] = {}
         self._holding: set[str] = set()
         self._poked_for = 0.0
@@ -215,7 +214,7 @@ class Engine:
             if isinstance(action, HOLDS):
                 self._holding.discard(action.name)
             self._lines.heard(action, line, now)
-            if not isinstance(action, Post | Adopt | Leave | Attach | PutDocument):
+            if not isinstance(action, Post | Adopt | Leave | Attach | PutDocument | MarkApproved | Close):
                 self._settling[action.name] = (now, isinstance(action, HOLDS))
                 self._fleets.poke()
         began = self._fleets.began()
@@ -251,6 +250,7 @@ class Engine:
             mirrored=self._mirrored(),
             asked=_asked(self._reading),
             prompted=self._state.keyed(wakes.PROMPTED),
+            boxes=timebox.read(self._state),
             outbox=good.stores("app").waiting() if good is not None and good.stores is not None else 0,
         )
 

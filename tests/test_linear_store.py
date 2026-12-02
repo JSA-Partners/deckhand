@@ -411,6 +411,7 @@ PROJECT_NODE = {
     "description": "about",
     "startDate": "2026-11-01",
     "targetDate": None,
+    "sortOrder": 2.5,
     "lead": {"id": "user-1", "name": "Ada"},
     "labels": {"nodes": [{"name": "deckhand"}], "pageInfo": {"hasNextPage": False}},
     "anyIssue": {"nodes": [{"id": "s1"}]},
@@ -422,12 +423,18 @@ PROJECT = {
     "description": "about",
     "start_date": "2026-11-01",
     "target_date": None,
+    "sort_order": 2.5,
     "lead": "user-1",
     "lead_name": "Ada",
     "labels": ["deckhand"],
     "finished": False,
 }
 FINISHED_NAMES = ["Done", "Canceled", "Duplicate"]
+
+
+def test_projects_carry_their_sort_order(records: LocalRecords) -> None:
+    client = FakeClient(Project={"project": {**PROJECT_NODE, "sortOrder": -3.25}})
+    assert LinearStore(client, records).project("proj-1")["sort_order"] == -3.25
 
 
 def test_create_project_resolves_the_team_and_sends_teamids(records: LocalRecords) -> None:
@@ -649,6 +656,22 @@ def test_set_issue_text_updates_title_and_description(records: LocalRecords) -> 
     client = FakeClient(IssueUpdate={"issueUpdate": {"success": True}})
     LinearStore(client, records).set_issue_text(UUID, "New", "Body")
     assert client.calls == [("IssueUpdate", {"id": UUID, "input": {"title": "New", "description": "Body"}})]
+
+
+@pytest.mark.parametrize("project", ["proj-2", None])
+def test_set_issue_project_moves_the_issue_and_writes_no_state(records: LocalRecords, project: str | None) -> None:
+    client = FakeClient(IssueUpdate={"issueUpdate": {"success": True}})
+    LinearStore(client, records).set_issue_project(UUID, project)
+    assert client.calls == [("IssueUpdate", {"id": UUID, "input": {"projectId": project}})]
+
+
+def test_the_fake_linear_moves_an_issue_out_of_its_project() -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "")
+    store.create_issue(UUID, "ACME", "t", "d", "p1", [])
+    FakeGraphQL(store).query(queries.ISSUE_UPDATE, {"id": UUID, "input": {"projectId": None}})
+    assert store.project_issues("p1") == []
+    assert store.writes[-1] == ("set_issue_project", UUID, None)
 
 
 def test_repository_labels_lists_the_children_of_the_group(records: LocalRecords) -> None:

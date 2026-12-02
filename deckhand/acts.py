@@ -2,11 +2,47 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
-from deckhand import answers, asks, claims, config, features, fleet, git, launch, ops, queue, reassign, strays, wakes
-from deckhand.actions import Action, Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
+from deckhand import (
+    answers,
+    asks,
+    chores,
+    claims,
+    close,
+    config,
+    cuts,
+    features,
+    fleet,
+    gh,
+    git,
+    launch,
+    ops,
+    planning,
+    queue,
+    reassign,
+    strays,
+    wakes,
+)
+from deckhand.actions import (
+    Action,
+    Adopt,
+    Attach,
+    Close,
+    ClosePull,
+    Flush,
+    Launch,
+    Leave,
+    MarkApproved,
+    Post,
+    PutDocument,
+    Remove,
+    Resume,
+    Stop,
+)
 from deckhand.linear.client import LinearError
+from deckhand.lines import Said
 from deckhand.policy import Policy
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -61,19 +97,21 @@ class Acts:
         person: Callable[[], Store],
         runner: git.Runner = git.run,
         app: Callable[[], Store] | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._state = state
         self._records = records
         self._person = person
         self._runner = runner
         self._app = app or person
+        self._now = now
         self._claude_checked = False
 
     def run(self, action: Action) -> str | None:
         try:
             if isinstance(action, Flush):
                 return self._flush(action)
-            self._run(action)
+            said = self._run(action)
         except Refusal as refusal:
             problem = refusal.rule
         except git.GitError as error:
@@ -83,10 +121,10 @@ class Acts:
         except Exception as error:
             problem = type(error).__name__
         else:
-            return None
+            return said
         return f"{fleet.ref_of(action.name)}: {_one_line(problem)}"
 
-    def _run(self, action: Action) -> None:
+    def _run(self, action: Action) -> Said | None:
         if isinstance(action, Launch):
             self._launch(action)
         elif isinstance(action, Resume):
@@ -114,6 +152,23 @@ class Acts:
         elif isinstance(action, PutDocument):
             self._app().put_document(action.id, action.parent, action.title, action.body, project=True)
             self._state.put(action.key, {"digest": action.digest})
+        elif isinstance(action, MarkApproved):
+            planning.mark_project(self._app(), action.project, action.approver, action.approved_at)
+            self._state.put(action.key, {"digest": action.digest})
+        elif isinstance(action, ClosePull):
+            return self._close_pull(action)
+        elif isinstance(action, Close):
+            close.write(self._app(), action.team, action.feature, self._now())
+        return None
+
+    def _close_pull(self, action: ClosePull) -> Said | None:
+        found = gh.close_pr(action.branch, gh.repo_name(action.clone, self._runner), self._runner)
+        closed = Record(cuts.PULL_CLOSED, action.branch, action.branch, chores.ENGINE, {})
+        ops.ensure_record(self._records, action.story, closed)
+        if found is None or found.get("isDraft"):
+            return None
+        ready = f"pull request #{found['number']} is not a draft and stays open for you to close or merge"
+        return Said(f"{action.ref} was cut from {action.feature}; {ready}")
 
     # The lead goes first, since a landed flush deletes the legacy approvals it is read from.
     def _flush(self, action: Flush) -> str | None:

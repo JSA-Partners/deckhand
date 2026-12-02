@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import date
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from deckhand import chores, features, implplan, ops, signoff
+from deckhand import chores, features, implplan, models, ops, signoff
 from deckhand.features import (
     FEATURE_LABEL,
-    Budget,
     Feature,
     Phase,
     current,
@@ -28,7 +29,8 @@ from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from tests.conftest import CountingStore
 from tests.test_chores import released
-from tests.test_feature_approval import P1
+from tests.test_clock import SETTINGS, budgeted
+from tests.test_feature_approval import P1, approve_everything, setup
 from tests.test_shared import legacy, opened, two_stories
 from tests.test_step_after import CHORES
 
@@ -203,17 +205,12 @@ def test_unlabeled_project_is_not_a_feature():
     assert team_features(store, "ACME") == []
 
 
-def test_budget_note_after_half_of_one_week():
-    start = date(2026, 11, 16)
-    assert not Budget(1, start, date(2026, 11, 19)).planning_note
-    assert Budget(1, start, date(2026, 11, 20)).planning_note
-
-
-def test_budget_over_after_target():
-    start = date(2026, 11, 16)
-    assert not Budget(2, start, date(2026, 11, 30)).over
-    assert Budget(2, start, date(2026, 12, 1)).over
-    assert Budget(2, start, start).budget_days == 14
+def test_approval_waits_for_the_budget():
+    store = setup()
+    store.put_record(SETTINGS, Record("budget", P1, "v0", "person:s", {"answer": "nothing", "weeks": 0}))
+    assert "the budget is not set" in features.approval_gaps(store, "ACME", open_feature(store, "ACME"))
+    budgeted(store)
+    approve_everything(store)
 
 
 def test_building_ignores_canceled_and_duplicate_stories():
@@ -425,3 +422,51 @@ def test_a_merged_story_keeps_the_plan_and_sign_off_of_the_owner_who_merged_it()
     assert chores.after_items(feature.records["s1"], "s1") == CHORES
     assert signoff.signed(feature.records["s1"], "s1") is not None
     assert chores.unsettled(feature) == len(CHORES)
+
+
+def test_parked_features_follow_linears_order() -> None:
+    store = FakeStore()
+    for id, name, order in (("a", "Zulu", 1.0), ("b", "Alpha", 2.0), ("c", "Mike", 2.0), ("d", "Open", 0.5)):
+        store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
+        store.set_project_sort_order(id, order)
+    store.set_project_dates("d", "2026-11-16", "2026-11-23")
+    assert [p["name"] for p in features.parked(store, "ACME")] == ["Zulu", "Alpha", "Mike"]
+
+
+AUTHORS = ("person:s", "agent:captain", "agent:feature")
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.lists(st.tuples(st.sampled_from(("s1", "s2")), st.sampled_from(AUTHORS), st.sampled_from("abc"))))
+def test_only_a_person_approval_builds(writes: list[tuple[str, str, str]]):
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Alpha", "", [FEATURE_LABEL])
+    held: dict[str, tuple[int, str, str]] = {}
+    for n, (issue, author, version) in enumerate(writes):
+        store.put_record(issue, Record(KIND, "p1", version, author, {"answer": "Approve"}))
+        held[issue] = (n, author, version)
+    persons = sorted(w for w in held.values() if w[1].startswith("person:"))
+    found = Feature({"id": "p1"}, shared=features.feature_records([store.records(i) for i in held])).approval
+    assert (None if found is None else (found.author, found.version)) == (persons[-1][1:] if persons else None)
+
+
+@pytest.mark.parametrize(
+    "extra,rule",
+    [
+        ({"spec/A.cfg": "other"}, "spec/A.cfg has different text in the models of ACME-1 and ACME-2"),
+        ({"spec/Lock.cfg/x": "x"}, "path spec/Lock.cfg is both a file and a folder"),
+        ({"spec/a.cfg": "a"}, "paths spec/A.cfg and spec/a.cfg differ only in case"),
+    ],
+)
+def test_two_models_one_skeleton_cannot_write_together_are_a_gap(extra: dict, rule: str):
+    from tests.test_models import layout, member, model, shape, with_model
+
+    stories = [member("a", 1), member("b", 2)]
+    store, feature = layout(stories, {"a": 3, "b": 3}, [("a", "b")])
+    with_model(feature, "a", model())
+    moved = json.loads(json.dumps(shape()).replace("spec/", "other/"))
+    with_model(feature, "b", models.parse(json.dumps(moved | {"files": moved["files"] | extra})))
+    found = features.plain_gaps(store, "ACME", feature)
+    assert f"ACME-1: the models of ACME-1 and ACME-2 cannot be written together: {rule}" in found
+    with_model(feature, "b", models.parse(json.dumps(moved)))
+    assert not [gap for gap in features.plain_gaps(store, "ACME", feature) if "written together" in gap]

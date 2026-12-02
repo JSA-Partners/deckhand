@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -43,7 +43,7 @@ from tests.test_step_stories import setup as unmapped
 __all__ = ["clone", "repo", "state"]
 
 BOUND = 10
-DAY = date(2026, 11, 17)
+DAY = datetime(2026, 11, 17, 12, tzinfo=UTC)
 
 Serve = Callable[[FakeStore], dict[str, FakeGraphQL]]
 
@@ -71,14 +71,16 @@ def alpha(stories: int) -> FakeStore:
         store.relate(f"s{n}", f"s{n + 1}")
     reviewed(store)
     for story in load(store).live:
-        mapped(store, story["id"])
+        mapped(store, story["id"], algorithm=story["id"] == "s1")
     reapprove(store)
     return with_released(store)
 
 
 @pytest.fixture
 def team(tmp_path: Path, repo: Path) -> FakeStore:
-    return with_released(planned(tmp_path, repo))
+    store = planned(tmp_path, repo)
+    mapped(store, "s1", algorithm=True)
+    return with_released(store)
 
 
 @pytest.fixture

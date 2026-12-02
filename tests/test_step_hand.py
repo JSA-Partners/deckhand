@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -88,9 +89,11 @@ def test_an_idle_hand_on_its_own_prompt_is_never_due(clone: Path):
     hands = fleet.hands(fleet.sessions(shell).sessions)
     clones = config.local().clones
     [work] = [w for w in startable.startable(store, feature, ME, clones) if w.story["identifier"] == "ACME-1"]
-    assert not startable.due(work, feature, hands, lambda _: Policy.load(clone), 0)
+    assert not startable.due(store, work, feature, hands, lambda _: Policy.load(clone), 0)
     shell.rows = [row("ACME-1", "failed")]
-    assert startable.due(work, feature, fleet.hands(fleet.sessions(shell).sessions), lambda _: Policy.load(clone), 0)
+    assert startable.due(
+        store, work, feature, fleet.hands(fleet.sessions(shell).sessions), lambda _: Policy.load(clone), 0
+    )
 
 
 def test_context_shows_live_hands(clone: Path, capsys: pytest.CaptureFixture[str]):
@@ -320,3 +323,37 @@ def test_context_names_the_feature_i_own_before_the_engine_has_a_snapshot(capsys
     Hand(store, Shell()).context([*TEAM, "--json"])
     assert json.loads(capsys.readouterr().out)["feature"] == "Beta"
     assert store.viewers == 1
+
+
+def test_a_spike_records_its_box(clone: Path, tmp_path: Path):
+    store, shell = empty_feature(), Shell()
+    asked = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM]
+    moment = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    Hand(store, shell, now=lambda: moment).apply([*asked, "--box", "45"])
+    key = spikes.key(P1, QUESTION)
+    with LocalState(default_path()) as rows:
+        assert rows.get(f"spike-box:{key}") == {
+            "minutes": 45,
+            "asked_at": "2026-12-01T09:00:00Z",
+            "boxes": 1,
+            "stopped": False,
+        }
+
+
+def test_a_spike_without_a_box_gets_the_default(clone: Path, tmp_path: Path):
+    store, shell = empty_feature(), Shell()
+    asked = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM]
+    Hand(store, shell, now=lambda: datetime(2026, 12, 1, 9, 0, tzinfo=UTC)).apply(asked)
+    with LocalState(default_path()) as rows:
+        assert rows.get(f"spike-box:{spikes.key(P1, QUESTION)}")["minutes"] == 120
+
+
+@pytest.mark.parametrize("minutes", ["14", "481", "0", "-5", "ten"])
+def test_a_box_outside_the_limits_refuses(clone: Path, tmp_path: Path, minutes: str):
+    store, shell = empty_feature(), Shell()
+    asked = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM, "--box", minutes]
+    with pytest.raises(Refusal, match="^--box takes 15 to 480 minutes$"):
+        Hand(store, shell).apply(asked)
+    assert wanted() == {}
+    with LocalState(default_path()) as rows:
+        assert rows.keyed("spike-box:") == {}

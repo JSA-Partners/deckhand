@@ -104,6 +104,7 @@ def launch_of(kind: str) -> str:
 
 
 def due(
+    store: Store,
     work: Work,
     feature: Feature,
     hands: dict[str, fleet.Session],
@@ -118,7 +119,7 @@ def due(
     launch = launch_of(work.kind)
     if queue.last_start(records, launch) is None:
         return True
-    second = queue.second_due(story, records, policy_for) is not None
+    second = queue.second_due(store, feature, story, policy_for) is not None
     if not stalls.stalled(story, records, session, launch, second):
         return False
     return stalls.auto_restart(records, launch, restarts) or stalls.stall_answer(records, launch) == stalls.RESTART

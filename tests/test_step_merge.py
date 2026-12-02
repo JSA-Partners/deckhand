@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import copy
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from deckhand import features, planning, signoff
+from deckhand import features, planning, review, signoff, versions
 from deckhand.gh import GhError
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -67,6 +70,27 @@ def test_a_signed_story_merges_while_reapproval_is_due(
     merge(store, repo, gh)
     merged = ["gh", "pr", "merge", "7", "--repo", "acme/widgets", "--squash", "--match-head-commit", "c2"]
     assert gh.ran("gh", "pr", "merge") == [merged]
+
+
+def test_a_model_revised_after_the_sign_off_never_merges(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from deckhand import models
+    from tests.test_feature_approval import mapped
+    from tests.test_models import TOOLS, model
+
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    mapped(store, "s1", "concurrency", "a chart")
+    store.put_record("s1", models.record("s1", model(), models.Verdict(True, None, None, None, False), TOOLS))
+    gh = Gh(buckets=[["pass"]])
+    with pytest.raises(Refusal) as refused:
+        merge(store, repo, gh)
+    assert (
+        str(refused.value) == "ACME-1 has no current sign-off: checks at c2 ran another version of the model of ACME-1"
+    )
+    assert gh.ran("gh", "pr", "merge") == []
+    assert "checks at c2 ran another version of the model of ACME-1" in overview(store, repo, capsys)["missing"]
 
 
 def test_merge_refuses_when_head_moved(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
@@ -582,3 +606,55 @@ def test_the_settle_window_runs_from_the_ready_call_returning_to_the_checks_read
     gh = Slow(clock, slow)
     merge(store, repo, gh, clock)
     assert after_ready(gh) == SETTLED and clock.slept == [15]
+
+
+WRITES = (
+    *("pass c1", "pass c2", "fail c1", "fail c2", "round c1", "round c2"),
+    *("sign c2", "sign c1", "not yet c2", "agent c2", "void c2"),
+)
+SIGNABLE = ["pass c2", "round c2", "sign c2"]
+
+
+def written(store: FakeStore, name: str, n: int, me: str) -> Record:
+    what, _, head = name.partition(" ")
+    if what in ("pass", "fail"):
+        return Record("checks", "s1", head, "agent:checks", {"head": head, "passed": what == "pass"})
+    if what == "round":
+        return review.round_record("s1", "branch", review.RoundPlan(n, False, ""), f"hash{n}", [], head)
+    records = store.records("s1")
+    held = versions.held(records, signoff.KIND, "s1")
+    if what == "void":
+        sign = held or Record(signoff.KIND, "s1", "c2:none", "person:s", {"nonce": "none"})
+        return signoff.void_record("s1", sign, "checks failed: check 0", signoff.CHECKS_FAILED)
+    said = signoff.NOT_YET if what == "not" else signoff.SIGN
+    author = "agent:hand" if what == "agent" else "person:s"
+    version = signoff.version_at(records, "s1", head) or f"{head}:none"
+    return Record(signoff.KIND, "s1", version, author, {"answer": said, "nonce": f"n{n}", "by": me})
+
+
+def test_merge_marks_ready_only_on_a_current_sign_off(tmp_path: Path, repo: Path, state: Path):
+    base = signable(tmp_path, repo, tuicr=False)
+    save_summary(base, tmp_path, repo)
+    built(base)
+    me = base.viewer()["id"]
+
+    @settings(max_examples=200, deadline=None)
+    @given(writes=st.lists(st.sampled_from(WRITES), max_size=4).flatmap(lambda more: st.permutations(SIGNABLE + more)))
+    def readies(writes: list[str]) -> None:
+        store = copy.deepcopy(base)
+        for n, name in enumerate(writes, start=1):
+            store.put_record("s1", written(store, name, n, me))
+        records = store.records("s1")
+        gh = Gh()
+        try:
+            merge(store, repo, gh)
+        except Refusal:
+            pass
+        if [argv for argv in gh.ran("gh", "pr", "ready") if "--undo" not in argv]:
+            held = signoff.signed(records, "s1")
+            assert held is not None and held.author.startswith(review.PERSON)
+            assert (held.data["answer"], signoff.signed_head(held)) == (signoff.SIGN, "c2")
+            assert signoff.gaps(records, "s1", "c2", "ACME-1") == []
+            assert signoff.voided(records, "s1", held) is None
+
+    readies()

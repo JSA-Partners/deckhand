@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from deckhand import decisions, questions
+from deckhand import decisions, dialogs, questions
 
 
 def test_built_question_has_no_recommended_option_and_short_header():
@@ -33,7 +33,7 @@ def test_build_refuses_option_counts_the_dialog_cannot_show(count: int):
         questions.build("scope", "ACME-1", "Q?", [f"Option {n}" for n in range(count)])
 
 
-@pytest.mark.parametrize("kind", decisions.KINDS)
+@pytest.mark.parametrize("kind", dialogs.KINDS)
 def test_every_decision_kind_fits_the_question_dialog(kind: str):
     pin = decisions.Pin("Checkout", "v1", ["s1"], label="Checkout", story_labels=["ACME-1"], options=["Yes", "No"])
     shaped = questions.as_tool_input(decisions.make_question(kind, pin))

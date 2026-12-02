@@ -30,8 +30,22 @@ KEYS = RETIRED | frozenset(
         "extra_lenses",
         "design",
         "sandbox",
+        "model",
+        "contract",
     }
 )
+
+
+@dataclass(frozen=True)
+class ModelTools:
+    check: str
+    violation: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class ContractTools:
+    generate: str
+    test: str
 
 
 @dataclass(frozen=True)
@@ -45,6 +59,8 @@ class Policy:
     design: bool = False
     second_signoff: bool = False
     sandbox_domains: list[str] = field(default_factory=list)
+    model: ModelTools | None = None
+    contract: ContractTools | None = None
 
     @classmethod
     def load(cls, clone: Path, runner: git.Runner = git.run) -> Policy:
@@ -71,6 +87,8 @@ class Policy:
             extra_lenses=_extra_lenses(where, table.get("extra_lenses", {})),
             design=_flag(where, table, "design"),
             sandbox_domains=_sandbox_domains(where, table.get("sandbox", {})),
+            model=_model(where, table.get("model")),
+            contract=_contract(where, table.get("contract")),
         )
 
 
@@ -106,6 +124,21 @@ def described(rule: str, clone: Path, label: str) -> str:
     if detail.startswith("not valid TOML"):
         return f"{FILE} {detail.replace('not valid TOML', 'is not valid TOML', 1)} in clone {label}"
     return f"{detail} in {FILE} of clone {label}"
+
+
+def fetched(clone: Path, label: str, key: str, runner: git.Runner = git.run) -> Policy:
+    try:
+        git.fetch(clone, runner)
+    except git.GitError as error:
+        raise Refusal(f"cannot fetch origin in clone {label} for its {key}: {error.stderr_tail}") from None
+    try:
+        return Policy.load(clone, runner)
+    except Refusal as refusal:
+        raise Refusal(described(refusal.rule, clone, label)) from None
+
+
+def key_gap(key: str, label: str) -> str:
+    return f"{key} is not set in {FILE} of clone {label}"
 
 
 def _flag(where: str, table: dict, name: str) -> bool:
@@ -161,3 +194,47 @@ def _sandbox_domains(where: str, value: Any) -> list[str]:
         if not HOST.fullmatch(name) or (name != entry and "." not in name):
             raise Refusal(f"{where}: sandbox.domains entry {entry!r} {DOMAIN}")
     return domains
+
+
+def _table(where: str, name: str, value: Any, keys: tuple[str, ...]) -> dict | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise Refusal(f"{where}: {name} must be a table with {' and '.join(keys)}")
+    for key in value:
+        if key not in keys:
+            raise Refusal(f"{where}: unknown key {name}.{key}")
+    if any(key not in value for key in keys):
+        raise Refusal(f"{where}: {name} must be a table with {' and '.join(keys)}")
+    return value
+
+
+def _command(where: str, name: str, value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise Refusal(f"{where}: {name} must be a non-empty string")
+    return value
+
+
+def _model(where: str, value: Any) -> ModelTools | None:
+    table = _table(where, "model", value, ("check", "violation"))
+    if table is None:
+        return None
+    check = _command(where, "model.check", table["check"])
+    codes = table["violation"]
+    if (
+        not isinstance(codes, list)
+        or not codes
+        or not all(isinstance(code, int) and not isinstance(code, bool) and 1 <= code <= 125 for code in codes)
+    ):
+        raise Refusal(f"{where}: model.violation must be a non-empty list of exit codes from 1 to 125")
+    return ModelTools(check, tuple(codes))
+
+
+def _contract(where: str, value: Any) -> ContractTools | None:
+    table = _table(where, "contract", value, ("generate", "test"))
+    if table is None:
+        return None
+    return ContractTools(
+        _command(where, "contract.generate", table["generate"]),
+        _command(where, "contract.test", table["test"]),
+    )

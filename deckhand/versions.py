@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from deckhand import planning, tiers
+from deckhand import planning, review, tiers
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal
 from deckhand.store import Store
@@ -36,6 +36,27 @@ def mapped(records: list[Record], kind: str, story: str) -> Record | None:
 def tier(records: list[Record], story: str) -> tiers.Tier | None:
     found = mapped(records, "tier", story)
     return tiers.from_record(found.data) if found else None
+
+
+def algorithm(records: list[Record], story: str) -> bool:
+    found = mapped(records, "tier", story)
+    return found is not None and found.data.get("algorithm") is True
+
+
+def lean_version(records: list[Record], story: str) -> str:
+    found = mapped(records, "tier", story)
+    return found.version if found else ""
+
+
+def lean(records: list[Record], story: str) -> bool | None:
+    version = lean_version(records, story)
+    answers = [
+        r
+        for r in records
+        if r.kind == "lean" and r.subject == story and r.author.startswith(review.PERSON) and r.version == version
+    ]
+    said = answers[-1].data.get("answer") if answers else None
+    return {tiers.LEAN_ANSWER: True, tiers.NOT_NEEDED: False}.get(said) if isinstance(said, str) else None
 
 
 def chart(records: list[Record], story: str) -> str:
@@ -77,7 +98,7 @@ def settles(record: Record, item: str, draft: str) -> bool:
 
 
 def answer(records: list[Record], item: str, draft: str) -> str | None:
-    found = held(records, "decision-item", item_subject(item))
+    found = held([r for r in records if r.author.startswith(review.PERSON)], "decision-item", item_subject(item))
     if found is None or not settles(found, item, draft) or not found.data.get("answer"):
         return None
     return str(found.data["answer"])
@@ -86,7 +107,15 @@ def answer(records: list[Record], item: str, draft: str) -> str | None:
 def drafts(records: list[Record]) -> dict[str, str]:
     expected = expected_items(records)
     entries = [e for e in expected if isinstance(e, dict)] if isinstance(expected, list) else []
-    return {str(e.get("item", "")): str(e.get("draft", "")) for e in entries}
+    return {str(e.get("item", "")): str(e.get("draft", "")) for e in entries if not e.get("customer_data")} | {
+        str(e.get("item", "")): "" for e in entries if e.get("customer_data")
+    }
+
+
+def customer_items(records: list[Record]) -> set[str]:
+    expected = expected_items(records)
+    entries = [e for e in expected if isinstance(e, dict)] if isinstance(expected, list) else []
+    return {str(e.get("item", "")) for e in entries if e.get("customer_data")}
 
 
 def after_merge(records: list[Record]) -> list[str]:
@@ -105,6 +134,8 @@ def repositories(store: Store, story: dict) -> list[str]:
 
 
 def feature_version(store: Store, feature: Feature) -> str:
+    from deckhand import models
+
     parts = [planning.section(store, feature, name) or "" for name in planning.SECTIONS]
     for story in sorted(feature.live, key=lambda s: s["id"]):
         records = feature.records.get(story["id"], [])
@@ -112,6 +143,12 @@ def feature_version(store: Store, feature: Feature) -> str:
         items = [expected_items(records), after_merge(records), blockers(store, feature, story)]
         parts += [story["id"], story_version(story, records), json.dumps(items, sort_keys=True)]
         parts.append(chart.version if chart else "")
+        model = models.held(records, story["id"])
+        if model is not None:
+            parts.append(model.version)
+        said = lean(records, story["id"]) if algorithm(records, story["id"]) else None
+        if said is not None:
+            parts.append(tiers.LEAN_ANSWER if said else tiers.NOT_NEEDED)
     return _hash(*parts)
 
 
@@ -128,7 +165,7 @@ def version_for(store: Store, feature: Feature, kind: str, subject: str) -> str:
     if kind not in STORY_KINDS:
         raise Refusal(f"no version is defined for the decision kind {kind!r}")
     story = story_of(feature, subject)
-    return story_version(story, feature.records.get(story["id"], []))
+    return lean_version(feature.records.get(story["id"], []), story["id"])
 
 
 def current(store: Store, feature: Feature, record: Record) -> bool:

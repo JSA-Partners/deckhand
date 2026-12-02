@@ -131,7 +131,17 @@ branch and never from a checkout. The keys:
 
 - `repository_label`: the label the repository carries on the team's board
 - `checks`: the commands that lint and test the repository
-- `tier_tools`: tools a hand may add at a risk tier, keyed `0` to `4`
+- `tier_tools`: the commands checks run for a story at that risk tier, keyed `0` to `4`. Tier `4`
+  runs when the person chose a Lean proof
+- `model`: `check` is the model checker. It receives `DECKHAND_MODEL` and `DECKHAND_MODEL_CONFIG`
+  (files in a temporary directory), `DECKHAND_REPOSITORY` (a checkout of the repository) and, for
+  the runs of one invariant, `DECKHAND_INVARIANT`. `violation` lists the exit codes that mean an
+  invariant was violated
+- `contract`: `generate` makes the contract tests of a story that crosses to another repository,
+  and `test` runs them. On this side both receive `DECKHAND_REPOSITORY`, an empty
+  `DECKHAND_CONTRACT_PEER` and `DECKHAND_CONTRACT_PEERS` (the labels of the other sides). The other
+  side's `test` receives `DECKHAND_CONTRACT_PEER` (this story's worktree) and
+  `DECKHAND_CONTRACT_PEER_LABEL`
 - `sensitive_paths`: path globs whose change a review flags
 - `extra_lenses`: lenses a review adds at the `plan` or `branch` stage, named from
   `.claude/deckhand/lenses/`
@@ -140,6 +150,20 @@ branch and never from a checkout. The keys:
   still loads and changes nothing
 - `ignored_checks`: GitHub check names merge leaves out, for a check that fails by design
 - `sandbox.domains`: the hosts the tests reach, open to a hand's sandbox
+
+**Proof tiers.** A tier 2 story needs a state chart before code. A tier 3 story needs a model of its
+concurrency, with one broken copy per invariant, saved to the story. A tier 4 story, which you
+choose for a story the map marks `algorithm` when you decide to prove it in Lean, needs a Lean proof
+and a property-based test. Deckhand runs the commands the policy names and never chooses a tool. A
+model is limited to 64 KiB serialized. The first story of the model's repository in build order is
+its skeleton. Its worktree gets the approved model files for the hand to commit, and checks refuse
+while a model file differs. A model path must be ASCII, and sign-off waits until checks pass on the
+current version of every model the story carries. Tier, model and contract commands run with
+deckhand's access, like `checks`, but without secrets or the SSH agent in their environment, because
+a Lean file or a model can run code while it is checked. Plain `checks` keep their environment.
+`contract.test` with an empty `DECKHAND_CONTRACT_PEER` tests this side alone and must pass on a
+default branch that holds no contract yet. When a story crosses to another repository, each operator
+needs a clone of that repository in `config.toml`.
 
 Three keys in `~/.config/deckhand/config.toml` are yours alone. `operator` names you in a shared
 team, and is described under Several operators. `sandbox_read` lists absolute paths a hand may also
@@ -228,6 +252,57 @@ with the top item's kind, story and wait. On your yes, setup adds it to Claude C
 claude-hud, ccstatusline or CCometixLine, and puts it on a second line under any other. It backs up
 each file first, and setup can take it out again, removing only what it added.
 
+### The budget and the deadline
+
+A feature's clock starts when the feature is made. In the Frame, you set one week or two through a
+dialog. The brief and the board show it as `day N of M`, in calendar days, and a released feature
+shows no deadline. Linear's target date is set from your answer for teammates to see and is never
+read back. Once half of one week has passed with a feature still in planning, the captain's watcher
+of each crew member prints one note about it, and prints it once.
+
+When a feature passes its budget with stories still open, the crew is asked: Cut or
+Reshape. A feature stopped before its deadline also gets Keep building.
+
+- **Cut.** Every open story leaves the project, its hand stops, and its draft pull request is
+  closed. A story-cut record keeps what was missed and why.
+- **Reshape.** The open stories move to a new parked feature named `NAME (reshaped)`, planned again
+  when you pick it.
+- **Keep building.** Nothing changes.
+
+After a cut or reshape, a feature left with no story in it is retired and drops out of every read.
+Its documents stay.
+
+### Shape, Pre-mortem and Facts
+
+Shape, Pre-mortem and Facts are three of the feature's planning sections. Approval waits while a
+Pre-mortem item is open or a fact is unverified without an answered spike. Shape holds the rough
+flow, the risky unknowns, what is ruled out and one rejected alternative. Pre-mortem lists the ways
+the feature fails and what closes each. Facts lists every fact the plan rests on, with how it was
+verified or the spike that answers it. Each section is saved as JSON in a `deckhand` fenced block at
+the end of its document, and the text above the block is what a person reads. A section drafted for
+you is marked drafted until you approve it, and the owner's engine retries a mark that did not land.
+
+A spike runs in a box of minutes, 120 by default. When it runs past the box, you are asked:
+Another box or Stop it. A fact resting on a stopped spike reads unverified.
+
+A decision about customer data is never drafted. You are offered Discuss first or Later, and only
+the answer you type in your own words is recorded.
+
+### What a feature teaches
+
+A branch finding you accept or decline is also marked plannable or not, meaning the planning could
+have caught it. When a feature is released and every chore is settled, every crew member gets a
+close item and reads one close report document: stories planned, discovered, cut and reshaped, the
+days used against the budget, the classes of miss, and the queue time of the items answered on the
+owner's machine, since the owner's engine writes the report. A class of miss seen in two features is
+offered as a check: Make it a story or Not now.
+
+### Parking a feature
+
+`/deckhand:feature` can park a new idea at once while another feature is open. A
+parked feature is listed in Linear's own order for projects, so dragging it in Linear reorders the
+parked list.
+
 ### Several operators
 
 Several people can run deckhand on one Linear team. Each runs setup, a captain and an engine on
@@ -286,7 +361,8 @@ work, and what trips it up there becomes the next release.
 
 Questions and bug reports go in [issues](https://github.com/JSA-Partners/deckhand/issues), and pull
 requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup and the
-commit rules.
+commit rules. Contributors also have a `lookout` skill in `.claude/skills/lookout/`, described
+there.
 
 ## License
 

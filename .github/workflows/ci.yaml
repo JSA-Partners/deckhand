@@ -29,3 +29,29 @@ jobs:
         run: uv run pytest -q
       - name: Markdown
         run: uv run pymarkdown scan -r skills agents README.md CONTRIBUTING.md CLAUDE.md
+  model:
+    name: Lifecycle model
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v6
+      - name: Install Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@v10.0.1
+        with:
+          python-version: '3.12'
+      - name: Get TLC
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tla2tools.jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
+      - name: Check the model and each broken copy
+        run: uv run --no-project spec/check.py --jar "$RUNNER_TEMP/tla2tools.jar"
+      - name: Check the model with two stories
+        run: uv run --no-project spec/check.py --jar "$RUNNER_TEMP/tla2tools.jar" --config Stories2.cfg

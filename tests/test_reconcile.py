@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -11,8 +11,10 @@ from deckhand import (
     asks,
     chores,
     claims,
+    close,
     config,
     crew,
+    cuts,
     features,
     fleet,
     implplan,
@@ -27,7 +29,20 @@ from deckhand import (
     stalls,
     wakes,
 )
-from deckhand.actions import Action, Adopt, Flush, Launch, Leave, Post, Remove, Resume, Stop
+from deckhand.actions import (
+    Action,
+    Adopt,
+    Close,
+    ClosePull,
+    Flush,
+    Launch,
+    Leave,
+    MarkApproved,
+    Post,
+    Remove,
+    Resume,
+    Stop,
+)
 from deckhand.idle import IDLE_AFTER
 from deckhand.policy import Policy
 from deckhand.reading import Reading
@@ -35,7 +50,7 @@ from deckhand.reassign import IN_PROGRESS
 from deckhand.reconcile import Facts, reconcile, reserved
 from deckhand.records import HAND, Record, content_hash, epoch, iso
 from deckhand.steps.after import After
-from deckhand.steps.build import Build
+from deckhand.steps.build import WORKTREE, Build, worktree_branch
 from deckhand.steps.decide import Decide
 from deckhand.steps.draft import Draft
 from deckhand.steps.plan import Plan
@@ -45,6 +60,7 @@ from deckhand.store.state import HandRow, Message
 from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
 from tests.test_crew import joined
+from tests.test_cuts import building as cut_building
 from tests.test_feature_approval import P1, TEAM, approve_everything, mapped, reapprove, setup
 from tests.test_feature_approval import approved_while_drafting as drafting_approved
 from tests.test_implplan import manifest, repo
@@ -757,6 +773,15 @@ def test_a_wanted_spike_is_launched_within_the_slot_cap(clone: Path):
     ]
 
 
+def test_a_wanted_spike_stopped_at_its_box_is_never_launched(clone: Path):
+    store = empty_feature()
+    key = "a1b2c3d4e5f6"
+    name = fleet.spike_name(key)
+    spike = HandRow(name, key, P1, "spike", str(clone / ".worktrees" / name), BEFORE, None, None, None, 0)
+    box = {"minutes": 120, "asked_at": "2026-12-01T09:00:00Z", "boxes": 1, "stopped": True}
+    assert reconcile(facts(store, hands=(spike,), boxes={key: box}), store) == []
+
+
 def test_a_wanted_spike_with_a_stopped_session_restarts(clone: Path):
     store = empty_feature()
     key = "a1b2c3d4e5f6"
@@ -1184,14 +1209,16 @@ def test_a_story_added_mid_build_is_drafted_before_the_approval(clone: Path, tmp
     assert launched == [added]
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert "ACME-3: it has no draft yet" in features.approval_gaps(store, feature)
+    assert "ACME-3: it has no draft yet" in features.approval_gaps(store, "ACME", feature)
     step = Draft(store, me=lambda: ME)
     step.apply(["ACME-3", "--file", draft_file(tmp_path), *TEAM])
-    assert "ACME-3: its draft is not taken" in features.approval_gaps(store, features.open_feature(store, "ACME"))
+    assert "ACME-3: its draft is not taken" in features.approval_gaps(
+        store, "ACME", features.open_feature(store, "ACME")
+    )
     step.apply(["ACME-3", "take", *TEAM])
     feature = features.open_feature(store, "ACME")
     assert feature is not None and feature.reapproval_due
-    assert not [gap for gap in features.approval_gaps(store, feature) if gap.startswith("ACME-3")]
+    assert not [gap for gap in features.approval_gaps(store, "ACME", feature) if gap.startswith("ACME-3")]
     assert [a for a in reconcile(facts(store, working, cap=3), store) if isinstance(a, Launch)] == []
 
 
@@ -1375,7 +1402,12 @@ BEA = "viewer-2"
 def seen_by(store: FakeStore, who: str, *sessions: dict, cap: int = 1) -> tuple[FakeStore, Facts]:
     other = store if store.viewer()["id"] == who else store.operator(who, who)
     found = reading.read(
-        other, lambda: other, "ACME", fleet.sessions(Shell(*sessions)), config.local(), date(2026, 11, 17)
+        other,
+        lambda: other,
+        "ACME",
+        fleet.sessions(Shell(*sessions)),
+        config.local(),
+        datetime(2026, 11, 17, 12, tzinfo=UTC),
     )
     return other, replace(facts(other, *sessions, cap=cap, me=who), reading=found)
 
@@ -1488,3 +1520,90 @@ def test_a_question_on_a_story_assigned_here_reaches_this_queue_without_a_join(c
     _, seen = seen_by(other, BEA)
     assert seen.reading is not None
     assert [(i.kind, i.ref) for i in seen.reading.waiting] == [("question", "ACME-1"), (crew.JOIN, "Alpha")]
+
+
+def test_the_owners_engine_marks_an_approved_feature_until_its_digest_is_kept(clone: Path):
+    store = named(building())
+    store.set_project_lead(P1, ME)
+    [mark] = [a for a in reconcile(facts(store, cap=0), store) if isinstance(a, MarkApproved)]
+    kept = {mark.key: mark.digest}
+    assert [a for a in reconcile(facts(store, cap=0, mirrored=kept), store) if isinstance(a, MarkApproved)] == []
+    assert [a for a in reconcile(facts(store, cap=0, me="viewer-3"), store) if isinstance(a, MarkApproved)] == []
+
+
+def test_a_cut_is_carried_out_once(clone: Path):
+    store = cut_building()
+    store.set_issue_state("s1", "Done")
+    cuts.cut(store, "ACME", features.of_project(store, "ACME", P1), "deadline", ME, "n1")
+    _, seen = seen_by(store, ME, row("ACME-2", "working", "busy"))
+    line = "ACME-2 was cut from Alpha"
+    carried = [Stop("hand-ACME-2", "id-ACME-2", line, say=line)]
+    carried += [ClosePull("pull:ACME-2", "s2", "ACME-2", "Alpha", clone, "acme-2-receipts")]
+    assert [a for a in reconcile(seen, store) if isinstance(a, Stop | ClosePull)] == carried
+    store.put_record("s2", Record(cuts.PULL_CLOSED, "acme-2-receipts", "acme-2-receipts", chores.ENGINE, {}))
+    _, seen = seen_by(store, ME, row("ACME-2", "stopped"))
+    assert [a for a in reconcile(seen, store) if isinstance(a, Stop | ClosePull)] == []
+
+
+def test_a_reshaped_story_starts_a_fresh_hand_in_its_kept_worktree(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    store.set_issue_state("s1", IN_PROGRESS)
+    claim = {"by": ME, "name": ME, "branch": "acme-1-orders", "launch": queue.STORY_HAND}
+    store.put_record("s1", Record(claims.KIND, "s1", ME, claims.AUTHOR, claim))
+    store.put_record("s1", Record(WORKTREE, "s1", "acme-1-orders", "agent:build", {"branch": "acme-1-orders"}))
+    started(store)
+    stopped = (row("ACME-1", "stopped"),)
+    assert reconcile(facts(store, *stopped, hands=(held(),)), store) == [nudge(store)]
+    store.put_record("s1", Record(cuts.RESHAPED, P1, "n1", cuts.AUTHOR, {"from": P1, "by": ME}))
+    assert queue.last_start(store.records("s1")) is None
+    assert reconcile(facts(store, *stopped, hands=(held(),)), store) == [launch(store, clone)]
+    assert worktree_branch(story(store, "ACME-1"), store.records("s1")) == "acme-1-orders"
+
+
+def test_a_stopped_spike_is_stopped_once(clone: Path):
+    store, hand = empty_feature(), spike_hand(clone)
+    box = {"minutes": 120, "asked_at": "2026-12-01T09:00:00Z", "boxes": 1, "stopped": True}
+    line = f"spike {hand.ref} was stopped at its box; a fact resting on it reads unverified"
+    live = spike_row(hand.ref, "idle", "idle")
+    found = reconcile(facts(store, live, hands=(hand,), boxes={hand.ref: box}), store)
+    assert found == [Stop(hand.name, "id-x", line, say=line)]
+    gone = spike_row(hand.ref, "stopped")
+    assert reconcile(facts(store, gone, hands=(hand,), boxes={hand.ref: box}), store) == []
+    assert reconcile(facts(store, live, hands=(hand,), boxes={hand.ref: box | {"stopped": False}}), store) == []
+
+
+def test_only_the_owners_engine_writes_the_report_and_only_once():
+    store = released([])
+    store.set_project_lead(P1, ME)
+    _, seen = seen_by(store, ME)
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == [
+        Close(P1, "ACME", features.of_project(store, "ACME", P1))
+    ]
+    other, seen = seen_by(store, "viewer-2")
+    assert [a for a in reconcile(seen, other) if isinstance(a, Close)] == []
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 17, 12, tzinfo=UTC))
+    _, seen = seen_by(store, ME)
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == []
+
+
+def test_a_released_feature_with_every_story_canceled_is_closed_and_leaves_the_read():
+    store = released([])
+    store.set_project_lead(P1, ME)
+    for id in ("s1", "s2"):
+        store.set_issue_state(id, "Canceled")
+    _, seen = seen_by(store, ME)
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == [
+        Close(P1, "ACME", features.of_project(store, "ACME", P1))
+    ]
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 17, 12, tzinfo=UTC))
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and seen.reading.closing == []
+
+
+def test_a_feature_with_an_open_chore_is_not_closed_yet():
+    store = released()
+    store.set_project_lead(P1, ME)
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and [f.project["id"] for f in seen.reading.closing] == [P1]
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == []

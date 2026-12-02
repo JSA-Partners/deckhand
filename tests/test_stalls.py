@@ -10,7 +10,7 @@ from deckhand.policy import Policy
 from deckhand.records import HAND, Record, iso
 from deckhand.store.fake import FakeStore
 from tests.test_implplan import manifest
-from tests.test_queue import ME, alpha, asked, checks_voided, hand, kinds, started, waiting
+from tests.test_queue import ME, OTHER, alpha, asked, checks_voided, hand, kinds, started, waiting
 from tests.test_step_build import repo, state
 from tests.test_step_signoff import ready, sign
 
@@ -71,6 +71,13 @@ def test_a_second_stop_without_progress_asks():
     assert not stalls.auto_restart(store.records("s1"), "story", 1)
     [item] = stalled_items(store, {"ACME-1": 1})
     assert item.next == ["decide context stalled ACME-1"]
+
+
+def test_an_unrecorded_answer_after_the_start_is_not_new_work():
+    store = alpha()
+    started(store, "s1")
+    store.put_record("s1", Record("queue-time", "n1", "v", "person:s", {"kind": "lean", "recorded": False}))
+    assert not stalls.auto_restart(store.records("s1"), "story", 1)
 
 
 def test_a_stop_after_progress_restarts_automatically_again():
@@ -253,3 +260,81 @@ def test_a_bare_not_yet_keeps_the_sign_off_with_the_person_and_never_stalls_the_
     woken = asks.wake_due(store.records("s1"), "s1")
     assert woken is not None and woken.data["note"] == "Split the migration out."
     assert waiting(store) == []
+
+
+def revised(store: FakeStore) -> None:
+    from deckhand import models
+    from tests.test_feature_approval import mapped
+    from tests.test_models import TOOLS, model
+
+    mapped(store, "s1", "concurrency", "a chart")
+    store.put_record("s1", models.record("s1", model(), models.Verdict(True, None, None, None, False), TOOLS))
+
+
+def signed_and_started(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]) -> FakeStore:
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    store.put_record("s1", Record(asks.WAKE, "s1", "w1", HAND, {}))
+    started(store, "s1")
+    return store
+
+
+def test_a_model_revised_after_the_sign_off_owes_no_second_sign_off_and_its_hand_stalls(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = signed_and_started(tmp_path, repo, state, capsys)
+
+    def spent() -> list[str]:
+        feature = features.open_feature(store, "ACME")
+        second = Policy("widgets", second_signoff=True)
+        gone = Fleet([hand("ACME-1", "failed", None)])
+        found = queue.items(store, "ACME", feature, ME, gone, lambda _: second, restarts={"ACME-1": 1})
+        return [i.kind for i in found if i.kind == stalls.STALLED]
+
+    assert kinds(waiting(store, me=OTHER, second=True)) == [("second-sign-off", 0, "ACME-1")]
+    assert spent() == []
+    revised(store)
+    started(store, "s1")
+    assert [i for i in waiting(store, me=OTHER, second=True) if i.kind == signoff.SECOND] == []
+    assert spent() == [stalls.STALLED]
+
+
+def test_a_model_revised_after_the_sign_off_makes_its_stopped_hand_due(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from deckhand import startable
+
+    store = signed_and_started(tmp_path, repo, state, capsys)
+
+    def due() -> bool:
+        feature = features.open_feature(store, "ACME")
+        assert feature is not None
+        work = startable.Work(features.story(store, feature, "ACME-1"), startable.BUILD, tmp_path)
+        return startable.due(store, work, feature, {}, lambda _: Policy("widgets", second_signoff=True), 0)
+
+    assert not due()
+    revised(store)
+    assert due()
+
+
+def test_an_idle_hand_whose_model_was_revised_after_the_sign_off_gets_the_nudge(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from deckhand import wakes
+    from deckhand.actions import Post
+    from deckhand.reconcile import reconcile
+    from tests.shell import row
+    from tests.test_reconcile import ENDED, facts, held
+
+    store = signed_and_started(tmp_path, repo, state, capsys)
+    clone = tmp_path / "widgets"
+    rest = {"clones": {"widgets": clone}, "policies": {clone: Policy("widgets", second_signoff=True)}}
+    blocked, idle = row("ACME-1", "blocked", "busy"), frozenset({"hand-ACME-1"})
+
+    def nudged() -> list[str]:
+        found = reconcile(facts(store, blocked, hands=(held(turn_ended=ENDED),), idle=idle, **rest), store)
+        return [a.kind for a in found if isinstance(a, Post)]
+
+    assert nudged() == []
+    revised(store)
+    assert nudged() == [wakes.NUDGE]

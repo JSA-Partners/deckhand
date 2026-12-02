@@ -9,15 +9,17 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import git, implplan, launch, ops, review, spec, step
+from deckhand import git, implplan, launch, ops, review, spec, step, versions
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
+from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.build import Build
 from deckhand.steps.commit import Commit
 from deckhand.steps.decide import Decide
 from deckhand.steps.implplan import ImplPlan
 from deckhand.steps.review import Review
+from deckhand.steps.stories import map_records
 from deckhand.store.fake import FakeStore
 from tests import origin
 from tests.shell import REMOTE
@@ -279,6 +281,30 @@ def test_wrong_place_run_refuses(tmp_path: Path, repo: Path):
     assert shell.ran("git", "worktree") == []
 
 
+@pytest.mark.parametrize(
+    "author,answer,tools",
+    [
+        ("person:s", "Prove it in Lean", [("tier_tools.0", "ruff"), ("tier_tools.4", "lake build")]),
+        ("person:s", "Not needed", [("tier_tools.0", "ruff")]),
+        ("agent:story", "Prove it in Lean", [("tier_tools.0", "ruff")]),
+    ],
+)
+def test_only_a_persons_lean_choice_adds_the_tier_four_commands(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str], author: str, answer: str, tools: list[str]
+):
+    store = labeled(tmp_path, repo)
+    (repo / ".claude" / "deckhand.toml").write_text(
+        'repository_label = "widgets"\n[tier_tools]\n"0" = ["ruff"]\n"4" = ["lake build"]\n'
+    )
+    for found in map_records("s1", {"tier": "none", "algorithm": True}):
+        store.put_record("s1", found)
+    version = versions.lean_version(store.records("s1"), "s1")
+    store.put_record("s1", Record("lean", "s1", version, author, {"answer": answer}))
+    capsys.readouterr()
+    Build(store, Shell(), repo).context(["s1", *TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["tools"] == [{"key": k, "command": c} for k, c in tools]
+
+
 def test_missing_origin_head_refuses(tmp_path: Path, repo: Path):
     store = planned(tmp_path, repo)
     store.set_labels("s1", ["widgets"])
@@ -294,7 +320,12 @@ def test_context_prints_the_briefing(tmp_path: Path, repo: Path, capsys: pytest.
     capsys.readouterr()
     Build(store, Shell(), repo).context(["s1", *TEAM, "--json"])
     facts = json.loads(capsys.readouterr().out)
-    assert (facts["story"], facts["tier"], facts["tools"], facts["checks"]) == ("ACME-1", 0, ["ruff"], ["make lint"])
+    assert (facts["story"], facts["tier"], facts["tools"], facts["checks"]) == (
+        "ACME-1",
+        0,
+        [{"key": "tier_tools.0", "command": "ruff"}],
+        ["make lint"],
+    )
     assert facts["worktree"] == str(repo / ".worktrees" / BRANCH)
     assert facts["plan"] == PLAN
     assert "sitting" not in facts
@@ -336,15 +367,39 @@ def test_build_context_prints_the_spec_before_the_plan(tmp_path: Path, repo: Pat
     capsys.readouterr()
     Build(store, Shell(), repo).context(["s1", *TEAM])
     out = capsys.readouterr().out
-    contract = "# Contract\n\nWritten by the person.\n\nThe Contract of Alpha."
+    contract = "# Contract\n\nThe Contract of Alpha."
     assert contract in out
     assert out.index(contract) < out.index("# Decisions") < out.index("plan:\n" + PLAN)
     Build(store, Shell(), repo).context(["s1", *TEAM, "--json"])
     facts = json.loads(capsys.readouterr().out)
-    assert facts["contract"] == "Written by the person.\n\nThe Contract of Alpha."
-    assert facts["examples"] == "Written by the person.\n\nThe Examples of Alpha."
-    assert facts["invariants"] == "Written by the person.\n\nThe Invariants of Alpha."
+    assert facts["contract"] == "The Contract of Alpha."
+    assert facts["examples"] == "The Examples of Alpha."
+    assert facts["invariants"] == "The Invariants of Alpha."
     assert facts["decisions"] == []
+
+
+def test_build_context_names_the_contract_for_a_crossing_story(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_feature_approval import P1, reapprove
+
+    store = labeled(tmp_path, repo)
+    for label in ("widgets", "gadgets"):
+        if label not in store.repository_labels("ACME"):
+            store.add_repository_label("ACME", label)
+    store.create_issue("s3", "ACME", "Stock", "Outcome: stock is counted.", P1, ["gadgets"])
+    store.relate("s1", "s3")
+    reapprove(store)
+    (repo / ".claude" / "deckhand.toml").write_text(
+        'repository_label = "widgets"\n[contract]\ngenerate = "make contract"\ntest = "make contract-test"\n'
+    )
+    capsys.readouterr()
+    Build(store, Shell(), repo).context(["s1", *TEAM, "--json"])
+    facts = json.loads(capsys.readouterr().out)
+    assert facts["contract"] == "The Contract of Alpha."
+    assert facts["crossing"] == {"peers": ["gadgets"], "generate": "make contract", "test": "make contract-test"}
+    Build(store, Shell(), repo).context(["s1", *TEAM])
+    assert "This story crosses to gadgets: write the contract source from the Contract above" in capsys.readouterr().out
 
 
 def test_a_long_context_prints_the_spec_and_saves_the_whole(
@@ -914,3 +969,42 @@ def test_a_story_resolves_its_own_feature_while_another_is_open(tmp_path: Path, 
     store.set_project_dates(beta, "2026-11-23", "2026-11-30")
     Build(store, Shell(), repo).apply(["s1", "worktree", *TEAM])
     assert [r.data["branch"] for r in store.records("s1") if r.kind == "worktree"] == [BRANCH]
+
+
+def test_build_context_gives_the_skeleton_the_model_files(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_feature_approval import CHART
+    from tests.test_models import shape
+
+    store = setup()
+    mapped(store, "s1", "concurrency", CHART)
+    approve_everything(store)
+    submit(store, tmp_path, repo)
+    store.set_labels("s1", ["widgets"])
+    store.assign("s1", "viewer-1")
+    Build(store, Shell(), repo).apply(["s1", "worktree", *TEAM])
+    worktree = repo / ".worktrees" / BRANCH
+    worktree.mkdir(parents=True)
+    files = shape()["files"]
+    capsys.readouterr()
+    Build(store, Shell(), repo).context(["s1", *TEAM, "--json"])
+    facts = json.loads(capsys.readouterr().out)
+    assert facts["models"] == {"ACME-1": sorted(files)}
+    assert len(facts["drift"]) == len(files)
+    assert [i["name"] for i in facts["model"]["invariants"]] == ["A", "B"]
+    Build(store, Shell(), repo).context(["s1", *TEAM])
+    out = capsys.readouterr().out
+    assert "run build apply ACME-1 models to write these files, then commit them" in out
+    assert "VARIABLE holder" not in out
+    Build(store, Shell(), repo).apply(["s1", "models", *TEAM])
+    assert capsys.readouterr().out == "".join(f"done: wrote {path}\n" for path in sorted(files))
+    assert {p: (worktree / p).read_text(encoding="utf-8") for p in files} == files
+    Build(store, Shell(), repo).context(["s1", *TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["drift"] == []
+
+
+def test_build_apply_models_refuses_a_story_that_carries_none(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    with pytest.raises(Refusal, match="^ACME-1 carries no model$"):
+        Build(store, Shell(), repo).apply(["s1", "models", *TEAM])

@@ -177,6 +177,10 @@ def test_the_kinds_split_into_shared_and_machine() -> None:
     assert shared.SHARED_KINDS == shared.STORY_KINDS | shared.FEATURE_KINDS | shared.TEAM_KINDS
 
 
+def test_a_model_record_is_shared() -> None:
+    assert shared.is_shared("model")
+
+
 def test_two_writers_of_the_same_version_both_land(tmp_path: Path) -> None:
     fake = team(A)
     first, first_client = opened(tmp_path, fake, "a")

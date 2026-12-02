@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import approval, claims, crew, features, inputs, planning, spec, spikes
+from deckhand import answers, approval, claims, crew, features, inputs, planning, sections, spec, spikes
 from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
 from deckhand.store.open import Stores
@@ -60,10 +60,15 @@ class Plan:
         if words:
             name = words[0]
             text = planning.section(store, feature, name)
+            shape = sections.SHAPES.get(name)
             if parsed["json"]:
-                print(json.dumps({"section": name, "text": text}, indent=2))
-            else:
-                print(text if text is not None else f"the {name} section is empty")
+                print(json.dumps({"section": name, "text": text} | ({"shape": shape} if shape else {}), indent=2))
+                return
+            print(text if text is not None else f"the {name} section is empty")
+            if shape:
+                print(f"{name}: a JSON object with these fields")
+                for field, meaning in shape.items():
+                    print(f"  {field}: {meaning}")
             return
         saved = {name: planning.section(store, feature, name) is not None for name in planning.SECTIONS}
         following = planning.next_section(store, feature)
@@ -86,5 +91,11 @@ class Plan:
         name = parsed["words"][0]
         body = inputs.read(parsed["file"], "--file", USAGE)
         store = self._store_for_run()
-        planning.save_section(store, self._feature(store, parsed), name, body, parsed["drafted"])
+        feature = self._feature(store, parsed)
+        if name in sections.STRUCTURED:
+            project = feature.project["id"]
+            answered = {k for d in spikes.answered(store, feature) if (k := spikes.key_of(project, d))}
+            asked = spikes.keys(answers.state_dir(), project) | answered
+            body = sections.render(name, sections.parse(name, body, asked))
+        planning.save_section(store, feature, name, body, parsed["drafted"])
         print(f"done: saved {name}")

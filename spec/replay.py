@@ -1,0 +1,182 @@
+"""Export a state database's records as a minimized replay for the lifecycle invariants."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+from collections import Counter
+from dataclasses import replace
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from deckhand import asks, checks, claims, dialogs, features, invariants, queue, review, signoff
+from deckhand.invariants import Entry
+from deckhand.policy import STAGES
+from deckhand.records import Record, epoch
+from deckhand.store import shared
+
+KINDS = {asks.HAND_START, checks.KIND, review.KIND, claims.KIND, *dialogs.KINDS}
+LABELS = {
+    "Approve",
+    "Change",
+    signoff.SIGN,
+    signoff.NOT_YET,
+    signoff.DONE,
+    signoff.LATER,
+    review.DECLINE,
+    review.ACCEPT,
+    review.PROCEED,
+    review.REWORK,
+}
+HANDS = {queue.STORY_HAND, queue.DRAFT_HAND, queue.SPIKE}
+SPLIT = {signoff.KIND, review.CAP_DECISION}
+FLAGS = ("passed", "carry")
+WORDS = {*STAGES, "feature"}
+AGENT = re.compile(r"agent:[a-z]+")
+
+Row = tuple[str, Record]
+
+
+class Aliases:
+    def __init__(self) -> None:
+        self._held: dict[str, str] = {}
+        self._counts: Counter[str] = Counter()
+
+    def __call__(self, value: str, role: str) -> str:
+        if not value:
+            return value
+        if value not in self._held:
+            self._counts[role] += 1
+            self._held[value] = f"{role}-{self._counts[role]}"
+        return self._held[value]
+
+    def parts(self, text: str, role: str) -> str:
+        return ":".join(p if p.isdigit() or p in WORDS else self(p, role) for p in text.split(":"))
+
+
+def _rows(db: sqlite3.Connection) -> list[Row]:
+    local: dict[str, list[Record]] = {}
+    for issue, body, written in db.execute("SELECT issue, body, written FROM records"):
+        at = json.loads(body).get("at") or written
+        local.setdefault(issue, []).append(replace(Record.from_json(body), at=at))
+    held: dict[str, list[shared.Shared]] = {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shared'").fetchone():
+        for issue, body in db.execute("SELECT issue, body FROM shared"):
+            held.setdefault(issue, []).extend(shared.decoded(issue, json.loads(body)))
+    found = [
+        (issue, record)
+        for issue in dict.fromkeys([*local, *held])
+        for record in shared.merged(held.get(issue, []), local.get(issue, []))
+    ]
+    return sorted(found, key=lambda row: epoch(row[1].at))
+
+
+def read(path: Path) -> list[Row]:
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / path.name
+        for suffix in ("", "-wal", "-shm"):
+            source = path.with_name(path.name + suffix)
+            if source.exists():
+                shutil.copyfile(source, copy.with_name(copy.name + suffix))
+        db = sqlite3.connect(f"{copy.as_uri()}?mode=ro", uri=True)
+        try:
+            return _rows(db)
+        finally:
+            db.close()
+
+
+def _named(record: Record) -> set[str]:
+    if record.kind == features.APPROVAL:
+        return {record.subject}
+    owner, stage, _ = [*record.subject.rsplit(":", 2), "", ""][:3]
+    return {owner} if record.kind == review.KIND and stage == "feature" else set()
+
+
+def _features(rows: list[Row], given: dict[str, str]) -> dict[str, str]:
+    named: dict[str, set[str]] = {}
+    for issue, record in rows:
+        named.setdefault(issue, set()).update(_named(record))
+    every = set().union(*named.values())
+    found = {}
+    for issue, held in named.items():
+        if issue in given:
+            found[issue] = given[issue]
+        elif len(held) == 1 or (not held and len(every) == 1):
+            found[issue] = next(iter(held or every))
+        else:
+            raise SystemExit(f"replay: issue {issue} names {len(held)} features; pass --feature {issue}=FEATURE")
+    return found
+
+
+def _data(record: Record, alias: Aliases) -> dict:
+    data = record.data
+    kept = {key: data[key] for key in FLAGS if type(data.get(key)) is bool}
+    if data.get("kind") in HANDS:
+        kept["kind"] = data["kind"]
+    if "answer" in data:
+        kept["answer"] = data["answer"] if data["answer"] in LABELS else True
+    if "by" in data:
+        kept["by"] = alias(data["by"], "person")
+    if "nonce" in data:
+        kept["nonce"] = True
+    if record.kind == review.KIND:
+        kept["head"] = alias(review.reviewed(record), "head")
+        kept["findings"] = [_finding(f, alias) for f in data["findings"]]
+    return kept
+
+
+def _finding(finding: dict, alias: Aliases) -> dict:
+    kept = {"id": alias(finding["id"], "finding")}
+    if finding.get("severity") in review.SEVERITIES:
+        kept["severity"] = finding["severity"]
+    return kept
+
+
+def _author(record: Record) -> str:
+    if record.author.startswith(review.PERSON):
+        return review.PERSON
+    if AGENT.fullmatch(record.author):
+        return record.author
+    raise SystemExit(f"replay: a {record.kind} record has an author that is neither a person nor a named agent")
+
+
+def _minimized(record: Record, alias: Aliases) -> Record:
+    subject = alias.parts(record.subject, "finding" if record.kind == review.DECISION else "ref")
+    role = "head" if record.kind == checks.KIND else "ref"
+    version = alias.parts(record.version, role) if record.kind in SPLIT else alias(record.version, role)
+    return Record(record.kind, subject, version, _author(record), _data(record, alias), record.at)
+
+
+def replay(rows: list[Row], given: dict[str, str]) -> dict[str, list[Entry]]:
+    kept = [row for row in rows if row[1].kind in KINDS]
+    feature_of = _features(kept, given)
+    alias = Aliases()
+    history: dict[str, list[Entry]] = {}
+    for issue, record in kept:
+        key, feature = alias(issue, "issue"), alias(feature_of[issue], "feature")
+        history.setdefault(key, []).append(Entry(feature, _minimized(record, alias)))
+    return history
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("db", type=Path, help="the run's state database")
+    parser.add_argument("out", type=Path, help="the replay to write")
+    parser.add_argument("--feature", action="append", default=[], metavar="ISSUE=FEATURE")
+    args = parser.parse_args(argv)
+    pairs = [pair.partition("=") for pair in args.feature]
+    if any(not issue or not sep or not feature for issue, sep, feature in pairs):
+        parser.error("--feature takes ISSUE=FEATURE")
+    given = {issue: feature for issue, _, feature in pairs}
+    args.out.write_text(invariants.dump(replay(read(args.db), given)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

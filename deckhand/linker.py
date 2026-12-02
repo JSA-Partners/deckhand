@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 from deckhand import budget, config, fleet, git, mirror, planning, policy, reading, settings
@@ -89,7 +89,6 @@ def link(
     fleet_now: Callable[[], fleet.Fleet],
     clock: Callable[[], float],
     stores: Callable[[], Stores] | None = None,
-    today: Callable[[], date] = date.today,
     kept: Kept | None = None,
     runner: git.Runner = git.run,
 ) -> Linked:
@@ -100,7 +99,7 @@ def link(
     held = stores() if stores is not None else Stores(teams=kept.teams)
     read = fleet_now() or fleet.Fleet([], NO_FLEET)
     try:
-        found = reading.read(held("app"), lambda: held("person"), team, read, local, today())
+        found = reading.read(held("app"), lambda: held("person"), team, read, local, datetime.fromtimestamp(at, UTC))
         shown = [f for f in [found.feature, *found.crewed] if f is not None]
         teams = sorted({team, *(s["team"] for f in shown for s in f.stories)})
         for name in teams:

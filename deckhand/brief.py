@@ -151,6 +151,13 @@ def team_lines(status: dict, g: Glyphs) -> str:
     return "\n".join(lines)
 
 
+def _unrecorded(status: dict) -> list[str]:
+    budget = status.get("budget")
+    if not isinstance(budget, dict) or budget.get("recorded") is not False:
+        return []
+    return [f"the budget of {clean(standing.text(budget, 'feature'))} is not recorded; read from Linear's dates"]
+
+
 def _quiet(status: dict, now: float, g: Glyphs) -> str:
     tally = standing.counts(standing.classify(status, standing.filed(status)))
     stopped = tally[standing.STOPPED]
@@ -162,7 +169,8 @@ def _quiet(status: dict, now: float, g: Glyphs) -> str:
     parts.append(f"slots {status['slots']['used']}/{status['slots']['cap']}")
     budget = status.get("budget")
     if budget:
-        parts.append(f"{clean(budget['feature'])} day {budget['days_used']} of {budget['budget_days']}")
+        late = ", past its deadline" if budget.get("over") is True else ""
+        parts.append(f"{clean(budget['feature'])} day {budget['days_used']} of {budget['budget_days']}{late}")
     elif status.get("feature"):
         parts.append(clean(status["feature"]))
     return g.sep.join(parts)
@@ -180,6 +188,7 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
             blocks += [_heading(items, now, g), _top(items, status["stories"], now, g)]
         blocks.append(_quiet(status, now, g))
         blocks += feature_lines(status, g)
+        blocks += _unrecorded(status)
         blocks += [team_lines(status, g)] if team_lines(status, g) else []
     blocks += [clean(note) for note in notes]
     return "\n\n".join("\\" + block if block[:1] in MARKERS and block[1:2] == " " else block for block in blocks)

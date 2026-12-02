@@ -1,16 +1,27 @@
 from __future__ import annotations
 
-from deckhand import order, queue, spec, versions
+from deckhand import models, order, queue, spec, versions
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.store import Store
 
-SECTIONS = ("Contract", "Examples", "Invariants")
+SECTIONS = ("Contract", "Examples", "Invariants", "Pre-mortem", "Facts")
 
 
 def item_answer(records: list[Record], item: str, draft: str) -> str:
     answered = versions.answer(records, item, draft)
-    return answered if answered is not None else f"{draft} (not decided)"
+    if answered is not None:
+        return answered
+    return f"{draft} (not decided)" if draft else "(not decided)"
+
+
+def proof_lines(records: list[Record], story: str) -> list[str]:
+    level = versions.tier(records, story)
+    found = models.shown(records, story) if level is not None and level.level == models.LEVEL else []
+    if not versions.algorithm(records, story):
+        return found
+    chosen = versions.lean(records, story)
+    return [*found, {True: "proof: Lean", False: "proof: no Lean proof", None: "proof: Lean not decided"}[chosen]]
 
 
 def _listed(name: str, lines: list[str]) -> str:
@@ -30,6 +41,7 @@ def _story(store: Store, feature: Feature, story: dict) -> str:
         f"repository: {', '.join(repositories) or 'none'}",
         f"depends on: {', '.join(blockers) or 'none'}",
         f"tier: {level.label if level else 'not given'}",
+        *proof_lines(records, story["id"]),
         "",
         (story["description"] or "").strip() or "no description",
         "",

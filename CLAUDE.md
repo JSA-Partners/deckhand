@@ -8,7 +8,7 @@
   or a git error on stderr at exit 1, and never prints the text of an unexpected exception;
   `step.py` the registry, `Refusal`, and the shared TOML read
 - `steps/` one module per command, each registered by name: setup, the feature and its planning
-  (`feature`, `plan`, `stories`, `decide`, `hook`), and the build (`build`, `implplan`,
+  (`feature`, `plan`, `stories`, `decide`, `hook`), and the build (`build`, `model`, `implplan`,
   `review` and `feature-review`, `checks`, `signoff`, `merge` and `after`), `upgrade`, which
   prints the move from 5.x and the 5.x work a clone still holds for the `next` skill to explain, a
   hand's planning work (`spike`, `draft`), its questions (`ask`) and its messages (`mail`), and the
@@ -52,8 +52,17 @@
   stops, `feature_items.py` the items of a feature, by whether the reader plans or only crews it,
   `drafts.py` a story's draft state as every machine reads it, `strays.py` a feature record left
   on a story that moved out of its feature, which its writer's engine writes again on the anchor
+- `spec/` the TLA+ model of the lifecycle, its one- and two-story configs, its checker and the
+  replay exporter
 - `monitors/monitors.json` registers `watch.sh`, the watcher every session runs; in a session that
   is neither captain nor hand it parks rather than exits, since an exit costs a model turn
+- The budget and the close: `clock.py` a feature's clock, its budget in weeks and its days,
+  `deadline.py` the Cut, Reshape or Keep building item, `cuts.py` what a cut or a reshape does to
+  the open stories and the story-cut records, `sections.py` the Shape, Pre-mortem and Facts
+  sections and their JSON tail, `timebox.py` a spike's box, `learning.py` the plannable marks,
+  queue times and classes of miss, `close.py` the close report, its item and the check offers,
+  `dialogs.py` the dialog tables of each decision kind
+- `.claude/skills/lookout/` is for contributors and is not shipped
 - `frame.py` lays the board out to a width and `tui.py` draws it full screen, row by row in plain
   escape codes; `statusline.py` installs and removes the captain's segment in the person's status
   line, with a backup, and writes the `deckhand` launcher in deckhand's config directory; `hosts.py`
@@ -72,6 +81,10 @@
   entries are trusted, which environment names are secret and where the SSH agent's socket is kept,
   and `gh.py` every `gh` call, each behind an injected runner; `policy.py` a repository's
   `.claude/deckhand.toml` and `policyfile.py` the file setup renders and proposes in a pull request;
+  `commands.py` every policy command and its environment, `models.py` a tier 3 model, its check and
+  its skeleton, `proof.py` what checks run for a story and the model files a skeleton commits,
+  `contracts.py` the other side of a repository boundary, `invariants.py` the lifecycle invariants
+  that tests and replays assert;
   `config.py` and `credentials.py` what stays on one person's machine; `launch.py` the sandboxed
   settings a hand or the captain runs under, and `sandbox.py` the paths in them a hand may read or
   write; `upgrade.py` the 5.x work a clone still holds, the first run of this machine and the newer
@@ -168,7 +181,8 @@ install reaches them when the next fix or feature does.
 - `checks apply` runs a hand's tests and check commands with deckhand's access, a gap the README
   names
 - Records a teammate reads live in Linear as typed snapshot attachments, one writer each, and the
-  rest live in deckhand's local SQLite file; documents hold only text a person reads
+  rest live in deckhand's local SQLite file; documents hold only text a person reads, plus the
+  JSON tail a section keeps in a `deckhand` fenced block
 - Never parse prose to decide; read typed records, and print prose only for people
 - Every skill calls the bare `deckhand`, its injection line included, which the plugin puts on
   the path, so each call matches the sandbox's exempt `deckhand *` pattern; a chained, piped or

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import approval, planning, queue, versions
+from deckhand import approval, planning, queue, sections, versions
 from deckhand.records import Record
 from tests.test_feature_approval import decided, load, mapped, setup
 
@@ -22,9 +22,11 @@ def test_approval_screen_holds_every_part():
     decided(store, "decision-item", "Greeting wording", "Hello", ["s1"])
 
     assert approval.screen(store, load(store)) == (
-        "# Contract\n\nWritten by the person.\n\nPOST /orders keeps a_b.\n\n"
-        "# Examples\n\nWritten by the person.\n\nThe Examples of Alpha.\n\n"
-        "# Invariants\n\nWritten by the person.\n\nThe Invariants of Alpha.\n\n"
+        "# Contract\n\nPOST /orders keeps a_b.\n\n"
+        "# Examples\n\nThe Examples of Alpha.\n\n"
+        "# Invariants\n\nThe Invariants of Alpha.\n\n"
+        "# Pre-mortem\n\n1. the queue drops a message\n   Closed by: an outbox table\n\n"
+        "# Facts\n\n1. the queue keeps order\n   Verified by: read the client source\n\n"
         "# Story map\n\n"
         "## ACME-1 Orders\n"
         "repository: widgets\n"
@@ -45,6 +47,11 @@ def test_approval_screen_holds_every_part():
     )
 
 
+def test_an_item_with_no_draft_reads_not_decided_alone():
+    assert approval.item_answer([], "Greeting wording", "") == "(not decided)"
+    assert approval.item_answer([], "Greeting wording", "Yes") == "Yes (not decided)"
+
+
 def test_a_story_without_a_map_says_so():
     store = setup()
     screen = approval.screen(store, load(store))
@@ -58,3 +65,12 @@ def test_a_draft_left_untaken_is_named():
     screen = approval.screen(store, load(store))
     assert screen.count("draft: saved, not taken\n") == 1
     assert "Outcome: a receipt is sent.\n\ndraft: saved, not taken\ndecisions: none\n" in screen
+
+
+def test_the_screen_shows_pre_mortem_and_facts_without_the_tail():
+    store = setup()
+    failures = [{"failure": "the cache goes stale", "closed_by": "a version check"}]
+    planning.save_section(store, load(store), "Pre-mortem", sections.render("Pre-mortem", {"failures": failures}), True)
+    screen = approval.screen(store, load(store))
+    assert "# Pre-mortem\n\n1. the cache goes stale\n   Closed by: a version check\n\n# Facts\n\n1. " in screen
+    assert "```" not in screen and "Drafted by an agent" not in screen

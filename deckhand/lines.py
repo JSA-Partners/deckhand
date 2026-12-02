@@ -3,15 +3,33 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from deckhand import fleet
-from deckhand.actions import Action, Attach, Flush, Launch, PutDocument, Remove, Resume, Stop
+from deckhand.actions import (
+    Action,
+    Attach,
+    Close,
+    ClosePull,
+    Flush,
+    Launch,
+    MarkApproved,
+    PutDocument,
+    Remove,
+    Resume,
+    Stop,
+)
 from deckhand.retry import RETRY_AFTER, wait
 
 START, STOP, REMOVE, FINISHED_STOP = "start", "Stop", "Remove", "Stop:finished"
 SAID = "said"
 LAUNCH = f"{START}:Launch"
 # Only a write that lands clears a failed mirror. A flush backs off per issue inside the store.
-MIRRORS = (Attach.__name__, PutDocument.__name__)
+MIRRORS = (Attach.__name__, PutDocument.__name__, MarkApproved.__name__)
 FLUSH = Flush.__name__
+CLOSES = (ClosePull.__name__, Close.__name__)
+
+
+# A line an action that landed has for the person, so it is shown a while and never backs off.
+class Said(str):
+    pass
 
 
 @dataclass(frozen=True)
@@ -28,7 +46,7 @@ def _key(action: Action) -> tuple[str, str, str]:
         return f"{STOP}:{action.why}", action.name, action.short
     if isinstance(action, Remove):
         return REMOVE, action.name, action.short
-    if isinstance(action, Attach | PutDocument):
+    if isinstance(action, Attach | PutDocument | MarkApproved):
         return type(action).__name__, action.name, action.key
     return type(action).__name__, action.name, ""
 
@@ -47,8 +65,10 @@ class Lines:
 
     def heard(self, action: Action, line: str | None, now: float) -> None:
         key = _key(action)
-        if line is None:
+        if line is None or isinstance(line, Said):
             self._forget(key)
+            if isinstance(line, Said):
+                self._held[(SAID, action.name, "")] = (line, now)
             if isinstance(action, Stop | Launch) and action.say:
                 short = action.short if isinstance(action, Stop) else ""
                 self._held[(SAID, action.name, short)] = (action.say, now)
@@ -70,7 +90,7 @@ class Lines:
         return found
 
     def backing_off(self, action: Action, now: float) -> bool:
-        if not isinstance(action, Stop | Remove | Attach | PutDocument):
+        if not isinstance(action, Stop | Remove | Attach | PutDocument | MarkApproved | ClosePull | Close):
             return False
         tries, last = self._tries.get(_key(action), (0, now))
         return bool(tries) and now - last < wait(tries)
@@ -113,6 +133,6 @@ def _settled(kind: str, name: str, stories: Stories) -> bool:
         return name in stories.finished
     if kind == FINISHED_STOP:
         return name not in stories.finished
-    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, *MIRRORS):
+    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, SAID, *CLOSES, *MIRRORS):
         return False
     return name in stories.finished or name not in stories.wanted

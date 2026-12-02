@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import subprocess
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -136,7 +136,7 @@ def test_a_reassignment_stop_keeps_the_worktree_and_reads_under_team(clone: Path
     stopped = row("ACME-1", "stopped")
     assert not any(isinstance(a, Remove) for a in reconcile(facts(store, stopped, hands=(held(),)), store))
     read = fleet.sessions(Shell(stopped))
-    found = reading.read(store, lambda: store, "ACME", read, config.local(), date(2026, 12, 1))
+    found = reading.read(store, lambda: store, "ACME", read, config.local(), datetime(2026, 12, 1, tzinfo=UTC))
     hands = standing.live(read.sessions)
     kinds = [(e.kind, e.ref) for e in standing.classify(found.facts | {"stories": found.facts["order"]}, hands)]
     assert (standing.TEAM, "ACME-1") in kinds

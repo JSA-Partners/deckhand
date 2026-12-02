@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,8 @@ from deckhand import (
     asks,
     chores,
     claims,
+    cuts,
+    deadline,
     features,
     fleet,
     gaps,
@@ -218,7 +221,7 @@ def test_planning_items_shown_to_everyone():
     [item] = waiting(store, me=OTHER)
     assert item.next == ["/deckhand:feature"]
     assert item.lines == ["ACME-1: the story map gives no tier; save the map again"]
-    assert item.at == ""
+    assert item.at == "2026-11-16T00:00:00Z"
 
 
 def plan_items(store: FakeStore, me: str) -> list[list[str]]:
@@ -256,6 +259,19 @@ def test_a_released_feature_raises_no_planning_item():
     assert feature is not None and features.phase(feature) is features.Phase.RELEASED
     found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"))
     assert [i for i in found if i.kind == "planning"] == []
+
+
+def test_a_released_feature_raises_no_deadline_item():
+    store = alpha()
+    over = datetime(2026, 12, 1, tzinfo=UTC)
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"), now=over)
+    assert [i.kind for i in found if i.kind == deadline.KIND] == [deadline.KIND]
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"), now=over)
+    assert [i for i in found if i.kind == deadline.KIND] == []
 
 
 def test_second_signoff_shown_only_to_others(
@@ -784,3 +800,15 @@ def test_a_draft_hands_question_reaches_its_owner_though_the_draft_claim_left_th
     assert store.issue("s1")["assignee"] is None
     assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == [asks.ANSWER]
     assert [i.kind for i in waiting(store, "viewer-2") if i.ref == "ACME-1"] == []
+
+
+def test_a_reshaped_story_starts_fresh_after_approval():
+    def record(kind: str, at: str) -> Record:
+        return Record(kind, "s1", at, HAND, {"kind": queue.STORY_HAND}, at=at)
+
+    old = record(asks.HAND_START, "2026-11-20T00:00:00.000Z")
+    moved = record(cuts.RESHAPED, "2026-11-21T00:00:00.000Z")
+    fresh = record(asks.HAND_START, "2026-11-22T00:00:00.000Z")
+    assert queue.last_start([old]) == old
+    assert queue.last_start([old, moved]) is None
+    assert queue.last_start([old, moved, fresh], queue.STORY_HAND) == fresh

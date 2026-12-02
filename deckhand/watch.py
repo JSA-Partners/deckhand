@@ -15,8 +15,10 @@ SPIKE = "deckhand: a spike was answered"
 STUCK = "deckhand: a spike needs the person"
 DRAFT = "deckhand: a draft was saved"
 DRAFT_STUCK = "deckhand: a draft hand needs the person"
+HALF = "deckhand: {feature} has passed half of one week in planning"
 HOLD = "hold"
 WATCHER = "watcher"
+SAID = "said"
 BEAT_EVERY = 10.0
 DEAF = "the captain cannot hear the engine; close the captain and open it again"
 
@@ -31,6 +33,7 @@ class Seen:
     recovered: str = ""
     spikes: tuple[str, ...] = ()
     drafts: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
 
 
 def _fresh(heard: tuple[str, ...], found: tuple[tuple[str, str], ...], held: bool) -> list[str]:
@@ -40,6 +43,7 @@ def _fresh(heard: tuple[str, ...], found: tuple[tuple[str, str], ...], held: boo
 # The captain withholds every item while the engine is down, so an item still on top rings when it returns.
 # A top of None is a snapshot that could not be read: it neither rings nor clears what was shown.
 # spikes and drafts pair a key with its ring line; while held, only a key not seen before rings.
+# A note rings once under its key, held or not, and its key stays said.
 def captain(
     seen: Seen,
     top: str | None,
@@ -49,6 +53,7 @@ def captain(
     stale: bool = False,
     spikes: tuple[tuple[str, str], ...] = (),
     drafts: tuple[tuple[str, str], ...] = (),
+    notes: tuple[tuple[str, str], ...] = (),
 ) -> tuple[Seen, list[str]]:
     if now - seen.at > state.SLEEP_GAP:
         return replace(seen, at=now), []
@@ -71,7 +76,9 @@ def captain(
     if seen.engine is not None and engine != seen.engine:
         lines.append(RUNNING if engine else STOPPED)
     kept = seen.stale if top is None else stale
-    return Seen(shown, engine, seen.seq, now, kept, recovered, heard, drafted), lines
+    told = tuple(dict.fromkeys(key for key, _ in notes if key not in seen.notes))
+    lines += [line for key, line in notes if key in told]
+    return Seen(shown, engine, seen.seq, now, kept, recovered, heard, drafted, seen.notes + told), lines
 
 
 def hand(seen: Seen, newest: int, now: float) -> tuple[Seen, list[str]]:
