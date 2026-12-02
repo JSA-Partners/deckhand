@@ -5,8 +5,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+import pytest
+
 from deckhand import queue
 from deckhand.actions import Action, Adopt, Post, Resume
+from deckhand.linear.client import default_transport
 from deckhand.step import Refusal
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
@@ -133,7 +136,31 @@ def test_a_stopped_worker_drops_what_is_still_queued():
     assert ran == [first]
 
 
-def test_each_worker_action_starts_on_a_reset_transport(wire: Wire):
+def test_queued_mirrors_fail_fast_after_one_linear_timeout(wire: Wire):
+    class Sending:
+        def run(self, action: Action) -> str | None:
+            return None if wire.send() else "asleep"
+
+    @contextmanager
+    def opened() -> Iterator[Runs]:
+        yield Sending()
+
+    worker = Worker(opened)
+    worker.start()
+    actions = [Adopt(NAME, "id-ACME-1", "sid-ACME-1")] * 3
+    for action in actions:
+        worker.submit(action)
+    assert drained(worker, 3) == [(action, "asleep") for action in actions]
+    worker.stop()
+    assert wire.sent == 1
+
+
+def test_a_worker_action_retries_a_transport_that_went_down_thirty_seconds_ago(
+    wire: Wire, monkeypatch: pytest.MonkeyPatch
+):
+    now = [100.0]
+    monkeypatch.setattr(default_transport, "_clock", lambda: now[0], raising=False)
+
     class Sending:
         def run(self, action: Action) -> str | None:
             return None if wire.send() else "asleep"
@@ -148,6 +175,9 @@ def test_each_worker_action_starts_on_a_reset_transport(wire: Wire):
     worker.submit(adopt)
     assert drained(worker, 1) == [(adopt, "asleep")]
     wire.up = True
+    worker.submit(adopt)
+    assert drained(worker, 1) == [(adopt, "asleep")]
+    now[0] += 30.0
     worker.submit(adopt)
     assert drained(worker, 1) == [(adopt, None)]
     worker.stop()

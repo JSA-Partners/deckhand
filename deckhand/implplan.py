@@ -3,9 +3,12 @@ from __future__ import annotations
 import hashlib
 import json
 
+from deckhand import claims, versions
+from deckhand.records import Record
 from deckhand.step import Refusal
 
 PURPOSE = "implplan"
+OWNER = "owner"
 CHANGES = ("create", "modify")
 SHAPE = {
     "files": 'a list of {"path", "change"}, change is create or modify',
@@ -13,7 +16,10 @@ SHAPE = {
     "docs_false": 'a list of {"path", "sentence"}, the docs this story makes false',
     "contract_sites": "a list of paths where the Contract is honored",
     "invariant_sites": "a list of paths where an Invariant is enforced",
-    "after_merge": "optional, the follow-ups after the merge, with each After merge item of the spec word for word",
+    "after_merge": (
+        "optional, the follow-ups after the merge, with each After merge item of the spec word for word; "
+        "a release or deploy to production is its own story"
+    ),
 }
 _REQUIRED = ("files", "criteria", "docs_false", "contract_sites", "invariant_sites")
 
@@ -110,5 +116,14 @@ def plan_checks(manifest: dict, paths_at_base: set[str]) -> list[str]:
 
 
 def version(plan: bytes, manifest: dict) -> str:
-    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    planned = {name: value for name, value in manifest.items() if name not in (OWNER, claims.TENURE)}
+    canonical = json.dumps(planned, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(plan + b"\0" + canonical).hexdigest()
+
+
+def owned(records: list[Record], assignee: str | None) -> list[Record]:
+    return [r for r in records if r.kind != PURPOSE or r.data.get(OWNER) in (None, assignee)]
+
+
+def held(records: list[Record], story: dict) -> Record | None:
+    return versions.held(owned(records, story["assignee"]), PURPOSE, story["id"])

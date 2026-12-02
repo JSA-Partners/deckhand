@@ -6,9 +6,15 @@ import stat
 from pathlib import Path
 
 from deckhand import answers, config, git, launch
-from deckhand.step import Refusal, hand_role
+from deckhand.step import Refusal, hand_role, own_ref
 
 CONFINED = "a hand reads files only from its worktree or the temporary directory, never the config or state dir"
+
+
+def name_folder() -> None:
+    ref, kind = own_ref(), os.environ.get("DECKHAND_HAND_KIND", "")
+    if hand_role() and ref and kind:
+        print(f"input folder: {launch.hand_input(ref, kind)}", flush=True)
 
 
 def read(path: str, flag: str, usage: str) -> str:

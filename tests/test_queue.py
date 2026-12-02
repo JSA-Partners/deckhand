@@ -8,6 +8,7 @@ import pytest
 from deckhand import (
     asks,
     chores,
+    claims,
     features,
     fleet,
     gaps,
@@ -26,14 +27,15 @@ from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.records import HAND, Record, iso
 from deckhand.store.fake import FakeStore
+from deckhand.store.state import HandRow
 from deckhand.summary import ChangeSummary, ToCheck
 from tests.test_chores import opened_next, released
-from tests.test_feature_approval import approve_everything, reapprove, setup
+from tests.test_feature_approval import P1, approve_everything, approved_while_drafting, reapprove, setup
 from tests.test_implplan import manifest
 from tests.test_step_after import CHORES
 from tests.test_step_build import repo, state
 from tests.test_step_review import raw
-from tests.test_step_signoff import ready, sign
+from tests.test_step_signoff import not_ready_options, ready, sign
 
 __all__ = ["repo", "state"]
 
@@ -75,7 +77,18 @@ def hand(ref: str, state: str, status: str | None, waiting_for: str | None = Non
 
 
 def summarized(store: FakeStore, story: str, head: str) -> None:
+    store.put_record(story, Record(implplan.PURPOSE, story, "plan1", "agent:implplan", manifest()))
+    store.put_record(story, review.round_record(story, "plan", review.RoundPlan(1, False, ""), "plan1", []))
+    store.put_record(story, review.round_record(story, "branch", review.RoundPlan(1, False, ""), head, [], head))
+    store.put_record(story, Record("checks", story, head, "agent:checks", {"head": head, "passed": True}))
     store.put_record(story, signoff.summary_record(story, head, SUMMARY))
+
+
+def p1_round(store: FakeStore, head: str) -> str:
+    found = review.parse_findings(json.dumps([raw(severity="P1", path="src/a.py")]))
+    round = review.round_record("s1", "branch", review.RoundPlan(2, True, head), f"{head}-p1", found, head)
+    store.put_record("s1", round)
+    return review.finding_id(found[0], "branch")
 
 
 def asked(store: FakeStore, story: str, text: str = "Which queue?") -> None:
@@ -126,10 +139,41 @@ def test_a_story_with_an_open_finding_item_shows_no_signoff_item():
     assert kinds(waiting(store)) == [("sign-off", 0, "ACME-1")]
 
 
-def test_the_signoff_item_needs_only_a_summary_at_head():
+def test_the_signoff_item_needs_a_summary_at_head_and_nothing_left_for_the_hand():
     store = alpha()
     store.put_record("s1", signoff.summary_record("s1", "c2", SUMMARY))
+    assert waiting(store) == []
+    summarized(store, "s1", "c2")
     assert kinds(waiting(store)) == [("sign-off", 0, "ACME-1")]
+
+
+def test_an_open_accepted_p1_holds_back_the_sign_off_item():
+    store = alpha()
+    summarized(store, "s1", "c2")
+    finding = p1_round(store, "c2")
+    store.put_record("s1", Record(review.DECISION, finding, "v1", "person:pat", {"answer": review.ACCEPT}))
+    assert waiting(store) == []
+
+
+def test_the_queue_and_the_pin_agree_on_an_open_accepted_p1(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    assert kinds(waiting(store, me=store.viewer()["id"])) == [("sign-off", 0, "ACME-1")]
+    finding = p1_round(store, "c2")
+    store.put_record("s1", Record(review.DECISION, finding, "v1", "person:pat", {"answer": review.ACCEPT}))
+    assert waiting(store, me=store.viewer()["id"]) == []
+    assert not_ready_options(store, repo, capsys) == [signoff.NOT_YET, signoff.BACK]
+
+
+def test_no_stalled_item_while_a_resumed_hand_runs_under_a_title_of_its_own():
+    store = alpha()
+    started(store, "s2")
+    titled = Session("07fc8010", "acme-2 plan", "07fc-uuid", "/w", "", "working", "busy", None)
+    row = HandRow("hand-ACME-2", "ACME-2", "s2", "story", "/w", "", "07fc8010", "07fc-uuid", None, 2)
+    read = fleet.claimed(Fleet([titled]), {row.name: row}, "")
+    found = queue.items(store, "ACME", features.open_feature(store, "ACME"), ME, read, lambda story: Policy("widgets"))
+    assert [i for i in found if i.kind == "stalled"] == []
 
 
 def test_question_and_stalled_rank_with_blocked_hands_in_build():
@@ -139,7 +183,7 @@ def test_question_and_stalled_rank_with_blocked_hands_in_build():
     blocked = hand("ACME-1", "blocked", "waiting", fleet.PERMISSION, iso(1795000999000))
     found = waiting(store, sessions=(blocked, hand("ACME-2", "failed", None)))
     assert kinds(found) == [("stalled", 2, "ACME-2"), ("question", 2, "ACME-1"), ("prompt", 2, "ACME-1")]
-    assert found[2].next == ["claude attach id-ACME-1"]
+    assert found[2].next == ["decide context prompt id-ACME-1"]
     assert found[1].next[0].startswith("decide context question ")
 
 
@@ -177,6 +221,25 @@ def test_planning_items_shown_to_everyone():
     assert item.at == ""
 
 
+def plan_items(store: FakeStore, me: str) -> list[list[str]]:
+    return [i.lines for i in waiting(store, me=me) if i.kind == "planning"]
+
+
+def test_planning_items_reach_only_the_owner_and_reapproval_every_crew_member():
+    from tests.test_crew import joined
+
+    store = alpha(planning=True)
+    store.set_project_lead(P1, ME)
+    assert (len(plan_items(store, ME)), plan_items(store, OTHER)) == (1, [])
+    store = alpha()
+    store.set_project_lead(P1, ME)
+    joined(store, OTHER)
+    planning.save_section(store, features.open_feature(store, "ACME"), "Invariants", "Totals are positive.", False)
+    assert plan_items(store, ME) == plan_items(store, OTHER) == [[queue.REAPPROVE]]
+    planning.save_section(store, features.open_feature(store, "ACME"), "Contract", "POST /refunds.", False)
+    assert (len(plan_items(store, ME)), plan_items(store, OTHER)) == (1, [])
+
+
 def test_a_voided_approval_with_no_gap_asks_for_the_approval_again():
     store = alpha()
     planning.save_section(store, features.open_feature(store, "ACME"), "Invariants", "Totals are positive.", False)
@@ -206,19 +269,74 @@ def test_second_signoff_shown_only_to_others(
     assert kinds(waiting(store, me=OTHER)) == []
 
 
-def test_void_is_not_a_signoff_item_until_new_summary():
+def test_a_second_signoff_reaches_only_crew_members_other_than_the_owner(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_crew import joined
+
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    store.set_project_lead(P1, ME)
+    assert kinds(waiting(store, me=OTHER, second=True)) == []
+    joined(store, OTHER)
+    assert kinds(waiting(store, me=OTHER, second=True)) == [("second-sign-off", 0, "ACME-1")]
+    assert kinds(waiting(store, second=True)) == []
+
+
+def test_a_bare_second_not_yet_asks_the_second_signer_for_words(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    held = signoff.signed(store.records("s1"), "s1")
+    assert held is not None
+    data = {"answer": signoff.NOT_YET, "by": OTHER}
+    store.put_record("s1", Record(signoff.SECOND, "s1", signoff.second_version(held), "person:s2", data))
+    [item] = waiting(store, me=OTHER, second=True)
+    assert (item.kind, item.lines[1:]) == (signoff.SECOND, [signoff.WORDS])
+
+
+def signed_at_c2(store: FakeStore, nonce: str = "n1") -> Record:
+    version = signoff.version("c2", SUMMARY)
+    data = {"answer": "Sign off", "nonce": nonce, "by": ME}
+    held = Record(signoff.KIND, "s1", version, review.PERSON + "s", data)
+    store.put_record("s1", held)
+    return held
+
+
+def checks_voided(store: FakeStore) -> None:
+    summarized(store, "s1", "c2")
+    held = signed_at_c2(store)
+    store.put_record("s1", signoff.void_record("s1", held, "checks failed: ci", signoff.CHECKS_FAILED))
+
+
+def test_a_checks_void_at_the_summarized_head_is_a_sign_off_item_again():
+    store = alpha()
+    checks_voided(store)
+    [item] = waiting(store)
+    line = "the sign-off at c2 is void: checks failed: ci; sign again once they pass, or send it back"
+    assert (item.kind, item.lines[1], item.next) == ("sign-off", line, ["/deckhand:signoff ACME-1"])
+
+
+def test_a_moved_head_void_offers_no_sign_off_at_the_old_head():
     store = alpha()
     summarized(store, "s1", "c2")
     [item] = waiting(store)
     assert (item.kind, item.next) == ("sign-off", ["/deckhand:signoff ACME-1"])
-    version = signoff.version("c2", SUMMARY)
-    held = Record(signoff.KIND, "s1", version, review.PERSON + "s", {"answer": "Sign off", "nonce": "n1", "by": ME})
-    store.put_record("s1", held)
+    held = signed_at_c2(store)
     assert waiting(store) == []
-    store.put_record("s1", signoff.void_record("s1", held, "the head moved"))
+    store.put_record("s1", signoff.void_record("s1", held, "head moved: the worktree is at c3", signoff.HEAD_MOVED))
     assert waiting(store) == []
     summarized(store, "s1", "c3")
     assert [(i.kind, i.lines[1]) for i in waiting(store)] == [("sign-off", "ready to sign off at c3")]
+
+
+def test_a_new_sign_off_after_a_checks_void_clears_the_item():
+    store = alpha()
+    checks_voided(store)
+    assert [i.kind for i in waiting(store)] == ["sign-off"]
+    signed_at_c2(store, nonce="n2")
+    assert waiting(store) == []
 
 
 def test_a_sandbox_request_on_a_hand_is_an_item_with_the_attach_command():
@@ -226,11 +344,11 @@ def test_a_sandbox_request_on_a_hand_is_an_item_with_the_attach_command():
     store.put_record("s1", gaps.record("s1", "PermissionRequest", "Bash", "npm ci", "not allowed"))
     asking = hand("ACME-1", "blocked", "waiting", "sandbox request", iso(1795000000500))
     [item] = waiting(store, sessions=(asking,))
-    assert (item.kind, item.next) == ("prompt", ["claude attach id-ACME-1"])
-    assert item.lines == ["ACME-1 Orders", "hand-ACME-1 waits on sandbox request"]
+    assert (item.kind, item.next) == ("prompt", ["decide context prompt id-ACME-1"])
+    assert item.lines == ["ACME-1 Orders", "hand-ACME-1 waits on sandbox request", "claude attach id-ACME-1"]
     idle = hand("ACME-1", "idle", "idle", "input needed", iso(1795000000500))
     [item] = waiting(store, sessions=(idle,))
-    assert item.lines[1:] == ["hand-ACME-1 waits on input needed"]
+    assert item.lines[1:] == ["hand-ACME-1 waits on input needed", "claude attach id-ACME-1"]
     assert waiting(store, sessions=(hand("ACME-1", "failed", None, "input needed"),)) == []
 
 
@@ -239,7 +357,7 @@ def test_input_needed_on_a_spike_is_an_item_too(state: Path):
     asking = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "idle", "idle", "input needed")
     found = [i for i in waiting(store, me=OTHER, sessions=(asking,)) if i.kind == "prompt"]
     assert [(i.ref, i.lines, i.next) for i in found] == [
-        (key, [f"{fleet.spike_name(key)} waits on input needed"], ["claude attach id-s"])
+        (key, [f"{fleet.spike_name(key)} waits on input needed", "claude attach id-s"], ["decide context prompt id-s"])
     ]
 
 
@@ -320,6 +438,21 @@ def test_a_blocked_idle_spike_after_its_nudge_gives_a_stalled_item(state: Path):
     assert spike_items(store, blocked, 1, frozenset({key})) == found
     answer(store, project, key)
     assert spike_items(store, blocked, 1, frozenset({key})) == []
+
+
+def test_a_dead_spike_with_a_failed_turn_and_a_spent_restart_reaches_the_person(state: Path):
+    store, project, key = spiked(state)
+    for status in ("failed", "stopped"):
+        dead = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), status, None, None)
+        found = [("stalled", key, [f"{dead.name} is {status} with no answer document"])]
+        assert spike_items(store, dead, 1, failures={key: 1}) == found
+
+
+def test_an_idle_spike_after_a_failed_turn_is_stalled_only_past_its_failure_nudges(state: Path):
+    store, project, key = spiked(state)
+    blocked = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "idle", None)
+    counts = [len(spike_items(store, blocked, 1, frozenset({key}), failures={key: n})) for n in (0, 1, 2, 3)]
+    assert counts == [1, 0, 0, 1]
 
 
 def test_spike_of_another_feature_never_shows(state: Path):
@@ -472,7 +605,7 @@ def test_prompt_shows_the_latest_gap():
     [gap] = [r for r in store.records("s1") if r.data.get("command") == "npm test"]
     blocked = hand("ACME-1", "blocked", "waiting", fleet.PERMISSION, iso(1795000000500))
     [item] = waiting(store, sessions=(blocked,))
-    assert (item.kind, item.at, item.lines[-1]) == ("prompt", gap.at, "Bash: npm test")
+    assert (item.kind, item.at, item.lines[-2]) == ("prompt", gap.at, "Bash: npm test")
 
 
 def test_spike_hand_on_a_prompt_is_shown(state: Path):
@@ -481,7 +614,7 @@ def test_spike_hand_on_a_prompt_is_shown(state: Path):
         "id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "waiting", fleet.PERMISSION
     )
     found = [i for i in waiting(store, me=OTHER, sessions=(blocked,)) if i.kind == "prompt"]
-    assert [(i.rank, i.ref, i.next) for i in found] == [(4, key, ["claude attach id-s"])]
+    assert [(i.rank, i.ref, i.next) for i in found] == [(4, key, ["decide context prompt id-s"])]
 
 
 def test_a_broken_clone_is_one_item_for_the_clones_its_stories_use(tmp_path: Path):
@@ -510,12 +643,14 @@ def test_two_broken_clones_of_one_folder_name_are_told_apart_by_their_label(tmp_
     widgets, gadgets = tmp_path / "a" / "app", tmp_path / "b" / "app"
     clones = {"widgets": widgets, "gadgets": gadgets}
     broken = {
-        path: policy.described(f"{path / policy.FILE}: file not found", path, label) for label, path in clones.items()
+        path: policy.described(f"{path / policy.FILE}: {policy.NOT_ON_ORIGIN}", path, label)
+        for label, path in clones.items()
     }
     found = queue.policy_items(feature, clones, broken)
+    merge = "merge the setup pull request"
     assert [(i.ref, i.title, i.lines[0]) for i in found] == [
-        ("gadgets", "clone gadgets", ".claude/deckhand.toml is missing in clone gadgets"),
-        ("widgets", "clone widgets", ".claude/deckhand.toml is missing in clone widgets"),
+        ("gadgets", "clone gadgets", f"{policy.FILE} is not on origin's default branch of clone gadgets; {merge}"),
+        ("widgets", "clone widgets", f"{policy.FILE} is not on origin's default branch of clone widgets; {merge}"),
     ]
 
 
@@ -630,3 +765,22 @@ def test_rewording_the_person_text_does_not_change_which_gap_is_dropped(monkeypa
     store = voided()
     proposed_p1(store)
     assert [i.kind for i in waiting(store)] == [review.DECISION]
+
+
+def test_a_draft_hands_question_leaves_the_queue_once_its_feature_no_longer_replans():
+    store = approved_while_drafting()
+    store.assign("s1", ME)
+    asked(store, "s1")
+    assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == []
+    store.relate("s1", "s2")
+    assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == [asks.ANSWER]
+
+
+def test_a_draft_hands_question_reaches_its_owner_though_the_draft_claim_left_the_story_unassigned():
+    store = approved_while_drafting()
+    claims.claim(store, store.issue("s1"), ME, ME, "acme-1-orders", queue.DRAFT_HAND, 1)
+    asked(store, "s1")
+    store.relate("s1", "s2")
+    assert store.issue("s1")["assignee"] is None
+    assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == [asks.ANSWER]
+    assert [i.kind for i in waiting(store, "viewer-2") if i.ref == "ACME-1"] == []

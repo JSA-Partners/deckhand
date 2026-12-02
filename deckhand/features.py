@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import Enum
 
-from deckhand import ops, planning, review_gaps, versions
-from deckhand.records import Record, content_hash
+from deckhand import claims, implplan, ops, planning, review_gaps, signoff, versions
+from deckhand.records import Record, content_hash, epoch
 from deckhand.step import Refusal
-from deckhand.store import Store
+from deckhand.store import Store, shared
 
 APPROVAL = "feature-approval"
 PURPOSE = "feature"
@@ -30,24 +31,24 @@ class Feature:
     stories: list[dict] = field(default_factory=list)
     records: dict[str, list[Record]] = field(default_factory=dict)
     version: str | None = None
+    shared: dict[tuple[str, str], Record] = field(default_factory=dict)
+    issues: frozenset[str] | None = None
+
+    @property
+    def approval(self) -> Record | None:
+        return self.shared.get((APPROVAL, self.project["id"]))
 
     @property
     def live(self) -> list[dict]:
         return [s for s in self.stories if s["state"] not in DROPPED]
 
-    def approved(self, story: dict) -> bool:
-        return any(r.kind == APPROVAL for r in self.records.get(story["id"], []))
-
-    def approval_current(self, story: dict) -> bool:
-        return any(r.kind == APPROVAL and r.version == self.version for r in self.records.get(story["id"], []))
-
     @property
     def approved_once(self) -> bool:
-        return any(self.approved(s) for s in self.live)
+        return self.approval is not None
 
     @property
     def reapproval_due(self) -> bool:
-        return self.approved_once and not all(self.approval_current(s) for s in self.live)
+        return self.version is not None and self.approval is not None and self.approval.version != self.version
 
 
 def phase(feature: Feature) -> Phase:
@@ -75,37 +76,16 @@ def undecided(feature: Feature, story: dict) -> list[str]:
 
 
 def needs_draft(feature: Feature, story: dict) -> bool:
-    from deckhand import asks, queue
+    from deckhand import drafts
 
     records = feature.records.get(story["id"], [])
-    built = any(r.kind == asks.HAND_START and r.data.get("kind") == queue.STORY_HAND for r in records)
-    drafted = any(r.kind in (queue.DRAFT, *queue.TAKEN_KINDS) for r in records)
-    return feature.reapproval_due and story["state"] not in FINISHED and not built and not drafted
-
-
-def untaken_draft(records: list[Record]) -> Record | None:
-    from deckhand import queue
-
-    if any(r.kind in queue.TAKEN_KINDS for r in records):
-        return None
-    return next((r for r in records if r.kind == queue.DRAFT), None)
-
-
-def _draft_gaps(records: list[Record], ref: str, due: bool = False) -> list[str]:
-    from deckhand import queue, stalls
-
-    if untaken_draft(records) is not None:
-        return [f"{ref}: its draft is not taken"]
-    if any(r.kind in queue.TAKEN_KINDS for r in records):
-        return []
-    if stalls.stall_answer(records, queue.DRAFT_HAND) == stalls.LEAVE:
-        return []
-    if queue.last_start(records, queue.DRAFT_HAND):
-        return [f"{ref}: its draft is being written"]
-    return [f"{ref}: it has no draft yet"] if due else []
+    unstarted = not drafts.built(records) and not drafts.drafted(records)
+    return feature.reapproval_due and story["state"] not in (*FINISHED, *drafts.PUSHED) and unstarted
 
 
 def _map_gaps(feature: Feature, story: dict) -> list[str]:
+    from deckhand import drafts
+
     records, ref = feature.records.get(story["id"], []), story["identifier"]
     level = versions.tier(records, story["id"])
     if level is None:
@@ -114,7 +94,7 @@ def _map_gaps(feature: Feature, story: dict) -> list[str]:
         found = [f"{ref}: tier {level.level} needs a state chart in the story map"]
     else:
         found = []
-    return found + _draft_gaps(records, ref, needs_draft(feature, story))
+    return found + drafts.gaps(records, ref, needs_draft(feature, story))
 
 
 def approval_gaps(store: Store, feature: Feature, captain: bool = False) -> list[str]:
@@ -132,8 +112,22 @@ def plain_gaps(store: Store, feature: Feature) -> list[str]:
     if not live:
         return [*gaps, "the feature has no stories"]
     for story in live:
-        gaps += _map_gaps(feature, story)
-        gaps += [f"{story['identifier']}: decision item {item} is not decided" for item in undecided(feature, story)]
+        gaps += _map_gaps(feature, story) + _undecided_lines(feature, story)
+    return gaps + _open_items(feature)
+
+
+def decision_gaps(feature: Feature) -> list[str]:
+    if not feature.live:
+        return []
+    return [line for story in feature.live for line in _undecided_lines(feature, story)] + _open_items(feature)
+
+
+def _undecided_lines(feature: Feature, story: dict) -> list[str]:
+    return [f"{story['identifier']}: decision item {item} is not decided" for item in undecided(feature, story)]
+
+
+def _open_items(feature: Feature) -> list[str]:
+    live = feature.live
     items: dict[str, str] = {}
     settled: set[str] = set()
     for story in sorted(feature.stories, key=lambda s: s["id"]):
@@ -146,16 +140,28 @@ def plain_gaps(store: Store, feature: Feature) -> list[str]:
             drafted = drafts.get(record.subject)
             if story in live and (drafted is None or versions.settles(record, *drafted)):
                 settled.add(record.subject)
-    return gaps + [f"decision item {items[subject]} is open" for subject in sorted(items) if subject not in settled]
+    return [f"decision item {items[subject]} is open" for subject in sorted(items) if subject not in settled]
 
 
 def review_gap_list(store: Store, feature: Feature) -> list[review_gaps.Gap]:
     if not feature.live:
         return []
-    project = feature.project["id"]
-    held = [record for story in feature.live for record in feature.records.get(story["id"], [])]
     text = review_text(store, feature)
-    return review_gaps.feature_gaps(project, held, content_hash(text) if text is not None else "", project)
+    at = content_hash(text) if text is not None else ""
+    return review_gaps.outcome_gaps(review_outcome(feature), at, feature.project["id"])
+
+
+# The planner's machine shares what its feature review rounds hold, so every machine reads that first.
+def review_outcome(feature: Feature) -> review_gaps.Outcome:
+    project = feature.project["id"]
+    held = feature.shared.get((review_gaps.KIND, project))
+    found = review_gaps.Outcome.read(held.data) if held is not None else None
+    records = [r for s in feature.live for r in feature.records.get(s["id"], [])]
+    return found if found is not None else review_gaps.outcome(project, records)
+
+
+def share_review(store: Store, feature: Feature, records: list[Record]) -> None:
+    ops.ensure_record(store, anchor(store, feature)["id"], review_gaps.shared(feature.project["id"], records))
 
 
 def review_text(store: Store, feature: Feature) -> str | None:
@@ -186,6 +192,13 @@ def owning(store: Store, team: str, ref: str) -> Feature:
     return load(store, project)
 
 
+def of_project(store: Store, team: str, project: str) -> Feature:
+    held = next((p for p in team_features(store, team) if p["id"] == project), None)
+    if held is None:
+        raise Refusal(f"{project} is not a feature of {team}")
+    return load(store, held)
+
+
 def crosses_repositories(store: Store, feature: Feature, story: dict) -> bool:
     group = set(store.repository_labels(story["team"]))
     edges = {end for pair in store.relations(story["id"]) for end in pair} - {story["id"]}
@@ -193,9 +206,39 @@ def crosses_repositories(store: Store, feature: Feature, story: dict) -> bool:
     return any(group & set(other["labels"]) != mine for other in feature.live if other["id"] in edges)
 
 
+def _newest(record: Record) -> tuple[int, float, str]:
+    return record.seq, (epoch(record.at) if record.at else 0.0), str(record.data.get("by", ""))
+
+
+def feature_records(held: list[list[Record]]) -> dict[tuple[str, str], Record]:
+    found: dict[tuple[str, str], Record] = {}
+    for record in (r for records in held for r in records if r.kind in shared.FEATURE_KINDS):
+        key = (record.kind, record.subject)
+        if key not in found or _newest(record) > _newest(found[key]):
+            found[key] = record
+    return found
+
+
+# A story reassigned mid-build starts its plan, review and sign-off again; a finished one keeps those its merge used.
+def owned(story: dict, records: list[Record]) -> list[Record]:
+    if story["state"] in FINISHED:
+        return records
+    return claims.of_tenure(implplan.owned(signoff.by_owner(records, story["assignee"]), story["assignee"]))
+
+
+def refreshed(feature: Feature, records: dict[str, list[Record]]) -> Feature:
+    stories = {s["id"]: s for s in feature.stories}
+    records = {id: owned(stories[id], found) if id in stories else found for id, found in records.items()}
+    own = [found for id, found in records.items() if id in stories]
+    return replace(feature, records=records, shared=feature_records([list(feature.shared.values()), *own]))
+
+
 def load(store: Store, project: dict) -> Feature:
     stories = store.project_issues(project["id"])
-    feature = Feature(project, stories, {s["id"]: store.records(s["id"]) for s in stories})
+    records = {s["id"]: owned(s, store.records(s["id"])) for s in stories}
+    archived = [id for id in store.archived_issues(project["id"]) if id not in records]
+    held = feature_records([*records.values(), *(store.records(id) for id in archived)])
+    feature = Feature(project, stories, records, shared=held, issues=frozenset([*records, *archived]))
     if phase(feature) is not Phase.RELEASED:
         feature.version = versions.feature_version(store, feature)
     return feature
@@ -218,38 +261,90 @@ def _started(store: Store, team: str, finished: bool) -> list[Feature]:
     return [load(store, p) for p in held]
 
 
-def _one_open(found: list[Feature]) -> Feature | None:
-    held = [f for f in found if phase(f) in (Phase.PLANNING, Phase.BUILDING)]
-    if len(held) > 1:
-        raise Refusal("more than one feature is open: " + ", ".join(describe(f.project) for f in held))
-    return held[0] if held else None
+def _open(feature: Feature) -> bool:
+    return phase(feature) in (Phase.PLANNING, Phase.BUILDING)
 
 
-def open_features(store: Store, team: str) -> list[Feature]:
-    return [f for f in _started(store, team, finished=False) if phase(f) in (Phase.PLANNING, Phase.BUILDING)]
+def open_features(
+    store: Store, team: str, me: str | None = None, limit: int | None = None
+) -> tuple[list[Feature], list[str]]:
+    held = [p for p in team_features(store, team) if p["start_date"] and not p["finished"]]
+    if limit is None or len(held) <= limit:
+        return [f for f in (load(store, p) for p in held) if _open(f)], []
+    held = sorted(held, key=lambda p: (p["lead"] != me, p["id"]))
+    found: list[Feature] = []
+    for n, project in enumerate(held):
+        if len(found) >= limit:
+            return found, [p["name"] for p in held[n:]]
+        loaded = load(store, project)
+        if _open(loaded):
+            found.append(loaded)
+    return found, []
 
 
-def open_feature(store: Store, team: str) -> Feature | None:
-    return _one_open(open_features(store, team))
+def open_feature(store: Store, team: str, me: str | None = None) -> Feature | None:
+    from deckhand import crew
+
+    found, _ = open_features(store, team)
+    held = crew.pick(found, me)
+    if held is None and found:
+        raise Refusal("more than one feature is open: " + ", ".join(describe(f.project) for f in found))
+    return held
 
 
-def current(store: Store, team: str) -> Feature | None:
-    found = open_feature(store, team)
-    if found is not None:
-        return found
+def owner(feature: Feature) -> tuple[str | None, str | None]:
+    if feature.project.get("lead"):
+        return feature.project["lead"], feature.project.get("lead_name")
+    held = feature.approval.data if feature.approval is not None else {}
+    for key, named in (("owner", "owner_name"), ("by", "name")):
+        if held.get(key):
+            return str(held[key]), held.get(named) or None
+    return None, None
+
+
+def owner_name(feature: Feature) -> str | None:
+    lead, named = owner(feature)
+    return named or ("a teammate" if lead else None)
+
+
+def home(store: Store, project: str) -> str | None:
+    found = store.project(project)
+    feature = Feature(found, store.project_issues(project)) if found is not None else None
+    return anchor(store, feature)["id"] if feature is not None and feature.live else None
+
+
+def anchor(store: Store, feature: Feature) -> dict:
+    from deckhand import order
+
+    if not feature.live:
+        raise Refusal(f"{describe(feature.project)} has no stories to hold the decision")
+    placed, _ = order.build_order(feature.live, order.edges(store, feature))
+    return placed[0]
+
+
+def current(store: Store, team: str, me: Callable[[], str | None] = lambda: None) -> Feature | None:
+    from deckhand import crew
+
+    found, _ = open_features(store, team)
+    if len(found) == 1:
+        return found[0]
+    if found:
+        return (crew.ordered(found, me()) or found)[0]
+    return released(store, team)
+
+
+def released(store: Store, team: str) -> Feature | None:
     held = [p for p in team_features(store, team) if p["start_date"] and p["finished"]]
     latest = max((_dates(p) for p in held), default=None)
     # Features released on the same dates are told apart by their last merge, so only those are loaded.
-    tied = [load(store, p) for p in held if _dates(p) == latest]
-    return max(tied, key=_last_merge, default=None)
+    tied = [p for p in held if _dates(p) == latest]
+    merges = store.last_merges(tuple(p["id"] for p in tied))
+    winner = max(tied, key=lambda p: (merges[p["id"]], p["id"]), default=None)
+    return load(store, winner) if winner is not None else None
 
 
 def _dates(project: dict) -> tuple[str, str]:
     return project["target_date"] or "", project["start_date"]
-
-
-def _last_merge(feature: Feature) -> tuple[str, str]:
-    return max((s.get("completed_at") or "" for s in feature.stories), default=""), feature.project["id"]
 
 
 def parked(store: Store, team: str) -> list[dict]:

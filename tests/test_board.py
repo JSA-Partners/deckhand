@@ -311,6 +311,25 @@ def test_a_teammates_story_shows_as_theirs_in_plain_text():
     assert {style for text, style in row.spans if text.strip()} <= {"", "bold", "dim"}
 
 
+def test_the_header_carries_each_features_owner_and_who_it_waits_on():
+    named = [
+        {"name": "Alpha", "owner": "Pat", "phase": "building", "mine": True, "waiting_on": None},
+        {"name": "Beta", "owner": "Sam", "phase": "planning", "mine": False, "waiting_on": "Sam"},
+    ]
+    top = texts(shown(sample(items=[], features=named), cols=160))[0]
+    assert "Alpha, owned by Pat | Beta, owned by Sam | waiting on Sam | day 2 of 7" in top
+
+
+def test_board_lists_a_team_features_stories_under_team():
+    stories = [
+        story("ACME-30", "Receipts", owner="Sam", mine=False, stage=stage("checks", 5)),
+        story("ACME-31", "Refunds", owner="Sam", mine=False, stage=stage("building", 9)),
+    ]
+    lines = shown(sample(items=[], stories=stories, hands=[]), sessions=[])
+    assert rules(lines) == ["needs you 0", "team 2"]
+    assert [t.split()[1] for t in section(lines, "team")] == ["ACME-30", "ACME-31"]
+
+
 def test_a_stale_board_says_what_was_waiting_not_an_all_clear():
     unreachable = section(shown(sample(items=[], written_at=at(5), stale_since=at(1))), "needs you")
     assert unreachable == ["   nothing was waiting as of 5m ago; 2 working"]
@@ -336,3 +355,8 @@ def test_the_engine_tab_shows_the_engines_count_and_a_reserved_hand_as_resuming(
     assert built.slots == ("2", "2")
     assert [row.ref for row in working.rows] == ["ACME-15", "ACME-17"]
     assert "resuming" in working.rows[1].state
+
+
+def test_a_rejected_key_names_the_key_on_the_board():
+    banner = texts(shown(sample(written_at=at(5), stale_since=at(1), stale_why="unauthorized")))[1]
+    assert banner == " - stale: Linear refused the key, this is the state from 5m ago"

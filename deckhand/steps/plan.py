@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import approval, features, inputs, planning, spec, spikes
+from deckhand import approval, claims, crew, features, inputs, planning, spec, spikes
 from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
 from deckhand.store.open import Stores
@@ -31,16 +31,13 @@ def _parse(args: list[str]) -> dict:
 @register("plan")
 class Plan:
     def __init__(self, store: Store | None = None) -> None:
-        self._stores = Stores(app=store)
+        self._stores = Stores(app=store, person=store)
 
     def _store_for_run(self) -> Store:
         return self._stores("app")
 
     def _feature(self, store: Store, parsed: dict) -> features.Feature:
-        feature = features.open_feature(store, team_key(parsed))
-        if feature is None:
-            raise Refusal("no feature is open")
-        return feature
+        return crew.planned(store, team_key(parsed), claims.here(self._stores.person))
 
     def context(self, args: list[str]) -> None:
         parsed = _parse(args)

@@ -94,6 +94,12 @@ def test_person_answer_reaches_ask_context(tmp_path: Path, state: Path, capsys: 
     assert f"{QID} Which queue? SQS" in capsys.readouterr().out
 
 
+def test_ask_context_names_the_hands_input_folder(hand_in, capsys: pytest.CaptureFixture[str]):
+    line = hand_in("ACME-1", "story")
+    Ask(feature_store()).context(["ACME-1", *TEAM])
+    assert capsys.readouterr().out.splitlines()[0] == line
+
+
 def test_free_text_answer_kept(tmp_path: Path, state: Path, capsys: pytest.CaptureFixture[str]):
     store = feature_store()
     Ask(store).apply(["ACME-1", "--file", filed(tmp_path, QUESTION), *TEAM])

@@ -10,7 +10,7 @@ from deckhand.brief import Glyphs
 WIDTH = 110
 NARROW = 60
 SHORT = 8
-AGE = 5
+AGE = 7
 REF = 14
 STATE = 28
 FIRST = "reading Linear for the first time"

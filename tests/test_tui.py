@@ -132,6 +132,20 @@ def test_q_then_s_stops_all_hands_then_leaves():
     assert len(term.frames) == 2 and engine.stopped is True
 
 
+def test_alt_s_does_not_stop_the_hands():
+    assert tui.split_key("\x1bs") == ("\x1bs", "")
+    engine = Engine()
+    term, _, _ = run(["\x1bs", None, "q", "l"], engine=engine)
+    assert engine.stopped is False
+    assert term.frames[1][-1].startswith(" q quit  r refresh")
+
+
+def test_a_lone_escape_still_opens_the_leave_prompt():
+    assert tui.split_key("\x1b") == ("\x1b", "")
+    term, _, _ = run([ESC, None, "l"])
+    assert term.frames[1][-1] == f" {frame.ASK}"
+
+
 def test_q_then_any_other_key_returns_to_the_board():
     engine = Engine()
     term, _, _ = run(["q", "j", None], engine=engine)
@@ -329,7 +343,7 @@ def test_keys_read_together_come_out_one_at_a_time():
     assert tui.split_key("\x1b[B\x1b[B") == ("\x1b[B", "\x1b[B")
     assert tui.split_key("\x1bOAk") == ("\x1bOA", "k")
     assert tui.split_key("\x1b[1;5B") == ("\x1b[1;5B", "")
-    assert tui.split_key("\x1bq") == ("\x1b", "q")
+    assert tui.split_key("\x1bq") == ("\x1bq", "")
 
 
 def test_an_arrow_split_across_reads_is_not_a_quit():

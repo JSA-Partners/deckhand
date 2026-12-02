@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import answers, chores, decisions, review, signoff
+from deckhand.features import FEATURE_LABEL
 from deckhand.questions import as_tool_input
 from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
@@ -40,6 +41,7 @@ def answered(tmp_path: Path, question, answer: str, session: str = "sess", **cha
 
 def store_with(*ids: str) -> FakeStore:
     store = FakeStore()
+    store.create_project("Checkout", "ACME", "Checkout", "", [FEATURE_LABEL])
     for id in ids:
         store.create_issue(id, "ACME", id, "", None, [])
     store.writes.clear()
@@ -71,21 +73,61 @@ def test_decide_with_option_description_refuses(tmp_path: Path):
     assert store.writes == []
 
 
-def test_decide_records_on_every_story(tmp_path: Path):
-    question, pending = ask(tmp_path, stories=["s1", "s2"])
+def test_a_feature_kind_is_recorded_once_on_the_first_story(tmp_path: Path):
+    question, pending = ask(tmp_path, stories=["s2", "s1"])
     answered(tmp_path, question, "Approve", "sess-9")
     store = store_with("s1", "s2")
     assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
-    for story in ("s1", "s2"):
-        [record] = store.records(story)
-        assert (record.kind, record.subject, record.version) == ("feature-approval", "Checkout", "v1")
-        assert record.author == "person:sess-9"
-        assert record.data == {
-            "answer": "Approve",
-            "question": question.text,
-            "nonce": question.nonce,
-            "by": "viewer-1",
-        }
+    assert store.writes == [("put_record", "s2", "feature-approval", "Checkout")]
+    [record] = store.records("s2")
+    assert (record.kind, record.subject, record.version) == ("feature-approval", "Checkout", "v1")
+    assert record.author == "person:sess-9"
+    assert record.data == {
+        "answer": "Approve",
+        "question": question.text,
+        "nonce": question.nonce,
+        "by": "viewer-1",
+        "via": "plain",
+        "owner": "viewer-1",
+        "owner_name": "",
+    }
+
+
+def test_a_story_kind_is_recorded_on_every_story(tmp_path: Path):
+    question, pending = ask(tmp_path, "finding", stories=["s2", "s1"])
+    answered(tmp_path, question, review.DECLINE)
+    store = store_with("s1", "s2")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    assert store.writes == [("put_record", s, "finding", "Checkout") for s in ("s2", "s1")]
+
+
+@pytest.mark.parametrize(("answered_in", "deciding", "via"), [("captain", None, "plain"), (None, "captain", "captain")])
+def test_a_decision_names_the_kind_of_session_that_made_it(
+    tmp_path: Path, monkeypatch, answered_in: str | None, deciding: str | None, via: str
+):
+    question, pending = ask(tmp_path)
+    if answered_in is not None:
+        monkeypatch.setenv("DECKHAND_ROLE", answered_in)
+    answered(tmp_path, question, "Approve")
+    monkeypatch.delenv("DECKHAND_ROLE", raising=False)
+    if deciding is not None:
+        monkeypatch.setenv("DECKHAND_ROLE", deciding)
+    store = store_with("s1")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    [record] = store.records("s1")
+    assert record.data["via"] == via
+
+
+def test_an_answer_recorded_in_a_hand_never_decides(tmp_path: Path, monkeypatch):
+    question, pending = ask(tmp_path)
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    answered(tmp_path, question, "Approve")
+    monkeypatch.delenv("DECKHAND_ROLE")
+    store = store_with("s1")
+    rule = f"the answer to {question.nonce} was recorded in a hand session; ask the person again"
+    with pytest.raises(Refusal, match=rule):
+        decisions.decide(store, pending, tmp_path, "viewer-1")
+    assert store.writes == []
 
 
 def test_decide_twice_writes_once(tmp_path: Path):
@@ -444,3 +486,14 @@ def test_only_done_in_tuicr_is_recorded(tmp_path: Path, said: str, written: bool
     store = store_with("s1")
     assert decisions.decide(store, pending, tmp_path, "u1") is written
     assert [r.kind for r in store.records("s1")] == (["tuicr"] if written else [])
+
+
+def test_an_approval_of_a_feature_that_is_gone_is_refused(tmp_path: Path):
+    question, pending = ask(tmp_path)
+    answered(tmp_path, question, "Approve")
+    store = FakeStore()
+    store.create_issue("s1", "ACME", "s1", "", None, [])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^no feature Checkout is left to approve$"):
+        decisions.decide(store, pending, tmp_path, "viewer-1")
+    assert store.writes == []

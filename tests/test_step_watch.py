@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import json
+import os
+import shutil
+import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -7,7 +12,7 @@ import pytest
 
 from deckhand import status, watch
 from deckhand.step import Refusal, hand_may_apply
-from deckhand.steps.watch import POLL, Watch
+from deckhand.steps.watch import POLL, USAGE, Watch
 from deckhand.store.state import LocalState
 from tests.test_status import AT, ROW, question, snapshot, write
 
@@ -84,7 +89,7 @@ def test_the_captain_watcher_keeps_its_top_across_a_failed_snapshot_read(db: Pat
 
 
 def test_the_captain_watcher_rings_the_same_item_when_linear_reads_clean_again(db: Path, capsys):
-    write(db.parent, status.stale(snapshot([question("q1")]), "2026-11-24T09:00:00.000Z"))
+    write(db.parent, status.stale(snapshot([question("q1")]), "2026-11-24T09:00:00.000Z", "unreachable"))
 
     def recovered() -> None:
         write(db.parent, snapshot([question("q1")]))
@@ -290,3 +295,49 @@ def test_a_draft_saved_in_the_store_rings_a_held_watcher_through_the_snapshot(db
     with pytest.raises(StopIteration):
         Watch(sleep=passes({2: saved, 4: written}, 6)).apply(["captain"])
     assert capsys.readouterr().out == watch.DRAFT + "\n"
+
+
+def test_watch_context_json_prints_the_same_facts(capsys):
+    Watch().context([])
+    text = capsys.readouterr().out
+    Watch().context(["--json"])
+    assert json.loads(capsys.readouterr().out) == {"usage": USAGE} and text == f"{USAGE}\n"
+
+
+MONITOR = Path(__file__).parent.parent / "monitors" / "watch.sh"
+
+
+def monitor(tmp_path: Path, role: str | None) -> tuple[subprocess.Popen, Path]:
+    (tmp_path / "monitors").mkdir()
+    (tmp_path / "bin").mkdir()
+    shutil.copy(MONITOR, tmp_path / "monitors" / "watch.sh")
+    marker = tmp_path / "ran"
+    stub = tmp_path / "bin" / "deckhand"
+    stub.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
+    stub.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "DECKHAND_ROLE"}
+    if role:
+        env["DECKHAND_ROLE"] = role
+    return subprocess.Popen(["/bin/sh", str(tmp_path / "monitors" / "watch.sh")], env=env), marker
+
+
+def test_the_watch_monitor_parks_in_a_plain_session(tmp_path: Path) -> None:
+    process, marker = monitor(tmp_path, None)
+    try:
+        time.sleep(1)
+        assert process.poll() is None and not marker.exists()
+    finally:
+        process.kill()
+        process.wait()
+
+
+def test_the_watch_monitor_runs_watch_for_a_hand(tmp_path: Path) -> None:
+    process, marker = monitor(tmp_path, "hand")
+    try:
+        deadline = time.monotonic() + 5
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert marker.exists() and process.poll() is None
+    finally:
+        process.kill()
+        process.wait()

@@ -21,6 +21,7 @@ class Record:
     author: str
     data: dict[str, Any]
     at: str = field(default="", compare=False)
+    seq: int = field(default=0, compare=False)
 
     def to_json(self) -> str:
         payload = {"schema": RECORD_SCHEMA, **{name: getattr(self, name) for name in _FIELDS}}
@@ -32,7 +33,7 @@ class Record:
         if not isinstance(payload, dict):
             raise ValueError("record is not a JSON object")
         schema = payload.get("schema")
-        if schema != RECORD_SCHEMA:
+        if type(schema) is not int or schema != RECORD_SCHEMA:
             raise ValueError(f"unsupported record schema {schema}")
         for name, kind in _FIELDS.items():
             if name not in payload:

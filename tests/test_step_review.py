@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, asks, features, planning, review, review_gaps
+from deckhand import answers, asks, claims, features, planning, review, review_gaps
 from deckhand.features import FEATURE_LABEL
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -17,6 +17,7 @@ from deckhand.steps.decide import Decide
 from deckhand.steps.implplan import ImplPlan
 from deckhand.steps.review import FeatureReview, Review
 from deckhand.store.fake import FakeStore
+from tests import origin
 from tests.test_feature_approval import P1, approve_everything, decided, load, mapped, reapprove, setup
 from tests.test_implplan import BASE, Git, manifest, repo
 
@@ -332,9 +333,13 @@ class BranchGit:
     def __call__(self, argv, cwd=None, stdin=None):
         self.argvs.append(argv)
         self.calls.append((argv, cwd))
-        out = {"merge-base": "base1\n", "rev-parse": f"{self.head}\n", "merge-tree": "tree1\n"}.get(argv[1], "")
-        if argv[1] == "diff":
-            out = self.diffs[" ".join(argv[2:])]
+        shown = origin.answer(argv, cwd)
+        if shown is not None:
+            return shown
+        words = argv[3:] if argv[1:2] == ["-c"] else argv[1:]
+        out = {"merge-base": "base1\n", "rev-parse": f"{self.head}\n", "merge-tree": "tree1\n"}.get(words[0], "")
+        if words[0] == "diff":
+            out = self.diffs[" ".join(words[1:])]
         code = int(argv[2:3] == ["--is-ancestor"] and not self.ancestor)
         return subprocess.CompletedProcess(argv, code, out, "")
 
@@ -393,6 +398,20 @@ def test_a_sync_alone_carries_the_last_round_at_the_new_head(
     assert shown(step, capsys, "s1", "--stage", "branch")["stop"] == "unchanged"
 
 
+def test_a_fourth_branch_context_at_the_cap_reads_cap_with_the_head_unchanged(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = planned(tmp_path, repo)
+    worktree(store, repo)
+    diff, git = "", None
+    for n in (1, 2, 3):
+        diff += f"+line{n}\n"
+        git = BranchGit(f"c{n}", {"base1...HEAD": diff, f"c{n - 1}..HEAD": f"+line{n}\n"})
+        checked(store, f"c{n}")
+        record_round(Review(store, git, repo), tmp_path, raw(severity="P1"), stage="branch")
+    assert shown(Review(store, git, repo), capsys, "s1", "--stage", "branch")["stop"] == "cap"
+
+
 def test_branch_context_without_passing_checks_stops(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
     store = planned(tmp_path, repo)
     worktree(store, repo)
@@ -438,7 +457,70 @@ def test_feature_review_p1_is_an_approval_gap(tmp_path: Path, state: Path, capsy
     with pytest.raises(Refusal, match="not ready for approval"):
         Decide(store).context(["feature-approval", P1, *TEAM])
     answer(state, Decide(store), capsys, ["finding", "ACME-2", "--finding", finding_id(p1, "feature")], "Decline")
-    assert features.approval_gaps(store, load(store)) == []
+    assert both_gaps(store) == [[], []]
+
+
+BEA = "viewer-2"
+LATE_P1 = raw(lens="contract", severity="P1", summary="Receipts read a field orders never write.")
+LATE_GAP = f"the feature review holds an open P1 {finding_id(LATE_P1, 'feature')}: {LATE_P1['summary']}"
+
+
+def both_gaps(store: FakeStore) -> list[list[str]]:
+    other = store.operator(BEA, "Bea")
+    return [features.approval_gaps(held, load(held)) for held in (store, other)]
+
+
+def outcomes(store: FakeStore) -> list[tuple[int, list]]:
+    other = store.operator(BEA, "Bea")
+    held = [r for s in ("s1", "s2") for r in other.records(s) if r.kind == review_gaps.KIND]
+    return [(r.seq, [p["id"] for p in r.data["p1"]]) for r in held]
+
+
+def test_the_feature_review_outcome_is_shared_and_versioned(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = feature_ready()
+    step = FeatureReview(store)
+    assert both_gaps(store) == [["the feature review has not run"]] * 2
+    record_round(step, tmp_path, LATE_P1)
+    assert both_gaps(store) == [[LATE_GAP]] * 2
+    assert outcomes(store) == [(1, [finding_id(LATE_P1, "feature")])]
+    planning.save_section(store, load(store), "Contract", "POST /orders returns 202.", False)
+    assert (
+        both_gaps(store)
+        == [["the feature review has not reviewed the current contract and stories; a feature review is due"]] * 2
+    )
+    store.writes.clear()
+    record_round(step, tmp_path)
+    assert store.writes == [
+        ("put_record", "s1", review.KIND, f"{P1}:feature:2"),
+        ("put_record", "s2", review.KIND, f"{P1}:feature:2"),
+        ("put_record", "s1", review_gaps.KIND, P1),
+    ]
+    assert both_gaps(store) == [[], []]
+    assert outcomes(store) == [(2, [])]
+
+
+def test_a_feature_proposal_and_the_cap_answer_reach_every_machine(
+    tmp_path: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = feature_ready()
+    step = FeatureReview(store)
+    for n in (1, 2, 3):
+        planning.save_section(store, load(store), "Contract", f"POST /orders returns 20{n}.", False)
+        record_round(step, tmp_path, LATE_P1)
+    found = finding_id(LATE_P1, "feature")
+    step.apply(["resolve", *TEAM, "--propose-decline", found, "--reason", "Orders write it."])
+    other = store.operator(BEA, "Bea")
+    held = features.review_outcome(load(other))
+    assert (held.capped, [(p.id, p.proposed) for p in held.p1]) == (True, [(found, True)])
+    store.writes.clear()
+    answer(state, Decide(store), capsys, ["review-cap", P1, "--stage", "feature"], "Proceed")
+    assert store.writes == [
+        ("put_record", "s1", review.CAP_DECISION, f"{P1}:feature:3"),
+        ("put_record", "s2", review.CAP_DECISION, f"{P1}:feature:3"),
+        ("put_record", "s1", review_gaps.KIND, P1),
+    ]
+    assert both_gaps(store) == [[], []]
+    assert features.review_outcome(load(other)).cap == review.PROCEED
 
 
 def test_feature_review_refuses_after_approval(tmp_path: Path):
@@ -577,7 +659,8 @@ def test_branch_review_runs_from_the_clone_in_the_story_worktree(
     git = BranchGit("c1", {"base1...HEAD": "+one\n"})
     found = shown(Review(store, git, repo), capsys, "s1", "--stage", "branch")
     assert (found["round"], found["diff"], Path(found["target"]).read_text()) == (1, None, "+one\n")
-    assert {cwd for _, cwd in git.calls} == {path}
+    assert {cwd for argv, cwd in git.calls if argv[1] != "show"} == {path}
+    assert {cwd for argv, cwd in git.calls if argv[1] == "show"} == {repo}
 
 
 def test_branch_review_without_a_worktree_refuses(tmp_path: Path, repo: Path):
@@ -599,7 +682,7 @@ def test_proceed_at_the_cap_stops_proceeded_and_a_revision_still_gets_a_round(
     submit(store, tmp_path, repo, PLAN + "\nRevision 4.\n")
     assert shown(step, capsys, "s1", "--stage", "plan")["stop"] == "cap"
     submit(store, tmp_path, repo, PLAN + "\nRevision 3.\n")
-    assert shown(step, capsys, "s1", "--stage", "plan")["stop"] == "unchanged"
+    assert shown(step, capsys, "s1", "--stage", "plan")["stop"] == "cap"
     answer(state, Decide(store), capsys, ["review-cap", "ACME-1", "--stage", "plan"], "Proceed")
     facts = shown(step, capsys, "s1", "--stage", "plan")
     assert facts["stop"] == "proceeded"
@@ -730,3 +813,21 @@ def test_feature_review_has_no_spec(capsys: pytest.CaptureFixture[str]):
     assert (facts["round"], facts["spec"]) == (1, None)
     step.context([*TEAM])
     assert "spec:" not in capsys.readouterr().out
+
+
+def test_only_the_owner_records_a_feature_round(tmp_path: Path):
+    store = feature_ready()
+    store.set_project_lead(P1, "viewer-2")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
+        FeatureReview(store).apply(["round", *TEAM, "--findings", findings_file(tmp_path), "--target", "x"])
+    assert store.writes == []
+
+
+def test_a_story_round_carries_the_tenure_of_the_claim(tmp_path: Path, repo: Path):
+    store = planned(tmp_path, repo)
+    me = store.viewer()["id"]
+    claims.claim(store, store.issue("s1"), me, me, "acme-1-orders", "story", 5)
+    record_round(Review(store, Git(BASE), repo), tmp_path, raw())
+    [held] = rounds(store)
+    assert held.data[claims.TENURE] == 5

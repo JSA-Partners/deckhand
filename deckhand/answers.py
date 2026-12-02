@@ -28,6 +28,7 @@ class Answer:
     copied: bool = False
     options: list[dict] | None = None
     multi: bool | None = None
+    role: str = "plain"
 
 
 MIN_COPIED = 20
@@ -69,6 +70,10 @@ def _is_copied(item: dict, answer: str, hook_input: dict) -> bool:
         return False
 
 
+def role() -> str:
+    return os.environ.get("DECKHAND_ROLE") or "plain"
+
+
 def record(hook_input: dict, state: Path) -> None:
     response = hook_input.get("tool_response") or {}
     given = response.get("answers") or {}
@@ -96,6 +101,7 @@ def record(hook_input: dict, state: Path) -> None:
                     {"label": o.get("label"), "description": o.get("description")} for o in item.get("options") or []
                 ],
                 "multiSelect": item.get("multiSelect"),
+                "role": role(),
             }
         )
     if not rows:
@@ -142,5 +148,6 @@ def find(nonce: str, question: str, state: Path) -> Answer | None:
                 bool(row.get("copied", False)),
                 row.get("options"),
                 row.get("multiSelect"),
+                row.get("role") or "plain",
             )
     return None

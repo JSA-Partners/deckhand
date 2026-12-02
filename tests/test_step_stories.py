@@ -18,6 +18,8 @@ from deckhand.steps.feature import Feature
 from deckhand.steps.plan import Plan
 from deckhand.steps.stories import Stories
 from deckhand.store.fake import FakeStore
+from deckhand.store.local import default_path
+from deckhand.store.state import LocalState
 
 P1 = create_id("ACME:Alpha", "feature")
 
@@ -369,6 +371,21 @@ def test_stories_refuse_while_spike_live(tmp_path: Path, monkeypatch: pytest.Mon
     assert store.writes != written
 
 
+def test_stories_refuse_while_a_resumed_spike_runs_under_a_title_of_its_own(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path / "state"))
+    store, key = setup(), asked_spike()
+    written = list(store.writes)
+    path = tmp_path / "map.json"
+    path.write_text(json.dumps([entry("a")]))
+    with LocalState(default_path()) as rows:
+        rows.want(f"spike-{key}", key, "", "spike", "/w")
+        rows.launched(f"spike-{key}", "07fc8010")
+    titled = spike_row(key, "working", "busy") | {"id": "07fc8010", "name": "queue order spike"}
+    with pytest.raises(Refusal, match=f"spike {key} is still running"):
+        Stories(store, fleet_of(titled)).apply([*TEAM, "--file", str(path)])
+    assert store.writes == written
+
+
 @pytest.mark.parametrize("readable", [True, False])
 def test_an_answered_spike_never_blocks_the_map_while_its_session_ends(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, readable: bool
@@ -443,4 +460,13 @@ def test_the_map_refuses_a_bad_tier_chart_or_after_merge_before_any_write(tmp_pa
     store.writes.clear()
     with pytest.raises(Refusal, match=match):
         run(store, tmp_path, [entry("api", **over)])
+    assert store.writes == []
+
+
+def test_only_the_owner_maps_the_stories(tmp_path: Path):
+    store = setup()
+    store.set_project_lead(P1, "viewer-2")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
+        run(store, tmp_path, [entry("a")])
     assert store.writes == []

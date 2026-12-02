@@ -5,6 +5,7 @@ import io
 import json
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,6 +19,7 @@ HOST = "api.linear.app"
 URL = f"https://{HOST}/graphql"
 TIMEOUT_SECONDS = 30
 CONFLICT_PREFIX = "conflict on insert of"
+DUPLICATE_URL = "duplicate url"
 USER_AGENT = f"deckhand/{__version__}"
 
 Transport = Callable[[urllib.request.Request], bytes]
@@ -34,6 +36,14 @@ class DuplicateId(LinearError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(code, message)
         self.entity = message.removeprefix(CONFLICT_PREFIX).strip()
+
+
+class DuplicateUrl(LinearError):
+    pass
+
+
+class Unauthorized(Refusal):
+    pass
 
 
 class Reply(bytes):
@@ -60,8 +70,14 @@ def _connect() -> http.client.HTTPSConnection:
 
 
 class KeepAliveTransport:
-    def __init__(self, connect: Callable[[], http.client.HTTPSConnection] = _connect) -> None:
+    def __init__(
+        self,
+        connect: Callable[[], http.client.HTTPSConnection] = _connect,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._connect = connect
+        self._clock = clock
+        self._down_at = 0.0
         self._connection: http.client.HTTPSConnection | None = None
         self._down: OSError | http.client.HTTPException | None = None
         self._lock = threading.Lock()
@@ -74,9 +90,10 @@ class KeepAliveTransport:
             self._down = None
 
     # The linker and the worker share this transport across threads, so a revive never closes the connection.
-    def revive(self) -> None:
+    def revive(self, older_than: float = 0.0) -> None:
         with self._lock:
-            self._down = None
+            if self._clock() - self._down_at >= older_than:
+                self._down = None
 
     def __call__(self, request: urllib.request.Request) -> bytes:
         with self._lock:
@@ -88,6 +105,7 @@ class KeepAliveTransport:
                 raise
             except (OSError, http.client.HTTPException) as error:
                 self._down = error
+                self._down_at = self._clock()
                 raise
 
     def _send(self, request: urllib.request.Request) -> bytes:
@@ -131,6 +149,8 @@ def _error_from(errors: list) -> LinearError:
     message = message if isinstance(message, str) else "request failed"
     if code == "INPUT_ERROR" and message.startswith(CONFLICT_PREFIX):
         return DuplicateId(code, message)
+    if code == "INPUT_ERROR" and DUPLICATE_URL in message.lower():
+        return DuplicateUrl(code, message)
     return LinearError(code, message)
 
 
@@ -163,12 +183,12 @@ class LinearClient:
         payload = json.dumps({"query": document, "variables": variables}).encode()
         try:
             raw, headers = self._send(payload)
-        except _Unauthorized:
+        except Unauthorized:
             self._on_unauthorized()
             try:
                 raw, headers = self._send(payload)
-            except _Unauthorized:
-                raise Refusal(f"unauthorized: check {self._source}") from None
+            except Unauthorized:
+                raise Unauthorized(f"unauthorized: check {self._source}") from None
         body = _parse(raw)
         errors = body.get("errors")
         error = _error_from(errors if isinstance(errors, list) else []) if errors else None
@@ -195,7 +215,7 @@ class LinearClient:
             return raw, raw.headers if isinstance(raw, Reply) else {}
         except urllib.error.HTTPError as error:
             if error.code == 401:
-                raise _Unauthorized from None
+                raise Unauthorized("unauthorized") from None
             try:
                 body = error.read()
             except (OSError, http.client.HTTPException):
@@ -211,7 +231,3 @@ class LinearClient:
             raise LinearError("network", "could not reach Linear") from None
         except ValueError:
             raise LinearError("credentials", "the credential cannot be sent as a header") from None
-
-
-class _Unauthorized(Exception):
-    pass

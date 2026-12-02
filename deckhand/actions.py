@@ -15,6 +15,8 @@ class Launch:
     story: dict | None
     me: str
     restart: bool = False
+    backup: str = ""
+    say: str | None = None
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,8 @@ class Stop:
     short: str
     why: str
     seqs: tuple[int, ...] = ()
+    say: str | None = None
+    reassigned: str = ""
 
 
 @dataclass(frozen=True)
@@ -91,5 +95,24 @@ class PutDocument:
     body: str
 
 
+@dataclass(frozen=True)
+class Heal:
+    project: str
+    feature: str
+    left: str
+    left_ref: str
+    anchor: str
+    anchor_ref: str
+    record: Record
+
+
+@dataclass(frozen=True)
+class Flush:
+    name: str = "outbox"
+    projects: tuple[tuple[str, str], ...] = ()
+    shares: tuple[tuple[str, Record], ...] = ()
+    heals: tuple[Heal, ...] = ()
+
+
 Mirror = Attach | PutDocument
-Action = Launch | Resume | Post | Stop | Remove | Adopt | Leave | Attach | PutDocument
+Action = Launch | Resume | Post | Stop | Remove | Adopt | Leave | Attach | PutDocument | Flush

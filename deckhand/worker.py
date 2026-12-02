@@ -15,6 +15,8 @@ from deckhand.store.local import LocalRecords, default_path
 from deckhand.store.open import Stores
 from deckhand.store.state import LocalState
 
+DOWN_RETRY = 30.0
+
 
 def problem(error: Exception) -> str:
     if isinstance(error, LinearError):
@@ -56,7 +58,7 @@ class Worker:
                         self._done_with(action, f"{fleet.ref_of(action.name)}: {problem(error)}")
                         continue
                 self._current = action
-                default_transport.revive()
+                default_transport.revive(older_than=DOWN_RETRY)
                 try:
                     line = acts.run(action)
                 finally:

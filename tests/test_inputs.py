@@ -9,6 +9,13 @@ from deckhand import inputs, launch
 from deckhand.step import Refusal
 
 
+def test_a_hand_may_hand_in_a_file_from_its_input_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    folder = launch.make_hand_input("ACME-7", "draft")
+    (folder / "DRAFT.md").write_text("Outcome: an order is placed.")
+    assert inputs.read(str(folder / "DRAFT.md"), "--file", "") == "Outcome: an order is placed."
+
+
 def test_a_hand_may_hand_in_a_file_from_the_sandbox_temporary_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

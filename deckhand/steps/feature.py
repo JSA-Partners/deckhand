@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
 
-from deckhand import brief, config, features, git, launch, ops, planning
+from deckhand import brief, config, features, git, launch, ops, planning, settings
 from deckhand.features import Phase
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import DEFAULT_BASE, fetch_origin
@@ -58,7 +58,7 @@ class Feature:
 
     def _facts(self, store: Store, team: str) -> dict:
         today = self._today()
-        found = features.open_features(store, team)
+        found, _ = features.open_features(store, team)
         parked = [{"id": p["id"], "name": p["name"]} for p in features.parked(store, team)]
         facts: dict = {"open": [], "parked": parked}
         for feature in found:
@@ -173,12 +173,14 @@ class Feature:
         _weeks(parsed)
         store, team = self._store_for_run(), team_key(parsed)
         key = features.key(team, name)
-        _none_open(store, team, ops.create_id(key, features.PURPOSE))
+        _within_limit(store, team, ops.create_id(key, features.PURPOSE))
         self._refresh()
         id = ops.ensure_project(
             store, key, features.PURPOSE, team, name, _description(parsed["references"]), [features.FEATURE_LABEL]
         )
-        print(f"done: opened {name} ({id}), target {self._open(store, id, parsed)}")
+        _lead(store, id)
+        target = self._open(store, id, parsed)
+        print(f"done: opened {name} ({id}), target {target}")
 
     def _open(self, store: Store, id: str, parsed: dict) -> str:
         held = store.project(id)
@@ -203,12 +205,14 @@ class Feature:
         if action == "pick":
             if current is not Phase.PARKED:
                 raise Refusal(f"{features.describe(project)} is {current.value}, not parked")
-            _none_open(store, team, project["id"])
+            _within_limit(store, team, project["id"])
             self._refresh()
-            print(f"done: picked {project['name']}, target {self._open(store, project['id'], parsed)}")
+            _lead(store, project["id"])
+            target = self._open(store, project["id"], parsed)
+            print(f"done: picked {project['name']}, target {target}")
             return
-        if any(feature.approved(s) for s in feature.stories):
-            raise Refusal(f"{features.describe(project)} has a story with a feature-approval record")
+        if feature.approval is not None:
+            raise Refusal(f"{features.describe(project)} has a feature-approval record")
         if current is not Phase.PLANNING:
             raise Refusal(f"{features.describe(project)} is {current.value}, only a feature in planning can be parked")
         ops.ensure_project_dates(store, project["id"], None, None)
@@ -220,11 +224,21 @@ def _weeks(parsed: dict) -> None:
         raise Refusal(f"--weeks must be 1 or 2, not {parsed.get('weeks', '')!r}")
 
 
-def _none_open(store: Store, team: str, id: str) -> None:
-    held = [f for f in features.open_features(store, team) if f.project["id"] != id]
-    if held:
+def _lead(store: Store, project: str) -> None:
+    me = store.viewer()["id"]
+    held = store.project(project)
+    if held is None or held["lead"] != me:
+        store.set_project_lead(project, me)
+
+
+def _within_limit(store: Store, team: str, id: str) -> None:
+    held = [f for f in features.open_features(store, team)[0] if f.project["id"] != id]
+    limit = settings.of(store, team)[0].features_in_progress
+    if len(held) >= limit:
         names = ", ".join(features.describe(f.project) for f in held)
-        raise Refusal(f"{names} is still open; finish or park it first")
+        raise Refusal(
+            f"{len(held)} features are open against the team's limit of {limit}; finish or park one first: {names}"
+        )
 
 
 def _sha(clone: Path, path: Path, runner: git.Runner) -> str | None:

@@ -9,8 +9,9 @@
   `step.py` the registry, `Refusal`, and the shared TOML read
 - `steps/` one module per command, each registered by name: setup, the feature and its planning
   (`feature`, `plan`, `stories`, `decide`, `hook`), and the build (`build`, `implplan`,
-  `review` and `feature-review`, `checks`, `signoff`, `merge` and `after`), a hand's
-  planning work (`spike`, `draft`), its questions (`ask`) and its messages (`mail`), and the
+  `review` and `feature-review`, `checks`, `signoff`, `merge` and `after`), `upgrade`, which
+  prints the move from 5.x and the 5.x work a clone still holds for the `next` skill to explain, a
+  hand's planning work (`spike`, `draft`), its questions (`ask`) and its messages (`mail`), and the
   person's fleet (`hand` lists the fleet and asks the engine for a spike, `captain` prints the
   brief, the top item and whether the engine runs from the snapshot alone, the status line segment
   and the board, `engine` says whether the engine runs and how to start it, and runs it with its
@@ -19,29 +20,38 @@
 - The core modules beside them hold the rules the steps share and never print: features and their
   phases, decisions and their pending answers, versions of held records, tiers, implementation plans
   and their checks, review rounds and their stops, lenses, checks, the change summary and its lines
-  to check, tuicr and the sign-off; `review_gaps.py` the review's gaps, worded for the hand or the
-  person, and `approval.py` the feature's one approval screen; `queue.py` the person's ranked items,
-  `fleet.py` the Claude Code sessions and their slots, `startable.py` which stories a hand may start
-  and when one is due, `claims.py` who owns a story, `asks.py` a hand's questions and wakes,
-  `wakes.py` the text of the messages a hand is sent, `gaps.py` permission gaps, `spikes.py` spike
-  questions and answers, `order.py` the build order, `answers.py` the dialog answers the hook
-  stores, `inputs.py` the files a hand may hand in; `stage.py` where each story is in the build and
-  its review round, `reading.py` the full read the engine makes, `spec.py` what the person approved
-  for a story and how a hand's context fits its injection, `status.py` the snapshot kept in
-  deckhand's local SQLite file, `standing.py` how the snapshot and the fleet sort into needs you,
-  working, stopped, queued, team and done today, `brief.py` the brief and the status line segment,
-  `board.py` the board's sections and rows, `chores.py` the after-merge chores of a merged story
-  and their answers, `stalls.py` a hand that stopped before its work was done;
-  `watch.py` when a session's watcher rings and when the captain's has gone silent
+  to check, tuicr and the sign-off; `screens.py` the sign-off screens, folded copy-safe for the
+  dialog question; `review_gaps.py` the review's gaps, worded for the hand or the person, and the
+  shared outcome of the feature review they are read from, and `approval.py` the feature's one
+  approval screen; `queue.py` the person's ranked items, `fleet.py` the Claude Code sessions and
+  their slots, `startable.py` which stories a hand may start and when one is due, `claims.py` who
+  owns a story, `asks.py` a hand's questions and wakes, `wakes.py` the text of the messages a hand
+  is sent, `gaps.py` permission gaps, `spikes.py` spike questions and answers, `order.py` the build
+  order, `answers.py` the dialog answers the hook stores, `inputs.py` the files a hand may hand in;
+  `stage.py` where each story is in the build and its review round, `reading.py` the full read the
+  engine makes, `spec.py` what the person approved for a story and how a hand's context fits its
+  injection, `status.py` the snapshot kept in deckhand's local SQLite file, `standing.py` how the
+  snapshot and the fleet sort into needs you, working, stopped, queued, team and done today,
+  `brief.py` the brief and the status line segment, `board.py` the board's sections and rows,
+  `chores.py` the after-merge chores of a merged story and their answers, `stalls.py` a hand that
+  stopped before its work was done; `watch.py` when a session's watcher rings and when the
+  captain's has gone silent
 - The engine: `reconcile.py` turns the fleet, the local rows and the last Linear read into the
   actions of `actions.py` and writes nothing, `idle.py` which live hands sit idle past their turn,
-  `acts.py` carries one action out and builds every hand's launch, `worker.py` runs them in order on
-  one thread, `poller.py` reads the fleet and Linear on their own threads, `linker.py` the Linear
-  read the engine takes from that thread, `lines.py` the failures the engine shows, `shown.py` the
-  snapshot the engine writes and the stories, slots and resuming hands it holds, and `engine.py` is
-  the loop, its lock and its heartbeat; `delivery.py` which message goes to which hand and when a
-  hand is resumed for it, `mirror.py` what Linear shows of an approval, a sign-off and the story
-  map, written and never read
+  `turns.py` a hand's turn rules, which finished hands stop, answers posted as wakes, nudges, and
+  sibling sync, `acts.py` carries one action out and builds every hand's launch, `worker.py` runs
+  them in order on one thread, `poller.py` reads the fleet and Linear on their own threads,
+  `linker.py` the Linear read the engine takes from that thread, `lines.py` the failures the engine
+  shows, `shown.py` the snapshot the engine writes and the stories, slots and resuming hands it
+  holds, and `engine.py` is the loop, its lock and its heartbeat; `delivery.py` which message goes
+  to which hand and when a hand is resumed for it, `mirror.py` what Linear shows a person of an
+  approval, a sign-off and the story map, written by its owner's engine from the shared records
+  and never read
+- Several operators: `crew.py` who crews a feature and its join item, `settings.py` the team's
+  settings issue and its flags, `reassign.py` a story that changed hands mid-build and the hand it
+  stops, `feature_items.py` the items of a feature, by whether the reader plans or only crews it,
+  `drafts.py` a story's draft state as every machine reads it, `strays.py` a feature record left
+  on a story that moved out of its feature, which its writer's engine writes again on the anchor
 - `monitors/monitors.json` registers `watch.sh`, the watcher every session runs; in a session that
   is neither captain nor hand it parks rather than exits, since an exit costs a model turn
 - `frame.py` lays the board out to a width and `tui.py` draws it full screen, row by row in plain
@@ -52,12 +62,21 @@
   headers, the app token, every query, what setup reads and plans for a team, and a client for the
   app or the person; `budget.py` the Linear budget each role's meter keeps in the local state
 - `store/` the issue store: the `Store` protocol with Linear UUIDs for ids, the in-memory fake the
-  tests use, and the store backed by Linear; `local.py` the records in deckhand's local SQLite
-  file, `state.py` its message, hand and engine rows; `ops.py` the idempotent ensure operations over
-  any store, with deterministic ids
-- `git.py` every git call and `gh.py` every `gh` call, each behind an injected runner; `policy.py`
-  a repository's `.claude/deckhand.toml`; `config.py` and `credentials.py` what stays on one
-  person's machine; `launch.py` the sandboxed settings a hand or the captain runs under
+  tests use, and the store backed by Linear; `shared.py` which record kinds are shared and the
+  snapshot a record travels in, `snapshots.py` building and sending one, `cache.py` the snapshots
+  read and the outbox of writes Linear has not taken; `local.py` the machine's records in deckhand's
+  local SQLite file, `state.py` its message, hand and engine rows; `nodes.py` the shape of a
+  Linear node, `attachments.py` an issue's attachments in a read, `canceled.py` a team's canceled
+  state; `ops.py` the idempotent ensure operations over any store, with deterministic ids
+- `git.py` every git call, `process.py` the environment each program runs with and which PATH
+  entries are trusted, which environment names are secret and where the SSH agent's socket is kept,
+  and `gh.py` every `gh` call, each behind an injected runner; `policy.py` a repository's
+  `.claude/deckhand.toml` and `policyfile.py` the file setup renders and proposes in a pull request;
+  `config.py` and `credentials.py` what stays on one person's machine; `launch.py` the sandboxed
+  settings a hand or the captain runs under, and `sandbox.py` the paths in them a hand may read or
+  write; `upgrade.py` the 5.x work a clone still holds, the first run of this machine and the newer
+  version an engine is told of; `skills/next/SKILL.md` is the one 5.x people still type, and it only
+  explains
 - Skills: `skills/<name>/SKILL.md` with YAML frontmatter: a hand's (story, spike, draft) and the
   person's (setup, captain, feature, signoff, commit, document); review lenses in
   `skills/story/lenses/`, a project's own in its `.claude/deckhand/lenses/`; agents
@@ -139,11 +158,17 @@ install reaches them when the next fix or feature does.
   decides from it
 - A hand does the after-merge chores it can; only the rest reach the person's queue
 - `.claude/` is Claude Code's: a hand may edit `.claude/deckhand.toml` and
-  `.claude/deckhand/lenses/`, and any other change becomes a queue item through `ask apply --edit`
+  `.claude/deckhand/lenses/`, and the instruction files in its branch (CLAUDE.md, CLAUDE.local.md,
+  AGENTS.md, `.claude/rules/`, `.claude/output-styles/`), each of which sign-off names on its
+  what-to-check screen; every other `.claude/` change becomes a queue item through
+  `ask apply --edit`
+- A hand reads nothing in home but what `launch.py` reopens, a credential never reaches its
+  environment, and only deckhand's own push uses the SSH agent; a decision's `via` in a plain
+  session is what the session reported, never proof
 - `checks apply` runs a hand's tests and check commands with deckhand's access, a gap the README
   names
-- Records live in deckhand's local SQLite file; Linear holds only what a teammate reads, and
-  documents hold only text a person reads
+- Records a teammate reads live in Linear as typed snapshot attachments, one writer each, and the
+  rest live in deckhand's local SQLite file; documents hold only text a person reads
 - Never parse prose to decide; read typed records, and print prose only for people
 - Every skill calls the bare `deckhand`, its injection line included, which the plugin puts on
   the path, so each call matches the sandbox's exempt `deckhand *` pattern; a chained, piped or
@@ -163,7 +188,9 @@ install reaches them when the next fix or feature does.
 - Findings are ordered by confidence and never deleted; a doubtful one is folded, and only the
   person declines one
 - Sign-off, the change summary and the checks are pinned to one head; merging is pinned to
-  the signed head, never auto-merge, and a moved head or a failed check voids the sign-off
+  the signed head, never auto-merge, and a moved head, a merge conflict, or any check GitHub
+  reports as failed on the pull request, required or not, voids the sign-off; a check named in
+  the repository's `ignored_checks` is left out
 - Several agents may share one checkout's index: commit with an explicit pathspec
   (`git commit -- <files>`), never `git add -A`, `git commit -a`, or a bare `git stash`, and let
   only the orchestrator commit. pre-commit stashes unstaged edits, so run it only when no other

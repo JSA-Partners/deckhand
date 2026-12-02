@@ -36,10 +36,10 @@ class Shown:
     def moved(self, read: fleet.Fleet, quiet: frozenset[str], idle: frozenset[str], slots: int) -> bool:
         return read != self._fleet or quiet != self._quiet or idle != self._idle or slots != self._used
 
-    def stale(self, at: str) -> None:
+    def stale(self, at: str, why: str) -> None:
         previous = status.get(self._state)
         if previous is not None:
-            self._write(status.stale(previous, at), previous)
+            self._write(status.stale(previous, at, why), previous)
 
     def limit(self, limit: str | None) -> None:
         previous = status.get(self._state) if limit != self._limit else None
@@ -56,11 +56,12 @@ class Shown:
         quiet: frozenset[str],
         slots: tuple[int, frozenset[str]],
         limit: str | None,
-        stale_at: str | None,
+        stale: tuple[str, str] | None,
     ) -> Reading | None:
         stores = good.stores
         assert stores is not None
         restarts = {row.ref: row.restarts for row in hands.values()}
+        failures = {row.ref: row.turn_failures for row in hands.values()}
         try:
             found = reading.read(
                 stores("app"),
@@ -71,6 +72,7 @@ class Shown:
                 self._today(),
                 quiet=quiet,
                 restarts=restarts,
+                failures=failures,
                 idle=frozenset(fleet.ref_of(name) for name in idle),
             )
         except (LinearError, Refusal) as error:
@@ -79,12 +81,15 @@ class Shown:
         self._fleet, self._quiet, self._idle, self._used = read, quiet, idle, slots[0]
         self._lines.clear("read")
         previous = status.get(self._state)
-        waiting = queue.ranked([*queue.policy_items(found.feature, good.local.clones, good.broken), *found.waiting])
+        held = found.crewed or [found.feature]
+        broken = {i.ref: i for f in held for i in queue.policy_items(f, good.local.clones, good.broken)}
+        waiting = queue.ranked([*broken.values(), *found.waiting])
         at = iso(int(good.at * 1000))
         shown = status.snapshot(at, self._team, found.facts, waiting, read.sessions, found.me is None, idle, *slots)
         shown["limited_until"] = self._limit = limit
-        if stale_at is not None:
-            shown["stale_since"] = (previous or {}).get("stale_since") or stale_at
+        if stale is not None:
+            shown["stale_since"] = (previous or {}).get("stale_since") or stale[0]
+            shown["stale_why"] = stale[1]
         self._write(shown, previous)
         return found
 

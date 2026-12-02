@@ -37,6 +37,13 @@ def test_unknown_schema_refused():
         Record.from_json(json.dumps(payload))
 
 
+def test_a_record_with_schema_true_refuses():
+    payload = json.loads(_record().to_json())
+    payload["schema"] = True
+    with pytest.raises(ValueError, match="schema True"):
+        Record.from_json(json.dumps(payload))
+
+
 def test_missing_field_refused():
     payload = json.loads(_record().to_json())
     del payload["kind"]

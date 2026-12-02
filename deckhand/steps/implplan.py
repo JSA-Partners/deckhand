@@ -1,11 +1,16 @@
 from __future__ import annotations
 
-from deckhand import answers, git, implplan, inputs, ops, review, versions
+import json
+
+from deckhand import answers, claims, git, implplan, inputs, ops, review, versions
 from deckhand.records import Record
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import StoryStep
 
-USAGE = "implplan takes REF and [--team-key KEY] on both verbs, and on apply --plan PLAN.md --manifest MANIFEST.json"
+USAGE = (
+    "implplan takes REF and [--team-key KEY] on both verbs, context also [--json],"
+    " and on apply --plan PLAN.md --manifest MANIFEST.json"
+)
 TITLE = "Implementation plan"
 
 
@@ -32,6 +37,9 @@ def _read(path: str, flag: str) -> tuple[bytes, str]:
 @register("implplan")
 class ImplPlan(StoryStep):
     def context(self, args: list[str]) -> None:
+        if "--json" in args:
+            print(json.dumps({"usage": USAGE, "fields": implplan.SHAPE}, indent=2))
+            return
         print(USAGE)
         print("manifest JSON fields:")
         for name, meaning in implplan.SHAPE.items():
@@ -54,7 +62,8 @@ class ImplPlan(StoryStep):
         if failures:
             raise Refusal("the plan fails its checks: " + "; ".join(failures))
         ops.ensure_document(store, story["id"], implplan.PURPOSE, story["id"], TITLE, plan_text)
-        record = Record(implplan.PURPOSE, story["id"], implplan.version(plan, manifest), "agent:implplan", manifest)
+        data = manifest | {implplan.OWNER: story["assignee"]} | claims.stamp(at.records)
+        record = Record(implplan.PURPOSE, story["id"], implplan.version(plan, manifest), "agent:implplan", data)
         ops.ensure_record(store, story["id"], record)
         review.save_text(answers.state_dir(), story["id"], record.version, plan_text)
         print(f"done: saved the implementation plan for {story['identifier']}")

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,10 +44,16 @@ class HandRow:
     session: str | None
     turn_ended: str | None
     restarts: int
+    turn_started: str | None = None
+    turn_failures: int = 0
+    resumed: str | None = None
 
 
 _MESSAGE = "SELECT seq, key, hand, kind, body, written, delivered, acked FROM messages"
-_HAND = "SELECT name, ref, issue, kind, cwd, wanted, short, session, turn_ended, restarts FROM hands"
+_HAND = (
+    "SELECT name, ref, issue, kind, cwd, wanted, short, session, turn_ended, restarts, turn_started, turn_failures,"
+    " resumed FROM hands"
+)
 
 
 class LocalState:
@@ -97,8 +103,12 @@ class LocalState:
             rows = self._read(f"{_MESSAGE} WHERE acked IS NULL AND hand = ? ORDER BY seq", (hand,))
         return [Message(*row) for row in rows]
 
-    def posted(self) -> frozenset[str]:
-        return frozenset(row[0] for row in self._read("SELECT key FROM messages"))
+    def posted(self, hands: Iterable[str]) -> frozenset[str]:
+        named = list(hands)
+        marks = ", ".join("?" * len(named))
+        return frozenset(
+            row[0] for row in self._read(f"SELECT key FROM messages WHERE hand IN ({marks})", tuple(named))
+        )
 
     def delivered(self, seqs: Sequence[int]) -> None:
         if not seqs:
@@ -133,16 +143,25 @@ class LocalState:
             else:
                 db.execute(
                     "UPDATE hands SET ref = ?, issue = ?, kind = ?, cwd = ?, wanted = ?, short = NULL, "
-                    "session = NULL, turn_ended = NULL, restarts = 0 WHERE name = ?",
+                    "session = NULL, turn_ended = NULL, turn_started = NULL, restarts = 0 WHERE name = ?",
                     (ref, issue, kind, cwd, self._now(), name),
                 )
+
+    def forget(self, name: str) -> None:
+        self._update("DELETE FROM hands WHERE name = ?", (name,))
 
     def _update(self, sql: str, params: Sequence[object]) -> None:
         with self._write() as db:
             db.execute(sql, params)
 
     def launched(self, name: str, short: str) -> None:
-        self._update("UPDATE hands SET short = ?, turn_ended = NULL WHERE name = ?", (short, name))
+        self._update(
+            "UPDATE hands SET short = ?, turn_ended = NULL, turn_started = NULL, turn_failures = 0 WHERE name = ?",
+            (short, name),
+        )
+
+    def resumed(self, name: str) -> None:
+        self._update("UPDATE hands SET resumed = ? WHERE name = ?", (self._now(), name))
 
     def restarted(self, name: str) -> None:
         self._update("UPDATE hands SET restarts = restarts + 1 WHERE name = ?", (name,))
@@ -150,8 +169,12 @@ class LocalState:
     def adopt(self, name: str, short: str, session: str) -> None:
         self._update("UPDATE hands SET short = ?, session = ? WHERE name = ?", (short, session, name))
 
-    def turn_ended(self, name: str) -> None:
-        self._update("UPDATE hands SET turn_ended = ? WHERE name = ?", (self._now(), name))
+    def turn_ended(self, name: str, failed: bool = False) -> None:
+        failures = "turn_failures + 1" if failed else "0"
+        self._update(f"UPDATE hands SET turn_ended = ?, turn_failures = {failures} WHERE name = ?", (self._now(), name))
+
+    def turn_started(self, name: str) -> None:
+        self._update("UPDATE hands SET turn_started = ? WHERE name = ?", (self._now(), name))
 
     def hands(self) -> dict[str, HandRow]:
         return {row[0]: HandRow(*row) for row in self._read(f"{_HAND} ORDER BY name")}

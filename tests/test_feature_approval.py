@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, approval, asks, features, ops, planning, queue, review, stalls, versions
+from deckhand import answers, approval, asks, features, ops, planning, queue, review, settings, stalls, versions
 from deckhand.features import FEATURE_LABEL, Phase
 from deckhand.ops import create_id
 from deckhand.records import Record, content_hash
@@ -22,6 +22,7 @@ TEAM = ["--team-key", "ACME"]
 
 def setup(store: FakeStore | None = None, unsaved: tuple[str, ...] = ()) -> FakeStore:
     store = store if store is not None else FakeStore()
+    settings.put(store, "ACME", settings.Settings())
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
     feature = load(store)
@@ -81,7 +82,20 @@ def approve_everything(store: FakeStore) -> None:
 
 
 def reapprove(store: FakeStore) -> None:
-    decided(store, "feature-approval", P1, "Approve", [s["id"] for s in load(store).live])
+    decided(store, "feature-approval", P1, "Approve", [features.anchor(store, load(store))["id"]])
+
+
+# The person can approve the feature while the engine launches a story's first draft hand.
+def approved_while_drafting() -> FakeStore:
+    store = setup()
+    reviewed(store)
+    mapped(store, "s1")
+    mapped(store, "s2")
+    story = features.story(store, load(store), "ACME-1")
+    store.put_record("s1", asks.hand_start(story, store.records("s1"), queue.DRAFT_HAND))
+    reapprove(store)
+    assert features.phase(load(store)) is Phase.BUILDING
+    return store
 
 
 def test_approval_gaps_lists_each_missing_decision():

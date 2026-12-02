@@ -115,7 +115,7 @@ def started(story: dict) -> bool:
 
 
 def _story(story: dict, hand: Hand | None) -> str:
-    if hand is not None:
+    if hand is not None and (hand.holds or story.get("mine") is not False):
         return WORKING if hand.holds else STOPPED
     if story.get("mine") is False:
         return TEAM
@@ -131,7 +131,7 @@ def classify(status: dict, hands: dict[str, Hand], today: float | None = None) -
     found[NEEDS] = [
         Entry(NEEDS, text(i, "ref"), by_ref.get(text(i, "ref"), {}), i, hands.get(text(i, "ref"))) for i in items
     ]
-    for story in stories:
+    for story in [*stories, *dicts(status, "team_stories")]:
         ref, hand = text(story, "ref"), hands.get(text(story, "ref"))
         if text(story, "state") == DONE:
             done = timestamp(text(story, "completed_at"))

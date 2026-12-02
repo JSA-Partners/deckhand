@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, features, fleet, git, inputs, ops, planning, spikes, tiers, versions
+from deckhand import answers, claims, crew, features, fleet, git, inputs, ops, planning, spikes, tiers, versions
 from deckhand.linear.client import LinearError
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal, register, team_key
@@ -25,7 +25,10 @@ SHAPE = {
     "new_here": "what is new to this codebase, a list of strings",
     "tier": f"the highest that applies, one of {_TIERS}",
     "state_chart": "the story's states and the moves between them, required at tiers 2 and 3, empty otherwise",
-    "after_merge": "optional, the chores to do once the story merges, a list of strings",
+    "after_merge": (
+        "optional, chores to do in the development environment once the story merges, a list of strings; "
+        "a release or deploy to production is its own story"
+    ),
     "decisions": 'optional, the decision items, a list of objects {"item": text, "draft": your answer}',
     "missed_by": f"after approval, the planning step that missed this story, one of {', '.join(MISSED_BY)}",
     "cuts": "after approval, the key of a story this one replaces",
@@ -160,7 +163,7 @@ def _story_id(feature: features.Feature, key: str) -> str:
 def _check_discovery(feature: features.Feature, entries: list[dict]) -> None:
     held = {s["id"] for s in feature.stories}
     keys = {e["key"] for e in entries}
-    approved = any(feature.approved(s) for s in feature.live)
+    approved = feature.approved_once
     for entry in entries:
         key = entry["key"]
         new = _story_id(feature, key) not in held
@@ -191,7 +194,7 @@ def _discovery(entry: dict) -> dict:
 @register("stories")
 class Stories:
     def __init__(self, store: Store | None = None, runner: git.Runner = git.run) -> None:
-        self._stores = Stores(app=store)
+        self._stores = Stores(app=store, person=store)
         self._runner = runner
 
     def _store_for_run(self) -> Store:
@@ -204,7 +207,7 @@ class Stories:
             asked -= {spikes.key_of(project, document) for document in spikes.answered(store, feature)}
         if not asked:
             return
-        read = fleet.sessions(self._runner)
+        read = fleet.read(self._runner)
         if read.note:
             raise Refusal(read.note)
         for key, session in sorted(fleet.spikes(read.sessions).items()):
@@ -214,9 +217,7 @@ class Stories:
     def context(self, args: list[str]) -> None:
         parsed = _parse(args)
         store = self._store_for_run()
-        feature = features.open_feature(store, team_key(parsed))
-        if feature is None:
-            raise Refusal("no feature is open")
+        feature = crew.planned(store, team_key(parsed), claims.here(self._stores.person))
         facts = {
             "feature": feature.project["name"],
             "stories": len(feature.stories),
@@ -244,9 +245,7 @@ class Stories:
         _check_graph(entries)
         store = self._store_for_run()
         team = team_key(parsed)
-        feature = features.open_feature(store, team)
-        if feature is None:
-            raise Refusal("no feature is open")
+        feature = crew.planned(store, team, claims.here(self._stores.person))
         self._refuse_running_spike(store, feature)
         known = store.repository_labels(team)
         for entry in entries:

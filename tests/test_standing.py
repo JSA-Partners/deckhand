@@ -148,6 +148,11 @@ def test_a_teammates_story_with_a_hand_here_or_an_item_is_this_persons():
     assert kinds(waiting, {})[0] == (standing.NEEDS, "ACME-20")
 
 
+def test_a_teammates_story_whose_hand_here_was_stopped_is_theirs():
+    hands = standing.live([session("x", "ACME-20", state="stopped", status=None)])
+    assert kinds(teammates(), hands)[0] == (standing.TEAM, "ACME-20")
+
+
 def test_a_stale_state_reads_stale_on_every_view():
     status = quiet() | {"written_at": at(5), "stale_since": at(1)}
     quiet_line, line, _ = counts_on_every_view(status)

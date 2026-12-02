@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import IO, Protocol
 
 from deckhand import (
+    __version__,
     acts,
     answers,
     budget,
@@ -23,6 +24,8 @@ from deckhand import (
     shown,
     spikes,
     status,
+    upgrade,
+    wakes,
     watch,
 )
 from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Resume, Stop
@@ -80,9 +83,9 @@ class Works(Protocol):
 
 def _stories(facts: Facts) -> Stories | None:
     found = facts.reading
-    if found is None or found.feature is None or found.me is None:
+    if found is None or not found.worked or found.me is None:
         return None
-    live = found.feature.live
+    live = [s for feature in found.worked for s in feature.live]
     names = {s["id"]: fleet.hand_name(s["identifier"]) for s in live}
     finished = frozenset(names[s["id"]] for s in live if s["state"] in features.FINISHED)
     mine = frozenset(names[s["id"]] for s in live if s["assignee"] in (None, found.me))
@@ -105,11 +108,13 @@ class Engine:
         self._state, self._fleets, self._linear, self._worker = state, fleets, linear, worker
         self._clock, self._pid = clock, pid if pid is not None else os.getpid()
         self._runner = runner
+        self._first, self._legacy = upgrade.start(state, self._iso(clock()), runner)
         self._woke = clock()
         self._slept: float | None = None
         self._ticked: float | None = None
         self._beat = self._reconciled = float("-inf")
         self._newest: Linked | None = None
+        self._newer: str | None = None
         self._good: Linked | None = None
         self._reading: reading.Reading | None = None
         self._lines = Lines()
@@ -152,6 +157,7 @@ class Engine:
         read, good = self._fleets.latest(), self._good
         if read is None or good is None or good.stores is None:
             return
+        read = fleet.claimed(read, hands, good.local.operator)
         due = now - self._reconciled >= RECONCILE_EVERY
         self._idle = idle.idle(read, hands, self._state.pending(), now, self._woke)
         fresh = self._fresh_records(good) if due else None
@@ -166,7 +172,7 @@ class Engine:
             self._reconcile(good, now_facts)
         quiet, slots, resuming = shown.held(now_facts, frozenset(self._holding | self._settled()))
         if changed or linked or fresh is not None or self._shown.moved(read, quiet, self._idle, slots):
-            stale = self._iso(now) if self._newest is not None and self._newest.error else None
+            stale = (self._iso(now), self._newest.code) if self._newest is not None and self._newest.error else None
             found = self._shown.read(good, read, hands, self._idle, quiet, (slots, resuming), self._limit(now), stale)
             if found is not None:
                 self._reading = self._held(found, good)
@@ -184,11 +190,11 @@ class Engine:
         newest = self._linear.latest()
         if newest is None or newest is self._newest:
             return False
-        self._newest = newest
+        self._newest, self._newer = newest, upgrade.newer(upgrade.ROOT, __version__)
         if not newest.error:
             self._good, self._reading = newest, self._held(newest.reading, newest)
             return True
-        self._shown.stale(self._iso(now))
+        self._shown.stale(self._iso(now), newest.code)
         return False
 
     def _limit(self, now: float) -> str | None:
@@ -241,9 +247,11 @@ class Engine:
             configured=good is not None and good.configured,
             idle=self._idle,
             readable=self._newest is not None and not self._newest.error and not self._budget.limited(now),
-            posted=self._state.posted(),
+            posted=self._state.posted(hands),
             mirrored=self._mirrored(),
             asked=_asked(self._reading),
+            prompted=self._state.keyed(wakes.PROMPTED),
+            outbox=good.stores("app").waiting() if good is not None and good.stores is not None else 0,
         )
 
     def _mirrored(self) -> dict[str, str]:
@@ -251,13 +259,15 @@ class Engine:
 
     def _held(self, found: Reading | None, good: Linked) -> Reading | None:
         before = self._reading
-        if found is None or before is None or good.stores is None:
+        if found is None or before is None or good.stores is None or found.me is None:
             return found
         try:
-            kept = mirror.leaving(before.held, found.held, good.stores("app").records, self._mirrored())
+            kept = mirror.leaving(
+                [*before.held, *before.leaving], found.held, good.stores("app").records, self._mirrored(), found.me
+            )
         except Refusal:
             return found
-        return replace(found, chores=[*found.chores, *kept]) if kept else found
+        return replace(found, leaving=kept) if kept else found
 
     def _fresh_records(self, good: Linked) -> dict[str, list[Record]] | None:
         held = self._reading.held if self._reading is not None else []
@@ -265,7 +275,7 @@ class Engine:
         if not stories or good.stores is None:
             return None
         try:
-            fresh = {s["id"]: good.stores("app").records(s["id"]) for s in stories}
+            fresh = {s["id"]: features.owned(s, good.stores("app").records(s["id"])) for s in stories}
         except Refusal:
             return None
         kept = {s["id"]: feature.records.get(s["id"], []) for feature in held for s in feature.stories}
@@ -276,21 +286,21 @@ class Engine:
         held = self._reading
         if held is None:
             return
-        feature = replace(held.feature, records=fresh) if held.feature is not None else None
-        self._reading = replace(held, feature=feature, chores=[replace(f, records=fresh) for f in held.chores])
+        self._reading = held.mapped(lambda feature: features.refreshed(feature, fresh))
 
     def _reconcile(self, good: Linked, facts: Facts) -> None:
         assert good.stores is not None
         store = good.stores("app")
         try:
-            found = reconcile(facts, store)
+            self._reading = upgrade.settle(store, self._reading, self._first)
+            found = reconcile(replace(facts, reading=self._reading), store)
         except (LinearError, Refusal) as error:
             self._lines.say("reconcile", f"cannot reconcile: {problem(error)}")
             return
         self._lines.clear("reconcile")
-        self._lines.settle(facts.read, _stories(facts))
+        self._lines.settle(facts.read, _stories(facts), facts.outbox, facts.now)
         for action in found:
-            if self._lines.backing_off(action, facts.now):
+            if self._lines.backing_off(action, facts.now) or (self._newer and isinstance(action, Launch | Resume)):
                 continue
             if isinstance(action, HOLDS):
                 self._holding.add(action.name)
@@ -302,6 +312,10 @@ class Engine:
         self._linear.poke()
 
     def note(self) -> str:
+        restart = upgrade.RESTART.format(new=self._newer, old=__version__) if self._newer else ""
+        return "; ".join(line for line in (restart, self._note(), *self._legacy) if line)
+
+    def _note(self) -> str:
         newest = self._newest
         paused = budget.phrase(self._budget, self._clock())
         if paused:
@@ -330,7 +344,7 @@ class Engine:
         said: list[str] = []
         try:
             self._worker.stop()
-            read = fleet.sessions(runner)
+            read = fleet.read_with(runner, self._state.hands())
             if read.note:
                 said = [f"cannot stop the hands: {read.note}"]
             else:

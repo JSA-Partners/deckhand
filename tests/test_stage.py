@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from deckhand import asks, checks, features, implplan, queue, review, signoff, stage
+from deckhand import asks, checks, claims, features, implplan, queue, review, signoff, stage
 from deckhand.records import HAND, Record, iso
 from deckhand.review import Finding, RoundPlan
 
-STORY = {"id": "s1", "identifier": "ACME-1", "state": "In Progress"}
+STORY = {"id": "s1", "identifier": "ACME-1", "state": "In Progress", "assignee": None}
 PERSON = review.PERSON + "session-1"
 PLAN = "plan-v1"
 HEAD = "a" * 40
@@ -26,8 +26,8 @@ class Log:
         self.records.append(held)
         return held
 
-    def of(self, state: str = "In Progress") -> stage.Stage:
-        return stage.of({**STORY, "state": state}, self.records)
+    def of(self, state: str = "In Progress", approval: Record | None = None) -> stage.Stage:
+        return stage.of({**STORY, "state": state}, self.records, approval)
 
 
 def started(log: Log, kind: str = queue.STORY_HAND) -> Record:
@@ -94,10 +94,12 @@ def test_a_written_draft_is_planning():
     assert log.of() == stage.Stage(stage.PLANNING, None, draft.at)
 
 
-def test_an_approved_story_is_planning():
+def test_every_story_of_an_approved_feature_is_planning():
     log = Log()
-    approval = log.add(Record(features.APPROVAL, "s1", "f1", PERSON, {}))
-    assert log.of() == stage.Stage(stage.PLANNING, None, approval.at)
+    approval = log.add(Record(features.APPROVAL, "p1", "f1", PERSON, {}))
+    log.records.clear()
+    assert log.of(approval=approval) == stage.Stage(stage.PLANNING, None, approval.at)
+    assert log.of() == stage.Stage(stage.DRAFTING, None, None)
 
 
 def test_a_story_hand_is_planning_since_it_started():
@@ -265,7 +267,7 @@ def test_a_void_sign_off_is_not_merging():
     branch_round(log, 1, [])
     summary = summarized(log)
     sign = signed(log)
-    log.add(signoff.void_record("s1", sign, "checks failed: lint"))
+    log.add(signoff.void_record("s1", sign, "checks failed: lint", signoff.CHECKS_FAILED))
     assert log.of() == stage.Stage(stage.SIGN_OFF, None, summary.at)
 
 
@@ -301,3 +303,22 @@ def test_a_done_story_is_merged_with_no_time():
 def test_as_data_carries_the_round_alone():
     assert stage.as_data(stage.Stage(stage.PLAN_REVIEW, 2, "t")) == {"name": "plan review", "round": 2, "since": "t"}
     assert stage.as_data(stage.Stage(stage.BUILDING, None, "t")) == {"name": "building", "round": None, "since": "t"}
+
+
+def on_tenure(records: list[Record], tenure: int) -> list[Record]:
+    claim = Record(claims.KIND, "s1", "viewer-1", "agent:engine", {"by": "viewer-1", claims.TENURE: tenure})
+    kinds = (implplan.PURPOSE, review.KIND, checks.KIND, signoff.SUMMARY)
+    return [claim, *(replace(r, data=r.data | {claims.TENURE: 1}) if r.kind in kinds else r for r in records)]
+
+
+def test_a_story_back_on_a_new_tenure_with_an_unchanged_head_reviews_its_branch_again():
+    log = Log()
+    built(log)
+    checked(log)
+    branch_round(log, 1, [])
+    summarized(log)
+    story = {**STORY, "assignee": "viewer-1"}
+    assert stage.of(story, features.owned(story, on_tenure(log.records, 1))).name == stage.SIGN_OFF
+    back = features.owned(story, on_tenure(log.records, 2))
+    assert stage.of(story, back).name == stage.PLANNING
+    assert review.counted(back, "s1:branch")[0] == []

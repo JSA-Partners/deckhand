@@ -16,14 +16,16 @@ from deckhand import (
     inputs,
     ops,
     order,
+    reassign,
     review,
     review_gaps,
+    settings,
     spec,
     tiers,
     versions,
 )
 from deckhand.features import Phase
-from deckhand.policy import Policy
+from deckhand.policy import ORIGIN, UNSET, Policy
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.store import Store
@@ -40,7 +42,7 @@ MESSAGE_RULE = (
     "the commit message takes a conventional subject under 72 characters, a blank line before any body, and no trailer"
 )
 WORKTREE = "worktree"
-DEFAULT_BASE = "origin/HEAD"
+DEFAULT_BASE = ORIGIN
 
 
 def parse(args: list[str], usage: str) -> dict:
@@ -136,15 +138,13 @@ class StoryStep:
 
     def _story(self, ref: str, team_key: str) -> tuple[features.Feature, dict, Policy, Path]:
         store = self._store_for_run()
-        feature = features.open_feature(store, team_key)
-        if feature is None:
-            raise Refusal("no feature is open")
+        feature = features.owning(store, team_key, ref)
         current = features.phase(feature)
         if current is not Phase.BUILDING:
             raise Refusal(f"{features.describe(feature.project)} is {current.value}, not building; approve it first")
         story = features.story(store, feature, ref)
         clone = self._clone(story["labels"])
-        policy = Policy.load(clone)
+        policy = settings.policy(Policy.load(clone, self._runner), settings.read(store, team_key)[0])
         if policy.repository_label not in story["labels"]:
             raise Refusal(
                 f"{story['identifier']} belongs to another repository; this clone is {policy.repository_label}"
@@ -175,6 +175,8 @@ class Build(StoryStep):
         parsed = parse(args, USAGE)
         if len(parsed["words"]) != 1:
             raise Refusal(f"build takes one story REF; {USAGE}")
+        if not parsed["json"]:
+            inputs.name_folder()
         merged = self.merged(parsed["words"][0], team_key(parsed))
         if merged is not None:
             print(merged)
@@ -183,8 +185,9 @@ class Build(StoryStep):
         at = self.locate(parsed["words"][0], team_key(parsed))
         story, policy, clone, records = at.story, at.policy, at.clone, at.records
         level = versions.tier(records, story["id"])
-        plan = store.document(ops.create_id(story["id"], implplan.PURPOSE))
-        branch = branch_of(records, story) or story["branch_name"]
+        held = implplan.held(records, story) is not None
+        plan = store.document(ops.create_id(story["id"], implplan.PURPOSE)) if held else None
+        branch = branch_of(records, story) or reassign.branch(story, records) or story["branch_name"]
         approved = spec.gather(store, at.feature, story)
         facts = {
             "story": story["identifier"],
@@ -223,7 +226,7 @@ class Build(StoryStep):
         elif message is not None:
             self._commit(at, message)
         elif action == "sync":
-            sync(_worktree_of(at), story["identifier"], self._runner)
+            sync(_worktree_of(at), story["identifier"], self._runner, branch=branch_of(at.records, story))
         else:
             self._push(feature, story, clone)
 
@@ -244,7 +247,7 @@ class Build(StoryStep):
 
     def _push(self, feature: features.Feature, story: dict, clone: Path) -> None:
         records = feature.records.get(story["id"], [])
-        plan = versions.held(records, implplan.PURPOSE, story["id"])
+        plan = implplan.held(records, story)
         if plan is None or not review.cleared(records, story["id"], "plan", plan.version):
             raise Refusal(
                 f"the plan review of {story['identifier']} has not stopped clean at the current plan;"
@@ -260,29 +263,38 @@ class Build(StoryStep):
         if git.merge_base(path, "HEAD", DEFAULT_BASE, self._runner) == git.head(path, self._runner):
             raise Refusal(f"{branch} has no commits beyond {DEFAULT_BASE}; commit the work first")
         repo = gh.repo_name(clone, self._runner)
+        claims.owned_now(self._store_for_run(), story, self.viewer())
         git.push(path, branch, self._runner)
         title = f"{story['identifier']} {story['title']}"
-        found = gh.ensure_draft_pr(branch, repo, title, f"Draft for {story['identifier']}.", self._runner)
+        found = gh.ensure_pr(branch, repo, title, f"Draft for {story['identifier']}.", True, self._runner)
         print(f"done: pushed {branch} and opened the draft pull request {found['url']}")
 
 
-def sync(path: Path, ref: str, runner: git.Runner, leave: str | None = None) -> None:
+def sync(path: Path, ref: str, runner: git.Runner, leave: str | None = None, branch: str | None = None) -> None:
     if git.dirty(path, runner):
         raise Refusal(
             f"{path} has uncommitted changes; {leave or f'run build apply {ref} commit --message FILE first'}"
         )
-    conflicts = git.merge_from(path, DEFAULT_BASE, runner)
+    git.fetch_unnested(path, runner)
+    moved = f"origin/{branch}" if branch and git.remote_branch(path, branch, runner) else None
+    if moved and not git.is_ancestor(path, moved, "HEAD", runner):
+        _merge(path, ref, moved, runner, leave, f", then run build apply {ref} sync again")
+    _merge(path, ref, DEFAULT_BASE, runner, leave)
+
+
+def _merge(path: Path, ref: str, source: str, runner: git.Runner, leave: str | None, then: str = "") -> None:
+    conflicts = git.merge_from(path, source, runner)
     if conflicts and leave:
         git.abort_merge(path, runner)
     if conflicts:
-        fix = leave or f"resolve the markers, then run build apply {ref} commit --message FILE"
-        raise Refusal(f"merging {DEFAULT_BASE} into {ref} conflicts in {', '.join(conflicts)}; {fix}")
-    print(f"done: merged {DEFAULT_BASE} into {ref} at {git.head(path, runner)}")
+        fix = leave or f"resolve the markers, then run build apply {ref} commit --message FILE{then}"
+        raise Refusal(f"merging {source} into {ref} conflicts in {', '.join(conflicts)}; {fix}")
+    print(f"done: merged {source} into {ref} at {git.head(path, runner)}")
 
 
 def require_base(clone: Path, runner: git.Runner) -> None:
     if runner(["git", "rev-parse", "--verify", "--quiet", DEFAULT_BASE], clone, None).returncode != 0:
-        raise Refusal("origin/HEAD is not set in this clone; run git remote set-head origin --auto")
+        raise Refusal(UNSET)
 
 
 def fetch_origin(clone: Path, runner: git.Runner) -> None:
@@ -294,7 +306,7 @@ def fetch_origin(clone: Path, runner: git.Runner) -> None:
 
 
 def worktree_branch(story: dict, records: list[Record]) -> str:
-    branch = branch_of(records, story) or story["branch_name"]
+    branch = branch_of(records, story) or reassign.branch(story, records) or story["branch_name"]
     if not branch:
         raise Refusal(f"{story['identifier']} has no branch name in Linear")
     if branch == "planning":
@@ -302,9 +314,12 @@ def worktree_branch(story: dict, records: list[Record]) -> str:
     return branch
 
 
-def make_worktree(store: Store, story: dict, clone: Path, branch: str, runner: git.Runner) -> Path:
+def make_worktree(store: Store, story: dict, clone: Path, branch: str, runner: git.Runner, backup: str = "") -> Path:
     fetch_origin(clone, runner)
-    path = git.worktree_add(clone, branch, DEFAULT_BASE, runner)
+    base = f"origin/{branch}" if git.remote_branch(clone, branch, runner) else DEFAULT_BASE
+    if backup:
+        reassign.set_aside(clone, branch, base, backup, runner)
+    path = git.worktree_add(clone, branch, base, runner)
     ops.ensure_record(store, story["id"], Record(WORKTREE, story["id"], branch, "agent:build", {"branch": branch}))
     return path
 

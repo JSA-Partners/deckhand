@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, asks, config, features, fleet, launch, spikes, startable
+from deckhand import answers, asks, config, features, fleet, launch, policy, spikes, startable
+from deckhand.features import FEATURE_LABEL
+from deckhand.ops import create_id
 from deckhand.planning import save_section
 from deckhand.policy import Policy
 from deckhand.records import HAND, Record
@@ -13,6 +16,7 @@ from deckhand.steps.hand import Hand
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import default_path
 from deckhand.store.state import HandRow, LocalState
+from tests.origin import publish
 from tests.shell import Shell, row
 from tests.test_feature_approval import P1, approve_everything, expect, setup
 from tests.test_feature_approval import decided as answered
@@ -21,6 +25,7 @@ from tests.test_step_stories import setup as empty_feature
 
 ME = "viewer-1"
 TEAM = ["--team-key", "ACME"]
+WIDGETS = 'repository_label = "widgets"\n'
 
 
 @pytest.fixture(autouse=True)
@@ -32,8 +37,8 @@ def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def clone(tmp_path: Path) -> Path:
     path = tmp_path / "widgets"
-    (path / ".claude").mkdir(parents=True)
-    (path / ".claude" / "deckhand.toml").write_text('repository_label = "widgets"\n')
+    publish(path, {policy.FILE: WIDGETS})
+    (path / policy.FILE).write_text(WIDGETS)
     configure(path, 1)
     return path
 
@@ -94,6 +99,24 @@ def test_context_shows_live_hands(clone: Path, capsys: pytest.CaptureFixture[str
     assert capsys.readouterr().out.splitlines() == ["live: hand-ACME-1 working"]
     hand(store, Shell(fleet_fails=True)).context(TEAM)
     assert "the fleet read failed" in capsys.readouterr().out
+
+
+def test_context_shows_a_resumed_hand_under_a_title_of_its_own(clone: Path, capsys: pytest.CaptureFixture[str]):
+    with LocalState(default_path()) as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", "story", "/w")
+        rows.launched("hand-ACME-1", "07fc8010")
+    titled = row("ACME-1", "working", "busy") | {"id": "07fc8010", "name": "acme-1 plan", "sessionId": "07fc-uuid"}
+    hand(building(), Shell(titled)).context(TEAM)
+    assert capsys.readouterr().out.splitlines() == ["live: hand-ACME-1 working"]
+
+
+def test_context_says_the_hand_rows_could_not_be_read(clone: Path, capsys: pytest.CaptureFixture[str]):
+    default_path().mkdir(parents=True)
+    hand(building(), Shell(row("ACME-1", "working", "busy"))).context(TEAM)
+    [note, *_] = capsys.readouterr().out.splitlines()
+    assert note == f"the hand rows could not be read: {default_path().name} in the state folder " + (
+        f"{default_path().parent} cannot be opened"
+    )
 
 
 QUESTION = "Does the queue keep order?"
@@ -260,3 +283,40 @@ def test_a_draft_hand_waits_until_each_decision_item_of_its_story_is_answered(cl
     assert feature is not None
     found = startable.startable(store, feature, ME, clones)
     assert [(w.story["identifier"], w.kind) for w in found] == [("ACME-1", "draft"), ("ACME-2", "draft")]
+
+
+class CountingStore(FakeStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.viewers = 0
+
+    def viewer(self) -> dict:
+        self.viewers += 1
+        return super().viewer()
+
+
+def two_features() -> CountingStore:
+    store = CountingStore()
+    store.add_repository_label("ACME", "widgets")
+    for name, lead in (("Alpha", "viewer-2"), ("Beta", ME)):
+        project = create_id(f"ACME:{name}", "feature")
+        store.create_project(project, "ACME", name, "", [FEATURE_LABEL])
+        store.set_project_dates(project, "2026-11-16", "2026-11-23")
+        store.set_project_lead(project, lead)
+    return store
+
+
+def test_spike_picks_the_feature_i_own_before_the_engine_has_a_snapshot(clone: Path, tmp_path: Path):
+    store, shell = two_features(), Shell()
+    Hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+    key = spikes.key(create_id("ACME:Beta", "feature"), QUESTION)
+    assert [row_.name for row_ in wanted().values()] == [f"spike-{key}"]
+    assert shell.launches() == []
+    assert store.viewers == 1
+
+
+def test_context_names_the_feature_i_own_before_the_engine_has_a_snapshot(capsys: pytest.CaptureFixture[str]):
+    store = two_features()
+    Hand(store, Shell()).context([*TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["feature"] == "Beta"
+    assert store.viewers == 1

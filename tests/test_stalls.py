@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, features, implplan, queue, stalls
+from deckhand import asks, features, implplan, queue, signoff, stalls
 from deckhand.fleet import Fleet
 from deckhand.policy import Policy
 from deckhand.records import HAND, Record, iso
 from deckhand.store.fake import FakeStore
 from tests.test_implplan import manifest
-from tests.test_queue import ME, alpha, asked, hand, kinds, started, waiting
+from tests.test_queue import ME, alpha, asked, checks_voided, hand, kinds, started, waiting
 from tests.test_step_build import repo, state
 from tests.test_step_signoff import ready, sign
 
@@ -156,11 +156,21 @@ def test_second_signoff_due_is_waiting_not_stalled(
     assert stalls.stalled(story, later, None, "story") and stalls.auto_restart(later, "story", None)
 
 
-def idle_items(store: FakeStore, idle: frozenset[str], restarts: dict[str, int]) -> list[queue.Item]:
+def idle_items(
+    store: FakeStore, idle: frozenset[str], restarts: dict[str, int], failures: dict[str, int] | None = None
+) -> list[queue.Item]:
     feature = features.open_feature(store, "ACME")
     blocked = Fleet([hand("ACME-1", "blocked", "busy", None, iso(1795000000500))])
     found = queue.items(
-        store, "ACME", feature, ME, blocked, lambda story: Policy("widgets"), restarts=restarts, idle=idle
+        store,
+        "ACME",
+        feature,
+        ME,
+        blocked,
+        lambda story: Policy("widgets"),
+        restarts=restarts,
+        failures=failures,
+        idle=idle,
     )
     return [i for i in found if i.kind == stalls.STALLED]
 
@@ -172,6 +182,32 @@ def test_an_idle_hand_past_its_one_restart_is_a_stalled_item():
     assert item.lines[1:] == ["its hand is idle, and no record is new since it last started"]
     assert idle_items(store, frozenset(), {"ACME-1": 1}) == []
     assert idle_items(store, frozenset({"ACME-1"}), {"ACME-1": 0}) == []
+
+
+def test_an_idle_hand_after_a_failed_turn_is_stalled_only_past_its_failure_nudges():
+    store = alpha()
+    started(store, "s1")
+    idle = frozenset({"ACME-1"})
+    assert [len(idle_items(store, idle, {"ACME-1": 1}, {"ACME-1": n})) for n in (0, 1, 2, 3)] == [1, 0, 0, 1]
+
+
+def test_a_dead_hand_with_a_failed_turn_and_a_spent_restart_reaches_the_person():
+    store = alpha()
+    started(store, "s1")
+    feature = features.open_feature(store, "ACME")
+    for status in ("failed", "stopped"):
+        dead = Fleet([hand("ACME-1", status, None)])
+        found = queue.items(
+            store,
+            "ACME",
+            feature,
+            ME,
+            dead,
+            lambda story: Policy("widgets"),
+            restarts={"ACME-1": 1},
+            failures={"ACME-1": 1},
+        )
+        assert [i.kind for i in found if i.kind == stalls.STALLED] == [stalls.STALLED]
 
 
 def test_an_idle_hand_waiting_on_the_person_is_not_stalled():
@@ -189,3 +225,31 @@ def test_a_done_story_never_gets_a_stalled_item():
     assert [i.ref for i in stalled_items(store, {"ACME-1": 1})] == ["ACME-1"]
     store.set_issue_state("s1", "Done")
     assert stalled_items(store, {"ACME-1": 1}) == []
+
+
+def test_a_hand_waiting_on_a_re_sign_is_not_stalled():
+    store = alpha()
+    checks_voided(store)
+    started(store, "s1")
+    story, records = store.issue("s1") | {"state": "In Review"}, store.records("s1")
+    assert signoff.resign_due(records, "s1", "c2") is not None
+    assert stalls.waiting(story, records, second=False)
+    assert not stalls.stalled(story, records, None, "story")
+
+
+def test_a_bare_not_yet_keeps_the_sign_off_with_the_person_and_never_stalls_the_hand(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    started(store, "s1")
+    sign(store, repo, state, capsys, signoff.NOT_YET)
+    records = store.records("s1")
+    assert not signoff.current(records, "s1", "c2")
+    assert asks.wake_due(records, "s1") is None
+    assert idle_items(store, frozenset({"ACME-1"}), {"ACME-1": 1}) == []
+    [item] = waiting(store)
+    assert (item.kind, item.next) == (signoff.KIND, ["/deckhand:signoff ACME-1"])
+    sign(store, repo, state, capsys, "Split the migration out.")
+    woken = asks.wake_due(store.records("s1"), "s1")
+    assert woken is not None and woken.data["note"] == "Split the migration out."
+    assert waiting(store) == []

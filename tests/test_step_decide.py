@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -9,20 +10,24 @@ from deckhand import (
     answers,
     asks,
     chores,
+    crew,
     decisions,
     features,
     implplan,
+    ops,
     planning,
+    queue,
     review,
     spec,
     stalls,
     versions,
+    wakes,
     watch,
 )
 from deckhand.credentials import Credentials
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
-from deckhand.records import HAND, Record
+from deckhand.records import HAND, Record, content_hash, iso
 from deckhand.step import Refusal
 from deckhand.steps.after import After
 from deckhand.steps.decide import Decide
@@ -30,6 +35,7 @@ from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
+from tests.test_chores import opened_next
 from tests.test_feature_approval import approve_everything, mapped, reviewed, setup
 from tests.test_implplan import manifest
 from tests.test_queue import alpha, started
@@ -104,10 +110,9 @@ def test_pending_question_round_trips_through_context_and_apply(state: Path, cap
         state,
     )
     step.apply([nonce, *TEAM])
-    for story in ("s1", "s2"):
-        [record] = [r for r in store.records(story) if r.kind == "feature-approval"]
-        assert (record.version, record.author) == (version, "person:sess")
-        assert record.data["by"] == "viewer-1"
+    [record] = [r for r in store.records("s1") if r.kind == "feature-approval"]
+    assert (record.version, record.author) == (version, "person:sess")
+    assert record.data["by"] == "viewer-1"
     assert store.records("x1") == []
     assert not decisions.pending_path(nonce, state).exists()
 
@@ -245,9 +250,9 @@ def test_an_item_outside_the_map_or_with_two_drafts_is_refused(state: Path):
 @pytest.mark.parametrize(
     "args,match",
     [
-        (["feature-approval", "p9"], "p9 is not the open feature"),
+        (["feature-approval", "p9"], "^p9 is not a feature of ACME$"),
         (["feature-approval", P1, "--story", "s1"], "--story applies only to decision-item"),
-        (["lean", "ACME-3"], "ACME-3 is not a story of Alpha"),
+        (["lean", "ACME-3"], "^ACME-3 is not a story of any feature of ACME$"),
         (["decision-item", "Keep it"], "decision-item needs at least one --story"),
         (["feature-approval", P1, "--version", "v1"], "unknown argument --version"),
     ],
@@ -323,7 +328,7 @@ def test_a_stalled_item_asks_through_decide(state: Path, capsys: pytest.CaptureF
     Decide(store).context(["stalled", "ACME-1", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
-    text = "ACME-1: its hand stopped and has written nothing since it last started. Restart it?"
+    text = "ACME-1: its hand has written nothing since it last started. Restart it?"
     assert asked["question"].startswith(text + " [")
     assert [o["label"] for o in asked["options"]] == ["Restart", "Leave it stopped"]
     record_answer(state, asked, "Leave it stopped")
@@ -335,6 +340,27 @@ def test_a_stalled_item_asks_through_decide(state: Path, capsys: pytest.CaptureF
         Decide(store).context(["stalled", "ACME-1", *TEAM, "--json"])
     with pytest.raises(Refusal, match="ACME-2 has no hand started"):
         Decide(store).context(["stalled", "ACME-2", *TEAM, "--json"])
+
+
+def test_leaving_a_stalled_draft_hand_drops_its_draft_on_every_machine(state: Path, capsys):
+    from tests.test_crew import owned
+    from tests.test_drafts import added, claimed, plain
+
+    store = owned()
+    other = added(store)
+    claimed(store, "viewer-1", queue.DRAFT_HAND)
+    started(store, "s3", queue.DRAFT_HAND)
+    assert plain(store) == plain(other) == ["ACME-3: its draft is being written"]
+    [start] = [r for r in store.records("s3") if r.kind == asks.HAND_START]
+    nonce = asked_as(store, capsys, state, ["stalled", "ACME-3"], "Leave it stopped")
+    store.writes.clear()
+    Decide(store).apply([nonce, *TEAM])
+    assert store.writes == [
+        ("put_record", "s3", stalls.STALLED, "s3"),
+        ("put_record", "s3", queue.DROPPED_DRAFT, "s3"),
+    ]
+    assert [r.version for r in other.records("s3") if r.kind == queue.DROPPED_DRAFT] == [start.at]
+    assert plain(store) == plain(other) == []
 
 
 @pytest.mark.parametrize("kind", ["stalled", "config-edit"])
@@ -397,10 +423,25 @@ def test_decide_apply_makes_no_linear_write_for_a_mirror(state: Path, capsys):
     record_answer(state, shown["tool_input"]["questions"][0], "Approve")
     store.writes.clear()
     Decide(store).apply([shown["nonce"], *TEAM])
-    assert store.writes == [("put_record", s, "feature-approval", P1) for s in ("s1", "s2")]
-    for story in ("s1", "s2"):
-        [record] = [r for r in store.records(story) if r.kind == "feature-approval"]
-        assert (record.data["by"], record.data["name"]) == ("viewer-1", "viewer-1")
+    assert store.writes == [("put_record", "s1", "feature-approval", P1)]
+    [record] = [r for r in store.records("s1") if r.kind == "feature-approval"]
+    assert (record.data["by"], record.data["name"]) == ("viewer-1", "viewer-1")
+
+
+def test_approval_is_written_once_on_the_anchor(state: Path, capsys):
+    store = approved_ready()
+    store.relate("s2", "s1")
+    reviewed(store)
+    Decide(store).context(["feature-approval", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], "Approve")
+    store.writes.clear()
+    Decide(store).apply([shown["nonce"], *TEAM])
+    assert store.writes == [("put_record", "s2", "feature-approval", P1)]
+    assert [r for r in store.records("s1") if r.kind == "feature-approval"] == []
+    assert capsys.readouterr().out == f"done: recorded feature-approval for {P1} on ACME-2 Receipts\n"
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None and (features.phase(feature), feature.reapproval_due) == (features.Phase.BUILDING, False)
 
 
 def test_make_it_a_story_opens_a_parked_feature_named_for_the_chore(state: Path, capsys):
@@ -437,3 +478,332 @@ def test_make_it_a_story_opens_a_parked_feature_named_for_the_chore(state: Path,
     assert after is not None and after.project["id"] == P1
     assert versions.feature_version(store, after) == version
     assert [p["id"] for p in features.parked(store, "ACME")] == [id]
+
+
+class Logged(FakeStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.log: list[str] = []
+
+    def project(self, id: str) -> dict | None:
+        self.log.append("project")
+        return super().project(id)
+
+    def project_issues(self, project: str) -> list[dict]:
+        self.log.append("project_issues")
+        return super().project_issues(project)
+
+    def delete_project(self, id: str) -> None:
+        self.log.append("delete_project")
+        super().delete_project(id)
+
+    def put_record(self, issue: str, record: Record) -> int:
+        if record.kind == chores.AFTER:
+            self.log.append("record")
+        return super().put_record(issue, record)
+
+
+def made_story_dropped(state: Path, capsys) -> tuple[Logged, str]:
+    text = "Run every test under tests/ on main"
+    store = setup(Logged())
+    approve_everything(store)
+    store.put_record("s1", Record(implplan.PURPOSE, "s1", "p1", "agent:implplan", manifest(after_merge=[text])))
+    store.set_issue_state("s1", "Done")
+    store.assign("s1", store.viewer()["id"])
+    After(store).apply(["ACME-1", "person", "1", "--why", "it needs main", *TEAM])
+    story = store.issue("s1")
+    assert story is not None
+    id = chores.make_story(store, "ACME", story, 1, text, "it needs main")
+    capsys.readouterr()
+    Decide(store).context(["after-merge", "ACME-1", "--item", "1", *TEAM, "--json"])
+    asked = json.loads(capsys.readouterr().out)
+    record_answer(state, asked["tool_input"]["questions"][0], "the main run covers it")
+    store.log.clear()
+    Decide(store).apply([asked["nonce"], *TEAM])
+    return store, id
+
+
+def test_a_drop_after_a_made_story_deletes_the_empty_parked_feature(state: Path, capsys):
+    store, id = made_story_dropped(state, capsys)
+    assert store.log == ["project", "project_issues", "delete_project", "record"]
+    assert store.project(id) is None
+
+
+def test_a_drop_keeps_a_made_story_that_has_issues(state: Path, capsys):
+    store = Logged()
+    id = create_id("ACME:chore:s1:1", features.PURPOSE)
+    store.create_project(id, "ACME", "Chore: Run tests", "x")
+    store.create_issue("c1", "ACME", "Planned", "x", id, [])
+    chores.unmake_story(store, "ACME", {"id": "s1"}, 1)
+    assert store.log == ["project", "project_issues"]
+    assert store.project(id) is not None
+
+
+def prompting_spike() -> None:
+    with LocalState(default_path()) as rows:
+        rows.want("spike-k1", "k1", "", "spike", "/w/.worktrees/spike-k1")
+        rows.adopt("spike-k1", "1c8696c0", "sid-1")
+
+
+def ask_prompt(capsys: pytest.CaptureFixture[str]) -> dict:
+    capsys.readouterr()
+    Decide(FakeStore()).context(["prompt", "1c8696c0", "--json"])
+    return json.loads(capsys.readouterr().out)
+
+
+def test_done_on_a_hands_prompt_is_recorded_for_the_engine_with_no_open_feature(state: Path, capsys):
+    prompting_spike()
+    shown = ask_prompt(capsys)
+    asked = shown["tool_input"]["questions"][0]
+    assert "claude attach 1c8696c0" in asked["question"]
+    assert [o["label"] for o in asked["options"]] == ["Done", "Later"]
+    record_answer(state, asked, "Done")
+    Decide(FakeStore()).apply([shown["nonce"]])
+    found = answers.find(shown["nonce"], asked["question"], state)
+    assert found is not None
+    with LocalState(default_path()) as rows:
+        assert rows.keyed(wakes.PROMPTED) == {
+            "prompted:spike-k1": {"short": "1c8696c0", "at": iso(int(found.at * 1000))}
+        }
+    assert not decisions.pending_path(shown["nonce"], state).exists()
+
+
+def test_later_on_a_hands_prompt_records_nothing(state: Path, capsys):
+    prompting_spike()
+    shown = ask_prompt(capsys)
+    record_answer(state, shown["tool_input"]["questions"][0], "Later")
+    Decide(FakeStore()).apply([shown["nonce"]])
+    with LocalState(default_path()) as rows:
+        assert rows.keyed(wakes.PROMPTED) == {}
+    assert not decisions.pending_path(shown["nonce"], state).exists()
+
+
+def test_a_prompt_for_a_session_no_hand_runs_refuses_and_asks_nothing(state: Path):
+    prompting_spike()
+    with pytest.raises(Refusal, match="no hand runs as session 0000aaaa"):
+        Decide(FakeStore()).context(["prompt", "0000aaaa", "--json"])
+    assert not (state / decisions.PENDING).exists()
+
+
+BEA = "viewer-2"
+
+
+def asked_as(store: FakeStore, capsys, state: Path, args: list[str], answer: str) -> str:
+    Decide(store).context([*args, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], answer)
+    return shown["nonce"]
+
+
+CY = "viewer-3"
+
+
+def crewed() -> tuple[FakeStore, FakeStore]:
+    from tests.test_crew import joined
+
+    store = approved_ready()
+    approve_everything(store)
+    store.set_project_lead(P1, "viewer-1")
+    joined(store, BEA)
+    return store, store.operator(BEA, "Bea")
+
+
+def reviewed_on_the_owners_machine(store: FakeStore, tmp_path: Path) -> None:
+    from deckhand.steps.review import FeatureReview
+    from tests.test_step_review import record_round
+
+    record_round(FeatureReview(store), tmp_path)
+
+
+def approved_by_bea(store: FakeStore, other: FakeStore, state: Path, capsys) -> None:
+    from tests.test_feature_items import lines
+
+    assert lines(other, BEA) == lines(store, "viewer-1") == [[queue.REAPPROVE]]
+    capsys.readouterr()
+    nonce = asked_as(other, capsys, state, ["feature-approval", P1], "Approve")
+    other.writes.clear()
+    Decide(other).apply([nonce, *TEAM])
+    assert other.writes == [("put_record", "s1", "feature-approval", P1)]
+    for held in (store, other):
+        feature = features.of_project(held, "ACME", P1)
+        assert features.phase(feature) is features.Phase.BUILDING and not feature.reapproval_due
+        assert feature.approval is not None
+        assert (feature.approval.data["by"], feature.approval.data["name"]) == (BEA, "Bea")
+
+
+def test_a_joined_crew_member_approves_from_another_machine(state: Path, tmp_path: Path, capsys):
+    store, other = crewed()
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed_on_the_owners_machine(store, tmp_path)
+    approved_by_bea(store, other, state, capsys)
+
+
+def test_reapproval_by_a_crew_member_on_another_machine(state: Path, tmp_path: Path, capsys):
+    store, other = crewed()
+    store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
+    mapped(store, "s3")
+    ops.ensure_record(store, "s3", Record(queue.DRAFT, "s3", "d1", "agent:draft", {}))
+    ops.ensure_record(store, "s3", Record(queue.TAKEN, "s3", "d1", "agent:captain", {}))
+    reviewed_on_the_owners_machine(store, tmp_path)
+    approved_by_bea(store, other, state, capsys)
+
+
+def test_a_crew_reapproval_keeps_the_owner_of_a_leadless_feature(state: Path, tmp_path: Path, capsys):
+    from tests.test_crew import joined
+
+    store = approved_ready()
+    approve_everything(store)
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed_on_the_owners_machine(store, tmp_path)
+    capsys.readouterr()
+    nonce = asked_as(store, capsys, state, ["feature-approval", P1], "Approve")
+    Decide(store).apply([nonce, *TEAM])
+    assert features.owner(features.of_project(store, "ACME", P1))[0] == "viewer-1"
+    joined(store, BEA)
+    other = store.operator(BEA, "Bea")
+    store.set_issue_text("s1", "Orders by email", "Outcome: an order is placed.")
+    reviewed_on_the_owners_machine(store, tmp_path)
+    approved_by_bea(store, other, state, capsys)
+    for held in (store, other):
+        feature = features.of_project(held, "ACME", P1)
+        assert features.owner(feature) == ("viewer-1", "viewer-1")
+        assert (crew.role(feature, "viewer-1"), crew.role(feature, BEA)) == (crew.PLANS, crew.CREWS)
+
+
+def test_a_joiner_sees_approval_while_the_feature_is_back_in_planning(state: Path, tmp_path: Path, capsys):
+    from tests.test_crew import joined_in_planning
+    from tests.test_feature_items import lines
+
+    store = approved_ready()
+    store.set_project_lead(P1, "viewer-1")
+    joined_in_planning(store, BEA)
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed_on_the_owners_machine(store, tmp_path)
+    other = store.operator(BEA, "Bea")
+    assert features.phase(features.of_project(other, "ACME", P1)) is features.Phase.PLANNING
+    assert lines(other, BEA) == lines(store, "viewer-1") == [[queue.READY]]
+    capsys.readouterr()
+    nonce = asked_as(other, capsys, state, ["feature-approval", P1], "Approve")
+    other.writes.clear()
+    Decide(other).apply([nonce, *TEAM])
+    assert other.writes == [("put_record", "s1", "feature-approval", P1)]
+    feature = features.of_project(store, "ACME", P1)
+    assert features.phase(feature) is features.Phase.BUILDING and feature.approval is not None
+    assert (feature.approval.data["by"], feature.approval.data["name"]) == (BEA, "Bea")
+    assert crew.members(feature) == frozenset({"viewer-1", BEA})
+
+
+def test_a_non_crew_operator_cannot_approve(state: Path, tmp_path: Path, capsys):
+    from tests.test_feature_items import lines
+
+    store, _ = crewed()
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed_on_the_owners_machine(store, tmp_path)
+    outsider = store.operator(CY, "Cy")
+    assert lines(outsider, CY) == []
+    with pytest.raises(Refusal, match="^only the crew of Alpha approves it$"):
+        Decide(outsider).context(["feature-approval", P1, *TEAM])
+    capsys.readouterr()
+    nonce = asked_as(store, capsys, state, ["feature-approval", P1], "Approve")
+    outsider.writes.clear()
+    with pytest.raises(Refusal, match="^only the crew of Alpha approves it$"):
+        Decide(outsider).apply([nonce, *TEAM])
+    assert outsider.writes == []
+    assert features.of_project(store, "ACME", P1).reapproval_due
+
+
+def test_a_feature_decision_acts_on_the_feature_its_subject_names(state: Path, capsys):
+    store = approved_ready()
+    approve_everything(store)
+    store.set_project_lead(P1, "viewer-1")
+    beta = create_id("ACME:Beta", "feature")
+    store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
+    beta_feature = features.of_project(store, "ACME", beta)
+    for name in planning.SECTIONS:
+        planning.save_section(store, beta_feature, name, f"The {name} of Beta.", False)
+    mapped(store, "s3")
+    target = content_hash(features.review_text(store, features.of_project(store, "ACME", beta)))
+    clean = review.round_record(beta, "feature", review.RoundPlan(1, scoped=False, base_hash=""), target, [])
+    ops.ensure_record(store, "s3", clean)
+    ops.ensure_record(store, "s3", Record(queue.TAKEN, "s3", "d1", "agent:captain", {}))
+    nonce = asked_as(store, capsys, state, ["feature-approval", beta], "Approve")
+    store.writes.clear()
+    Decide(store).apply([nonce, *TEAM])
+    assert store.writes == [("put_record", "s3", "feature-approval", beta)]
+    assert features.phase(features.of_project(store, "ACME", beta)) is features.Phase.BUILDING
+
+
+def test_join_is_recorded_once_on_the_anchor_for_the_viewer(state: Path, capsys):
+    store = approved_ready()
+    approve_everything(store)
+    store.set_project_lead(P1, "viewer-1")
+    other = store.operator(BEA, "Bea")
+    Decide(other).context(["crew-join", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    asked = shown["tool_input"]["questions"][0]
+    assert [(o["label"], o["description"]) for o in asked["options"]] == [
+        ("Join", "you start its unassigned stories in build order"),
+        ("Not now", "ask again when the plan changes"),
+    ]
+    assert re.fullmatch(r"Join Alpha \(stories ACME-1 Orders, ACME-2 Receipts\)\? \[[0-9a-f]{12}\]", asked["question"])
+    record_answer(state, asked, "Join")
+    store.writes.clear()
+    with pytest.raises(Refusal, match=f"^this answer joins Alpha for {BEA}; only {BEA} records it$"):
+        Decide(store).apply([shown["nonce"], *TEAM])
+    assert store.writes == []
+    other.writes.clear()
+    Decide(other).apply([shown["nonce"], *TEAM])
+    assert other.writes == [("put_record", "s1", "crew-join", f"{P1}:{BEA}")]
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None and crew.members(feature) == frozenset({"viewer-1", BEA})
+    with pytest.raises(Refusal, match="already crews"):
+        Decide(other).context(["crew-join", P1, *TEAM])
+
+
+def beta_beside_owned_alpha(lead: str | None) -> FakeStore:
+    store = approved_ready()
+    approve_everything(store)
+    store.set_project_lead(P1, "viewer-1")
+    beta = create_id("ACME:Beta", "feature")
+    store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
+    if lead is not None:
+        store.set_project_lead(beta, lead)
+    return store
+
+
+@pytest.mark.parametrize("lead", [None, "viewer-2"])
+def test_a_story_decision_acts_on_the_feature_its_story_belongs_to(
+    state: Path, capsys, monkeypatch: pytest.MonkeyPatch, lead: str | None
+):
+    store = beta_beside_owned_alpha(lead)
+    monkeypatch.setattr("deckhand.claims.local_me", lambda state_dir=None: "viewer-1")
+    with pytest.raises(Refusal, match="^ACME-3 has no current sign-off to second: the person has not signed off$"):
+        Decide(store).context(["second-sign-off", "ACME-3", *TEAM])
+    with pytest.raises(Refusal, match="^the branch review of ACME-3 has not reached its cap with a P1 open$"):
+        Decide(store).context(["review-cap", "ACME-3", "--stage", "branch", *TEAM])
+    beta = create_id("ACME:Beta", "feature")
+    with pytest.raises(Refusal, match="^the feature review of Beta has not reached its cap with a P1 open$"):
+        Decide(store).context(["review-cap", beta, "--stage", "feature", *TEAM])
+    with pytest.raises(Refusal, match="^f1 is not a finding of the feature review of Beta"):
+        Decide(store).context(["finding", beta, "--finding", "f1", *TEAM])
+    mapped_item(store, stories=("s3",))
+    nonce = asked_as(store, capsys, state, ["decision-item", "Greeting wording", "--story", "ACME-3"], "Yes")
+    store.writes.clear()
+    Decide(store).apply([nonce, *TEAM])
+    assert store.writes == [("put_record", "s3", "decision-item", versions.item_subject("Greeting wording"))]
+
+
+def test_an_item_without_a_story_reaches_the_feature_i_own_before_the_engine_has_a_snapshot(state: Path):
+    store = feature_store()
+    store.set_project_lead(P1, "viewer-2")
+    store.set_project_lead(opened_next(store), "viewer-1")
+    counted: list[int] = []
+    real = store.viewer
+    store.viewer = lambda: counted.append(1) or real()
+    with pytest.raises(Refusal, match="^decision-item needs at least one --story$"):
+        Decide(store).context(["decision-item", "Greeting wording", *TEAM])
+    assert len(counted) == 1

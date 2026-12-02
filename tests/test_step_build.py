@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from deckhand import git, implplan, launch, ops, review, spec, step
+from deckhand.features import FEATURE_LABEL
+from deckhand.ops import create_id
 from deckhand.step import Refusal
 from deckhand.steps.build import Build
 from deckhand.steps.commit import Commit
@@ -17,6 +19,8 @@ from deckhand.steps.decide import Decide
 from deckhand.steps.implplan import ImplPlan
 from deckhand.steps.review import Review
 from deckhand.store.fake import FakeStore
+from tests import origin
+from tests.shell import REMOTE
 from tests.test_feature_approval import approve_everything, decided, mapped, reapprove, setup
 from tests.test_implplan import BASE, Git, manifest
 from tests.test_step_review import (
@@ -40,16 +44,28 @@ BRANCH = "acme-1-orders"
 
 class Shell:
     def __init__(
-        self, head: str = "c2", base: str = "c1", origin: bool = True, dirty: bool = False, fetch_fails: bool = False
+        self,
+        head: str = "c2",
+        base: str = "c1",
+        origin: bool = True,
+        dirty: bool = False,
+        fetch_fails: bool = False,
+        pushed: bool = False,
     ) -> None:
         self.head, self.base, self.origin, self.dirty, self.fetch_fails = head, base, origin, dirty, fetch_fails
+        self.pushed = pushed
         self.argvs: list[list[str]] = []
         self.created = False
 
-    def __call__(self, argv, cwd=None, stdin=None):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
         self.argvs.append(argv)
+        shown = origin.answer(argv, cwd)
+        if shown is not None:
+            return shown
         out, code = "", 0
-        if argv[:2] == ["git", "rev-parse"] and "--verify" in argv:
+        if argv[:2] == ["git", "rev-parse"] and argv[-1].startswith(REMOTE):
+            code = 0 if self.pushed else 1
+        elif argv[:2] == ["git", "rev-parse"] and "--verify" in argv:
             code = 0 if self.origin else 128
         elif argv[:2] == ["git", "rev-parse"]:
             out = f"{self.head}\n"
@@ -77,6 +93,7 @@ class Shell:
 def labeled(tmp_path: Path, repo: Path) -> FakeStore:
     store = planned(tmp_path, repo)
     store.set_labels("s1", ["widgets"])
+    store.assign("s1", "viewer-1")
     Build(store, Shell(), repo).apply(["s1", "worktree", *TEAM])
     (repo / ".worktrees" / BRANCH).mkdir(parents=True)
     return store
@@ -110,7 +127,7 @@ def test_push_refuses_before_plan_review_clean(tmp_path: Path, repo: Path):
     assert shell.ran("git", "push") == [] and shell.ran("gh", "pr", "create") == []
 
 
-def test_push_opens_one_draft_pr(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
+def test_build_opens_a_draft_pull_request(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
     store = labeled(tmp_path, repo)
     record_round(Review(store, Git(BASE), repo), tmp_path)
     shell = Shell()
@@ -133,6 +150,27 @@ def test_plan_revised_after_a_clean_round_needs_a_review(tmp_path: Path, repo: P
         push(store, Shell(), repo)
     record_round(step, tmp_path)
     push(store, Shell(), repo)
+
+
+def test_push_refuses_when_the_assignee_changed(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch):
+    store = labeled(tmp_path, repo)
+    record_round(Review(store, Git(BASE), repo), tmp_path)
+    monkeypatch.setattr(store, "assignee", lambda issue: "bob")
+    shell = Shell()
+    with pytest.raises(Refusal, match="^ACME-1 belongs to bob$"):
+        push(store, shell, repo)
+    assert shell.ran("git", "push") == [] and shell.ran("gh", "pr", "create") == []
+
+
+def test_context_shows_no_plan_a_previous_owner_wrote(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
+    store = labeled(tmp_path, repo)
+    capsys.readouterr()
+    Build(store, Shell(), repo).context(["s1", "--json", *TEAM])
+    assert json.loads(capsys.readouterr().out)["plan"] == PLAN
+    [plan] = [r for r in store.records("s1") if r.kind == implplan.PURPOSE]
+    store.put_record("s1", dataclasses.replace(plan, data=plan.data | {implplan.OWNER: "bob"}))
+    Build(store, Shell(), repo).context(["s1", "--json", *TEAM])
+    assert json.loads(capsys.readouterr().out)["plan"] is None
 
 
 def test_push_without_commits_refuses(tmp_path: Path, repo: Path):
@@ -262,6 +300,18 @@ def test_context_prints_the_briefing(tmp_path: Path, repo: Path, capsys: pytest.
     assert "sitting" not in facts
 
 
+def test_build_context_names_the_hands_input_folder(
+    tmp_path: Path, repo: Path, hand_in, capsys: pytest.CaptureFixture[str]
+):
+    store = labeled(tmp_path, repo)
+    (tmp_path / "isolated-config").mkdir(exist_ok=True)
+    (tmp_path / "isolated-config" / "config.toml").write_text(f'[clones]\nwidgets = "{repo}"\n', encoding="utf-8")
+    capsys.readouterr()
+    line = hand_in("s1", "story")
+    Build(store, Shell(), repo).context(["s1", *TEAM])
+    assert capsys.readouterr().out.splitlines()[0] == line
+
+
 @pytest.mark.parametrize(
     "fact,chart,shown", [("concurrency", "queued -> sent", "queued -> sent"), ("data_rule", "", "none")]
 )
@@ -337,11 +387,8 @@ def test_a_long_examples_section_leaves_the_contract_and_decisions_inline(
 
 
 def test_a_renamed_story_keeps_its_worktree(tmp_path: Path, repo: Path):
-    store = planned(tmp_path, repo)
-    store.set_labels("s1", ["widgets"])
+    store = labeled(tmp_path, repo)
     shell = Shell()
-    Build(store, shell, repo).apply(["s1", "worktree", *TEAM])
-    (repo / ".worktrees" / BRANCH).mkdir(parents=True)
     record_round(Review(store, Git(BASE), repo), tmp_path)
     store._issues["s1"]["branch_name"] = "acme-1-orders-renamed"
     push(store, shell, repo)
@@ -479,7 +526,7 @@ def real(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[F
     sh(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
     sh(repo, "init", "-q", "-b", "main")
     (repo / "a.txt").write_text("one\n")
-    sh(repo, "add", "a.txt")
+    sh(repo, "add", "a.txt", ".claude/deckhand.toml")
     sh(repo, "commit", "-qm", "chore: base")
     sh(repo, "remote", "add", "origin", str(origin))
     sh(repo, "push", "-q", "-u", "origin", "main")
@@ -562,6 +609,75 @@ def test_sync_merges_main_into_the_branch(tmp_path: Path, repo: Path, monkeypatc
     (worktree / "c.txt").write_text("dirty\n")
     with pytest.raises(Refusal, match="uncommitted"):
         Build(store, git.run, repo).apply(["s1", "sync", *TEAM])
+
+
+def pushed_then_moved(tmp_path: Path, worktree: Path, store: FakeStore, repo: Path, text: str) -> str:
+    (worktree / "a.txt").write_text("story\n")
+    commit(store, repo, tmp_path, "feat: story side\n")
+    sh(worktree, "push", "-q", "origin", BRANCH)
+    outside = tmp_path / "outside"
+    sh(tmp_path, "clone", "-q", "-b", BRANCH, str(tmp_path / "origin.git"), str(outside))
+    (outside / "a.txt").write_text(text)
+    sh(outside, "commit", "-qam", "fix: outside side")
+    sh(outside, "push", "-q", "origin", BRANCH)
+    return sh(outside, "rev-parse", "HEAD")
+
+
+def test_sync_fast_forwards_a_branch_moved_on_origin(tmp_path: Path, repo: Path, monkeypatch):
+    store, worktree = real(tmp_path, repo, monkeypatch)
+    moved = pushed_then_moved(tmp_path, worktree, store, repo, "story\noutside\n")
+    Build(store, git.run, repo).apply(["s1", "sync", *TEAM])
+    assert sh(worktree, "rev-parse", "HEAD") == moved
+    git.push(worktree, BRANCH)
+
+
+def test_sync_merges_a_moved_branch_with_new_local_work(tmp_path: Path, repo: Path, monkeypatch):
+    store, worktree = real(tmp_path, repo, monkeypatch)
+    moved = pushed_then_moved(tmp_path, worktree, store, repo, "story\noutside\n")
+    (worktree / "b.txt").write_text("local\n")
+    commit(store, repo, tmp_path, "feat: local side\n")
+    local = sh(worktree, "rev-parse", "HEAD")
+    Build(store, git.run, repo).apply(["s1", "sync", *TEAM])
+    assert sh(worktree, "log", "-1", "--format=%P").split() == [local, moved]
+    assert (worktree / "a.txt").read_text() == "story\noutside\n" and (worktree / "b.txt").read_text() == "local\n"
+    git.push(worktree, BRANCH)
+
+
+def test_sync_refuses_a_moved_branch_that_conflicts(tmp_path: Path, repo: Path, monkeypatch):
+    store, worktree = real(tmp_path, repo, monkeypatch)
+    moved = pushed_then_moved(tmp_path, worktree, store, repo, "outside\n")
+    (worktree / "a.txt").write_text("local\n")
+    commit(store, repo, tmp_path, "feat: local side\n")
+    local, before = sh(worktree, "rev-parse", "HEAD"), list(store.writes)
+    with pytest.raises(Refusal, match=rf"merging origin/{BRANCH} into ACME-1 conflicts in a\.txt"):
+        Build(store, git.run, repo).apply(["s1", "sync", *TEAM])
+    assert store.writes == before and sh(worktree, "rev-parse", "HEAD") == local
+    assert not git.is_ancestor(worktree, moved, "HEAD")
+
+
+def test_sync_reads_origin_once_and_skips_a_branch_it_already_holds(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    shell = Shell(pushed=True)
+    written = list(store.writes)
+    Build(store, shell, repo).apply(["s1", "sync", *TEAM])
+    assert shell.argvs[-6:] == [
+        ["git", "status", "--porcelain", "--ignore-submodules=all"],
+        ["git", "fetch", "--no-recurse-submodules", "origin"],
+        ["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{BRANCH}"],
+        ["git", "merge-base", "--is-ancestor", f"origin/{BRANCH}", "HEAD"],
+        ["git", "merge", "--no-edit", "--ff", "origin/HEAD"],
+        ["git", "rev-parse", "HEAD"],
+    ]
+    assert store.writes == written
+
+
+def test_sync_of_a_branch_never_pushed_merges_only_main(tmp_path: Path, repo: Path, monkeypatch):
+    store, worktree = real(tmp_path, repo, monkeypatch)
+    (worktree / "b.txt").write_text("local\n")
+    commit(store, repo, tmp_path, "feat: local side\n")
+    local = sh(worktree, "rev-parse", "HEAD")
+    Build(store, git.run, repo).apply(["s1", "sync", *TEAM])
+    assert sh(worktree, "rev-parse", "HEAD") == local
 
 
 def test_hand_role_ignores_working_directory_clone(tmp_path: Path, repo: Path, monkeypatch: pytest.MonkeyPatch):
@@ -787,3 +903,14 @@ def test_a_branch_named_planning_is_refused(tmp_path: Path, repo: Path):
         Build(store, shell, repo).apply(["s1", "worktree", *TEAM])
     assert not shell.ran("git", "worktree", "add")
     assert [r for r in store.records("s1") if r.kind == "worktree"] == []
+
+
+def test_a_story_resolves_its_own_feature_while_another_is_open(tmp_path: Path, repo: Path):
+    store = planned(tmp_path, repo)
+    store.set_labels("s1", ["widgets"])
+    store.assign("s1", "viewer-1")
+    beta = create_id("ACME:Beta", "feature")
+    store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    Build(store, Shell(), repo).apply(["s1", "worktree", *TEAM])
+    assert [r.data["branch"] for r in store.records("s1") if r.kind == "worktree"] == [BRANCH]

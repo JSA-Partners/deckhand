@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+from urllib.parse import urlsplit
 
 from deckhand import answers, decisions, features, fleet, gaps, launch, ops, spec
 from deckhand.questions import HEADER_PREFIX, RECOMMENDED, valid_nonce
@@ -25,10 +26,11 @@ BASH_DENIED = (
 )
 # Quoted text is printable ASCII, and double quotes also leave out $ ` \ ! since bash expands them there.
 BARE = re.compile(r"""deckhand(?: +(?:[A-Za-z0-9_./:=@,+%-]+|'[ -&(-~]*'|"[ #%-\[\]-_a-~]*"))*""")
+FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {}"
 REASON = "A deckhand question must match its pending question and must not mark an option as recommended."
 POINTERS = {launch.STORY: spec.pointer, launch.DRAFT: spec.draft_pointer}
 USAGE = (
-    "hook apply answer|ask|bash|permission reads one hook event as JSON on stdin; "
+    "hook apply answer|ask|bash|fetch|permission reads one hook event as JSON on stdin; "
     "hook apply session reads one in the captain role and none for a hand"
 )
 
@@ -38,6 +40,14 @@ def _read() -> dict:
     if not isinstance(data, dict):
         raise ValueError("not an object")
     return data
+
+
+# Unreadable input still ends the turn, so it counts as a clean stop.
+def _failed() -> bool:
+    try:
+        return _read().get("hook_event_name") == "StopFailure"
+    except ValueError:
+        return False
 
 
 # Unreadable input still starts the captain, so it counts as a fresh start.
@@ -116,6 +126,44 @@ def _check_captain_bash(hook_input: dict) -> None:
         _pre_tool_denial(BASH_DENIED)
 
 
+def allowed_host(url: str, domains: list[str]) -> bool:
+    # A WHATWG parser reads a backslash as a slash, so urlsplit could name a different host than the fetch reaches.
+    if "\\" in url:
+        return False
+    try:
+        host = (urlsplit(url).hostname or "").removesuffix(".")
+    except ValueError:
+        return False
+    if not host:
+        return False
+    return any(
+        host.endswith(domain[1:].lower()) if domain.startswith("*.") else host == domain.lower() for domain in domains
+    )
+
+
+def _check_fetch(hook_input: dict, domains: list[str]) -> None:
+    url = (hook_input.get("tool_input") or {}).get("url")
+    if not isinstance(url, str) or not allowed_host(url, domains):
+        _fetch_denial(domains)
+
+
+def _fetch_denial(domains: list[str]) -> None:
+    _pre_tool_denial(FETCH_DENIED.format(", ".join(domains) or "none"))
+
+
+def _gap_fields(hook_input: dict) -> tuple:
+    return (
+        hook_input.get("hook_event_name"),
+        hook_input.get("tool_name"),
+        (hook_input.get("tool_input") or {}).get("command"),
+        hook_input.get("reason") or hook_input.get("message"),
+    )
+
+
+def _text(fields: tuple) -> list[str]:
+    return [field if isinstance(field, str) else "" for field in fields]
+
+
 @register("hook")
 class Hook(StoryStep):
     def __init__(self, store: Store | None = None, captain: Captain | None = None) -> None:
@@ -139,30 +187,38 @@ class Hook(StoryStep):
             (self._captain or Captain()).context([])
         print(buffer.getvalue(), end="")
 
-    def _stop(self) -> None:
+    def _turn(self, action: str) -> None:
         ref = own_ref()
         if hand_role() and ref:
             with LocalState(default_path()) as rows:
-                rows.turn_ended(fleet.session_of(ref))
+                if action == "start":
+                    rows.turn_started(fleet.session_of(ref))
+                else:
+                    rows.turn_ended(fleet.session_of(ref), failed=_failed())
+
+    def _spike_gap(self, hook_input: dict) -> None:
+        event, tool, command, reason = _text(_gap_fields(hook_input))
+        key = f"spike-gap:{os.environ['DECKHAND_SPIKE']}"
+        with LocalState(default_path()) as rows:
+            held = rows.get(key) or []
+            held.append({"event": event, "tool": tool, "command": command, "reason": reason})
+            rows.put(key, held)
 
     def _permission(self, hook_input: dict) -> None:
         if os.environ.get("DECKHAND_ROLE") == "captain":
             _deny_captain(hook_input)
             return
         ref = os.environ.get("DECKHAND_STORY", "")
+        if hand_role() and os.environ.get("DECKHAND_SPIKE"):
+            self._spike_gap(hook_input)
+            return
         if not hand_role() or not ref:
             return
         store = self._store_for_run()
         feature = features.owning(store, team_key({}), ref)
         story = features.story(store, feature, ref)
-        command = (hook_input.get("tool_input") or {}).get("command")
-        fields = (
-            hook_input.get("hook_event_name"),
-            hook_input.get("tool_name"),
-            command,
-            hook_input.get("reason") or hook_input.get("message"),
-        )
-        event, tool, command, reason = (field if isinstance(field, str) else "" for field in fields)
+        fields = _gap_fields(hook_input)
+        event, tool, command, reason = _text(fields)
         ops.ensure_record(store, story["id"], gaps.record(story["id"], event, tool, command, reason))
 
     def context(self, args: list[str]) -> None:
@@ -170,18 +226,21 @@ class Hook(StoryStep):
 
     def apply(self, args: list[str]) -> None:
         action = args[0] if args else ""
+        domains = os.environ.get("DECKHAND_WEB", "").split()
         try:
             if action == "session":
                 self._session()
                 return
-            if action == "stop":
-                self._stop()
+            if action in ("start", "stop"):
+                self._turn(action)
                 return
             if action == "bash" and os.environ.get("DECKHAND_ROLE") != "captain":
                 return
             hook_input = _read()
             if action == "bash":
                 _check_captain_bash(hook_input)
+            elif action == "fetch":
+                _check_fetch(hook_input, domains)
             elif action == "permission":
                 self._permission(hook_input)
             elif action == "answer":
@@ -193,4 +252,6 @@ class Hook(StoryStep):
                 _captain_denial()
             if action == "bash":
                 _pre_tool_denial(BASH_DENIED)
+            if action == "fetch":
+                _fetch_denial(domains)
             print(f"deckhand: hook {action} skipped: {type(problem).__name__}", file=sys.stderr)

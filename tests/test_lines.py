@@ -3,9 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from deckhand import fleet
-from deckhand.actions import Attach, Launch, Resume
+from deckhand.actions import Attach, Flush, Launch, Resume, Stop
 from deckhand.lines import Lines, Stories
-from deckhand.reconcile import RETRY_AFTER
+from deckhand.retry import RETRY_AFTER
 
 NAME = "hand-ACME-1"
 
@@ -56,3 +56,33 @@ def test_a_failed_mirror_stays_backed_off_when_its_sibling_on_the_story_lands():
     lines.heard(sign, None, 101.0)
     assert lines.backing_off(attach(), 110.0)
     assert not lines.backing_off(sign, 110.0)
+
+
+def test_a_failed_flush_never_backs_off_here_and_outlives_a_settle():
+    lines = Lines()
+    lines.heard(Flush(), "Linear did not take the records for ACME-1 yet: network: down", 100.0)
+    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()))
+    assert not lines.backing_off(Flush(), 100.0)
+    assert lines.newest() == "Linear did not take the records for ACME-1 yet: network: down"
+    lines.heard(Flush(), None, 200.0)
+    assert not lines.backing_off(Flush(), 200.0) and lines.newest() == ""
+
+
+def test_a_landed_stop_shows_its_line_a_while_and_a_plain_stop_shows_nothing():
+    lines, stories = Lines(), Stories(frozenset(), frozenset(), frozenset({NAME}))
+    lines.heard(Stop(NAME, "abc12345", "unheard", (1,)), None, 100.0)
+    assert lines.newest() == ""
+    said = "ACME-1 now belongs to bob; its hand is stopped"
+    lines.heard(Stop(NAME, "abc12345", said, say=said), None, 100.0)
+    lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER / 2)
+    assert lines.newest() == said
+    lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER)
+    assert lines.newest() == ""
+
+
+def test_a_landed_fresh_launch_shows_where_the_old_work_is_kept():
+    lines, stories = Lines(), Stories(frozenset(), frozenset({NAME}), frozenset({NAME}))
+    said = "ACME-1 came back; a fresh hand starts, and any earlier local work is kept at refs/deckhand/stale/ACME-1/x"
+    lines.heard(Launch(NAME, "ACME-1", "story", Path("/c"), None, "me", backup="refs/x", say=said), None, 100.0)
+    lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER / 2)
+    assert lines.newest() == said

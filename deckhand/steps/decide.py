@@ -1,13 +1,32 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
+from pathlib import Path
 
-from deckhand import answers, asks, chores, decisions, features, gh, pins, signoff, stalls, watch
+from deckhand import (
+    answers,
+    chores,
+    claims,
+    crew,
+    decisions,
+    features,
+    gh,
+    pins,
+    queue,
+    review,
+    signoff,
+    wakes,
+    watch,
+)
 from deckhand.questions import as_tool_input
+from deckhand.records import iso
 from deckhand.step import Refusal, hand_role, register, team_key
-from deckhand.steps.build import StoryStep
-from deckhand.store import Store
+from deckhand.steps.build import Located, StoryStep
+from deckhand.steps.signoff import Signoff
+from deckhand.store import Store, shared
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 
@@ -18,7 +37,8 @@ USAGE = (
     " after-merge takes a story and --item N, question takes its id and one --story,"
     " config-edit takes a story and --item ID, stalled takes a story,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
-    " sign-off, second-sign-off and tuicr take a story;"
+    " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as,"
+    " crew-join takes the feature id;"
     " apply NONCE"
 )
 
@@ -43,10 +63,15 @@ def _parse(args: list[str]) -> dict:
 
 
 def _made(store: Store, pending: decisions.Pending, team: str, answer: str) -> dict:
-    if pending.kind != chores.AFTER or answer != chores.MAKE_STORY:
+    if pending.kind == signoff.KIND:
+        return claims.stamp(store.records(pending.stories[0]))
+    if pending.kind != chores.AFTER:
         return {}
     story = store.issue(pending.stories[0])
     records, n = store.records(story["id"]), int(pending.subject.rpartition(":")[2])
+    if answer != chores.MAKE_STORY:
+        chores.unmake_story(store, team, story, n)
+        return {}
     text = chores.after_items(records, story["id"])[n - 1]
     _, left = chores.after_status(records, story["id"], n, text)
     why = str(left.data.get("why", "")) if left is not None else ""
@@ -64,17 +89,21 @@ class Decide(StoryStep):
         if len(parsed["words"]) != 2:
             raise Refusal(f"context takes KIND and SUBJECT; {USAGE}")
         kind, subject = parsed["words"]
+        if kind == queue.PROMPT:
+            self._ask(kind, _prompt_pin(subject), parsed["json"])
+            return
         store = self._store_for_run()
-        if kind in (chores.AFTER, asks.EDIT, stalls.STALLED):
-            feature = features.owning(store, team_key(parsed), subject)
-        elif kind == asks.ANSWER and len(parsed["stories"]) == 1:
-            feature = features.owning(store, team_key(parsed), parsed["stories"][0])
-        else:
-            feature = features.open_feature(store, team_key(parsed))
+        if kind == crew.JOIN:
+            feature = features.of_project(store, team_key(parsed), subject)
+            self._ask(kind, pins.join_pin(store, feature, self.viewer()), parsed["json"])
+            return
+        feature = _feature(store, team_key(parsed), kind, subject, parsed, self._stores.person)
         if feature is None:
             raise Refusal("no feature is open")
+        if kind == features.APPROVAL:
+            decisions.crew_approves(feature, self.viewer())
         at_head = kind in (signoff.KIND, signoff.IN_TUICR)
-        head, repo = self._head(subject, team_key(parsed), kind == signoff.KIND) if at_head else ("", "")
+        at, repo = self._head(subject, team_key(parsed), kind == signoff.KIND) if at_head else (None, "")
         pin = pins.pin(
             store,
             feature,
@@ -84,29 +113,34 @@ class Decide(StoryStep):
             parsed.get("finding", ""),
             parsed.get("item"),
             parsed.get("stage", ""),
-            head,
+            at.head if at is not None and at.head else "",
         )
+        if at is not None:
+            pin = replace(pin, screens=Signoff(runner=self._runner).screens(at, kind))
+        self._ask(kind, pin, parsed["json"], repo)
+
+    def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
         question = decisions.make_question(kind, pin)
         decisions.save_pending(question, pin, answers.state_dir(), repo)
         tool_input = as_tool_input(question)
-        if parsed["json"]:
+        if as_json:
             print(json.dumps({"nonce": question.nonce, "tool_input": tool_input}, indent=2))
             return
         print(f"nonce: {question.nonce}")
         print(json.dumps(tool_input, indent=2))
 
     # A repository gh cannot name leaves the sign-off unmirrored rather than unsigned.
-    def _head(self, ref: str, team_key: str, named: bool) -> tuple[str, str]:
+    def _head(self, ref: str, team_key: str, named: bool) -> tuple[Located, str]:
         at = self.locate(ref, team_key)
         if at.head is None:
             raise Refusal(f"{at.story['identifier']} has no worktree on this machine to sign off")
         if not named:
-            return at.head, ""
+            return at, ""
         try:
             repo = gh.repo_name(at.clone, self._runner)
         except (gh.GhError, ValueError, KeyError):
             repo = ""
-        return at.head, repo
+        return at, repo
 
     def _viewer(self) -> tuple[str, str]:
         found = self._stores("person").viewer()
@@ -119,6 +153,9 @@ class Decide(StoryStep):
         nonce = parsed["words"][0]
         state = answers.state_dir()
         pending = decisions.load_pending(nonce, state)
+        if pending.kind == queue.PROMPT:
+            _prompted(pending, state)
+            return
         store = self._store_for_run()
         made = partial(_made, store, pending, team_key(parsed))
         if decisions.decide(store, pending, state, *self._viewer(), made=made):
@@ -126,8 +163,47 @@ class Decide(StoryStep):
             if pending.kind == features.APPROVAL:
                 with LocalState(default_path()) as rows:
                     rows.drop(watch.HOLD)
-            print(f"done: recorded {pending.kind} for {pending.subject} on {len(pending.stories)} stories")
+            print(f"done: recorded {pending.kind} for {pending.subject} on {_where(pending)}")
             return
         decisions.pending_path(nonce, state).unlink(missing_ok=True)
         found = answers.find(nonce, pending.question, state)
         print(f"done: answered {found.answer if found else ''}, no {pending.kind} recorded")
+
+
+def _feature(
+    store: Store, team: str, kind: str, subject: str, parsed: dict, person: Callable[[], Store]
+) -> features.Feature | None:
+    if kind in shared.FEATURE_KINDS or (kind == review.CAP_DECISION and parsed.get("stage") == "feature"):
+        return features.of_project(store, team, subject)
+    if kind == "finding" and subject in {p["id"] for p in features.team_features(store, team)}:
+        return features.of_project(store, team, subject)
+    if kind in pins.STORY_ARGUMENT:
+        if parsed["stories"]:
+            return features.owning(store, team, parsed["stories"][0])
+    elif kind in decisions.KINDS:
+        return features.owning(store, team, subject)
+    return features.open_feature(store, team, claims.here(person))
+
+
+def _where(pending: decisions.Pending) -> str:
+    if pending.kind in shared.FEATURE_KINDS:
+        return (pending.story_labels or pending.stories)[0]
+    return f"{len(pending.stories)} stories"
+
+
+def _prompt_pin(short: str) -> decisions.Pin:
+    with LocalState(default_path()) as rows:
+        hand = next((row for row in rows.hands().values() if row.short == short), None)
+    if hand is None:
+        raise Refusal(f"no hand runs as session {short}; {USAGE}")
+    return decisions.Pin(hand.name, short, [], f"claude attach {short}", hand.ref, [hand.ref])
+
+
+# The engine posts the hand its nudge from this row once the prompt clears, since an interrupted turn runs no Stop hook.
+def _prompted(pending: decisions.Pending, state: Path) -> None:
+    found = decisions.check(pending, state)
+    if found.answer == signoff.DONE:
+        with LocalState(default_path()) as rows:
+            rows.put(f"{wakes.PROMPTED}{pending.subject}", {"short": pending.version, "at": iso(int(found.at * 1000))})
+    decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
+    print(f"done: answered {found.answer} for {pending.label}")

@@ -8,7 +8,7 @@ RESTART, LEAVE = "Restart", "Leave it stopped"
 
 
 def waiting(story: dict, records: list[Record], second: bool) -> bool:
-    asked = queue._for_person(story, records, 2) or asks.open_proposals(records)
+    asked = queue.for_person(story, records, 2) or asks.open_proposals(records)
     if second or asked:
         return True
     return asks.wake_due(records, story["id"], queue.merged_at(story)) is not None
@@ -55,10 +55,13 @@ def items(
     second: bool,
     restarts: int | None,
     idle: bool = False,
+    failures: int = 0,
 ) -> list[queue.Item]:
+    from deckhand import turns
+
     if story["state"] == order.DONE or not stalled(story, records, session, launch, second, idle):
         return []
-    if auto_restart(records, launch, restarts):
+    if auto_restart(records, launch, restarts) or (idle and turns.failed_turn(failures)):
         return []
     start = queue.last_start(records, launch)
     if start is None or stall_answer(records, launch) is not None:
@@ -66,4 +69,4 @@ def items(
     state = "idle" if idle else session.state if session is not None else "gone"
     lines = [f"its hand is {state}, and no record is new since it last started"]
     next = [f"decide context {STALLED} {story['identifier']}"]
-    return [queue._story_item(STALLED, rank, story, start.at, lines, next)]
+    return [queue.story_item(STALLED, rank, story, start.at, lines, next)]

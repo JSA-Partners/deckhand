@@ -3,13 +3,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from deckhand import fleet
-from deckhand.actions import Action, Attach, Launch, PutDocument, Remove, Resume, Stop
-from deckhand.reconcile import RETRY_AFTER, RETRY_CAP
+from deckhand.actions import Action, Attach, Flush, Launch, PutDocument, Remove, Resume, Stop
+from deckhand.retry import RETRY_AFTER, wait
 
 START, STOP, REMOVE, FINISHED_STOP = "start", "Stop", "Remove", "Stop:finished"
+SAID = "said"
 LAUNCH = f"{START}:Launch"
-# Only a write that lands clears a failed mirror.
+# Only a write that lands clears a failed mirror. A flush backs off per issue inside the store.
 MIRRORS = (Attach.__name__, PutDocument.__name__)
+FLUSH = Flush.__name__
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,9 @@ class Lines:
         key = _key(action)
         if line is None:
             self._forget(key)
+            if isinstance(action, Stop | Launch) and action.say:
+                short = action.short if isinstance(action, Stop) else ""
+                self._held[(SAID, action.name, short)] = (action.say, now)
             return
         self._tries[key] = (self._tries.get(key, (0, now))[0] + 1, now)
         self._held.pop(key, None)
@@ -68,10 +73,17 @@ class Lines:
         if not isinstance(action, Stop | Remove | Attach | PutDocument):
             return False
         tries, last = self._tries.get(_key(action), (0, now))
-        return bool(tries) and now - last < min(RETRY_AFTER * 2 ** (tries - 1), RETRY_CAP)
+        return bool(tries) and now - last < wait(tries)
 
     # Only a good fleet read, or a good Linear read, that shows the cause gone clears a failure.
-    def settle(self, read: fleet.Fleet, stories: Stories | None) -> None:
+    def settle(self, read: fleet.Fleet, stories: Stories | None, outbox: int = 0, now: float = 0.0) -> None:
+        # Once nothing waits, a flush's last line stays a while, so a dropped record is seen before it clears.
+        tried = self._tries.get(_key(Flush()))
+        if not outbox and tried is not None and now - tried[1] >= RETRY_AFTER:
+            self._forget(_key(Flush()))
+        for key, (_, said) in list(self._held.items()):
+            if key[0] == SAID and now - said >= RETRY_AFTER:
+                self._held.pop(key)
         if read.note:
             return
         alive = {s.name for s in read.sessions if fleet.alive(s)}
@@ -101,6 +113,6 @@ def _settled(kind: str, name: str, stories: Stories) -> bool:
         return name in stories.finished
     if kind == FINISHED_STOP:
         return name not in stories.finished
-    if kind.startswith(STOP) or kind in (REMOVE, *MIRRORS):
+    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, *MIRRORS):
         return False
     return name in stories.finished or name not in stories.wanted

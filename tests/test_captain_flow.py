@@ -182,9 +182,10 @@ def test_an_idle_hand_is_nudged_then_resumed_then_brought_to_the_person(
 
     [resumed] = [row for row in flow.world.rows if "status" in row]
     answer(state, Decide(store), capsys, ["stalled", "ACME-1"], "Restart")
-    resumes = sum("--resume" in call for call in flow.world.calls)
+    calls = list(flow.world.calls)
     for _ in range(5):
         flow.turn()
-    assert ["claude", "stop", resumed["id"]] in flow.world.calls
-    assert sum("--resume" in call for call in flow.world.calls) == resumes + 1
+    assert not [call for call in flow.world.calls[len(calls) :] if call[:2] == ["claude", "stop"] or "--resume" in call]
+    assert [m.kind for m in flow.state.pending(NAME) if m.delivered is None] == [wakes.NUDGE]
+    assert flow.state.hands()[NAME].restarts == 1
     assert "stalled" not in [item["kind"] for item in status.read(answers.state_dir())["items"]]

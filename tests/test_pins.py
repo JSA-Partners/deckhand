@@ -9,7 +9,8 @@ from deckhand import asks, chores, decisions, features, implplan, pins, review
 from deckhand.records import Record
 from deckhand.step import Refusal
 from tests.test_implplan import manifest
-from tests.test_step_decide import feature_store
+from tests.test_step_decide import P1 as ALPHA
+from tests.test_step_decide import approved_ready, feature_store
 
 
 def asked():
@@ -84,6 +85,15 @@ def test_guards_still_hold_for_the_other_kinds():
         pins.pin(store, feature, "after-merge", "ACME-1", [])
     with pytest.raises(Refusal, match="--item takes an item number from 1"):
         pins.pin(store, feature, "after-merge", "ACME-1", [], item="x")
+
+
+def test_the_approval_pin_puts_the_anchor_first():
+    store = approved_ready()
+    store.relate("s2", "s1")
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    held = pins.pin(store, feature, "feature-approval", ALPHA, [])
+    assert (held.stories, held.story_labels) == (["s2", "s1"], ["ACME-2 Receipts", "ACME-1 Orders"])
 
 
 def capped(store, *items: dict) -> Record:

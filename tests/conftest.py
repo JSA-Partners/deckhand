@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from deckhand import launch, process, sandbox
 from deckhand.linear.client import URL, default_transport
 from deckhand.store.fake import FakeStore
 
@@ -33,6 +34,21 @@ def isolated_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clean_env: N
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path / "isolated-state"))
 
 
+# A hand's input folder is made under the sandbox temp folder, which a test keeps in its own folder.
+@pytest.fixture(autouse=True)
+def isolated_sandbox_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "claude-tmp"
+    monkeypatch.setattr(launch, "sandbox_tmp", lambda: [folder])
+    return folder
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "isolated-home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "isolated-home"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+
+
 @pytest.fixture(autouse=True)
 def isolated_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
@@ -41,6 +57,41 @@ def isolated_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+
+@pytest.fixture
+def hand_in(monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], str]:
+    def started(ref: str, kind: str) -> str:
+        monkeypatch.setenv("DECKHAND_ROLE", "hand")
+        monkeypatch.setenv("DECKHAND_HAND_KIND", kind)
+        monkeypatch.setenv("DECKHAND_SPIKE" if kind == launch.SPIKE else "DECKHAND_STORY", ref)
+        return f"input folder: {launch.hand_input(ref, kind)}"
+
+    return started
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = (tmp_path / "home").resolve()
+    path.mkdir()
+    monkeypatch.setenv("HOME", str(path))
+    # The test folder sits under the system temp folders, where a sandbox_write entry may never be.
+    monkeypatch.setattr(sandbox, "TEMP", ())
+    return path
+
+
+@pytest.fixture
+def reach(tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    tools, plugin = home / ".local" / "bin", home / "plugin"
+    tools.mkdir(parents=True)
+    (home / ".cache" / "uv").mkdir(parents=True)
+    plugin.mkdir()
+    # The test folder sits under the temporary directory, which deckhand never trusts on PATH.
+    monkeypatch.setattr(process, "_untrusted_roots", lambda extra=(): [])
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tools), str(home / ".config" / "deckhand"), "/usr/bin"]))
+    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", str(plugin))
+    protected = launch.protected(tmp_path / "config", tmp_path / "state")
+    return {"tools": tools, "plugin": plugin, "protected": protected}
 
 
 class CountingStore:

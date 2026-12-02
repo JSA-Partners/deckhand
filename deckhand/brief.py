@@ -10,6 +10,7 @@ from deckhand.linear.meter import clock
 
 LINE_LIMIT = 50
 LINE_STALE_SECONDS = 30 * 60
+REJECTED = "unauthorized"
 SETUP = "run /deckhand:setup"
 UNKNOWN = f"cannot tell what needs you: the personal Linear key could not be read; {SETUP}"
 UNKNOWN_LINE = "personal key unreadable"
@@ -26,6 +27,7 @@ ACTIONS = {
     "stalled": "has a stalled hand",
     "after-merge": "has an after-merge chore for you",
     "planning": "needs planning",
+    "crew-join": "is open to join",
     "spike": "has a spike answer to read",
     "policy": "needs its repository policy fixed",
 }
@@ -81,6 +83,8 @@ def stage_label(stage: dict | None) -> str:
 def unreachable_line(status: dict | None, now: float) -> str:
     if status is None:
         return "Linear unreachable; no earlier state"
+    if status.get("stale_why") == REJECTED:
+        return "Linear refused the key; run setup"
     return f"Linear unreachable; showing the state as of {age(elapsed(status['written_at'], now))} ago"
 
 
@@ -124,6 +128,29 @@ def _top(items: list[dict], stories: list[dict], now: float, g: Glyphs) -> str:
     return line
 
 
+def feature_lines(status: dict, g: Glyphs) -> list[str]:
+    lines, shown = [], False
+    for found in standing.dicts(status, "features"):
+        name, owner, waiting = (clean(standing.text(found, key)) for key in ("name", "owner", "waiting_on"))
+        shown = shown or bool(owner or waiting)
+        parts = [f"{name}, owned by {owner}" if owner else name]
+        lines.append(g.sep.join(parts + ([f"waiting on {waiting}"] if waiting else [])))
+    return lines if shown else []
+
+
+def team_lines(status: dict, g: Glyphs) -> str:
+    lines = []
+    for found in standing.dicts(status, "team_stories"):
+        if standing.text(found, "state") == standing.DONE:
+            continue
+        blockers = ", ".join(clean(b) for b in standing.strings(found, "blocked_by"))
+        parts = [f"{clean(standing.text(found, 'ref'))} {clean(standing.text(found, 'title'))}"]
+        parts += [clean(standing.text(found, "owner")) or "a teammate", stage_label(found.get("stage"))]
+        parts += [f"blocked by {blockers}" if blockers else ""]
+        lines.append(g.sep.join(part for part in parts if part))
+    return "\n".join(lines)
+
+
 def _quiet(status: dict, now: float, g: Glyphs) -> str:
     tally = standing.counts(standing.classify(status, standing.filed(status)))
     stopped = tally[standing.STOPPED]
@@ -152,6 +179,8 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
         if items:
             blocks += [_heading(items, now, g), _top(items, status["stories"], now, g)]
         blocks.append(_quiet(status, now, g))
+        blocks += feature_lines(status, g)
+        blocks += [team_lines(status, g)] if team_lines(status, g) else []
     blocks += [clean(note) for note in notes]
     return "\n\n".join("\\" + block if block[:1] in MARKERS and block[1:2] == " " else block for block in blocks)
 

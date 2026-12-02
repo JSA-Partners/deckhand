@@ -5,14 +5,20 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import budget, config, linker
+from deckhand import budget, config, git, linker, settings
 from deckhand.fleet import Fleet
+from deckhand.linear.client import LinearError
+from deckhand.linear.client import Unauthorized as Rejected
 from deckhand.step import Refusal
 from deckhand.store import open as store_open
 from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from deckhand.store.open import Stores
 from tests.conftest import CountingStore, Wire
+from tests.origin import commit, publish
+from tests.test_feature_approval import P1
+from tests.test_mirror import named
+from tests.test_step_hand import building
 
 DAY = date(2026, 11, 17)
 T = 1_763_546_400.0
@@ -56,7 +62,9 @@ def test_a_config_with_no_clones_marks_the_link_not_configured(monkeypatch: pyte
 def test_links_share_one_memo_of_team_ids_until_it_is_refreshed(monkeypatch: pytest.MonkeyPatch) -> None:
     given: list[dict] = []
 
-    def open_store(role: str, teams: dict[str, str] | None = None) -> CachedStore:
+    def open_store(
+        role: str, teams: dict[str, str] | None = None, person: object = None, places: object = None
+    ) -> CachedStore:
         given.append(teams)
         return CachedStore(FakeStore())
 
@@ -130,3 +138,66 @@ def test_a_link_after_a_network_error_reads_again(monkeypatch: pytest.MonkeyPatc
     wire.up, now[0] = True, T + 1
     assert linked_now().error == ""
     assert wire.sent == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [(Rejected("unauthorized: check the key"), "unauthorized"), (LinearError("network", "down"), "unreachable")],
+)
+def test_a_failed_read_carries_the_code_of_its_error(monkeypatch: pytest.MonkeyPatch, error: Exception, code: str):
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(linker.reading, "read", refuse)
+    store = CountingStore(FakeStore())
+    assert linked(store, T, linker.Kept()).code == code
+
+
+def test_a_refused_policy_is_fetched_again_on_the_next_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    clone = tmp_path / "widgets"
+    publish(clone, {"README.md": "x\n"})
+    monkeypatch.setattr(linker.config, "local", lambda: config.LocalConfig(clones={"widgets": clone}))
+    calls: list[list[str]] = []
+
+    def runner(argv, cwd=None, stdin=None):
+        calls.append(argv)
+        return git.run(argv, cwd, stdin)
+
+    def linked_now() -> linker.Linked:
+        store = CountingStore(FakeStore())
+        return linker.link(
+            "ACME", Fleet, lambda: T, lambda: Stores(app=store, person=store), lambda: DAY, runner=runner
+        )
+
+    found = linked_now()
+    assert found.problems == (
+        ".claude/deckhand.toml is not on origin's default branch of clone widgets; merge the setup pull request;"
+        " its stories do not start",
+    )
+    assert [argv[:2] for argv in calls].count(["git", "fetch"]) == 1
+    commit(clone, {".claude/deckhand.toml": 'repository_label = "widgets"\n'})
+    found = linked_now()
+    assert found.problems == () and found.policies[clone].repository_label == "widgets"
+
+
+def document_reads(lead: str) -> list[tuple[str, tuple, tuple]]:
+    store = building()
+    store.set_project_lead(P1, lead)
+    counted = CountingStore(named(store))
+    linked(counted, T, linker.Kept())
+    return [call for call in counted.log if call[0] == "project_documents"]
+
+
+def test_a_crew_members_link_makes_no_contract_read() -> None:
+    crew, owner = document_reads("viewer-2"), document_reads("viewer-1")
+    assert owner == [*crew, ("project_documents", (P1,), ())]
+
+
+def test_the_link_takes_second_signoff_from_the_team_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    clone = tmp_path / "widgets"
+    publish(clone, {".claude/deckhand.toml": 'repository_label = "widgets"\n'})
+    monkeypatch.setattr(linker.config, "local", lambda: config.LocalConfig(clones={"widgets": clone}))
+    store = FakeStore()
+    assert not linked(CountingStore(store), T, linker.Kept()).policies[clone].second_signoff
+    settings.put(store, "ACME", settings.Settings(1, True))
+    assert linked(CountingStore(store), T, linker.Kept()).policies[clone].second_signoff

@@ -21,8 +21,10 @@ AT = "2026-11-20T10:00:00.000Z"
 BUDGET = {"feature": "Alpha", "days_used": 4, "budget_days": 7, "planning_note": False}
 STAGE = {"name": "plan review", "round": 2, "since": "2026-11-20T09:00:00.000Z"}
 ROW = {"ref": "ACME-1", "title": "Orders", "state": "In Progress", "owner": "Pat", "blocked_by": [], "stage": STAGE}
+FEATURE = {"name": "Alpha", "owner": None, "phase": "building", "mine": True, "waiting_on": None}
 FACTS = {
     "feature": "Alpha",
+    "features": [FEATURE],
     "budget": BUDGET,
     "slots": {"used": 1, "cap": 2},
     "order": [ROW],
@@ -53,6 +55,8 @@ def test_snapshot_shape():
         "written_at": AT,
         "team": "ACME",
         "feature": "Alpha",
+        "features": [FEATURE],
+        "team_stories": [],
         "budget": BUDGET,
         "slots": {"used": 1, "cap": 2},
         "items": [
@@ -95,6 +99,7 @@ def test_snapshot_shape():
         "chores": 0,
         "stale_since": None,
         "person_unknown": False,
+        "me": None,
     }
 
 
@@ -190,3 +195,28 @@ def test_the_board_counts_chores_in_other_features(tmp_path: Path):
         "Alpha",
         "day 4 of 7",
     )
+
+
+def test_stale_keeps_the_first_time_and_the_latest_code():
+    first = status.stale({"stale_since": None}, "t1", "unreachable")
+    later = status.stale(first, "t2", "unauthorized")
+    assert later == {"stale_since": "t1", "stale_why": "unauthorized"}
+
+
+def test_the_snapshot_keeps_me_and_reads_without_it(tmp_path: Path):
+    write(tmp_path, status.snapshot(AT, "ACME", FACTS | {"me": "ann"}, [], []))
+    found = status.read(tmp_path)
+    assert found is not None and found["me"] == "ann"
+    write(tmp_path, {k: v for k, v in status.snapshot(AT, "ACME", FACTS, [], []).items() if k != "me"})
+    assert status.read(tmp_path) is not None
+    write(tmp_path, status.snapshot(AT, "ACME", FACTS, [], []) | {"me": 3})
+    assert status.read(tmp_path) is None
+
+
+def test_a_snapshot_with_a_malformed_feature_is_not_read(tmp_path: Path):
+    bad = snapshot([]) | {"features": [{"name": "Alpha", "phase": "building", "mine": "yes"}]}
+    with LocalState(tmp_path / "deckhand.db") as rows:
+        status.put(rows, bad)
+        assert status.get(rows) is None
+        status.put(rows, snapshot([]))
+        assert status.get(rows) is not None

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+from functools import partial
 
-from deckhand import answers, config, features, fleet, git, inputs, launch, spikes
+from deckhand import answers, claims, config, features, fleet, git, inputs, launch, spikes
 from deckhand.policy import Policy
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import require_base
@@ -32,14 +33,14 @@ def _parse(args: list[str]) -> dict:
 @register("hand")
 class Hand:
     def __init__(self, store: Store | None = None, runner: git.Runner = git.run) -> None:
-        self._stores = Stores(app=store)
+        self._stores = Stores(app=store, person=store)
         self._runner = runner
 
     def _app(self) -> Store:
         return self._stores("app")
 
     def _fleet(self) -> fleet.Fleet:
-        read = fleet.sessions(self._runner)
+        read = fleet.read(self._runner)
         if read.note:
             raise Refusal(read.note)
         return read
@@ -48,8 +49,8 @@ class Hand:
         parsed = _parse(args)
         if parsed["words"]:
             raise Refusal(f"context takes no REF; {USAGE}")
-        read = fleet.sessions(self._runner)
-        feature = features.current(self._app(), team_key(parsed))
+        read = fleet.read(self._runner)
+        feature = features.current(self._app(), team_key(parsed), partial(claims.here, self._stores.person))
         held = [*sorted(fleet.hands(read.sessions).items()), *sorted(fleet.spikes(read.sessions).items())]
         facts = {
             "notes": [read.note] if read.note else [],
@@ -70,7 +71,7 @@ class Hand:
     def _spike(self, team: str, label: str, path: str) -> None:
         question = spikes.question_of(inputs.read(path, "--file", USAGE))
         store = self._app()
-        feature = features.open_feature(store, team)
+        feature = features.open_feature(store, team, claims.here(self._stores.person))
         if feature is None:
             raise Refusal("no feature is open")
         if feature.stories:
@@ -82,7 +83,7 @@ class Hand:
             raise Refusal(
                 f"no clone for {label or 'a repository'} in {config.config_dir() / config.FILE}; pass --repository"
             )
-        Policy.load(clone)
+        Policy.load(clone, self._runner)
         read = self._fleet()
         key = spikes.key(feature.project["id"], question)
         name = fleet.spike_name(key)

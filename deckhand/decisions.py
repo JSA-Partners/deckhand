@@ -6,12 +6,12 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from deckhand import answers, asks, chores, ops, review, signoff, stalls
+from deckhand import answers, asks, chores, crew, drafts, features, ops, queue, review, signoff, stalls
 from deckhand.answers import Answer
 from deckhand.questions import Question, as_tool_input, build
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal
-from deckhand.store import Store
+from deckhand.store import Store, shared
 
 ITEM = "decision-item"
 
@@ -28,6 +28,8 @@ KINDS = (
     asks.ANSWER,
     asks.EDIT,
     stalls.STALLED,
+    queue.PROMPT,
+    crew.JOIN,
 )
 
 _PIN_OPTIONS = (asks.ANSWER, signoff.KIND)
@@ -44,11 +46,13 @@ _OPTIONS = {
     chores.AFTER: [signoff.DONE, chores.DROP, chores.MAKE_STORY],
     asks.EDIT: asks.EDIT_OPTIONS,
     stalls.STALLED: [stalls.RESTART, stalls.LEAVE],
+    queue.PROMPT: [signoff.DONE, signoff.LATER],
+    crew.JOIN: crew.OPTIONS,
 }
 
 _SIGN_OFF = {
     signoff.SIGN: "the hand merges it, pinned to this head",
-    signoff.NOT_YET: "the hand changes what you name",
+    signoff.NOT_YET: "type what the hand should change; Not yet alone holds the story until you do",
     signoff.BACK: "nothing is recorded",
 }
 
@@ -60,7 +64,10 @@ _DESCRIPTIONS = {
         "carry on with those P1s open; every later change is still reviewed",
         "the hand reworks it and the rounds count again",
     ],
-    signoff.SECOND: ["the hand merges it, pinned to the signed head", "the story waits for a new sign-off"],
+    signoff.SECOND: [
+        "the hand merges it, pinned to the signed head",
+        "type what to change; the story waits for a new sign-off",
+    ],
     signoff.IN_TUICR: ["your tuicr comments are read now", "nothing is recorded; you are asked again"],
     chores.AFTER: [
         "the item is done",
@@ -68,7 +75,9 @@ _DESCRIPTIONS = {
         "the item becomes its own parked feature, planned later",
     ],
     asks.EDIT: ["you made the change", "the hand carries on without it"],
-    stalls.STALLED: ["the hand starts again", "the hand stays stopped"],
+    stalls.STALLED: ["the hand is woken, or started again if it stopped", "the hand is stopped"],
+    queue.PROMPT: ["you answered its prompt; the hand is woken once it clears", "you are asked again later"],
+    crew.JOIN: crew.DESCRIPTIONS,
 }
 _FEATURE_DESCRIPTIONS = {
     "finding": ["the finding stays unfixed", "the captain fixes the finding"],
@@ -90,6 +99,8 @@ _ASKS = {
     asks.ANSWER: "A hand asks on",
     asks.EDIT: "Make this change to Claude Code's own config for",
     stalls.STALLED: "",
+    queue.PROMPT: "Done at the prompt of",
+    crew.JOIN: "Join",
 }
 _STAGE_CAP = {
     "branch": "Three review rounds left a P1 open. Proceed to sign-off or rework the branch for",
@@ -104,6 +115,7 @@ _RECORDED = (
     asks.ANSWER,
     asks.EDIT,
     stalls.STALLED,
+    crew.JOIN,
 )
 _CHOSEN = (
     "finding",
@@ -113,6 +125,8 @@ _CHOSEN = (
     chores.AFTER,
     asks.EDIT,
     stalls.STALLED,
+    queue.PROMPT,
+    crew.JOIN,
 )
 
 _OWN_WORDS = {signoff.KIND: signoff.NOT_YET, signoff.SECOND: signoff.NOT_YET, chores.AFTER: chores.DROP}
@@ -144,6 +158,7 @@ class Pending:
     draft: str = ""
     stage: str = ""
     repo: str = ""
+    screens: str = ""
 
 
 @dataclass(frozen=True)
@@ -157,6 +172,7 @@ class Pin:
     options: list[str] = field(default_factory=list)
     draft: str = ""
     stage: str = ""
+    screens: str = ""
 
 
 def make_question(kind: str, pin: Pin) -> Question:
@@ -183,7 +199,8 @@ def question_text(kind: str, pin: Pin) -> str:
     stories = pin.story_labels or pin.stories
     if stories != [pin.label]:
         shown += f" (stories {', '.join(stories)})"
-    return f"{shown.rstrip('?')}? [{check}]"
+    asked = f"{shown.rstrip('?')}? [{check}]"
+    return f"{pin.screens}\n\n{asked}" if pin.screens else asked
 
 
 def save_pending(question: Question, pin: Pin, state: Path, repo: str = "") -> None:
@@ -203,6 +220,7 @@ def save_pending(question: Question, pin: Pin, state: Path, repo: str = "") -> N
         pin.draft,
         pin.stage,
         repo,
+        pin.screens,
     )
     folder = state / PENDING
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -267,12 +285,15 @@ def check(pending: Pending, state: Path) -> Answer:
         options,
         pending.draft,
         pending.stage,
+        pending.screens,
     )
     asked = question_text(pending.kind, pin)
     if pending.question != asked:
         raise Refusal(f"the pending question for {pending.nonce} differs from the question the person saw")
     if not _saw_the_options(pending, found):
         raise Refusal(f"the options the person saw for {pending.nonce} differ from the pending question")
+    if found.role == "hand":
+        raise Refusal(f"the answer to {pending.nonce} was recorded in a hand session; ask the person again")
     if found.copied:
         raise Refusal(f"the answer for {pending.nonce} is copied from recent agent output")
     said = found.answer.strip().casefold()
@@ -301,6 +322,25 @@ def _another_signs(store: Store, pending: Pending, by: str) -> None:
         )
 
 
+def _joiner_joins(pending: Pending, by: str) -> None:
+    joiner = pending.subject.rpartition(":")[2]
+    if joiner != by:
+        raise Refusal(f"this answer joins {pending.label} for {joiner}; only {joiner} records it")
+
+
+def crew_approves(feature: features.Feature, by: str) -> None:
+    if not crew.crews(feature, by):
+        raise Refusal(f"only the crew of {feature.project['name']} approves it")
+
+
+# A feature with no lead keeps the owner it had, so a crew member's approval leaves its planning where it was.
+def _owner_kept(feature: features.Feature, by: str, name: str) -> dict:
+    if feature.project.get("lead"):
+        return {}
+    lead, named = features.owner(feature)
+    return {"owner": lead or by, "owner_name": (named if lead else name) or ""}
+
+
 # made runs once the answer is valid and before the record, and returns data the record carries.
 def decide(
     store: Store, pending: Pending, state: Path, by: str, name: str = "", made: Callable[[str], dict] | None = None
@@ -316,18 +356,42 @@ def decide(
         _owner_signs(store, pending, by)
     if pending.kind == signoff.SECOND:
         _another_signs(store, pending, by)
+    if pending.kind == crew.JOIN:
+        _joiner_joins(pending, by)
+    kept: dict = {}
+    if pending.kind == features.APPROVAL:
+        project = store.project(pending.subject)
+        if project is None:
+            raise Refusal(f"no feature {pending.subject} is left to approve")
+        feature = features.load(store, project)
+        crew_approves(feature, by)
+        kept = _owner_kept(feature, by, name)
     record = Record(
         pending.kind,
         pending.subject,
         pending.version,
         f"person:{found.session_id}",
-        {"answer": answer, "question": pending.question, "nonce": pending.nonce, "by": by}
+        {"answer": answer, "question": pending.question, "nonce": pending.nonce, "by": by, "via": answers.role()}
         | ({"note": note} if note is not None else {})
         | ({"item": pending.detail} if pending.kind == ITEM else {})
         | ({"name": name} if name and pending.kind in _MIRRORED else {})
         | ({"repo": pending.repo} if pending.repo and pending.kind == signoff.KIND else {})
-        | (made(answer) if made is not None else {}),
+        | (made(answer) if made is not None else {})
+        | kept,
     )
-    for story in pending.stories:
+    homes = pending.stories[:1] if pending.kind in shared.FEATURE_KINDS else pending.stories
+    for story in homes:
         ops.ensure_record(store, story, record)
+    if pending.kind == stalls.STALLED and answer == stalls.LEAVE:
+        drafts.left(store, pending.stories[0], pending.version)
+    if pending.stage == "feature" and pending.kind in (review.DECISION, review.CAP_DECISION):
+        _share_review(store, pending)
     return True
+
+
+def _share_review(store: Store, pending: Pending) -> None:
+    issue = store.issue(pending.stories[0])
+    project = store.project(issue["project"]) if issue is not None and issue["project"] else None
+    if project is not None:
+        feature = features.load(store, project)
+        features.share_review(store, feature, [r for s in feature.live for r in feature.records.get(s["id"], [])])

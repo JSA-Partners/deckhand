@@ -228,11 +228,11 @@ def next_round(
     latest = last(rounds)
     if latest is None:
         return RoundPlan(1, scoped=False, base_hash="")
+    if at_cap(rounds, excused, since):
+        return Stop("cap")
     moved = bool(head and latest.data.get("head") and latest.data["head"] != head)
     if latest.data["target_hash"] == target_hash and not moved:
         return Stop("unchanged") if open_p1(latest, excused) else Stop("clean")
-    if at_cap(rounds, excused, since):
-        return Stop("cap")
     if latest.data["target_hash"] == target_hash:
         return RoundPlan(len(rounds) + 1, scoped=True, base_hash=target_hash, carry=True)
     return RoundPlan(len(rounds) + 1, scoped=True, base_hash=latest.data["target_hash"])

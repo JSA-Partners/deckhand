@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, features, queue, review, signoff, stalls, startable, versions
+from deckhand import asks, chores, crew, features, queue, review, signoff, stalls, startable, versions
 from deckhand.decisions import KINDS, Pin
 from deckhand.records import Record
 from deckhand.step import Refusal
-from deckhand.store import Store
+from deckhand.store import Store, shared
 
 ITEM_KINDS = {chores.AFTER: "N", asks.EDIT: "ID"}
 STORY_ARGUMENT = ("decision-item", asks.ANSWER)
@@ -166,7 +166,7 @@ def _stalled_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
         raise Refusal(f"{story['identifier']} has no hand started")
     if stalls.stall_answer(records, launch) is not None:
         raise Refusal(f"the stop of {story['identifier']}'s hand since it last started is already settled")
-    detail = "its hand stopped and has written nothing since it last started. Restart it"
+    detail = "its hand has written nothing since it last started. Restart it"
     return Pin(story["id"], start.at, [story["id"]], detail, story["identifier"], [story["identifier"]])
 
 
@@ -242,5 +242,21 @@ def pin(
     live = feature.live
     if not live:
         raise Refusal(f"{features.describe(feature.project)} has no stories to hold the decision")
+    if kind in shared.FEATURE_KINDS:
+        first = features.anchor(store, feature)
+        live = [first, *(s for s in live if s["id"] != first["id"])]
     version = versions.version_for(store, feature, kind, project)
     return Pin(project, version, [s["id"] for s in live], "", feature.project["name"], [_label(s) for s in live])
+
+
+def join_pin(store: Store, feature: features.Feature, me: str) -> Pin:
+    name = features.describe(feature.project)
+    approval = feature.approval
+    if features.phase(feature) is not features.Phase.BUILDING or approval is None:
+        raise Refusal(f"{name} is {features.phase(feature).value}, so it has no crew to join yet")
+    if crew.crews(feature, me):
+        raise Refusal(f"{me} already crews {name}")
+    first = features.anchor(store, feature)
+    live = [first, *(s for s in feature.live if s["id"] != first["id"])]
+    ids, labels = [s["id"] for s in live], [_label(s) for s in live]
+    return Pin(crew.subject(feature, me), approval.version, ids, "", feature.project["name"], labels)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import shutil
@@ -8,14 +9,14 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from deckhand import answers, brief, config, engine, fleet, git, hosts, linker, status
+from deckhand import answers, brief, config, engine, fleet, git, hosts, linker, process, status
 from deckhand.poller import Poller
 from deckhand.step import Refusal, register, team_key
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState, alive
 from deckhand.worker import Worker, opened_acts, problem
 
-USAGE = "engine takes [--team-key KEY]; context, apply run, or apply copy"
+USAGE = "engine takes [--team-key KEY]; context [--json], apply run, or apply copy"
 ACTIONS = ("run", "copy")
 PLACES = ("DECKHAND_CONFIG_DIR", "DECKHAND_STATE_DIR")
 
@@ -77,6 +78,9 @@ class Engine:
 
     def context(self, args: list[str]) -> None:
         pid = _running(self._clock())
+        if "--json" in args:
+            print(json.dumps({"running": pid is not None, "pid": pid, "start": command()}, indent=2))
+            return
         print(f"engine: running (pid {pid})" if pid is not None else "engine: not running")
         print(f"start: {command()}")
 
@@ -101,10 +105,13 @@ class Engine:
         held = engine.lock(state_dir)
         if held is None:
             raise Refusal(f"the engine already runs in another tab{_holder(state_dir)}")
+        process.record_agent(state_dir, os.environ)
         from deckhand import tui
 
         runner, clock = self._runner, self._clock
-        fleets = Poller(lambda: fleet.sessions(runner), engine.FLEET_EVERY, tui.fleet_failed, "deckhand-fleet", clock)
+        fleets = Poller(
+            lambda: fleet.read(runner, clock), engine.FLEET_EVERY, tui.fleet_failed, "deckhand-fleet", clock
+        )
         link = linker.Linker(team, fleets.latest, clock)
 
         # The first Linear read waits for the first fleet read, so a hand is never read as missing.
@@ -115,7 +122,7 @@ class Engine:
         linear = Poller(
             linked,
             engine.LINEAR_EVERY,
-            lambda error: linker.Linked(None, None, clock(), problem(error)),
+            lambda error: linker.Linked(None, None, clock(), problem(error), code=linker.code_of(error)),
             "deckhand-linear",
             clock,
         )
@@ -133,7 +140,11 @@ class Engine:
         finally:
             if running.finishing():
                 print(tui.FINISHING.strip(), flush=True)
-            running.close()
-            held.close()
+            try:
+                running.close()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                held.close()
         for line in said:
             print(brief.clean(line))

@@ -52,6 +52,7 @@ WORD_LIMITS = {
     "captain": 400,
     "draft": 300,
     "feature": 400,
+    "next": 150,
     "setup": 400,
     "signoff": 400,
     "spike": 300,

@@ -27,6 +27,14 @@ def _missing(entity: str) -> LinearError:
     return LinearError("INPUT_ERROR", f"Entity not found: {entity}")
 
 
+def canceled_id(key: str) -> str:
+    return f"canceled-{key}"
+
+
+def _no_status(fields: dict[str, Any]) -> None:
+    assert "stateId" not in fields, "deckhand writes no issue status"
+
+
 class FakeGraphQL:
     def __init__(self, store: FakeStore, teams: tuple[str, ...] = ("ACME",)) -> None:
         self.store = store
@@ -57,9 +65,26 @@ class FakeGraphQL:
             raise _missing("Issue")
         return found
 
+    def _attachments(self, id: str) -> dict[str, Any]:
+        return _page(
+            [
+                {
+                    "id": a["id"],
+                    "url": a["url"],
+                    "creator": {"id": a["creator"]} if a["creator"] else None,
+                    "createdAt": a["created_at"],
+                    "metadata": a["metadata"],
+                }
+                for a in self.store.attachments_of(id)
+            ]
+        )
+
     def _issue_node(self, held: dict[str, Any]) -> dict[str, Any]:
         owner = held["assignee"]
         return {
+            "url": held["url"],
+            "archivedAt": "2026-01-01T00:00:00.000Z" if held["archived"] else None,
+            "attachments": self._attachments(held["id"]),
             "id": held["id"],
             "identifier": held["identifier"],
             "number": held["number"],
@@ -85,6 +110,7 @@ class FakeGraphQL:
             "id": project["id"],
             "name": project["name"],
             "description": project["description"],
+            "lead": {"id": project["lead"], "name": project["lead_name"]} if project["lead"] else None,
             "startDate": project["start_date"],
             "targetDate": project["target_date"],
             "labels": _page([{"name": name} for name in project["labels"]]),
@@ -126,7 +152,9 @@ class FakeGraphQL:
 
     def _TeamProjects(self, variables: dict[str, Any]) -> dict[str, Any]:
         found = self.store.team_projects(self._key(variables["id"]))
-        return {"team": {"projects": _page([self._project_node(p) for p in found])}}
+        held = self.store.issue(variables["settings"])
+        settings = [{"id": held["id"], "attachments": self._attachments(held["id"])}] if held else []
+        return {"team": {"projects": _page([self._project_node(p) for p in found]), "settings": _page(settings)}}
 
     def _Project(self, variables: dict[str, Any]) -> dict[str, Any]:
         found = self.store.project(variables["id"])
@@ -137,13 +165,22 @@ class FakeGraphQL:
     def _ProjectIssues(self, variables: dict[str, Any]) -> dict[str, Any]:
         if self.store.project(variables["id"]) is None:
             raise _missing("Project")
+        held = self.store.project_issues(variables["id"]) + [
+            self.store.issues([id])[0] for id in self.store.archived_issues(variables["id"])
+        ]
         nodes = [
             self._issue_node(self.store.issue(i["id"]))
             | {"state": {"name": i["state"]}, "completedAt": i["completed_at"]}
             | self._relations(i["id"])
-            for i in self.store.project_issues(variables["id"])
+            for i in held
         ]
         return {"project": {"issues": _page(nodes)}}
+
+    def _LastMerges(self, variables: dict[str, Any]) -> dict[str, Any]:
+        found = self.store.last_merges(tuple(variables.values()))
+        return {
+            name: {"issues": _page([{"completedAt": found[id]}] if found[id] else [])} for name, id in variables.items()
+        }
 
     def _ProjectDocuments(self, variables: dict[str, Any]) -> dict[str, Any]:
         found = self.store.project_documents(variables["id"])
@@ -176,6 +213,7 @@ class FakeGraphQL:
 
     def _IssueCreate(self, variables: dict[str, Any]) -> dict[str, Any]:
         fields = variables["input"]
+        _no_status(fields)
         self.store.create_issue(
             fields["id"],
             self._key(fields["teamId"]),
@@ -188,13 +226,25 @@ class FakeGraphQL:
 
     def _IssueUpdate(self, variables: dict[str, Any]) -> dict[str, Any]:
         id, fields = variables["id"], variables["input"]
+        if "stateId" in fields:
+            assert fields["stateId"] == canceled_id(self._issue(id)["team"]), (
+                "deckhand writes no issue status but a cancel"
+            )
+            self.store.cancel_issue(id)
         if "labelIds" in fields:
             self.store.set_labels(id, fields["labelIds"])
         if "title" in fields:
             self.store.set_issue_text(id, fields["title"], fields["description"])
         if "assigneeId" in fields:
             self.store.assign(id, fields["assigneeId"])
-        return {"issueUpdate": {"success": True}}
+        owner = self._issue(id)["assignee"]
+        return {"issueUpdate": {"success": True, "issue": {"assignee": {"id": owner} if owner else None}}}
+
+    def _TeamStates(self, variables: dict[str, Any]) -> dict[str, Any]:
+        key = self._key(variables["id"])
+        states = [{"id": f"done-{key}", "name": "Done", "type": "completed"}]
+        states.append({"id": canceled_id(key), "name": "Canceled", "type": "canceled"})
+        return {"team": {"states": {"nodes": states, "pageInfo": DONE}}}
 
     def _DocumentCreate(self, variables: dict[str, Any]) -> dict[str, Any]:
         fields = variables["input"]
@@ -224,16 +274,29 @@ class FakeGraphQL:
 
     def _ProjectUpdate(self, variables: dict[str, Any]) -> dict[str, Any]:
         id, fields = variables["id"], variables["input"]
+        _no_status(fields)
         if "labelIds" in fields:
             self.store.set_project_labels(id, fields["labelIds"])
+        if "leadId" in fields:
+            self.store.set_project_lead(id, fields["leadId"])
         if "startDate" in fields:
             self.store.set_project_dates(id, fields["startDate"], fields["targetDate"])
         return {"projectUpdate": {"success": True}}
 
     def _AttachmentCreate(self, variables: dict[str, Any]) -> dict[str, Any]:
         fields = variables["input"]
-        self.store.attach(fields["issueId"], fields["url"], fields["title"], fields["subtitle"], fields["metadata"])
-        return {"attachmentCreate": {"success": True}}
+        made = self.store.attach(
+            fields["issueId"], fields["url"], fields["title"], fields["subtitle"], fields["metadata"]
+        )
+        node = {"id": made["id"], "url": made["url"], "createdAt": made["created_at"], "metadata": made["metadata"]}
+        creator = {"id": made["creator"]} if made["creator"] else None
+        return {"attachmentCreate": {"success": True, "attachment": node | {"creator": creator}}}
+
+    def _AttachmentDelete(self, variables: dict[str, Any]) -> dict[str, Any]:
+        self.store.delete_attachment(variables["id"])
+        return {"attachmentDelete": {"success": True}}
 
 
-MUTATIONS = frozenset(name.removeprefix("_") for name in vars(FakeGraphQL) if name.endswith(("Create", "Update")))
+MUTATIONS = frozenset(
+    name.removeprefix("_") for name in vars(FakeGraphQL) if name.endswith(("Create", "Update", "Delete"))
+)

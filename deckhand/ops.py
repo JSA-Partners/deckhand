@@ -45,18 +45,19 @@ def ensure_issue_text(store: Store, issue: str, title: str, description: str) ->
     store.set_issue_text(issue, title, description)
 
 
-def ensure_document(store: Store, key: str, purpose: str, parent: str, title: str, body: str) -> str:
+def ensure_document(
+    store: Store, key: str, purpose: str, parent: str, title: str, body: str, project: bool = False
+) -> str:
     id = create_id(key, purpose)
     found = store.document(id)
     if found is None or found["title"] != title or found["body"] != body:
-        store.put_document(id, parent, title, body)
+        store.put_document(id, parent, title, body, project)
     return id
 
 
-def ensure_record(store: Store, issue: str, record: Record) -> None:
-    if any(held.to_json() == record.to_json() for held in store.records(issue)):
-        return
-    store.put_record(issue, record)
+def ensure_record(store: Store, issue: str, record: Record) -> int:
+    held = next((held for held in store.records(issue) if held.to_json() == record.to_json()), None)
+    return held.seq if held is not None else store.put_record(issue, record)
 
 
 def issue_id_or_none(store: Store, issue: str) -> str | None:

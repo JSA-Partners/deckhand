@@ -95,3 +95,22 @@ def test_a_stale_configured_team_id_still_reads_the_team(monkeypatch: pytest.Mon
     [found] = store_open.open_store("app").team_projects("ACME")
     assert found["name"] == "Alpha"
     assert client.names == ["TeamProjects", "TeamId", "TeamProjects"]
+
+
+def test_the_app_store_writes_shared_records_through_one_person_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = feature_store()
+    fake.create_issue("s1", "ACME", "One", "", None, [])
+    clients = {"app": FakeGraphQL(fake), "person": FakeGraphQL(fake)}
+    opened: list[str] = []
+    monkeypatch.setattr(store_open.Credentials, "load", staticmethod(lambda folder: "credentials"))
+    monkeypatch.setattr(store_open, "connect", lambda credentials, role, meter: opened.append(role) or clients[role])
+    stores = store_open.Stores()
+    item = Record("decision-item", "s1:q1", "v1", "person:sess", {"answer": "Yes"})
+    stores("app").issue("s1")
+    stores("app").put_record("s1", item)
+    stores("app").put_record("s1", Record("decision-item", "s1:q2", "v1", "person:sess", {"answer": "No"}))
+    stores("person")
+    assert opened == ["app", "person"]
+    assert clients["app"].names == ["Issue"]
+    assert clients["person"].names == ["Viewer", "AttachmentCreate", "AttachmentCreate", "AttachmentDelete"]
+    assert stores("app").records("s1")[0] == item

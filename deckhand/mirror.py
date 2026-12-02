@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import replace
 
 from deckhand import chores, features, ops, signoff, versions
 from deckhand.actions import Attach, Mirror, PutDocument
@@ -19,15 +18,15 @@ def _attach(issue: str, url: str, title: str, subtitle: str, metadata: dict[str,
     return Attach(f"{PREFIX}{issue}", f"{PREFIX}{issue}:{url}", digest, *fields)
 
 
-def _approval(feature: features.Feature, story: dict) -> Record | None:
-    held = versions.held(feature.records.get(story["id"], []), features.APPROVAL, feature.project["id"])
+def _approval(feature: features.Feature) -> Record | None:
+    held = feature.approval
     return held if held is not None and held.data.get("name") else None
 
 
 def _approvals(feature: features.Feature, contract: str) -> list[Attach]:
     found = []
     for story in feature.live if contract else []:
-        record = _approval(feature, story)
+        record = _approval(feature)
         if record is not None:
             name = str(record.data["name"])
             metadata = {"version": record.version, "approvedBy": name, "approvedAt": record.at}
@@ -90,21 +89,30 @@ def _story_map(feature: features.Feature) -> PutDocument | None:
     return PutDocument(f"{PREFIX}{project}", f"{PREFIX}{project}:story-map", content_hash(json.dumps(fields)), *fields)
 
 
-def needs_contract(feature: features.Feature) -> bool:
-    return any(_approval(feature, story) is not None for story in feature.live)
+def _owns(feature: features.Feature, me: str) -> bool:
+    owner, _ = features.owner(feature)
+    return owner is None or owner == me
+
+
+def needs_contract(feature: features.Feature, me: str) -> bool:
+    return bool(feature.live) and _approval(feature) is not None and _owns(feature, me)
 
 
 # The Contract URL comes from the last link, so an approval named since then waits for the next one.
-def wanted(feature: features.Feature, contract: str) -> list[Mirror]:
-    found: list[Mirror] = list(_approvals(feature, contract))
+def wanted(feature: features.Feature, contract: str, me: str) -> list[Mirror]:
+    found: list[Mirror] = []
+    owned = _owns(feature, me)
+    if owned:
+        found += _approvals(feature, contract)
     for story in feature.live:
-        found += _sign_offs(feature.records.get(story["id"], []), story["id"])
-    document = _story_map(feature)
+        if story.get("assignee") == me:
+            found += _sign_offs(feature.records.get(story["id"], []), story["id"])
+    document = _story_map(feature) if owned else None
     return found + ([document] if document is not None else [])
 
 
-def due(feature: features.Feature, contract: str, mirrored: Mapping[str, str]) -> list[Mirror]:
-    return [action for action in wanted(feature, contract) if mirrored.get(action.key) != action.digest]
+def due(feature: features.Feature, contract: str, mirrored: Mapping[str, str], me: str) -> list[Mirror]:
+    return [action for action in wanted(feature, contract, me) if mirrored.get(action.key) != action.digest]
 
 
 # The answer that settles a feature's last chore drops it from the read, so it stays held until that answer is mirrored.
@@ -113,8 +121,9 @@ def leaving(
     after: list[features.Feature],
     records: Callable[[str], list[Record]],
     mirrored: Mapping[str, str],
+    me: str,
 ) -> list[features.Feature]:
     kept = {f.project["id"] for f in after}
     gone = [f for f in before if f.project["id"] not in kept]
-    fresh = [replace(f, records={s["id"]: records(s["id"]) for s in f.stories}) for f in gone]
-    return [f for f in fresh if due(f, "", mirrored)]
+    fresh = [features.refreshed(f, {s["id"]: records(s["id"]) for s in f.stories}) for f in gone]
+    return [f for f in fresh if due(f, "", mirrored, me)]

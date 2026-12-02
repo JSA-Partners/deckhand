@@ -7,15 +7,18 @@ import pytest
 
 from deckhand.linear import queries
 from deckhand.linear.client import DuplicateId, LinearError
-from deckhand.ops import ensure_relation
+from deckhand.ops import create_id, ensure_relation
 from deckhand.records import Record
 from deckhand.ref import Ref
 from deckhand.step import Refusal
+from deckhand.store.fake import FakeStore
 from deckhand.store.linear import LinearStore
 from deckhand.store.local import LocalRecords
+from tests.fake_graphql import FakeGraphQL, team_id
 
 UUID = "3f2b8c9e-7a41-4d55-9c1e-0a1b2c3d4e5f"
 TEAM_ID = "team-1"
+SETTINGS = create_id("ACME", "settings")
 MORE = {"hasNextPage": True}
 DONE = {"hasNextPage": False}
 
@@ -57,6 +60,9 @@ ISSUE_NODE = {
     "project": {"id": "proj-1"},
     "assignee": {"id": "user-1", "name": "Ada"},
     "labels": {"nodes": [{"id": "l1", "name": "deckhand"}], "pageInfo": {"hasNextPage": False}},
+    "url": "https://linear.app/acme/issue/ACME-5",
+    "archivedAt": None,
+    "attachments": {"nodes": [], "pageInfo": {"hasNextPage": False}},
 }
 
 
@@ -146,6 +152,8 @@ def test_issue_maps_the_node(records: LocalRecords) -> None:
         "labels": ["deckhand"],
         "assignee": "user-1",
         "assignee_name": "Ada",
+        "url": "https://linear.app/acme/issue/ACME-5",
+        "archived": False,
     }
     assert client.calls == [("Issue", {"id": UUID})]
 
@@ -208,44 +216,45 @@ def test_set_labels_empty_clears_without_lookup(records: LocalRecords) -> None:
     assert client.calls == [("IssueUpdate", {"id": UUID, "input": {"labelIds": []}})]
 
 
-def test_put_document_on_an_issue_creates(records: LocalRecords) -> None:
-    client = FakeClient(
-        Issue={"issue": ISSUE_NODE},
-        DocumentCreate={"documentCreate": {"success": True, "document": {"id": "d1"}}},
-    )
+def test_put_document_on_an_issue_creates_without_a_lookup(records: LocalRecords) -> None:
+    client = FakeClient(DocumentCreate={"documentCreate": {"success": True, "document": {"id": "d1"}}})
     LinearStore(client, records).put_document("d1", UUID, "Plan", "# Plan")
     assert client.calls == [
-        ("Issue", {"id": UUID}),
         ("DocumentCreate", {"input": {"id": "d1", "issueId": UUID, "title": "Plan", "content": "# Plan"}}),
     ]
 
 
-def test_put_document_on_a_project_creates(records: LocalRecords) -> None:
-    client = FakeClient(
-        Issue=LinearError("INPUT_ERROR", "Entity not found: Issue"),
-        DocumentCreate={"documentCreate": {"success": True, "document": {"id": "d1"}}},
-    )
-    LinearStore(client, records).put_document("d1", "proj-1", "Plan", "# Plan")
-    assert client.calls[1] == (
-        "DocumentCreate",
-        {"input": {"id": "d1", "projectId": "proj-1", "title": "Plan", "content": "# Plan"}},
-    )
+def test_a_story_map_write_makes_no_issue_lookup(records: LocalRecords) -> None:
+    client = FakeClient(DocumentCreate={"documentCreate": {"success": True, "document": {"id": "d1"}}})
+    LinearStore(client, records).put_document("d1", "proj-1", "Story map", "# Map", project=True)
+    assert client.calls == [
+        ("DocumentCreate", {"input": {"id": "d1", "projectId": "proj-1", "title": "Story map", "content": "# Map"}}),
+    ]
 
 
 def test_put_document_repeat_id_updates(records: LocalRecords) -> None:
-    client = FakeClient(
-        Issue={"issue": ISSUE_NODE},
-        DocumentCreate=duplicate("Document"),
-        DocumentUpdate={"documentUpdate": {"success": True}},
-    )
+    client = FakeClient(DocumentCreate=duplicate("Document"), DocumentUpdate={"documentUpdate": {"success": True}})
     LinearStore(client, records).put_document("d1", UUID, "Plan", "# New")
     assert client.calls[-1] == ("DocumentUpdate", {"id": "d1", "input": {"title": "Plan", "content": "# New"}})
 
 
 def test_put_document_other_duplicate_entity_propagates(records: LocalRecords) -> None:
-    client = FakeClient(Issue={"issue": ISSUE_NODE}, DocumentCreate=duplicate("Issue"))
+    client = FakeClient(DocumentCreate=duplicate("Issue"))
     with pytest.raises(DuplicateId):
         LinearStore(client, records).put_document("d1", UUID, "Plan", "x")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        LinearError("graphql", "Entity not found: Issue"),
+        LinearError("INPUT_ERROR", "Argument invalid: label not found"),
+    ],
+)
+def test_a_not_found_message_without_the_code_is_not_missing(records: LocalRecords, error: LinearError) -> None:
+    client = FakeClient(Issue=error)
+    with pytest.raises(LinearError):
+        LinearStore(client, records).issue(UUID)
 
 
 def test_document_maps_the_node(records: LocalRecords) -> None:
@@ -322,6 +331,7 @@ def page(nodes: list[dict], cursor: str | None = None) -> dict:
 
 
 NO_RELATIONS = {"relations": page([]), "inverseRelations": page([])}
+LIVE = {"url": "https://linear.app/acme/issue/ACME-5", "archivedAt": None, "attachments": page([])}
 
 
 def test_issue_labels_past_one_page_are_read_in_full(records: LocalRecords) -> None:
@@ -401,6 +411,7 @@ PROJECT_NODE = {
     "description": "about",
     "startDate": "2026-11-01",
     "targetDate": None,
+    "lead": {"id": "user-1", "name": "Ada"},
     "labels": {"nodes": [{"name": "deckhand"}], "pageInfo": {"hasNextPage": False}},
     "anyIssue": {"nodes": [{"id": "s1"}]},
     "unfinished": {"nodes": [{"id": "s1"}]},
@@ -411,6 +422,8 @@ PROJECT = {
     "description": "about",
     "start_date": "2026-11-01",
     "target_date": None,
+    "lead": "user-1",
+    "lead_name": "Ada",
     "labels": ["deckhand"],
     "finished": False,
 }
@@ -506,20 +519,29 @@ def test_project_other_errors_propagate(records: LocalRecords) -> None:
 def test_team_projects_queries_the_team_and_maps_nodes(records: LocalRecords) -> None:
     client = FakeClient(
         TeamId={"teams": {"nodes": [{"id": TEAM_ID}]}},
-        TeamProjects={"team": {"projects": {"nodes": [PROJECT_NODE], "pageInfo": DONE}}},
+        TeamProjects={"team": {"projects": {"nodes": [PROJECT_NODE], "pageInfo": DONE}, "settings": page([])}},
     )
     assert LinearStore(client, records).team_projects("ACME") == [PROJECT]
-    assert client.calls[1] == ("TeamProjects", {"id": TEAM_ID, "finished": FINISHED_NAMES, "after": None})
+    assert client.calls[1] == (
+        "TeamProjects",
+        {"id": TEAM_ID, "finished": FINISHED_NAMES, "settings": SETTINGS, "after": None},
+    )
 
 
 def test_team_projects_read_across_pages(records: LocalRecords) -> None:
     later = {**PROJECT_NODE, "id": "proj-2"}
     client = FakeClient(
         TeamId={"teams": {"nodes": [{"id": TEAM_ID}]}},
-        TeamProjects=[{"team": {"projects": page([PROJECT_NODE], "p1")}}, {"team": {"projects": page([later])}}],
+        TeamProjects=[
+            {"team": {"projects": page([PROJECT_NODE], "p1"), "settings": page([])}},
+            {"team": {"projects": page([later]), "settings": page([])}},
+        ],
     )
     assert [p["id"] for p in LinearStore(client, records).team_projects("ACME")] == ["proj-1", "proj-2"]
-    assert client.calls[2] == ("TeamProjects", {"id": TEAM_ID, "finished": FINISHED_NAMES, "after": "p1"})
+    assert client.calls[2] == (
+        "TeamProjects",
+        {"id": TEAM_ID, "finished": FINISHED_NAMES, "settings": SETTINGS, "after": "p1"},
+    )
 
 
 def test_set_project_dates_sends_both_dates_and_null_clears(records: LocalRecords) -> None:
@@ -547,6 +569,7 @@ def test_project_issues_maps_nodes_with_state(records: LocalRecords) -> None:
         "assignee": {"id": "user-1", "name": "Ada"},
         "labels": {"nodes": [{"name": "deckhand"}], "pageInfo": DONE},
         **NO_RELATIONS,
+        **LIVE,
     }
     client = FakeClient(ProjectIssues={"project": {"issues": {"nodes": [node], "pageInfo": DONE}}})
     assert LinearStore(client, records).project_issues("proj-1") == [
@@ -562,6 +585,8 @@ def test_project_issues_maps_nodes_with_state(records: LocalRecords) -> None:
             "labels": ["deckhand"],
             "assignee": "user-1",
             "assignee_name": "Ada",
+            "url": "https://linear.app/acme/issue/ACME-5",
+            "archived": False,
             "state": "Done",
             "completed_at": "2026-11-20T09:30:00.000Z",
         }
@@ -584,6 +609,7 @@ def issue_node(number: int, assignee: dict | None = None) -> dict:
         "assignee": assignee,
         "labels": {"nodes": [], "pageInfo": DONE},
         **NO_RELATIONS,
+        **LIVE,
     }
 
 
@@ -664,7 +690,8 @@ def test_an_unassigned_issue_has_no_assignee(records: LocalRecords) -> None:
 
 
 def test_assign_round_trip(records: LocalRecords) -> None:
-    client = FakeClient(IssueUpdate={"issueUpdate": {"success": True}}, Issue={"issue": ISSUE_NODE})
+    held = {"issueUpdate": {"success": True, "issue": {"assignee": {"id": "user-1"}}}}
+    client = FakeClient(IssueUpdate=held, Issue={"issue": ISSUE_NODE})
     store = LinearStore(client, records)
     store.assign("ACME-5", "user-1")
     assert client.calls[-1] == ("IssueUpdate", {"id": UUID, "input": {"assigneeId": "user-1"}})
@@ -776,8 +803,22 @@ def test_recorded_reads_the_local_records(records: LocalRecords) -> None:
     assert client.calls == []
 
 
+CREATED = {
+    "attachmentCreate": {
+        "success": True,
+        "attachment": {
+            "id": "att-1",
+            "url": "https://linear.app/x",
+            "creator": {"id": "user-1"},
+            "createdAt": "2026-12-01T10:00:00.000Z",
+            "metadata": {"v": 1},
+        },
+    }
+}
+
+
 def test_linear_attach_sends_one_mutation(records: LocalRecords) -> None:
-    client = FakeClient(AttachmentCreate={"attachmentCreate": {"success": True}})
+    client = FakeClient(AttachmentCreate=CREATED)
     store = LinearStore(client, records)
     url = "https://linear.app/acme/document/contract-1"
     store.attach(UUID, url, "Plan approved", "since", {"version": "v1", "round": 2})
@@ -791,6 +832,7 @@ def test_linear_attach_sends_one_mutation(records: LocalRecords) -> None:
                     "title": "Plan approved",
                     "subtitle": "since",
                     "metadata": {"version": "v1", "round": 2},
+                    "groupBySource": True,
                 }
             },
         )
@@ -829,7 +871,13 @@ def test_relations_come_from_the_project_issues_read(records: LocalRecords) -> N
 
 def test_the_project_read_keeps_its_nested_pages_small() -> None:
     document = " ".join(queries.PROJECT_ISSUES.split())
-    pages = ["issues(first: 50,", "labels(first: 10)", "relations(first: 10)", "inverseRelations(first: 10)"]
+    pages = [
+        "issues(first: 50,",
+        "labels(first: 10)",
+        "relations(first: 10)",
+        "inverseRelations(first: 10)",
+        "attachments(first: 50,",
+    ]
     assert [page in document for page in pages] == [True] * len(pages)
     assert document.count("(first: ") == len(pages)
 
@@ -923,7 +971,7 @@ def test_more_than_fifty_ids_send_two_requests(records: LocalRecords) -> None:
 
 STALE = "stale-team-id"
 TEAM_GONE = LinearError("INPUT_ERROR", "Entity not found: Team")
-NO_PROJECTS = {"team": {"projects": page([])}}
+NO_PROJECTS = {"team": {"projects": page([]), "settings": page([])}}
 
 
 def test_a_stale_configured_team_id_is_looked_up_once_and_kept(records: LocalRecords) -> None:
@@ -967,6 +1015,236 @@ def test_a_looked_up_team_id_that_is_missing_raises(records: LocalRecords) -> No
 
 
 def test_linear_attach_resolves_an_identifier_to_its_uuid(records: LocalRecords) -> None:
-    client = FakeClient(Issue={"issue": ISSUE_NODE}, AttachmentCreate={"attachmentCreate": {"success": True}})
+    client = FakeClient(Issue={"issue": ISSUE_NODE}, AttachmentCreate=CREATED)
     LinearStore(client, records).attach("ACME-5", "https://linear.app/acme/document/contract-1", "T", "S", {})
     assert client.calls[-1][1]["input"]["issueId"] == UUID
+
+
+def test_delete_project_sends_the_mutation(records: LocalRecords) -> None:
+    client = FakeClient(ProjectDelete={"projectDelete": {"success": True}})
+    LinearStore(client, records).delete_project("proj-1")
+    assert client.calls == [("ProjectDelete", {"id": "proj-1"})]
+
+
+@pytest.mark.parametrize("document", [queries.ISSUE_CREATE, queries.ISSUE_UPDATE])
+def test_a_status_write_trips_the_fake_linear(document: str) -> None:
+    fields = {"id": UUID, "teamId": team_id("ACME"), "title": "t", "description": "d", "stateId": "done"}
+    with pytest.raises(AssertionError, match="deckhand writes no issue status"):
+        store = FakeStore()
+        store.create_issue(UUID, "ACME", "t", "d", None, [])
+        FakeGraphQL(store).query(document, {"id": UUID, "input": fields})
+
+
+def attachment_node(id: str, creator: str | None = "user-1") -> dict:
+    return {
+        "id": id,
+        "url": f"https://linear.app/{id}",
+        "creator": {"id": creator} if creator else None,
+        "createdAt": "2026-12-01T10:00:00.000Z",
+        "metadata": {"schema": 1},
+    }
+
+
+def attachment(id: str, creator: str | None = "user-1") -> dict:
+    return {
+        "id": id,
+        "url": f"https://linear.app/{id}",
+        "creator": creator,
+        "created_at": "2026-12-01T10:00:00.000Z",
+        "metadata": {"schema": 1},
+    }
+
+
+def test_project_issues_fetch_attachments_of_archived_issues_without_listing_them(records: LocalRecords) -> None:
+    live = {**issue_node(1), "attachments": page([attachment_node("a0")])}
+    gone = {
+        **issue_node(2),
+        "archivedAt": "2026-11-30T00:00:00.000Z",
+        "attachments": page([attachment_node("a1"), attachment_node("a2")]),
+    }
+    client = FakeClient(ProjectIssues={"project": {"issues": page([live, gone])}})
+    store = LinearStore(client, records)
+    assert [i["id"] for i in store.project_issues("proj-1")] == ["id-1"]
+    assert store.attachments_of("id-2") == [attachment("a1"), attachment("a2")]
+    assert store.attachments_of("id-1") == [attachment("a0")]
+    assert "includeArchived: true" in client.documents[0]
+
+
+def test_archived_issues_come_from_the_same_read(records: LocalRecords) -> None:
+    gone = {**issue_node(2), "archivedAt": "2026-11-30T00:00:00.000Z"}
+    client = FakeClient(ProjectIssues={"project": {"issues": page([issue_node(1), gone])}})
+    store = LinearStore(client, records)
+    store.project_issues("proj-1")
+    assert store.archived_issues("proj-1") == ["id-2"]
+    assert store.archived_issues("other") == []
+    assert client.names == ["ProjectIssues"]
+
+
+def test_attachments_past_the_first_page_are_paged_not_refused(records: LocalRecords) -> None:
+    first = {**page([attachment_node("a1")], "c1")}
+    node = {**issue_node(5), "attachments": first}
+    client = FakeClient(
+        ProjectIssues={"project": {"issues": page([node])}},
+        IssueAttachments={"issue": {"attachments": page([attachment_node("a2")])}},
+    )
+    store = LinearStore(client, records)
+    store.project_issues("proj-1")
+    assert store.attachments_of("id-5") == [attachment("a1"), attachment("a2")]
+    assert client.calls[1] == ("IssueAttachments", {"id": "id-5", "after": "c1"})
+
+
+def test_issues_read_keeps_their_attachments(records: LocalRecords) -> None:
+    node = {**ISSUE_NODE, "state": {"name": "Done"}, "completedAt": None, "attachments": page([attachment_node("a1")])}
+    client = FakeClient(Issues={"issues": page([node])})
+    store = LinearStore(client, records)
+    assert store.issues([UUID])[0]["archived"] is False
+    assert store.attachments_of(UUID) == [attachment("a1")]
+
+
+def test_attachments_of_an_unread_issue_is_empty(records: LocalRecords) -> None:
+    assert LinearStore(FakeClient(), records).attachments_of(UUID) == []
+
+
+def test_team_projects_reads_the_settings_issue_in_the_same_request(records: LocalRecords) -> None:
+    settings = {"id": SETTINGS, "attachments": page([attachment_node("a1")])}
+    client = FakeClient(
+        TeamId={"teams": {"nodes": [{"id": TEAM_ID}]}},
+        TeamProjects={"team": {"projects": page([PROJECT_NODE]), "settings": page([settings])}},
+    )
+    store = LinearStore(client, records)
+    store.team_projects("ACME")
+    assert client.names == ["TeamId", "TeamProjects"]
+    assert client.calls[1][1]["settings"] == SETTINGS
+    assert store.attachments_of(SETTINGS) == [attachment("a1")]
+
+
+def test_a_missing_settings_issue_reads_as_no_attachments(records: LocalRecords) -> None:
+    client = FakeClient(
+        TeamId={"teams": {"nodes": [{"id": TEAM_ID}]}},
+        TeamProjects={"team": {"projects": page([PROJECT_NODE]), "settings": page([])}},
+    )
+    store = LinearStore(client, records)
+    store.team_projects("ACME")
+    assert store.attachments_of(SETTINGS) == []
+
+
+def test_attach_returns_the_created_attachment_with_its_creator(records: LocalRecords) -> None:
+    client = FakeClient(AttachmentCreate=CREATED)
+    made = LinearStore(client, records).attach(UUID, "https://linear.app/x", "T", "S", {"v": 1})
+    assert made == {
+        "id": "att-1",
+        "url": "https://linear.app/x",
+        "creator": "user-1",
+        "created_at": "2026-12-01T10:00:00.000Z",
+        "metadata": {"v": 1},
+    }
+
+
+def test_attach_sends_group_by_source(records: LocalRecords) -> None:
+    client = FakeClient(AttachmentCreate=CREATED)
+    LinearStore(client, records).attach(UUID, "https://linear.app/x", "T", "S", {})
+    assert client.calls[0][1]["input"]["groupBySource"] is True
+
+
+def test_delete_attachment_sends_the_mutation(records: LocalRecords) -> None:
+    client = FakeClient(AttachmentDelete={"attachmentDelete": {"success": True}})
+    LinearStore(client, records).delete_attachment("att-1")
+    assert client.calls == [("AttachmentDelete", {"id": "att-1"})]
+
+
+def test_assignee_reads_the_issue_each_call(records: LocalRecords) -> None:
+    client = FakeClient(Issue=[{"issue": ISSUE_NODE}, {"issue": {**ISSUE_NODE, "assignee": None}}])
+    store = LinearStore(client, records)
+    assert store.assignee(UUID) == "user-1"
+    assert store.assignee(UUID) is None
+    assert client.names == ["Issue", "Issue"]
+
+
+def test_assign_returns_the_response_assignee(records: LocalRecords) -> None:
+    held = {"issueUpdate": {"success": True, "issue": {"assignee": {"id": "user-2"}}}}
+    client = FakeClient(IssueUpdate=held)
+    assert LinearStore(client, records).assign(UUID, "user-1") == "user-2"
+    assert client.calls == [("IssueUpdate", {"id": UUID, "input": {"assigneeId": "user-1"}})]
+
+
+def test_cancel_issue_sets_the_teams_canceled_state(records: LocalRecords) -> None:
+    states = {
+        "team": {
+            "states": {
+                "nodes": [
+                    {"id": "s1", "name": "Done", "type": "completed"},
+                    {"id": "s2", "name": "Canceled", "type": "canceled"},
+                ],
+                "pageInfo": DONE,
+            }
+        }
+    }
+    client = FakeClient(
+        Issue={"issue": ISSUE_NODE},
+        TeamId={"teams": {"nodes": [{"id": TEAM_ID}]}},
+        TeamStates=states,
+        IssueUpdate={"issueUpdate": {"success": True, "issue": {"assignee": None}}},
+    )
+    store = LinearStore(client, records)
+    store.cancel_issue(UUID)
+    store.cancel_issue(UUID)
+    assert client.names.count("TeamStates") == 1
+    assert client.calls[-1] == ("IssueUpdate", {"id": UUID, "input": {"stateId": "s2"}})
+    assert ("TeamStates", {"id": TEAM_ID}) in client.calls
+
+
+def test_cancel_issue_without_a_canceled_state_is_refused(records: LocalRecords) -> None:
+    states = {"team": {"states": {"nodes": [{"id": "s1", "name": "Done", "type": "completed"}], "pageInfo": DONE}}}
+    client = FakeClient(Issue={"issue": ISSUE_NODE}, TeamId={"teams": {"nodes": [{"id": TEAM_ID}]}}, TeamStates=states)
+    with pytest.raises(Refusal, match="canceled"):
+        LinearStore(client, records).cancel_issue(UUID)
+    assert "IssueUpdate" not in client.names
+
+
+def test_set_project_lead_sends_lead_id(records: LocalRecords) -> None:
+    client = FakeClient(ProjectUpdate={"projectUpdate": {"success": True}})
+    LinearStore(client, records).set_project_lead("proj-1", "user-1")
+    assert client.calls == [("ProjectUpdate", {"id": "proj-1", "input": {"leadId": "user-1"}})]
+
+
+def test_the_fake_linear_serves_archived_issues_attachments_and_the_settings_issue(records: LocalRecords) -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "about")
+    store.create_issue("i1", "ACME", "One", "", "p1", [])
+    store.create_issue("i2", "ACME", "Two", "", "p1", [])
+    store.create_issue(SETTINGS, "ACME", "Settings", "", None, [])
+    made = store.attach("i2", "https://linear.app/x", "T", "S", {"schema": 1})
+    store.attach(SETTINGS, "https://linear.app/s", "T", "S", {})
+    store.archive_issue("i2")
+    linear = LinearStore(FakeGraphQL(store), records)
+    assert [i["id"] for i in linear.project_issues("p1")] == ["i1"]
+    assert linear.archived_issues("p1") == ["i2"]
+    assert linear.attachments_of("i2") == [made]
+    linear.team_projects("ACME")
+    assert [a["url"] for a in linear.attachments_of(SETTINGS)] == ["https://linear.app/s"]
+
+
+def shared_item() -> Record:
+    return Record("decision-item", "s1:q1", "v1", "person:sess", {"answer": "Yes"})
+
+
+def test_an_app_store_writes_a_shared_record_as_the_person(tmp_path: Path) -> None:
+    fake = FakeStore(viewer="user-a")
+    fake.create_issue("s1", "ACME", "One", "", None, [])
+    path = tmp_path / "deckhand.db"
+    person_client, app_client = FakeGraphQL(fake), FakeGraphQL(fake)
+    person = LinearStore(person_client, LocalRecords(path))
+    app = LinearStore(app_client, LocalRecords(path), role="app", person=lambda: person)
+    app.put_record("s1", shared_item())
+    assert app_client.calls == []
+    assert person_client.names == ["Issue", "Viewer", "AttachmentCreate"]
+    assert app.records("s1") == [shared_item()] and LocalRecords(path).records("s1") == []
+    assert app.flush(lambda _: None) == []
+
+
+def test_an_app_store_with_no_person_refuses_a_shared_record(tmp_path: Path) -> None:
+    client = FakeClient()
+    store = LinearStore(client, LocalRecords(tmp_path / "deckhand.db"), role="app")
+    with pytest.raises(Refusal, match="no person store is open"):
+        store.put_record(UUID, shared_item())
+    assert client.calls == [] and store.records(UUID) == []

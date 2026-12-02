@@ -96,7 +96,7 @@ class Checks(StoryStep):
             "command": failed,
             "tail": tail if failed else None,
             "commands": commands,
-        }
+        } | claims.stamp(records)
         store = self._store_for_run()
         store.put_record(story["id"], Record(KIND, story["id"], head, "agent:checks", data))
         if failed:
@@ -110,7 +110,8 @@ def _void(store: Store, story: str, records: list[Record], head: str, failed: st
     if sign is None or sign.data.get("answer") != signoff.SIGN or signoff.signed_head(sign) != head:
         return
     if signoff.voided(records, story, sign) is None:
-        ops.ensure_record(store, story, signoff.void_record(story, sign, f"checks failed: {failed}", "agent:checks"))
+        void = signoff.void_record(story, sign, f"checks failed: {failed}", signoff.CHECKS_FAILED, "agent:checks")
+        ops.ensure_record(store, story, void)
 
 
 register("checks")(Checks)

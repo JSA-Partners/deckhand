@@ -290,7 +290,7 @@ def test_a_stale_snapshot_shows_when_linear_was_last_read(clone: Path, capsys: p
     store = owned()
     asked(store, "s1")
     engine_wrote(store)
-    write(answers.state_dir(), status.stale(status.read(answers.state_dir()), iso(int(NOW * 1000))))
+    write(answers.state_dir(), status.stale(status.read(answers.state_dir()), iso(int(NOW * 1000)), "unreachable"))
     beat(NOW + 14 * 60)
     lines = output([], capsys, clock=NOW + 14 * 60).splitlines()
     assert lines[:3] == ["Linear unreachable; showing the state as of 14m ago", "", "## ● ACME-1 needs you"]
@@ -459,6 +459,16 @@ def test_board_prints_once_in_plain_text_off_a_terminal(state: Path, capsys: pyt
     assert [argv[:2] for argv, _ in shell.calls] == [["claude", "agents"]]
 
 
+def test_board_shows_a_resumed_hand_under_a_title_of_its_own_as_working(state: Path, capsys):
+    seeded(state, stories=[{"ref": "ACME-2", "title": "Receipts", "state": "Backlog", "blocked_by": []}])
+    with LocalState(default_path()) as rows:
+        rows.want("hand-ACME-2", "ACME-2", "s2", "story", "/w")
+        rows.launched("hand-ACME-2", "07fc8010")
+    titled = row("ACME-2", "working", "busy") | {"id": "07fc8010", "name": "acme-2 plan", "sessionId": "07fc-uuid"}
+    out, _ = board_of([], capsys, Shell(titled))
+    assert any(line.split()[:3] == ["◐", "ACME-2", "Receipts"] for line in out.splitlines())
+
+
 def test_board_without_a_snapshot_says_linear_is_being_read(state: Path, capsys: pytest.CaptureFixture[str]):
     out, _ = board_of([], capsys)
     assert "reading Linear for the first time" in out
@@ -560,6 +570,24 @@ def test_out_of_date_captain_settings_say_to_run_setup(
     installed(settings)
     assert output([], capsys) == f"engine: not running\n{captain.OUTDATED}\n"
     assert "/deckhand:setup" in captain.OUTDATED
+
+
+def test_an_unreadable_install_file_still_prints_the_captain_context(
+    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from deckhand import cli
+
+    installed(written())
+
+    def unreadable(*args: object) -> bool:
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(launch, "captain_current", unreadable)
+    capsys.readouterr()
+    assert cli.main(["captain", "context"]) == 0
+    out = capsys.readouterr().out
+    assert out == "engine: not running\n"
+    assert "could not be read" not in out
 
 
 def test_no_installed_captain_settings_add_no_line(state: Path, capsys: pytest.CaptureFixture[str]):

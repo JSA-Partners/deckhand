@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from deckhand import queue, wakes
-from deckhand.actions import Resume, Stop
-from deckhand.reconcile import reconcile
+from deckhand import queue, reassign, wakes
+from deckhand.actions import Leave, Resume, Stop
+from deckhand.reconcile import reconcile, reserved
 from deckhand.records import HAND, Record
 from deckhand.steps.after import After
 from deckhand.store.state import Message
@@ -45,10 +45,27 @@ def test_an_idle_alive_hand_deaf_for_two_minutes_is_stopped(clone: Path):
     assert reconcile(facts(store, idle, hands=(held(),), pending=(seen,), now=T + 121), store) == []
 
 
-def test_a_working_hand_or_one_at_a_native_prompt_is_never_stopped_as_deaf(clone: Path):
+def test_a_working_hand_mid_turn_or_one_at_a_native_prompt_is_never_stopped_as_deaf(clone: Path):
     store = alone()
     for session in (row("ACME-1", "working", "busy"), row("ACME-1", "idle", "idle") | {"waitingFor": "input needed"}):
         assert reconcile(facts(store, session, hands=(held(),), pending=(mail(),), now=T + 600), store) == []
+
+
+def test_unheard_mail_stops_a_hand_whose_turn_ended_though_the_fleet_says_working(clone: Path):
+    store = alone()
+    working = row("ACME-1", "working", "busy")
+    ended = held(turn_started=at(T - 60), turn_ended=at(T - 30))
+    found = reconcile(facts(store, working, hands=(ended,), pending=(mail(),), now=T + 601), store)
+    assert found == [Stop("hand-ACME-1", "id-ACME-1", "unheard", (1,))]
+    busy = held(turn_started=at(T - 10), turn_ended=at(T - 30))
+    assert reconcile(facts(store, working, hands=(busy,), pending=(mail(),), now=T + 601), store) == []
+
+
+def test_a_hand_the_fleet_says_is_working_is_not_stopped_as_deaf_at_two_minutes(clone: Path):
+    store = alone()
+    working = row("ACME-1", "working", "busy")
+    ended = held(turn_started=at(T - 60), turn_ended=at(T - 30))
+    assert reconcile(facts(store, working, hands=(ended,), pending=(mail(),), now=T + 121), store) == []
 
 
 def test_a_due_story_with_unacknowledged_mail_is_not_nudged(clone: Path):
@@ -142,3 +159,39 @@ def test_a_hand_that_left_its_chore_to_the_person_is_not_resumed_in_a_released_f
     opened_next(store)
     After(store).apply(["ACME-1", "person", "1", "--why", "the secret lives in the vault", *TEAM])
     assert reconcile(facts(store, row("ACME-1", "stopped"), hands=(held(),), pending=(mail(),)), store) == []
+
+
+def test_an_unheard_nudge_for_a_done_prompt_stops_a_working_hand_with_no_turn_end(clone: Path):
+    store = alone()
+    working = row("ACME-1", "working", "busy")
+    unended = held(turn_started=at(T - 60))
+    nudge = Message(1, f"{wakes.PROMPTED}hand-ACME-1:{at(T)}", "hand-ACME-1", wakes.NUDGE, "x", at(T), None, None)
+    early = reconcile(facts(store, working, hands=(unended,), pending=(nudge,), now=T + 599), store)
+    assert [a for a in early if isinstance(a, Stop)] == []
+    found = reconcile(facts(store, working, hands=(unended,), pending=(nudge,), now=T + 601), store)
+    assert found == [Stop("hand-ACME-1", "id-ACME-1", "unheard", (1,))]
+    asking = working | {"waitingFor": "permission prompt"}
+    assert reconcile(facts(store, asking, hands=(unended,), pending=(nudge,), now=T + 601), store) == []
+
+
+MARKED = Leave("hand-ACME-1", "s1", (reassign.marker("s1"),))
+
+
+def test_a_reassigned_hand_with_mail_is_never_resumed_nor_holds_a_slot(clone: Path):
+    store = alone()
+    store.assign("s1", "bob")
+    stopped = (row("ACME-1", "stopped"),)
+    found = facts(store, *stopped, hands=(held(),), pending=(mail(),), unheard=frozenset({1}))
+    assert reconcile(found, store) == [MARKED]
+    assert reserved(found) == frozenset()
+
+
+def test_a_reassigned_hand_is_never_restarted_for_its_mail(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    stopped = (row("ACME-1", "stopped"),)
+    [restart] = reconcile(facts(store, *stopped, hands=(held(),), pending=(mail(),)), store)
+    assert isinstance(restart, Resume) and restart.restart and restart.record is not None
+    store.assign("s1", "bob")
+    assert reconcile(facts(store, *stopped, hands=(held(),), pending=(mail(),)), store) == [MARKED]
