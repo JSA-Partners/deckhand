@@ -15,6 +15,7 @@ STORY_KINDS = frozenset(
     {
         "decision-item",
         "lean",
+        "model",
         "stub",
         "tier",
         "state-chart",

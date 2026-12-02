@@ -140,6 +140,15 @@ def _no_folder_is_a_file(paths: set[str]) -> None:
                 raise Refusal(f"path {prefix} is both a file and a folder")
 
 
+def _no_two_differ_in_case(paths: set[str]) -> None:
+    names = {"/".join(path.split("/")[:end]) for path in paths for end in range(1, path.count("/") + 2)}
+    seen: dict[str, str] = {}
+    for name in sorted(names):
+        first = seen.setdefault(name.lower(), name)
+        if first != name:
+            raise Refusal(f"paths {first} and {name} differ only in case")
+
+
 def parse(text: str) -> Model:
     model = _shaped(text)
     size = len(_serialized(model).encode("utf-8"))
@@ -149,6 +158,7 @@ def parse(text: str) -> Model:
     for path in [*paths, model.model, model.config, *(i.config for i in model.invariants)]:
         _inside(path)
     _no_folder_is_a_file(paths)
+    _no_two_differ_in_case(paths)
     if model.model not in model.files or model.config not in model.files:
         raise Refusal("model and config must be paths in files")
     if not model.invariants:

@@ -11,6 +11,7 @@ from deckhand import (
     asks,
     decisions,
     features,
+    models,
     ops,
     planning,
     queue,
@@ -29,6 +30,7 @@ from deckhand.steps.feature import Feature
 from deckhand.steps.stories import map_records
 from deckhand.store.fake import FakeStore
 from tests.test_clock import budgeted, started
+from tests.test_models import FAIL, PASS, TOOLS, model
 from tests.test_sections import sample
 
 P1 = create_id("ACME:Alpha", "feature")
@@ -93,6 +95,9 @@ def approve_everything(store: FakeStore) -> None:
     for story in ("s1", "s2"):
         if versions.held(store.records(story), "tier", story) is None:
             mapped(store, story)
+        tier = versions.tier(store.records(story), story)
+        if tier is not None and tier.level == models.LEVEL and models.held(store.records(story), story) is None:
+            store.put_record(story, models.record(story, model(), PASS, TOOLS))
     for story in load(store).live:
         taken(store, story["id"])
     assert features.approval_gaps(store, "ACME", load(store)) == []
@@ -490,3 +495,48 @@ def test_the_approval_screen_shows_the_lean_choice(answer: str | None, line: str
     screen = approval.screen(store, load(store))
     assert f"tier: None of these\n{line}\n" in screen
     assert screen.count("proof:") == 1
+
+
+CHART = "idle -> held -> idle"
+
+
+def ready_with_a_tier_three_story() -> FakeStore:
+    store = setup()
+    reviewed(store)
+    mapped(store, "s1", "concurrency", CHART)
+    mapped(store, "s2")
+    for story in ("s1", "s2"):
+        taken(store, story)
+    return store
+
+
+def test_a_tier_three_story_without_a_checked_model_is_a_gap():
+    store = ready_with_a_tier_three_story()
+    gaps = features.approval_gaps(store, "ACME", load(store))
+    assert gaps == ["ACME-1: tier 3 needs a model its repository's checker holds"]
+    store.put_record("s1", models.record("s1", model(), FAIL, TOOLS))
+    gaps = features.approval_gaps(store, "ACME", load(store))
+    assert gaps == ["ACME-1: its model failed: invariant A does not fail on its broken copy"]
+    store.put_record("s1", models.record("s1", model(), PASS, TOOLS))
+    assert features.approval_gaps(store, "ACME", load(store)) == []
+
+
+def test_a_model_changed_after_approval_voids_it():
+    store = ready_with_a_tier_three_story()
+    store.put_record("s1", models.record("s1", model(), PASS, TOOLS))
+    approve_everything(store)
+    assert features.phase(load(store)) is Phase.BUILDING and not load(store).reapproval_due
+    store.put_record("s1", models.record("s1", model(states=["holder: none or p1"]), PASS, TOOLS))
+    assert features.phase(load(store)) is Phase.BUILDING and load(store).reapproval_due
+
+
+def test_the_approval_screen_shows_states_and_invariants():
+    store = ready_with_a_tier_three_story()
+    store.put_record("s1", models.record("s1", model(), PASS, TOOLS))
+    screen = approval.screen(store, load(store))
+    assert (
+        "tier: Jobs, retries, webhooks, queues or two writers\n"
+        "model: checked, each invariant fails on its broken copy\n"
+        "states:\n- holder: none, p1 or p2\n"
+        "invariants:\n- A: One writer at a time.\n- B: A lock is released.\n"
+    ) in screen

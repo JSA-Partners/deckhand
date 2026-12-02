@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import cli, features, planning, settings, startable, watch
+from deckhand import cli, features, models, planning, settings, startable, watch
 from deckhand.features import Phase
 from deckhand.step import REGISTRY
 from deckhand.steps.decide import Decide
@@ -19,6 +19,7 @@ from deckhand.steps.stories import Stories
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
+from tests.test_models import PASS, TOOLS, model
 from tests.test_sections import SAMPLES
 from tests.test_skills import named_commands, split
 from tests.test_step_feature import Git
@@ -156,10 +157,12 @@ def test_a_feature_is_planned_approved_and_voided_by_a_contract_change(
     assert session.facts()["phase"] == "planning"
 
     assert session.facts()["gaps"] == [
+        "ACME-2: tier 3 needs a model its repository's checker holds",
         f"ACME-2: decision item {ITEM} is not decided",
         "the feature review has not run",
     ]
     session.decide("decision-item", ITEM, "Yes", "--story", "ACME-2")
+    store.put_record(queue_story, models.record(queue_story, model(), PASS, TOOLS))
 
     assert session.facts()["gaps"] == ["the feature review has not run"]
     for ref in ("ACME-2", "ACME-3", "ACME-4"):

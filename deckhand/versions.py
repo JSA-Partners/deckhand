@@ -134,6 +134,8 @@ def repositories(store: Store, story: dict) -> list[str]:
 
 
 def feature_version(store: Store, feature: Feature) -> str:
+    from deckhand import models
+
     parts = [planning.section(store, feature, name) or "" for name in planning.SECTIONS]
     for story in sorted(feature.live, key=lambda s: s["id"]):
         records = feature.records.get(story["id"], [])
@@ -141,6 +143,9 @@ def feature_version(store: Store, feature: Feature) -> str:
         items = [expected_items(records), after_merge(records), blockers(store, feature, story)]
         parts += [story["id"], story_version(story, records), json.dumps(items, sort_keys=True)]
         parts.append(chart.version if chart else "")
+        model = models.held(records, story["id"])
+        if model is not None:
+            parts.append(model.version)
     return _hash(*parts)
 
 

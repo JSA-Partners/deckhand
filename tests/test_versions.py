@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import pytest
 
-from deckhand import features, ops, versions
+from deckhand import features, models, ops, versions
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal
 from deckhand.steps import stories
 from deckhand.store.fake import FakeStore
+from tests.test_models import PASS, TOOLS, model
 
 P1 = create_id("ACME:Alpha", "feature")
 
@@ -181,3 +182,22 @@ def test_an_edited_after_merge_item_changes_the_feature_version():
     before = versions.feature_version(store, load(store))
     store.put_record("s1", Record("stub", "orders", "1", "agent:stories", {**stub, "after_merge": ["drop it"]}))
     assert versions.feature_version(store, load(store)) != before
+
+
+NO_MODEL = "7ccc663d0c0157850d32765b3cf36655b142c310e9bf7b1907dba9b953968a4c"
+
+
+def test_a_feature_without_a_model_keeps_its_version():
+    store = setup()
+    tiered(store, "concurrency", "idle -> held -> idle")
+    assert versions.feature_version(store, load(store)) == NO_MODEL
+
+
+def test_a_changed_model_changes_the_feature_version():
+    store = setup()
+    tiered(store, "concurrency", "idle -> held -> idle")
+    store.put_record("s1", models.record("s1", model(), PASS, TOOLS))
+    held = versions.feature_version(store, load(store))
+    store.put_record("s1", models.record("s1", model(states=["holder: none or p1"]), PASS, TOOLS))
+    changed = versions.feature_version(store, load(store))
+    assert len({NO_MODEL, held, changed}) == 3

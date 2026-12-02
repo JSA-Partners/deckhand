@@ -195,6 +195,23 @@ def test_a_file_that_is_also_a_folder_is_refused():
 
 
 @pytest.mark.parametrize(
+    ("files", "broken", "first", "second"),
+    [
+        ({"spec/lock.model": "x"}, {}, "spec/Lock.model", "spec/lock.model"),
+        ({}, {"spec/a.cfg": "x"}, "spec/A.cfg", "spec/a.cfg"),
+        ({"Lock": "x", "lock/y": "z"}, {}, "Lock", "lock"),
+        ({"Spec/x": "y"}, {}, "Spec", "spec"),
+    ],
+)
+def test_paths_that_differ_only_in_case_are_refused(files: dict, broken: dict, first: str, second: str):
+    found = shape(files=shape()["files"] | files)
+    found["invariants"][0]["broken"] |= broken
+    with pytest.raises(Refusal) as caught:
+        models.parse(json.dumps(found))
+    assert caught.value.rule == f"paths {first} and {second} differ only in case"
+
+
+@pytest.mark.parametrize(
     ("change", "rule"),
     [
         (lambda m: "[1]", "the model must be a JSON object with files, model, config, states and invariants"),

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import order, queue, spec, versions
+from deckhand import models, order, queue, spec, versions
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.store import Store
@@ -16,10 +16,12 @@ def item_answer(records: list[Record], item: str, draft: str) -> str:
 
 
 def proof_lines(records: list[Record], story: str) -> list[str]:
+    level = versions.tier(records, story)
+    found = models.shown(records, story) if level is not None and level.level == models.LEVEL else []
     if not versions.algorithm(records, story):
-        return []
+        return found
     chosen = versions.lean(records, story)
-    return [{True: "proof: Lean", False: "proof: no Lean proof", None: "proof: Lean not decided"}[chosen]]
+    return [*found, {True: "proof: Lean", False: "proof: no Lean proof", None: "proof: Lean not decided"}[chosen]]
 
 
 def _listed(name: str, lines: list[str]) -> str:
