@@ -31,7 +31,8 @@ line:
 - A link, for a spike's answer: give it; the feature skill reads it with the person.
 
 An item the person put off (Later, Back, a pause, a dismissed dialog) or just answered is not asked
-again until the person writes something or another item is on top.
+again until the person writes something or another item is on top; run a `put off` line once
+they write about its story.
 
 A `deckhand:` line that names no item is a note; say it once in one line. When the person wants a
 feature stopped, run `deckhand decide context cut PROJECT`.

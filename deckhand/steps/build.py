@@ -43,8 +43,8 @@ MESSAGE_RULE = (
 )
 WORKTREE = "worktree"
 # The sandbox denies writes under the clone's .git, so add, fetch, checkout and stash fail in a hand.
-GIT = "git: read only here (log, show, diff, status); build apply {ref} commit stages and commits;"
-GIT += " build apply {ref} sync fetches"
+GIT = "git: read only here (log, show, diff, status); build apply {ref} commit --message FILE stages and commits,"
+GIT += " build apply {ref} sync fetches and merges, build apply {ref} push pushes"
 DEFAULT_BASE = ORIGIN
 
 

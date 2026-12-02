@@ -122,7 +122,7 @@ def _heading(items: list[dict], now: float, g: Glyphs) -> str:
 def _top(items: list[dict], stories: list[dict], now: float, g: Glyphs) -> str:
     top = standing.asked(items)
     if top is None:
-        return ""
+        return f"{items[0]['kind']} {clean(items[0]['ref'])} put off; give words"
     line = f"**{top['kind']}**" + (f" {clean(top['ref'])}" if len(items) > 1 else "")
     detail, waited = _detail(top, stories), _waited(top, now)
     line += f" at {detail}" if detail else ""
@@ -192,8 +192,7 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
     if status is not None:
         items = status["items"]
         if items:
-            top = _top(items, status["stories"], now, g)
-            blocks += [_heading(items, now, g), *([top] if top else [])]
+            blocks += [_heading(items, now, g), _top(items, status["stories"], now, g)]
         blocks.append(_quiet(status, now, g))
         blocks += feature_lines(status, g)
         blocks += _unrecorded(status)
