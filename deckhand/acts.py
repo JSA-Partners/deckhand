@@ -208,7 +208,7 @@ class Acts:
             raise LinearError(error.code, error.message + self._kept(action)) from None
         except Refusal as refusal:
             if action.backup:
-                self._records.put_record(story["id"], reassign.marker(story["id"]))
+                self._records.put_record(story["id"], reassign.marker(story["id"], action.backup))
             if not kept:
                 self._state.forget(action.name)
             if first:
@@ -228,11 +228,12 @@ class Acts:
     # A row kept here, or a visible claim of mine, continues a tenure; a story that came back starts one new tenure.
     def _tenure(self, action: Launch, issue: str, records: list[Record], kept: bool) -> int:
         latest = claims.latest(records)
+        mine = latest is not None and latest.data.get("by") == action.me
         if not action.backup:
-            continuing = kept or (latest is not None and latest.data.get("by") == action.me)
-            return claims.next_tenure(records, fresh=not continuing)
-        found = reassign.started(self._records.records(issue)).get("next")
-        tenure = found if type(found) is int else claims.next_tenure(records, fresh=True)
+            return claims.next_tenure(records, fresh=not (kept or mine))
+        found, visible = reassign.started(self._records.records(issue)).get("next"), claims.tenure(records) or 0
+        reuse = type(found) is int and (found > visible or (mine and found == visible))
+        tenure = found if reuse else claims.next_tenure(records, fresh=True)
         self._records.put_record(issue, reassign.marker(issue, action.backup, tenure))
         return tenure
 

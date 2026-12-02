@@ -77,11 +77,11 @@ def marks(feature: Feature, me: str, rows: Mapping[str, HandRow], hands: Mapping
 
 
 def marker(issue: str, backup: str = "", tenure: int | None = None) -> Record:
-    started = {"backup": backup, "next": tenure} if backup and tenure is not None else {}
+    started = ({"backup": backup} if backup else {}) | ({"next": tenure} if backup and tenure is not None else {})
     return Record(STOPPED, issue, "", claims.AUTHOR, started)
 
 
-# A fresh start under way keeps the name and tenure it began with until its claim lands.
+# A fresh start keeps the name of its kept ref until one lands, and the tenure it began with until it is refused.
 def started(records: list[Record]) -> dict:
     return next((r.data for r in records if r.kind == STOPPED and r.data.get("backup")), {})
 

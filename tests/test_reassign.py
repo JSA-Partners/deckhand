@@ -143,6 +143,7 @@ def test_a_reassignment_stop_keeps_the_worktree_and_reads_under_team(clone: Path
 
 BACKUP = "refs/deckhand/stale/ACME-1/2-id-ACME-1"
 CAME_BACK = f"ACME-1 came back; a fresh hand starts, and any earlier local work is kept at {BACKUP}"
+KEPT = f"earlier local work is kept at {BACKUP}"
 
 
 def came_back(*claims_by: str) -> FakeStore:
@@ -526,3 +527,40 @@ def test_a_fresh_launch_completes_on_the_tick_after_its_claim_lands(clone: Path,
         assert claim_writes(store) == landed and len(shell.launches()) == 1
         assert [m.kind for m in rows.pending("hand-ACME-1")] == [wakes.SYNC]
     assert [argv[2] for argv in updates(shell)] == [BACKUP]
+
+
+def test_a_story_taken_after_its_set_aside_keeps_the_kept_ref_when_it_comes_back(clone: Path, tmp_path: Path):
+    store = came_back(ME, "bob")
+    store.put_record("s1", reassign.marker("s1"))
+    stopped = row("ACME-1", "stopped")
+    shell = Shell(stopped, branches=(OLD,))
+    with LocalState(tmp_path / "deckhand.db") as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, str(clone / ".worktrees" / OLD))
+        rows.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
+        acts = Acts(rows, store, lambda: store, shell)
+
+        def tick() -> list[tuple[Launch, str | None]]:
+            seen = facts(store, stopped, hands=tuple(rows.hands().values()), pending=tuple(rows.pending()))
+            found = reconcile(seen, store)
+            return [(a, acts.run(a)) for a in found if isinstance(a, Launch) and a.name == "hand-ACME-1"]
+
+        store.assignee = lambda issue: "carol"
+        [(first, line)] = tick()
+        assert first.backup == BACKUP and line == f"ACME-1: ACME-1 was just taken by carol; {KEPT}"
+        del store.assignee
+        store.assign("s1", "carol")
+        store.put_record("s1", claimed("carol"))
+        assert tick() == []
+        store.assign("s1", ME)
+        [(back, line)] = tick()
+        assert (back.backup, back.say, line) == (BACKUP, CAME_BACK, None)
+    assert [argv[2] for argv in updates(shell)] == [BACKUP]
+
+
+def test_a_saved_tenure_at_or_below_the_visible_one_is_never_reused(clone: Path, tmp_path: Path):
+    store = came_back(ME, "bob")
+    store.put_record("s1", reassign.marker("s1", BACKUP, 1))
+    store.put_record("s1", replace(claimed("bob"), data=claimed("bob").data | {claims.TENURE: 4}))
+    with LocalState(tmp_path / "deckhand.db") as rows:
+        assert Acts(rows, store, lambda: store, Shell()).run(fresh(store, clone)) is None
+    assert claims.tenure(store.records("s1")) == 5
