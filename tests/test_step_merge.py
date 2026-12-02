@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import copy
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from deckhand import features, planning, signoff
+from deckhand import features, invariants, planning, review, signoff
 from deckhand.gh import GhError
+from deckhand.invariants import Entry
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.decide import Decide
@@ -582,3 +586,52 @@ def test_the_settle_window_runs_from_the_ready_call_returning_to_the_checks_read
     gh = Slow(clock, slow)
     merge(store, repo, gh, clock)
     assert after_ready(gh) == SETTLED and clock.slept == [15]
+
+
+WRITES = ("pass c2", "fail c2", "pass c1", "round c2", "round c1", "sign", "not yet", "agent sign")
+SIGNABLE = ["pass c2", "round c2", "sign"]
+
+
+def written(store: FakeStore, name: str, n: int, me: str) -> Record:
+    what, _, head = name.partition(" ")
+    if what in ("pass", "fail"):
+        return Record("checks", "s1", head, "agent:checks", {"head": head, "passed": what == "pass"})
+    if what == "round":
+        return review.round_record("s1", "branch", review.RoundPlan(n, False, ""), f"hash{n}", [], head)
+    records = store.records("s1")
+    gapped = bool(signoff.gaps(records, "s1", "c2", "ACME-1"))
+    said = signoff.NOT_YET if name == "not yet" or (name == "sign" and gapped) else signoff.SIGN
+    author = "agent:hand" if name == "agent sign" else "person:s"
+    data = {"answer": said, "nonce": f"n{n}", "by": me}
+    return Record(signoff.KIND, "s1", signoff.version_at(records, "s1", "c2") or "", author, data)
+
+
+def test_ready_only_at_a_signed_reviewed_head(tmp_path: Path, repo: Path, state: Path):
+    base = signable(tmp_path, repo, tuicr=False)
+    save_summary(base, tmp_path, repo)
+    built(base)
+    me = base.viewer()["id"]
+
+    @settings(max_examples=200, deadline=None)
+    @given(writes=st.lists(st.sampled_from(WRITES), max_size=4).flatmap(lambda more: st.permutations(SIGNABLE + more)))
+    def readies(writes: list[str]) -> None:
+        store = copy.deepcopy(base)
+        history = [Entry("f1", r) for r in store.records("s1")]
+        for n, name in enumerate(writes, start=1):
+            record = written(store, name, n, me)
+            store.put_record("s1", record)
+            history += [
+                Entry("f1", r) for r in store.records("s1") if (r.kind, r.subject) == (record.kind, record.subject)
+            ]
+        gh = Gh()
+        try:
+            merge(store, repo, gh)
+        except Refusal:
+            pass
+        if [argv for argv in gh.ran("gh", "pr", "ready") if "--undo" not in argv]:
+            held = signoff.signed(store.records("s1"), "s1")
+            assert held is not None and held.author.startswith(review.PERSON)
+            assert (held.data["answer"], signoff.signed_head(held)) == (signoff.SIGN, "c2")
+            assert invariants.ready_only_signed_reviewed({"s1": history}) == []
+
+    readies()

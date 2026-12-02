@@ -5,9 +5,9 @@ from pathlib import Path
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from deckhand import asks, config, features, invariants, order, queue, startable
+from deckhand import asks, config, features, invariants, order, queue, startable, versions
 from deckhand.records import Record
-from tests.test_feature_approval import P1, mapped, reapprove, reviewed, setup, taken
+from tests.test_feature_approval import P1, load, mapped, reapprove, reviewed, setup, taken
 from tests.test_invariants import Recording
 from tests.test_reconcile import started
 from tests.test_step_hand import ME, building, clone
@@ -40,7 +40,7 @@ CLONES = {"widgets": Path("/clones/widgets")}
 
 @settings(max_examples=200, deadline=None)
 @given(
-    approval=st.sampled_from(["missing", "current", "not current"]),
+    approval=st.sampled_from(["missing", "agent", "current", "not current"]),
     before=st.sampled_from([None, queue.DRAFT_HAND, queue.STORY_HAND]),
     owner=st.sampled_from([None, ME, "bob"]),
 )
@@ -52,16 +52,21 @@ def test_no_story_hand_starts_without_a_current_approval(approval: str, before: 
         taken(store, story)
     if owner is not None:
         store.assign("s1", owner)
-    if approval != "missing":
+    if approval == "agent":
+        version = versions.version_for(store, load(store), features.APPROVAL, P1)
+        anchor = features.anchor(store, load(store))["id"]
+        store.put_record(anchor, Record(features.APPROVAL, P1, version, "agent:captain", {"answer": "Approve"}))
+    elif approval != "missing":
         reapprove(store)
-    if before is not None and (approval != "missing" or before == queue.DRAFT_HAND):
+    unapproved = approval in ("missing", "agent")
+    if before is not None and (not unapproved or before == queue.DRAFT_HAND):
         started(store, "s1", before)
     if approval == "not current":
         store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
         mapped(store, "s3")
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert (feature.approval is None, feature.reapproval_due) == (approval == "missing", approval == "not current")
+    assert (feature.approval is None, feature.reapproval_due) == (unapproved, approval == "not current")
     edges = order.edges(store, feature)
     for story in feature.live:
         launch = startable.launch_of(startable.kind(feature, story))
