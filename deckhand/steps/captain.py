@@ -89,7 +89,7 @@ class Captain:
         if args != ["hold"]:
             raise Refusal(f"captain apply takes hold; {USAGE}")
         with LocalState(default_path()) as rows:
-            rows.put(watch.HOLD, {})
+            rows.put(watch.HOLD, {"at": self._clock()})
         print("done")
 
 

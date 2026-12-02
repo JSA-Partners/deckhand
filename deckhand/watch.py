@@ -17,6 +17,7 @@ DRAFT = "deckhand: a draft was saved"
 DRAFT_STUCK = "deckhand: a draft hand needs the person"
 HALF = "deckhand: {feature} has passed half of one week in planning"
 HOLD = "hold"
+HOLD_FOR = 600.0
 WATCHER = "watcher"
 SAID = "said"
 BEAT_EVERY = 10.0
@@ -34,6 +35,12 @@ class Seen:
     spikes: tuple[str, ...] = ()
     drafts: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
+
+
+# An interrupted turn fires no Stop hook, so a hold also lapses ten minutes after it was taken.
+def holding(body: object, now: float) -> bool:
+    at = body.get("at") if isinstance(body, dict) else None
+    return isinstance(at, int | float) and not isinstance(at, bool) and now - at <= HOLD_FOR
 
 
 def _fresh(heard: tuple[str, ...], found: tuple[tuple[str, str], ...], held: bool) -> list[str]:

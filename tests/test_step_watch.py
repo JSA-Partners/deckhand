@@ -77,7 +77,7 @@ def test_an_item_withheld_by_the_hold_rings_once_the_captains_turn_ends(db: Path
     monkeypatch.setenv("DECKHAND_ROLE", "captain")
     write(db.parent, snapshot([question("q1")]))
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def newer() -> None:
         write(db.parent, snapshot([question("q2")]))
@@ -89,6 +89,19 @@ def test_an_item_withheld_by_the_hold_rings_once_the_captains_turn_ends(db: Path
     with pytest.raises(StopIteration):
         Watch(sleep=passes({2: newer, 4: stop}, 6)).apply(["captain"])
     assert capsys.readouterr().out == rung
+
+
+def test_an_item_rings_through_a_hold_older_than_ten_minutes(db: Path, capsys):
+    write(db.parent, snapshot([question("q1")]))
+    with LocalState(db) as rows:
+        rows.put(watch.HOLD, {"at": time.time() - watch.HOLD_FOR - 1})
+
+    def newer() -> None:
+        write(db.parent, snapshot([question("q2")]))
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: newer}, 4)).apply(["captain"])
+    assert capsys.readouterr().out == watch.QUEUE + "\n"
 
 
 def test_the_captain_watcher_keeps_its_top_across_a_failed_snapshot_read(db: Path, capsys):
@@ -204,7 +217,7 @@ def test_a_held_captain_watcher_rings_for_a_spike_answer_and_not_a_question(db: 
     answer = Item(SPIKE, 3, "0123456789ab", "Spike: does it merge?", "2026-11-20T09:40:00.000Z", 0, [], ["https://x"])
     write(db.parent, snapshot([question("q1")]))
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def newer() -> None:
         write(db.parent, snapshot([question("q2")]))
@@ -228,7 +241,7 @@ def test_a_held_captain_watcher_rings_for_a_spike_prompt_with_its_attach_line(db
     story = Item("prompt", 4, "ACME-1", "hand-ACME-1", spike.started_at, 0, [], ["claude attach id-y"])
     write(db.parent, snapshot([question("q1")], [spike]))
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def stuck() -> None:
         write(db.parent, snapshot([question("q1"), story, prompt], [spike]))
@@ -244,7 +257,7 @@ def test_a_restarted_held_watcher_does_not_ring_for_a_spike_already_answered(db:
     answer = Item(SPIKE, 3, "0123456789ab", "Spike: does it merge?", "2026-11-20T09:40:00.000Z", 0, [], ["https://x"])
     write(db.parent, snapshot([question("q1"), answer]))
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def again() -> None:
         write(db.parent, snapshot([question("q1"), answer]))
@@ -263,7 +276,7 @@ def drafting(draft: str | None, name: str = "planning") -> dict:
 def test_a_held_captain_watcher_rings_once_when_a_draft_is_saved(db: Path, capsys):
     write(db.parent, drafting(None, "drafting"))
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def saved() -> None:
         write(db.parent, drafting("2026-11-20T09:50:00.000Z"))
@@ -282,7 +295,7 @@ def test_a_held_captain_watcher_rings_for_a_draft_hand_waiting_on_the_person(db:
     prompt = Item("prompt", 4, "ACME-2", "hand-ACME-2", AT, 0, [], ["claude attach id-y"])
     write(db.parent, drafting(None, "drafting"))
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def stuck() -> None:
         write(db.parent, drafting(None, "drafting") | {"items": snapshot([question("q1"), prompt])["items"]})
@@ -307,7 +320,7 @@ def test_a_draft_saved_in_the_store_rings_a_held_watcher_through_the_snapshot(db
 
     written()
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def saved() -> None:
         store.put_record("s1", Record(queue.DRAFT, "s1", "d1", "agent:draft", {}))

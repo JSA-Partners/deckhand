@@ -78,11 +78,11 @@ def test_captain_apply_takes_hold_alone(state: Path, args: list[str]):
         assert rows.get(watch.HOLD) is None
 
 
-def test_hold_sets_the_row(state: Path, capsys: pytest.CaptureFixture[str]):
-    REGISTRY["captain"].apply(["hold"])
+def test_hold_sets_the_row_with_its_time(state: Path, capsys: pytest.CaptureFixture[str]):
+    captain.Captain(clock=lambda: 1000.0).apply(["hold"])
     assert capsys.readouterr().out == "done\n"
     with LocalState(state / "deckhand.db") as rows:
-        assert rows.get(watch.HOLD) is not None
+        assert rows.get(watch.HOLD) == {"at": 1000.0}
 
 
 def test_captain_context_takes_no_words(state: Path):
