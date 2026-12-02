@@ -310,7 +310,7 @@ def test_a_bare_second_not_yet_asks_the_second_signer_for_words(
     data = {"answer": signoff.NOT_YET, "by": OTHER}
     store.put_record("s1", Record(signoff.SECOND, "s1", signoff.second_version(held), "person:s2", data))
     [item] = waiting(store, me=OTHER, second=True)
-    assert (item.kind, item.lines[1:]) == (signoff.SECOND, [signoff.WORDS])
+    assert (item.kind, item.rank, item.lines[1:]) == (signoff.SECOND, queue.WORDS_RANK, [signoff.WORDS])
 
 
 def signed_at_c2(store: FakeStore, nonce: str = "n1") -> Record:
@@ -842,3 +842,17 @@ def test_the_approved_models_are_read_only_for_a_sign_off_to_offer(
     store = ready(tmp_path, repo, state, capsys)
     assert [i.kind for i in waiting(store)] == [signoff.KIND]
     assert reads == ["s1"]
+
+
+def test_a_bare_not_yet_waits_below_every_other_item(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys, signoff.NOT_YET)
+    store.assign("s2", ME)
+    asked(store, "s2")
+    feature = features.open_feature(store, "ACME")
+    broken = {Path("/w"): "the policy file is missing"}
+    found = queue.ranked([*waiting(store), *queue.policy_items(feature, {"widgets": Path("/w")}, broken)])
+    assert kinds(found) == [("question", 2, "ACME-2"), ("policy", 5, "widgets"), ("sign-off", 6, "ACME-1")]
+    assert found[-1].lines[1:] == [signoff.WORDS]
