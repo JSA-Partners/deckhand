@@ -14,7 +14,7 @@ from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
-from tests.shell import Shell
+from tests.shell import Shell, row
 from tests.test_acts import NAME, WORKTREE, a_launch, acts, argvs, db, held, kinds, rows
 from tests.test_reassign import queue_claims
 from tests.test_reconcile import T, facts, story
@@ -316,3 +316,38 @@ def test_a_failed_claim_after_a_reshape_keeps_the_start_from_before_it(clone: Pa
     store.assignee = unreachable
     assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is not None
     assert asks.HAND_START in kinds(db)
+
+
+@pytest.mark.parametrize("state", ["Canceled", "Duplicate", "reshaped"])
+def test_a_story_that_leaves_while_its_claim_waits_leaves_nothing_of_the_launch(
+    clone: Path, rows: LocalState, db: Path, state: str
+):
+    store, shell = building(), Shell()
+    with_local(store, db)
+    queue_claims(store)
+    assert acts(rows, db, shell, store).run(a_launch(store, clone)) is Waiting.CLAIM
+    del store.put_record
+    if state == "reshaped":
+        store.create_project("p-reshaped", "ACME", "Alpha (reshaped)", "", [])
+        store.set_issue_project("s1", "p-reshaped")
+    else:
+        store.set_issue_state("s1", state)
+    waiting = frozenset(key.removeprefix("launching:") for key in rows.keyed("launching:"))
+    seen = facts(store, hands=tuple(rows.hands().values()), launching=waiting)
+    found = [a for a in reconcile(seen, store) if a.name == NAME]
+    assert found == [Withdraw(NAME, "s1", False)]
+    assert acts(rows, db, shell, store).run(found[0]) is None
+    assert (rows.hands(), kinds(db), rows.keyed("launching:")) == ({}, [], {})
+    undo = worktree_undo(clone)
+    assert [call for call in shell.calls if call in undo] == undo
+
+
+def test_a_waiting_launch_whose_story_left_is_kept_while_its_hand_lives(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    queue_claims(store)
+    assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is Waiting.CLAIM
+    store.set_issue_state("s1", "Canceled")
+    seen = facts(
+        store, row("ACME-1", "working", "busy"), hands=tuple(rows.hands().values()), launching=frozenset({NAME})
+    )
+    assert not any(isinstance(a, Withdraw) for a in reconcile(seen, store))

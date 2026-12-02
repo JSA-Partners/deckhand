@@ -108,6 +108,19 @@ def marks(
     return found
 
 
+# A waiting launch whose story left every feature read here (cut, reshaped away, dropped) is taken back, as marks does.
+def gone(
+    held: list[Feature], rows: Mapping[str, HandRow], hands: Mapping[str, fleet.Session], launching: frozenset[str]
+) -> list[Withdraw]:
+    live = {fleet.hand_name(s["identifier"]) for feature in held for s in feature.live}
+    found = []
+    for name in sorted(launching - live):
+        row, session = rows.get(name), hands.get(fleet.ref_of(name))
+        if row is not None and (session is None or not fleet.alive(session)):
+            found.append(Withdraw(name, row.issue, False))
+    return found
+
+
 def marker(issue: str, backup: str = "", tenure: int | None = None) -> Record:
     started = ({"backup": backup} if backup else {}) | ({"next": tenure} if backup and tenure is not None else {})
     return Record(STOPPED, issue, "", claims.AUTHOR, started)
