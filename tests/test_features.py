@@ -271,6 +271,19 @@ def test_current_with_no_open_feature_loads_only_the_released_ones_on_the_latest
     assert counting.calls["project_issues"] == 1
 
 
+def test_one_released_feature_on_the_latest_dates_reads_no_last_merge(
+    counting_store: Callable[[FakeStore], CountingStore],
+):
+    fake = FakeStore()
+    for name in ("Alpha", "Beta"):
+        started_feature(fake, name, ["Done"])
+    fake.set_project_dates(create_id("ACME:Alpha", "feature"), "2026-11-09", None)
+    counting = counting_store(fake)
+    found = current(CachedStore(counting), "ACME")
+    assert found is not None and found.project["name"] == "Beta"
+    assert counting.calls.get("last_merges", 0) == 0
+
+
 def test_open_feature_loads_no_released_project(counting_store: Callable[[FakeStore], CountingStore]):
     fake = FakeStore()
     for name in ("Alpha", "Beta"):
