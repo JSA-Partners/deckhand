@@ -44,7 +44,10 @@ def _since(latest: Record | None, mark: Record) -> bool:
 
 def tried(issue: str, records: list[Record]) -> Record:
     latest = claims.latest(records)
-    seq, machine = (latest.seq, latest.data.get(claims.MACHINE)) if latest is not None else (0, None)
+    return tried_at(issue, latest.seq, latest.data.get(claims.MACHINE)) if latest is not None else tried_at(issue, 0)
+
+
+def tried_at(issue: str, seq: int, machine: str | None = None) -> Record:
     return Record(TRIED, issue, "", claims.AUTHOR, {"seq": seq, claims.MACHINE: machine})
 
 

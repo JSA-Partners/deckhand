@@ -32,6 +32,7 @@ from deckhand.reading import Reading
 from deckhand.reconcile import Facts, reconcile
 from deckhand.records import HAND, Record
 from deckhand.retry import RETRY_AFTER
+from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
 from deckhand.store.linear import LinearStore
 from deckhand.store.local import LocalRecords
@@ -410,6 +411,27 @@ def test_a_queued_claim_lost_to_another_operator_leaves_nothing_of_the_launch(cl
     undo = worktree_undo(clone)
     assert [call for call in shell.calls if call in undo] == undo
     assert relaunches(store, rows) == []
+
+
+def test_a_retry_refused_while_its_claim_is_queued_is_launched_once_the_claim_lands(
+    clone: Path, rows: LocalState, db: Path, monkeypatch: pytest.MonkeyPatch
+):
+    store = building()
+    with_local(store, db)
+    store.set_issue_state("s1", reassign.IN_PROGRESS)
+    queued = queue_claims(store)
+    assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) is Waiting.CLAIM
+
+    def refused(*_: object) -> list[str]:
+        raise Refusal("the policy cannot be read")
+
+    with monkeypatch.context() as patched:
+        patched.setattr("deckhand.acts.argv", refused)
+        assert acts(rows, db, Shell(), store).run(a_launch(store, clone)) == "ACME-1: the policy cannot be read"
+    del store.put_record
+    [(issue, claim)] = queued
+    store.put_record(issue, claim)
+    assert [type(a) for a in relaunches(store, rows)] == [Launch]
 
 
 def test_a_queued_claim_retried_keeps_the_tenure_it_was_written_with(clone: Path, rows: LocalState, db: Path):

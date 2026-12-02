@@ -242,19 +242,26 @@ class Acts:
             "branch": branch,
         }
         tenure = self._tenure(action, story["id"], records, kept and not made["row"])
+        owner = True
         try:
             claims.owned(story, action.me)
+            owner = False
             make_worktree(self._records, story, action.clone, branch, self._runner, action.backup)
             command = argv(action.name, action.ref, action.clone, worktree, action.kind, self._runner)
             if made["start"]:
                 ops.ensure_record(self._records, story["id"], start)
             person = self._person()
             name, here = person.viewer()["name"], machine(self._state)
+            owner = True
             version = claims.claim(person, story, action.me, name, branch, action.kind, tenure, here)
         except Refusal as refusal:
             if action.backup:
                 self._records.put_record(story["id"], reassign.marker(story["id"], action.backup))
             self._undo(action.name, action.clone, story["id"], branch, made)
+            # My queued claim and its assign may still land, so the story must not read as held by my other machine.
+            if queued is not None and not owner:
+                mark = reassign.tried_at(story["id"], queued["version"], machine(self._state))
+                self._records.put_record(story["id"], mark)
             raise Refusal(refusal.rule + self._kept(action)) from None
         except (LinearError, git.GitError) as error:
             if queued is None:
@@ -267,7 +274,7 @@ class Acts:
         # Others must see the claim before a hand starts, so no record of its tenure is written unstamped.
         landed = claims.latest(person.records(story["id"]), draft=action.kind == queue.DRAFT_HAND)
         if landed is None or landed.data.get("by") != action.me or landed.seq < version:
-            self._state.put(key, made)
+            self._state.put(key, made | {"version": version})
             raise _Queued
         self._state.drop(key)
         self._records.drop(story["id"], reassign.TRIED, story["id"])
