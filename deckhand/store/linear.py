@@ -150,23 +150,10 @@ class LinearStore(Store):
 
     def _issue(self, node: dict[str, Any], project: str | None) -> dict[str, Any]:
         self._snapshots.saw(node["id"], node["identifier"], node["url"])
-        return {
-            "id": node["id"],
-            "team": node["team"]["key"],
-            "number": node["number"],
-            "identifier": node["identifier"],
-            "branch_name": node["branchName"],
-            "title": node["title"],
-            "description": node["description"],
-            "project": project,
-            "labels": self._labels(node["id"], node["labels"]),
-            "url": node["url"],
-            "archived": node["archivedAt"] is not None,
-            **nodes.assignee(node),
-        }
+        return nodes.issue(node, project, self._labels(node["id"], node["labels"]))
 
     def _state(self, node: dict[str, Any], project: str | None) -> dict[str, Any]:
-        return self._issue(node, project) | {"state": node["state"]["name"], "completed_at": node["completedAt"]}
+        return self._issue(node, project) | nodes.state(node)
 
     def issue(self, id: str) -> dict | None:
         node = self._issue_node(id)

@@ -63,7 +63,7 @@ query Issue($id: String!) {{
 ISSUES = f"""
 query Issues($ids: [ID!]!) {{
   issues(first: {ISSUE_PAGE}, includeArchived: true, filter: {{ id: {{ in: $ids }} }}) {{
-    nodes {{ {ISSUE_FIELDS} {ATTACHMENTS} state {{ name }} completedAt }}
+    nodes {{ {ISSUE_FIELDS} {ATTACHMENTS} state {{ name type }} completedAt }}
   }}
 }}
 """
@@ -147,7 +147,7 @@ query ProjectIssues($id: String!, $after: String) {{
         url
         archivedAt
         team {{ key }}
-        state {{ name }}
+        state {{ name type }}
         completedAt
         assignee {{ id name }}
         labels(first: {NESTED_LABEL_PAGE}) {{ nodes {{ id name }} {CURSOR} }}

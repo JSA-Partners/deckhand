@@ -39,3 +39,25 @@ def project(node: dict[str, Any]) -> dict[str, Any]:
 def assignee(node: dict[str, Any]) -> dict[str, Any]:
     owner = node["assignee"]
     return {"assignee": owner["id"] if owner else None, "assignee_name": owner["name"] if owner else None}
+
+
+def issue(node: dict[str, Any], project: str | None, labels: list[str]) -> dict[str, Any]:
+    return {
+        "id": node["id"],
+        "team": node["team"]["key"],
+        "number": node["number"],
+        "identifier": node["identifier"],
+        "branch_name": node["branchName"],
+        "title": node["title"],
+        "description": node["description"],
+        "project": project,
+        "labels": labels,
+        "url": node["url"],
+        "archived": node["archivedAt"] is not None,
+        **assignee(node),
+    }
+
+
+def state(node: dict[str, Any]) -> dict[str, Any]:
+    held = node["state"]
+    return {"state": held["name"], "state_type": held["type"], "completed_at": node["completedAt"]}

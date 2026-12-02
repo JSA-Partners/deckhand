@@ -10,6 +10,7 @@ from typing import Any
 
 from deckhand.features import FINISHED
 from deckhand.linear.client import CONFLICT_PREFIX, DuplicateId, LinearError
+from deckhand.linear.workspace import STATES
 from deckhand.ops import create_id
 from deckhand.records import Clock, Record
 from deckhand.ref import Ref
@@ -26,6 +27,9 @@ def _branch_name(team: str, number: int, title: str) -> str:
 
 DOCUMENT_URL = "https://linear.invalid/document/"
 ISSUE_URL = "https://linear.invalid/issue/"
+
+
+STATE_KEYS = ("state", "state_type", "completed_at")
 
 
 class WriteFailed(Exception):
@@ -131,6 +135,7 @@ class FakeStore(Store):
             "url": f"{ISSUE_URL}{team}-{number}",
             "archived": False,
             "state": "Backlog",
+            "state_type": STATES["Backlog"],
             "completed_at": None,
         }
         self._wrote("create_issue", id)
@@ -148,14 +153,16 @@ class FakeStore(Store):
 
     def issues(self, ids: list[str]) -> list[dict]:
         held = [self._issues[id] for id in ids if id in self._issues]
-        return [self._public(i) | {"state": i["state"], "completed_at": i["completed_at"]} for i in held]
+        return [self._public(i) | {key: i[key] for key in STATE_KEYS} for i in held]
 
     @staticmethod
     def _public(issue: dict[str, Any]) -> dict[str, Any]:
-        return {key: copy.deepcopy(value) for key, value in issue.items() if key not in ("state", "completed_at")}
+        return {key: copy.deepcopy(value) for key, value in issue.items() if key not in STATE_KEYS}
 
-    def set_issue_state(self, issue: str, state: str) -> None:
+    # A fixture's state type follows its name unless the test names a custom state's type.
+    def set_issue_state(self, issue: str, state: str, kind: str | None = None) -> None:
         self._issues[issue]["state"] = state
+        self._issues[issue]["state_type"] = kind or STATES.get(state, "unstarted")
         self._issues[issue]["completed_at"] = self._now() if state == "Done" else None
 
     def set_labels(self, issue: str, labels: list[str]) -> None:

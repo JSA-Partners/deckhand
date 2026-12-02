@@ -218,8 +218,11 @@ def test_project_issues_lists_members_with_state() -> None:
     store.create_issue("i3", "ACME", "Three", "", None, [])
     store.set_issue_state("i2", "Done")
     members = store.project_issues("p1")
-    assert [(m["id"], m["state"]) for m in members] == [("i1", "Backlog"), ("i2", "Done")]
-    read_only = ("state", "completed_at")
+    assert [(m["id"], m["state"], m["state_type"]) for m in members] == [
+        ("i1", "Backlog", "backlog"),
+        ("i2", "Done", "completed"),
+    ]
+    read_only = ("state", "state_type", "completed_at")
     assert {k: v for k, v in members[1].items() if k not in read_only} == store.issue("i2")
     assert not set(read_only) & set(store.issue("i2"))
     assert store.project_issues("none") == []
@@ -398,7 +401,7 @@ def test_issues_reads_each_known_id_with_its_state_in_the_order_asked() -> None:
         ("i2", "Done", True),
         ("i1", "Backlog", False),
     ]
-    assert {k: v for k, v in found[1].items() if k not in ("state", "completed_at")} == store.issue("i1")
+    assert {k: v for k, v in found[1].items() if k not in ("state", "state_type", "completed_at")} == store.issue("i1")
 
 
 def test_attach_refuses_an_identifier() -> None:

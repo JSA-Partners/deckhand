@@ -145,10 +145,12 @@ class FakeGraphQL:
             if found is None:
                 continue
             siblings = self.store.project_issues(found["project"]) if found["project"] else []
-            held = next((i for i in siblings if i["id"] == id), {"state": "Backlog", "completed_at": None})
-            nodes.append(
-                self._issue_node(found) | {"state": {"name": held["state"]}, "completedAt": held["completed_at"]}
+            held = next(
+                (i for i in siblings if i["id"] == id),
+                {"state": "Backlog", "state_type": "backlog", "completed_at": None},
             )
+            state = {"name": held["state"], "type": held["state_type"]}
+            nodes.append(self._issue_node(found) | {"state": state, "completedAt": held["completed_at"]})
         return {"issues": _page(nodes)}
 
     def _TeamProjects(self, variables: dict[str, Any]) -> dict[str, Any]:
@@ -171,7 +173,7 @@ class FakeGraphQL:
         ]
         nodes = [
             self._issue_node(self.store.issue(i["id"]))
-            | {"state": {"name": i["state"]}, "completedAt": i["completed_at"]}
+            | {"state": {"name": i["state"], "type": i["state_type"]}, "completedAt": i["completed_at"]}
             | self._relations(i["id"])
             for i in held
         ]

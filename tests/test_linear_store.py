@@ -45,6 +45,9 @@ class FakeClient:
         return [name for name, _ in self.calls]
 
 
+DONE_STATE = {"name": "Done", "type": "completed"}
+
+
 def duplicate(entity: str) -> DuplicateId:
     return DuplicateId("INPUT_ERROR", f"conflict on insert of {entity}")
 
@@ -571,7 +574,7 @@ def test_project_issues_maps_nodes_with_state(records: LocalRecords) -> None:
         "title": "Title",
         "description": "body",
         "team": {"key": "ACME"},
-        "state": {"name": "Done"},
+        "state": DONE_STATE,
         "completedAt": "2026-11-20T09:30:00.000Z",
         "assignee": {"id": "user-1", "name": "Ada"},
         "labels": {"nodes": [{"name": "deckhand"}], "pageInfo": DONE},
@@ -595,6 +598,7 @@ def test_project_issues_maps_nodes_with_state(records: LocalRecords) -> None:
             "url": "https://linear.app/acme/issue/ACME-5",
             "archived": False,
             "state": "Done",
+            "state_type": "completed",
             "completed_at": "2026-11-20T09:30:00.000Z",
         }
     ]
@@ -611,7 +615,7 @@ def issue_node(number: int, assignee: dict | None = None) -> dict:
         "title": "T",
         "description": "",
         "team": {"key": "ACME"},
-        "state": {"name": "Done"},
+        "state": DONE_STATE,
         "completedAt": None,
         "assignee": assignee,
         "labels": {"nodes": [], "pageInfo": DONE},
@@ -959,8 +963,7 @@ def test_relations_of_an_issue_outside_every_read_project_ask_linear(records: Lo
 
 def test_issues_reads_many_in_one_request_in_the_order_asked(records: LocalRecords) -> None:
     nodes = [
-        {**ISSUE_NODE, "id": id, "state": {"name": "Done"}, "completedAt": "2026-11-20T09:30:00.000Z"}
-        for id in ("b", "a")
+        {**ISSUE_NODE, "id": id, "state": DONE_STATE, "completedAt": "2026-11-20T09:30:00.000Z"} for id in ("b", "a")
     ]
     client = FakeClient(Issues={"issues": page(nodes)})
     found = LinearStore(client, records).issues(["a", "missing", "b"])
@@ -985,7 +988,7 @@ def test_issues_ask_for_archived_issues_too(records: LocalRecords) -> None:
 
 def test_more_than_fifty_ids_send_two_requests(records: LocalRecords) -> None:
     ids = [f"i{n}" for n in range(51)]
-    nodes = [{**ISSUE_NODE, "id": id, "state": {"name": "Done"}, "completedAt": None} for id in ids]
+    nodes = [{**ISSUE_NODE, "id": id, "state": DONE_STATE, "completedAt": None} for id in ids]
     client = FakeClient(Issues=[{"issues": page(nodes[:50])}, {"issues": page(nodes[50:])}])
     found = LinearStore(client, records).issues(ids)
     assert [i["id"] for i in found] == ids
@@ -1117,7 +1120,7 @@ def test_attachments_past_the_first_page_are_paged_not_refused(records: LocalRec
 
 
 def test_issues_read_keeps_their_attachments(records: LocalRecords) -> None:
-    node = {**ISSUE_NODE, "state": {"name": "Done"}, "completedAt": None, "attachments": page([attachment_node("a1")])}
+    node = {**ISSUE_NODE, "state": DONE_STATE, "completedAt": None, "attachments": page([attachment_node("a1")])}
     client = FakeClient(Issues={"issues": page([node])})
     store = LinearStore(client, records)
     assert store.issues([UUID])[0]["archived"] is False

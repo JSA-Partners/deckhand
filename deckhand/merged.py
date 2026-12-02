@@ -6,7 +6,6 @@ from pathlib import Path
 
 from deckhand import claims, features, gh, git, ops, signoff, standing, versions
 from deckhand.actions import RetireMerge, SettleMerge
-from deckhand.linear.workspace import STATES
 from deckhand.records import Record
 from deckhand.store import Store
 
@@ -37,9 +36,8 @@ def record(story: dict, pr: dict, records: list[Record]) -> Record:
     return Record(KIND, story["id"], str(pr["number"]), AUTHOR, data | claims.stamp(records))
 
 
-# Setup makes every state a team uses, so its name gives its type; any other name reads as not started.
 def _type(story: dict) -> str:
-    return STATES.get(story["state"], "unstarted")
+    return story.get("state_type") or "unstarted"
 
 
 # Linear moving a merged story toward Done keeps the record; a move back before started or to canceled reopens it.

@@ -214,3 +214,13 @@ def test_a_pull_request_at_the_signed_head_on_another_branch_does_not_count():
     signed(store)
     store.attach("s1", PR["url"], "Pull request #7", "", {})
     assert found(store, Gh(PR | {"headRefName": "acme-9-other"})) is None
+
+
+def test_a_custom_started_state_keeps_the_record_and_a_custom_unstarted_state_voids_it():
+    store = alpha()
+    signed(store)
+    settled(store)
+    store.set_issue_state("s1", "QA", "started")
+    assert features.done(first(store)) is True
+    store.set_issue_state("s1", "Ready", "unstarted")
+    assert features.done(first(store)) is False
