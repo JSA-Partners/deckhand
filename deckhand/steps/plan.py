@@ -38,7 +38,7 @@ class Plan:
 
     def _feature(self, store: Store, parsed: dict) -> features.Feature:
         me = claims.here(self._stores.person)
-        if parsed["words"][:1] == ["spike"] and len(parsed["words"]) == 2:
+        if parsed["words"][:1] == ["spike"] and len(parsed["words"]) == 2 and not parsed.get("project"):
             return spikes.feature_of(store, team_key(parsed), me, parsed["words"][1])
         return crew.planned(store, team_key(parsed), me, parsed.get("project", ""))
 
