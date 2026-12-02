@@ -21,6 +21,7 @@ from deckhand import (
     planning,
     queue,
     reading,
+    reassign,
     review_gaps,
     spikes,
     stalls,
@@ -404,6 +405,18 @@ def test_an_answer_posts_one_keyed_message_with_its_wake_record(clone: Path):
     found = reconcile(facts(store, row("ACME-1", "working", "busy"), hands=(held(),)), store)
     assert found == [Post("hand-ACME-1", "wake:s1:n1", asks.ANSWER, body, "s1", record)]
     assert found[0].record is not None and found[0].record.kind == asks.WAKE
+
+
+def test_an_answer_wakes_my_draft_hand_on_a_story_its_claim_left_unassigned(clone: Path):
+    store = drafting_approved()
+    store.assign("s2", "someone-else")
+    store.relate("s1", "s2")
+    claims.claim(store, store.issue("s1"), ME, ME, "acme-1-orders", queue.DRAFT_HAND, 1)
+    decided(store, "s1", "n1")
+    hands = (held(kind=queue.DRAFT_HAND),)
+    found = reconcile(facts(store, row("ACME-1", "working", "busy"), hands=hands), store)
+    assert store.issue("s1")["assignee"] is None
+    assert [a.key for a in found if isinstance(a, Post)] == ["wake:s1:n1"]
 
 
 def merged_with_two_open(clone: Path) -> FakeStore:
@@ -1394,6 +1407,42 @@ def test_a_joined_operator_starts_unassigned_unblocked_stories_in_build_order_wi
     store = three_stories(blocked=True)
     other, seen = seen_by(store, BEA, cap=2)
     assert reconcile(seen, other) == launched(other, clone, BEA, "ACME-2")
+
+
+def drafted_by_the_owner() -> FakeStore:
+    store = setup()
+    store.set_project_lead(P1, ME)
+    for issue in ("s1", "s2"):
+        claims.claim(store, store.issue(issue), ME, ME, f"{issue}-branch", queue.DRAFT_HAND, 1)
+    approve_everything(store)
+    return store
+
+
+def test_stories_the_owner_drafted_stay_open_so_a_crew_operator_joins_and_starts_them(clone: Path):
+    store = drafted_by_the_owner()
+    assert [store.issue(issue)["assignee"] for issue in ("s1", "s2")] == [None, None]
+    other, seen = seen_by(store, BEA, cap=2)
+    assert seen.reading is not None and [i.kind for i in seen.reading.waiting] == [crew.JOIN]
+    joined(store, BEA)
+    other, seen = seen_by(store, BEA, cap=2)
+    assert reconcile(seen, other) == launched(other, clone, BEA, "ACME-1", "ACME-2")
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_a_crew_build_claim_after_the_owners_draft_resets_only_the_owners_hand_row(clone: Path, live: bool):
+    store = drafted_by_the_owner()
+    joined(store, BEA)
+    other = store.operator(BEA, BEA)
+    claims.claim(other, other.issue("s1"), BEA, BEA, "acme-1-orders", queue.STORY_HAND, 2)
+    sessions = (row("ACME-1", "working", "busy"),) if live else (row("ACME-1", "stopped"),)
+    found = reconcile(facts(store, *sessions, hands=(held(kind=queue.DRAFT_HAND),), cap=2), store)
+    line = f"ACME-1 now belongs to {BEA}; its hand is stopped"
+    reset = (
+        Stop("hand-ACME-1", "id-ACME-1", line, say=line, reassigned="s1")
+        if live
+        else Leave("hand-ACME-1", "s1", (reassign.marker("s1"),))
+    )
+    assert [a for a in found if not isinstance(a, Flush)] == [reset, launch(store, clone, "ACME-2")]
 
 
 def reassigned_to(owner: str) -> FakeStore:

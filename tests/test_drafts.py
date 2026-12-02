@@ -43,6 +43,14 @@ def test_a_story_added_after_approval_reads_its_draft_state_alike_on_every_machi
     assert plain(store) == plain(other) == []
 
 
+def test_the_owners_draft_claim_leaves_the_story_open_and_reads_as_written_on_a_crew_machine():
+    store = owned()
+    other = added(store)
+    claims.claim(store, store.issue("s3"), ME, ME, "acme-3-refunds", queue.DRAFT_HAND, 1)
+    assert other.issue("s3")["assignee"] is None
+    assert plain(other) == ["ACME-3: its draft is being written"]
+
+
 @pytest.mark.parametrize("builder", [ME, BEA])
 def test_a_story_built_on_any_machine_needs_no_draft(builder: str):
     store = owned()

@@ -8,6 +8,7 @@ import pytest
 from deckhand import (
     asks,
     chores,
+    claims,
     features,
     fleet,
     gaps,
@@ -773,3 +774,13 @@ def test_a_draft_hands_question_leaves_the_queue_once_its_feature_no_longer_repl
     assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == []
     store.relate("s1", "s2")
     assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == [asks.ANSWER]
+
+
+def test_a_draft_hands_question_reaches_its_owner_though_the_draft_claim_left_the_story_unassigned():
+    store = approved_while_drafting()
+    claims.claim(store, store.issue("s1"), ME, ME, "acme-1-orders", queue.DRAFT_HAND, 1)
+    asked(store, "s1")
+    store.relate("s1", "s2")
+    assert store.issue("s1")["assignee"] is None
+    assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == [asks.ANSWER]
+    assert [i.kind for i in waiting(store, "viewer-2") if i.ref == "ACME-1"] == []

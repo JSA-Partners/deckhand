@@ -33,8 +33,22 @@ def _name(store: Store, story: dict, who: str) -> str:
     return fresh["assignee_name"] if fresh and fresh["assignee"] == who and fresh["assignee_name"] else who
 
 
+def _drafts(launch: object) -> bool:
+    from deckhand import queue
+
+    return launch == queue.DRAFT_HAND
+
+
+# An unassigned story under my draft hand's claim is mine until a build claim assigns it.
+def holds(story: dict, records: list[Record], me: str) -> bool:
+    if story["assignee"] is not None:
+        return story["assignee"] == me
+    held = latest(records)
+    return held is not None and held.data.get("by") == me and _drafts(held.data.get("launch"))
+
+
 # Linear has no conditional update, so the claim reads the assignee uncached and trusts the assignment's response.
-def claim(person: Store, story: dict, me: str, name: str, branch: str, launch: str, tenure: int) -> int:
+def _assign(person: Store, story: dict, me: str) -> None:
     owned(story, me)
     ref = story["identifier"]
     who = person.assignee(story["id"])
@@ -46,6 +60,12 @@ def claim(person: Store, story: dict, me: str, name: str, branch: str, launch: s
             raise Refusal(f"Linear did not assign {ref}")
         if who != me:
             raise Refusal(f"{ref} was just taken by {_name(person, story, who)}")
+
+
+# A draft hand only plans, so its claim leaves the story unassigned for whoever crews the build.
+def claim(person: Store, story: dict, me: str, name: str, branch: str, launch: str, tenure: int) -> int:
+    if not _drafts(launch):
+        _assign(person, story, me)
     data = {"by": me, "name": name, "branch": branch, "launch": launch, TENURE: tenure}
     return ops.ensure_record(person, story["id"], Record(KIND, story["id"], me, AUTHOR, data))
 

@@ -43,9 +43,10 @@ def stops(feature: Feature, me: str, hands: Mapping[str, fleet.Session]) -> list
     return found
 
 
+# A draft hand pushes nothing, so only a build claim names a branch worth taking over.
 def branch(story: dict, records: list[Record]) -> str | None:
     latest = claims.latest(records)
-    if latest is None or latest.data.get("by") == story["assignee"]:
+    if latest is None or latest.data.get("by") == story["assignee"] or latest.data.get("launch") == queue.DRAFT_HAND:
         return None
     found = latest.data.get("branch")
     return found if isinstance(found, str) and found else None

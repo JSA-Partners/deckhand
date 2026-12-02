@@ -7,6 +7,7 @@ from pathlib import Path
 from deckhand import (
     asks,
     chores,
+    claims,
     features,
     fleet,
     gaps,
@@ -282,7 +283,7 @@ def _feature_items(
     found: list[Item] = []
     for story in feature.live:
         records = feature.records.get(story["id"], [])
-        if story["assignee"] == me:
+        if claims.holds(story, records, me):
             found += for_person(story, records, rank, features.replanning(feature))
             if not read.note:
                 session = hands.get(story["identifier"])

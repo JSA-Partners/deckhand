@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from deckhand import asks, chores, features, fleet, order, queue, stalls, startable, wakes
+from deckhand import asks, chores, claims, features, fleet, order, queue, stalls, startable, wakes
 from deckhand.actions import Action, Post, Stop
 from deckhand.features import Feature
 from deckhand.idle import over
@@ -35,7 +35,8 @@ def finished(tick: _Tick, feature: Feature) -> list[Action]:
 def answers(tick: _Tick, feature: Feature) -> list[Action]:
     found: list[Action] = []
     for story in feature.live:
-        decisions = startable.wakes_due(feature, story) if story["assignee"] == tick.me else []
+        held = claims.holds(story, records_of(feature, story), tick.me)
+        decisions = startable.wakes_due(feature, story) if held else []
         if not decisions:
             continue
         due = decisions[-1]
@@ -65,7 +66,9 @@ def nudges(tick: _Tick, feature: Feature) -> list[Action]:
         launch = startable.launch_of(startable.kind(feature, story))
         known = startable.clone_of(story, tick.facts.clones) in tick.facts.policies
         second = known and queue.second_due(story, records, tick.policy_for) is not None
-        if story["assignee"] != tick.me or not stalls.stalled(story, records, session, launch, second, idle=True):
+        if not claims.holds(story, records, tick.me):
+            continue
+        if not stalls.stalled(story, records, session, launch, second, idle=True):
             continue
         key = f"nudge:{story['id']}:{row.turn_ended}"
         if failed_turn(row.turn_failures):

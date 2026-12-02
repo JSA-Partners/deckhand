@@ -7,7 +7,21 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, chores, config, features, fleet, launch, mirror, queue, review_gaps, sandbox, stalls, wakes
+from deckhand import (
+    asks,
+    chores,
+    claims,
+    config,
+    features,
+    fleet,
+    launch,
+    mirror,
+    queue,
+    review_gaps,
+    sandbox,
+    stalls,
+    wakes,
+)
 from deckhand.actions import Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
@@ -76,6 +90,30 @@ def test_a_launch_records_intent_fetches_then_starts_then_records_the_id(clone: 
     assert (held.cwd, held.issue, held.short, held.restarts) == (str(worktree), "s1", "1444880d", 0)
     assert asks.HAND_START in kinds(db)
     assert ("assign", "s1", ME) in store.writes
+
+
+def test_a_draft_launch_claims_the_story_and_leaves_it_unassigned(clone: Path, rows: LocalState, db: Path):
+    store, shell = building(), Shell()
+    draft = Launch(NAME, "ACME-1", queue.DRAFT_HAND, clone, story(store, "ACME-1"), ME, False)
+    assert acts(rows, db, shell, store).run(draft) is None
+    [(argv, _)] = shell.launches()
+    held = claims.latest(store.records("s1"))
+    assert argv[-1] == "/deckhand:draft ACME-1" and store.issue("s1")["assignee"] is None
+    assert held is not None and (held.data["by"], held.data["launch"]) == (ME, queue.DRAFT_HAND)
+
+
+def test_a_build_launch_after_the_owners_draft_claim_takes_the_story_on_its_own_branch(
+    clone: Path, rows: LocalState, db: Path
+):
+    store, shell = building(), Shell()
+    owner = store.operator("viewer-9", "Owner")
+    claims.claim(owner, owner.issue("s1"), "viewer-9", "Owner", "owner-draft", queue.DRAFT_HAND, 1)
+    assert acts(rows, db, shell, store).run(a_launch(store, clone)) is None
+    held = claims.latest(store.records("s1"))
+    worktree = clone.joinpath(*WORKTREE[1:])
+    assert ["git", "worktree", "add", "-b", "acme-1-orders", str(worktree), "origin/HEAD"] in argvs(shell)
+    assert store.issue("s1")["assignee"] == ME and held is not None
+    assert (held.data["by"], held.data["launch"], held.data[claims.TENURE]) == (ME, queue.STORY_HAND, 2)
 
 
 @pytest.mark.parametrize("spiked", [False, True])
