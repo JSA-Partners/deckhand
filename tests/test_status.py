@@ -56,6 +56,7 @@ def test_snapshot_shape():
         "team": "ACME",
         "feature": "Alpha",
         "features": [FEATURE],
+        "team_stories": [],
         "budget": BUDGET,
         "slots": {"used": 1, "cap": 2},
         "items": [
