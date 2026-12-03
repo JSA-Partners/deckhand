@@ -112,6 +112,15 @@ def test_days_used_end_at_the_last_merge_however_long_a_chore_holds_the_close():
     assert (held.days_used, held.budget_days) == (2, 7)
 
 
+def test_days_used_end_at_the_last_cut_when_it_came_after_the_last_merge():
+    store = closed_feature()
+    store._issues["s1"]["completed_at"] = "2026-11-17T09:00:00.000Z"
+    store._issues["s2"]["completed_at"] = "2026-11-18T10:00:00.000Z"
+    cut = Record(cuts.KIND, cuts.subject(P1, "s9"), "1", "person:s", {"cause": "deadline"}, at="2026-11-23T10:00:00Z")
+    held = close.tally(store, "ACME", alpha(store), [*team_records(store), cut], datetime(2026, 11, 25, tzinfo=UTC))
+    assert (held.days_used, held.causes) == (7, {"deadline": 1})
+
+
 def test_a_discovered_story_cut_at_the_deadline_counts_once_as_discovered():
     store = closed_feature()
     store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])

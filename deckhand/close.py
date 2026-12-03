@@ -76,7 +76,7 @@ def tally(store: Store, team: str, feature: Feature, team_records: Iterable[Reco
     missed = Counter(m for m in misses if m is not None)
     causes = Counter(str(r.data.get("cause", "")) for r in left if r.data.get("cause") != cuts.RESHAPED)
     reshaped = sum(r.data.get("cause") == cuts.RESHAPED for r in left)
-    held = clock.of(store, team, feature.project, _merged(feature, now))
+    held = clock.of(store, team, feature.project, _ended(feature, cut, now))
     return Tally(
         misses.count(None),
         dict(sorted(missed.items())),
@@ -89,10 +89,10 @@ def tally(store: Store, team: str, feature: Feature, team_records: Iterable[Reco
     )
 
 
-# A chore can hold the close for days after the last merge, and those days are not the feature's.
-def _merged(feature: Feature, now: datetime) -> datetime:
-    merges = [datetime.fromisoformat(s["completed_at"]) for s in feature.live if s.get("completed_at")]
-    return min(max(merges), now) if merges else now
+# A chore can hold the close for days after the last merge or cut, and those days are not the feature's.
+def _ended(feature: Feature, cut: list[Record], now: datetime) -> datetime:
+    ends = [s["completed_at"] for s in feature.live if s.get("completed_at")] + [r.at for r in cut if r.at]
+    return min(max(datetime.fromisoformat(at) for at in ends), now) if ends else now
 
 
 def _split(counts: dict[str, int]) -> str:
