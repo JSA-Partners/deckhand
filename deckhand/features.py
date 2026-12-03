@@ -38,6 +38,7 @@ class Feature:
     version: str | None = None
     shared: dict[tuple[str, str], Record] = field(default_factory=dict)
     issues: frozenset[str] | None = None
+    sections: dict[str, str] = field(default_factory=dict)
 
     @property
     def approval(self) -> Record | None:
@@ -284,6 +285,7 @@ def load(store: Store, project: dict) -> Feature:
     feature = Feature(project, stories, records, shared=held, issues=frozenset([*records, *archived]))
     if phase(feature) is not Phase.RELEASED:
         feature.version = versions.feature_version(store, feature)
+        feature.sections = planning.digests(store, feature)
     return feature
 
 

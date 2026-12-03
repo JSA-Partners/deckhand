@@ -88,7 +88,7 @@ def marks(feature: features.Feature, mirrored: Mapping[str, str], me: str) -> li
     key = f"{PREFIX}{project}:approved"
     if mirrored.get(key) == digest:
         return []
-    return [MarkApproved(f"{PREFIX}{project}", key, digest, project, name, record.at)]
+    return [MarkApproved(f"{PREFIX}{project}", key, digest, project, name, tuple(sorted(feature.sections.items())))]
 
 
 # A fresh state folder holds no map records, so it never overwrites the map with an empty one.

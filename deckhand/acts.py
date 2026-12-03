@@ -167,7 +167,7 @@ class Acts:
             self._app().put_document(action.id, action.parent, action.title, action.body, project=True)
             self._state.put(action.key, {"digest": action.digest})
         elif isinstance(action, MarkApproved):
-            planning.mark_project(self._app(), action.project, action.approver, action.approved_at)
+            planning.mark_project(self._app(), action.project, action.approver, dict(action.sections))
             self._state.put(action.key, {"digest": action.digest})
         elif isinstance(action, ClosePull):
             return self._close_pull(action)

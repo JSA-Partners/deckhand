@@ -4,6 +4,7 @@ import json
 from typing import TYPE_CHECKING
 
 from deckhand import planning, spikes
+from deckhand.records import content_hash
 from deckhand.step import Refusal
 from deckhand.store import Store
 
@@ -29,6 +30,7 @@ SHAPES: dict[str, dict[str, str]] = {
     },
 }
 OPTIONAL = {"notes"}
+READ = "read"
 FENCE = "```"
 TAIL = FENCE + "deckhand"
 UNCHECKED = "the {} section was saved before deckhand checked its parts; save it again"
@@ -68,6 +70,8 @@ def _objects(name: str, field: str, value: object, item: str, keys: tuple[str, .
 def _check(name: str, data: object, asked: set[str] | None, running: set[str] | None = None) -> dict:
     if not isinstance(data, dict):
         raise Refusal(f"{name} takes the JSON shape plan context {name} prints; give one JSON object")
+    if name == "Facts":
+        data = {field: value for field, value in data.items() if field != READ}
     shape = SHAPES[name]
     for field in data:
         if field not in shape:
@@ -224,12 +228,23 @@ def gaps(store: Store, feature: Feature, stopped: set[str]) -> list[str]:
     return found
 
 
-# A spike's fact takes verified_by only once its spike answered, so a filled one after the answer marks it read.
+# A spike is read once a Facts save took its answer's body; Linear does not move updatedAt on every edit.
+def stamped(store: Store, feature: Feature, held: dict) -> dict:
+    project = feature.project["id"]
+    named = {f["spike"] for f in held["facts"] if f["verified_by"] is not None}
+    read = {k: _digest(d) for d in spikes.answered(store, feature) if (k := spikes.key_of(project, d)) in named}
+    return held | ({READ: read} if read else {})
+
+
+def _digest(answer: dict) -> str:
+    return content_hash(answer["body"])[:12]
+
+
 def unread(store: Store, feature: Feature) -> set[str]:
     project, body = feature.project["id"], planning.section(store, feature, "Facts")
-    held = (data(body) or {}).get("facts") if body is not None else None
-    facts = [f for f in held if isinstance(f, dict)] if isinstance(held, list) else []
-    named = {f.get("spike") for f in facts if f.get("verified_by") is not None}
-    saved = planning.saved_at(store, feature, "Facts") or ""
-    found = {(spikes.key_of(project, d), d["at"]) for d in spikes.answered(store, feature)}
-    return {key for key, at in found if key and (key not in named or saved <= at)}
+    held = data(body or "") or {}
+    facts = held.get("facts") if isinstance(held.get("facts"), list) else []
+    named = {f.get("spike") for f in facts if isinstance(f, dict) and f.get("verified_by") is not None}
+    read = held.get(READ) if isinstance(held.get(READ), dict) else {}
+    found = {(spikes.key_of(project, d), _digest(d)) for d in spikes.answered(store, feature)}
+    return {key for key, digest in found if key and (key not in named or read.get(key) != digest)}
