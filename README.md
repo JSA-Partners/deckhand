@@ -255,10 +255,10 @@ each file first, and setup can take it out again, removing only what it added.
 ### The budget and the deadline
 
 A feature's clock starts when the feature is made. In the Frame, you set one week or two through a
-dialog. The brief and the board show it as `day N of M`, in calendar days, and a released feature
-shows no deadline. Linear's target date is set from your answer for teammates to see and is never
-read back. Once half of one week has passed with a feature still in planning, the captain's watcher
-of each crew member prints one note about it, and prints it once.
+dialog. The brief and the board show each open feature as `day N of M`, in calendar days, and a
+released feature shows no deadline. Linear's target date is set from your answer for teammates to
+see and is never read back. Once half of one week has passed with a feature still in planning, the
+captain of each crew member tells you once.
 
 When a feature passes its budget with stories still open, the crew is asked: Cut or
 Reshape. A feature stopped before its deadline also gets Keep building.

@@ -16,6 +16,7 @@ USAGE = "captain takes context [--json] [--line [--color]] [--board [--no-color]
 FLAGS = ("--json", "--line", "--color", "--board", "--no-color")
 RUNNING, STOPPED = "engine: running", "engine: not running"
 UNREAD = "the engine has not read Linear yet"
+SAY = "say once:"
 PUT_OFF = "put off until the person gives words for it:"
 OUTDATED = f"the captain's settings are out of date; {brief.SETUP}, then restart the captain"
 
@@ -69,6 +70,8 @@ class Captain:
             print(json.dumps(facts, indent=2))
             return
         _print(facts)
+        if facts["brief"] is not None:
+            _tell(shown)
 
     def _line(self, color: bool) -> None:
         try:
@@ -92,6 +95,21 @@ class Captain:
         with LocalState(default_path()) as rows:
             rows.put(watch.HOLD, {"at": self._clock()})
         print("done")
+
+
+# The watcher rings a note to wake the captain; this line, printed once, is what the captain says.
+def _tell(shown: dict) -> None:
+    try:
+        with LocalState(default_path()) as rows:
+            body = rows.get(watch.TOLD)
+            told = [key for key in body.get("keys", []) if isinstance(key, str)] if isinstance(body, dict) else []
+            fresh = [(key, line) for key, line in watch.notes(shown) if key not in told]
+            if fresh:
+                rows.put(watch.TOLD, {"keys": told + [key for key, _ in fresh]})
+    except Refusal:
+        return
+    for _, line in fresh:
+        print(f"{SAY} {brief.clean(line.removeprefix('deckhand: '))}")
 
 
 def _encoding() -> str | None:

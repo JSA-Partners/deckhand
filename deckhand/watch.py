@@ -16,10 +16,12 @@ STUCK = "deckhand: a spike needs the person"
 DRAFT = "deckhand: a draft was saved"
 DRAFT_STUCK = "deckhand: a draft hand needs the person"
 HALF = "deckhand: {feature} has passed half of one week in planning"
+HALF_KEY = "half:{project}"
 HOLD = "hold"
 HOLD_FOR = 600.0
 WATCHER = "watcher"
 SAID = "said"
+TOLD = "told"
 BEAT_EVERY = 10.0
 DEAF = "the captain cannot hear the engine; close the captain and open it again"
 
@@ -35,6 +37,18 @@ class Seen:
     spikes: tuple[str, ...] = ()
     drafts: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
+
+
+# A crewed feature's half-week note rings under its project, once, while the feature is still in planning.
+def notes(read: dict) -> tuple[tuple[str, str], ...]:
+    found = []
+    for feature in read.get("features") or []:
+        if not isinstance(feature, dict) or feature.get("mine") is not True:
+            continue
+        budget = feature.get("budget")
+        if feature.get("phase") == "planning" and isinstance(budget, dict) and budget.get("half"):
+            found.append((HALF_KEY.format(project=budget["project"]), HALF.format(feature=budget["feature"])))
+    return tuple(found)
 
 
 # An interrupted turn fires no Stop hook, so a hold also lapses ten minutes after it was taken.

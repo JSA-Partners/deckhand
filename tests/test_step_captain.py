@@ -344,6 +344,26 @@ def test_the_brief_shows_days_against_the_budget(clone: Path, capsys: pytest.Cap
     assert "Alpha day 7 of 7, past its deadline" in output([], capsys)
 
 
+def test_the_half_week_line_is_printed_once_while_planning(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    started(store, "2026-11-16T09:00:00Z")
+    engine_wrote(store, now=datetime(2026, 11, 18, 9, tzinfo=UTC))
+    assert captain.SAY not in output([], capsys)
+    engine_wrote(store, now=datetime(2026, 11, 20, 8, tzinfo=UTC))
+    output(["--line"], capsys)
+    output(["--json"], capsys)
+    shown = output([], capsys).splitlines()
+    assert shown[-1] == f"{captain.SAY} Alpha has passed half of one week in planning"
+    assert captain.SAY not in output([], capsys)
+
+
+def test_a_building_feature_past_half_says_nothing(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = building()
+    started(store, "2026-11-16T09:00:00Z")
+    engine_wrote(store, now=datetime(2026, 11, 20, 8, tzinfo=UTC))
+    assert captain.SAY not in output([], capsys)
+
+
 def test_a_build_order_cycle_is_a_line_for_the_person(clone: Path, capsys: pytest.CaptureFixture[str]):
     store = owned()
     store.relate("s1", "s2")

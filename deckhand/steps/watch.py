@@ -47,18 +47,6 @@ def _drafts(read: dict) -> Rings:
     return tuple(found)
 
 
-# A crewed feature's half-week note rings under its project, once, while the feature is still in planning.
-def _notes(read: dict) -> Rings:
-    found = []
-    for feature in read.get("features") or []:
-        if not isinstance(feature, dict) or feature.get("mine") is not True:
-            continue
-        budget = feature.get("budget")
-        if feature.get("phase") == "planning" and isinstance(budget, dict) and budget.get("half"):
-            found.append((f"half:{budget['project']}", watch.HALF.format(feature=budget["feature"])))
-    return tuple(found)
-
-
 def _said(rows: LocalState) -> tuple[str, ...]:
     body = rows.get(watch.SAID)
     keys = body.get("keys") if isinstance(body, dict) else None
@@ -70,7 +58,7 @@ def _captain_facts(rows: LocalState) -> Facts:
     if read is not None:
         items = read.get("items") or []
         top = (standing.asked(items) or {}).get("key", "")
-        spikes, drafts, notes = _spikes(read), _drafts(read), _notes(read)
+        spikes, drafts, notes = _spikes(read), _drafts(read), watch.notes(read)
     beat = rows.heartbeat()
     stale = read is not None and bool(read.get("stale_since"))
     return top, rows.get(watch.HOLD), beat[1] if beat else None, stale, spikes, drafts, notes

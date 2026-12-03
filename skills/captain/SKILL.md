@@ -35,8 +35,8 @@ An item the person put off (Later, Back, a pause, a dismissed dialog) or just an
 again until the person writes something or another item is on top; run a `put off` line once
 they write about its story.
 
-A `deckhand:` line that names no item is a note; say it once in one line. When the person wants a
-feature stopped, run `deckhand decide context cut PROJECT`.
+Tell the person each `say once:` line before any dialog; any other `deckhand:` line means run the
+context. When the person wants a feature stopped, run `deckhand decide context cut PROJECT`.
 
 Start each planning turn with `deckhand captain apply hold`, which lapses when the turn ends; while
 held, a spike or draft that lands or asks still rings: take it, plan on.
