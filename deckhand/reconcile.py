@@ -143,15 +143,15 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         for held in reading.held if facts.configured else []:
             found += _cloneless(tick, store, held)
         found += _mirrors(facts, reading) if facts.readable else []
-        closing = [f for f in reading.closing if facts.readable and _closes(f, tick.me)]
+        closing = [f for f in reading.closing if facts.readable and _closes(f, tick.me, reading)]
         found += [Close(f.project["id"], reading.team, f) for f in closing]
         found += turns.wanted_spikes(tick) + turns.stalled_spikes(tick, store, reading.feature)
         found += merged.checks(reading.held, tick.me, facts.clones) if facts.readable else []
     return [action for action in found if action.name not in facts.busy]
 
 
-def _closes(feature: Feature, me: str) -> bool:
-    return close.due(feature) and features.owner(feature)[0] == me
+def _closes(feature: Feature, me: str, reading: Reading) -> bool:
+    return close.due(feature, [reading.feature, *reading.chores]) and features.owner(feature)[0] == me
 
 
 def _flush(facts: Facts, store: Store) -> list[Flush]:

@@ -353,10 +353,10 @@ def _facts(
     notes: list[str],
     feature_closed: bool = False,
 ) -> dict:
-    released = feature is not None and features.phase(feature) is Phase.RELEASED and not feature_closed
+    released = feature is not None and close.due(feature, elsewhere) and not feature_closed
     facts = empty(notes, read, local) | {
         "feature": feature.project["name"] if feature is not None else None,
-        "release": released and _done(feature) and not any(chores.open_in(f) for f in [feature, *elsewhere]),
+        "release": released and _done(feature),
         "chores": sum(chores.unsettled(f) for f in elsewhere),
         "me": me,
         "features": [_listed(store, held, f, me) for f in opened],

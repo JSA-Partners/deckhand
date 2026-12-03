@@ -63,6 +63,7 @@ from deckhand.store.fake import FakeStore
 from deckhand.store.state import HandRow, Message
 from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
+from tests.test_clock import started as clock_started
 from tests.test_crew import joined
 from tests.test_cuts import building as cut_building
 from tests.test_feature_approval import (
@@ -1711,6 +1712,36 @@ def test_a_feature_with_an_open_chore_is_not_closed_yet():
     _, seen = seen_by(store, ME)
     assert seen.reading is not None and [f.project["id"] for f in seen.reading.closing] == [P1]
     assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == []
+
+
+def closes(seen: Facts, store: FakeStore) -> list[str]:
+    found = [a for a in reconcile(seen, store) if isinstance(a, Close)]
+    for action in found:
+        close.write(store, "ACME", action.feature, datetime(2026, 11, 17, 12, tzinfo=UTC))
+    return [action.feature.project["name"] for action in found]
+
+
+def test_a_feature_released_while_another_holds_a_person_chore_closes_after_its_release(
+    state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = released(["rotate the webhook secret"])
+    store.set_project_lead(P1, ME)
+    After(store).apply(["ACME-1", "person", "1", "--why", "the secret lives in the vault", *TEAM])
+    beta = opened_next(store)
+    store.set_project_lead(beta, ME)
+    clock_started(store, "2026-11-23T00:00:00Z", beta)
+    store.set_issue_state("s3", "Done")
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and seen.reading.facts["feature"] == "Beta"
+    assert seen.reading.facts["release"] is False
+    assert closes(seen, store) == []
+    answered(state, Decide(store), capsys, ["after-merge", "ACME-1", "--item", "1"], "Done")
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and seen.reading.facts["release"] is True
+    assert sorted(closes(seen, store)) == ["Alpha", "Beta"]
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and seen.reading.facts["release"] is False
+    assert sorted(item.ref for item in seen.reading.waiting if item.kind == close.KIND) == ["Alpha", "Beta"]
 
 
 def test_a_signed_story_linear_has_not_finished_is_checked_against_github(tmp_path: Path):

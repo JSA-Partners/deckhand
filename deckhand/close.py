@@ -48,8 +48,10 @@ class Tally:
     classes: dict[str, int]
 
 
-def due(feature: Feature) -> bool:
-    return features.phase(feature) is Phase.RELEASED and not chores.open_in(feature)
+# A chore open in any loaded feature holds the release line, so it holds the close too.
+def due(feature: Feature, loaded: Iterable[Feature | None] = ()) -> bool:
+    held = [feature, *(f for f in loaded if f is not None)]
+    return features.phase(feature) is Phase.RELEASED and not any(chores.open_in(f) for f in held)
 
 
 def closing(store: Store, team_projects: list[dict], team_records: Iterable[Record]) -> list[dict]:
