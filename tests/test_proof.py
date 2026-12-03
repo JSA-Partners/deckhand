@@ -12,6 +12,7 @@ import pytest
 
 from deckhand import models, proof
 from deckhand.commands import Command, Outcome
+from deckhand.contracts import Side
 from deckhand.policy import ContractTools, ModelTools, Policy
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -373,9 +374,9 @@ def test_a_crossing_story_without_a_contract_table_is_a_gap(tmp_path: Path):
     assert [c.key for c in found.commands] == ["checks"]
 
 
-def status(changed: Callable[[], bool]):
+def status(changed: Callable[[], bool], lines: str = " M api.json\n"):
     def runner(argv, cwd=None, stdin=None):
-        out = " M api.json\n" if changed() and argv[:2] == ["git", "status"] else ""
+        out = lines if changed() and argv[:2] == ["git", "status"] else ""
         return subprocess.CompletedProcess(argv, 0, out, "")
 
     return runner
@@ -426,3 +427,43 @@ def test_a_crossing_without_a_contract_table_shows_the_gap_and_no_crossing(tmp_p
     assert proof.lines(found, []) == [f"gap: {gap}"]
     assert proof.runs(found, policy()) == [{"key": "checks", "command": "make lint"}]
     assert proof.context(lean_plan(tmp_path, None), [])["crossing"] is None
+
+
+def test_a_check_that_leaves_untracked_output_names_it_and_offers_to_ignore_it(tmp_path: Path):
+    found = lean_plan(tmp_path, None)
+    ran = proof.run(found, policy(), tmp_path, passing, status(lambda: True, "?? coverage.xml\n?? build/\n"))
+    assert [(o.command.run, o.passed) for o in ran] == [("make lint", False)]
+    assert ran[0].tail == (
+        "make lint changed the worktree: coverage.xml, build/;"
+        " commit what it changed, or ignore what it wrote, and run checks again"
+    )
+
+
+def test_a_model_run_that_changes_the_worktree_fails(tmp_path: Path):
+    worktree = tmp_path / "worktree"
+    committed(worktree, FILES)
+    ran: list[str] = []
+
+    def checking(command: Command) -> Outcome:
+        ran.append(command.key)
+        return passing(command)
+
+    outcomes = proof.run(carried_by_b(worktree), policy(), worktree, checking, status(lambda: "model.check" in ran))
+    assert [(o.command.key, o.passed) for o in outcomes] == [("checks", True), ("model.check", False)]
+    assert "api.json" in outcomes[-1].tail
+
+
+def test_an_other_side_that_changes_the_worktree_fails(tmp_path: Path):
+    found = crossing(tmp_path, contract=CONTRACT)
+    side = Side("gadgets", "c9", Command("contract.test", "make contract-test", tmp_path))
+    ran: list[str] = []
+
+    def testing(command: Command) -> Outcome:
+        ran.append(command.run)
+        return passing(command)
+
+    outcomes = proof.run(
+        found, policy(contract=CONTRACT), tmp_path, testing, status(lambda: len(ran) > 3), other=[side]
+    )
+    assert [o.passed for o in outcomes] == [True, True, True, False]
+    assert outcomes[-1].command == side.command

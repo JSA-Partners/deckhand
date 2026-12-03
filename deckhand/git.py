@@ -124,7 +124,12 @@ def head(worktree: Path, runner: Runner = run) -> str:
 
 
 def dirty(worktree: Path, runner: Runner = run) -> bool:
-    return bool(call(["git", "status", "--porcelain", UNNESTED], worktree, runner).strip())
+    return bool(changed(worktree, runner))
+
+
+def changed(worktree: Path, runner: Runner = run) -> list[str]:
+    status = call(["git", "status", "--porcelain", UNNESTED], worktree, runner)
+    return [line[3:] for line in status.splitlines() if line.strip()]
 
 
 def diff(worktree: Path, base: str, paths: list[str] | None = None, runner: Runner = run) -> str:

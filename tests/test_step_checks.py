@@ -105,7 +105,10 @@ def test_a_check_that_rewrites_the_worktree_is_a_failure_that_names_it(tmp_path:
     configured(repo, "ruff check --fix .", "make test")
     shell = Shell(head="c2")
     commands = Fixing(shell, "ruff check --fix .")
-    changed = "ruff check --fix . changed the worktree; commit what it changed and run checks again"
+    changed = (
+        "ruff check --fix . changed the worktree: a.py;"
+        " commit what it changed, or ignore what it wrote, and run checks again"
+    )
     with pytest.raises(Refusal, match=re.escape(changed)):
         Checks(store, shell, repo, commands).apply(["s1", *TEAM])
     assert [c.run for c in commands.ran] == ["ruff check --fix ."]

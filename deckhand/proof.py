@@ -30,7 +30,7 @@ LEAN = (
 )
 RECORDED = "the failure is recorded. Fix it and run checks again:\n"
 CHANGED = f"{contracts.GENERATE} changed the worktree; commit what it generates"
-REWROTE = "{} changed the worktree; commit what it changed and run checks again"
+REWROTE = "{} changed the worktree: {}; commit what it changed, or ignore what it wrote, and run checks again"
 CROSSING = (
     "This story crosses to {labels}: write the contract source from the Contract above, run {generate} and commit"
     " what it makes. Checks run {test} here and each other side's {test} at its default branch against this worktree."
@@ -122,15 +122,14 @@ def sides(found: Plan, worktree: Path, label: str, runner: git.Runner = git.run)
     return contracts.other_sides(found.peers, clones, worktree, label, runner)
 
 
-def _ran(
-    command: commands.Command, worktree: Path, runner: commands.Runner, git_runner: git.Runner
-) -> commands.Outcome:
-    outcome = runner(command)
-    if outcome.passed and git.dirty(worktree, git_runner):
-        return commands.Outcome(
-            command, 1, CHANGED if command.key == contracts.GENERATE else REWROTE.format(command.run)
-        )
-    return outcome
+def _clean(outcome: commands.Outcome, worktree: Path, git_runner: git.Runner) -> commands.Outcome:
+    paths = git.changed(worktree, git_runner) if outcome.passed else []
+    if not paths:
+        return outcome
+    command = outcome.command
+    return commands.Outcome(
+        command, 1, CHANGED if command.key == contracts.GENERATE else REWROTE.format(command.run, ", ".join(paths))
+    )
 
 
 def run(
@@ -143,17 +142,17 @@ def run(
 ) -> list[commands.Outcome]:
     ran: list[commands.Outcome] = []
     for command in found.commands:
-        ran.append(_ran(command, worktree, runner, git_runner))
+        ran.append(_clean(runner(command), worktree, git_runner))
         if not ran[-1].passed:
             return ran
     for model in found.models.values():
         if policy.model is None:
             raise Refusal(key_gap(models.KEY, policy.repository_label))
-        ran.append(models.main(model, policy.model, worktree, runner))
+        ran.append(_clean(models.main(model, policy.model, worktree, runner), worktree, git_runner))
         if not ran[-1].passed:
             return ran
     for side in other:
-        ran.append(runner(side.command))
+        ran.append(_clean(runner(side.command), worktree, git_runner))
         if not ran[-1].passed:
             return ran
     return ran
