@@ -35,6 +35,7 @@ AWAY = (
 # A newline ends a command as ; does, so it splits the line too.
 SEPARATORS = frozenset(";|&()\n")
 LEADS = frozenset({"then", "do", "else", "elif", "{", "!"})
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\1")
 FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {}"
 REASON = "A deckhand question must match its pending question and must not mark an option as recommended."
 REASON_BRAINSTORM = "Mark no option as recommended in any dialog the captain shows."
@@ -141,8 +142,22 @@ def _check_captain_bash(hook_input: dict) -> None:
         _pre_tool_denial(BASH_DENIED)
 
 
+# A heredoc body is text, not commands, so its lines are dropped before the rest is read.
+def _commands(command: str) -> str:
+    kept: list[str] = []
+    ends: list[str] = []
+    for line in command.replace("\\\n", " ").split("\n"):
+        if ends:
+            if line.lstrip("\t") == ends[0]:
+                ends.pop(0)
+            continue
+        kept.append(line)
+        ends.extend(found.group(2) for found in HEREDOC.finditer(line.replace("<<<", "   ")))
+    return "\n".join(kept)
+
+
 def _cd_targets(command: str) -> list[str]:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars="".join(SEPARATORS) + "<>")
+    lexer = shlex.shlex(_commands(command), posix=True, punctuation_chars="".join(SEPARATORS) + "<>")
     lexer.whitespace, lexer.whitespace_split = " \t\r", True
     tokens, targets, leading = list(lexer), [], True
     for at, token in enumerate(tokens):
@@ -172,7 +187,7 @@ def _leaves(targets: list[str], cwd: Path, worktree: Path) -> bool:
 # A hand that cds out of its worktree stalls on a prompt nobody watches, so it is told to stay instead.
 def _check_hand_bash(hook_input: dict) -> None:
     worktree, command = os.environ.get("DECKHAND_WORKTREE"), (hook_input.get("tool_input") or {}).get("command")
-    if not worktree or not isinstance(command, str) or "<<" in command:
+    if not worktree or not isinstance(command, str):
         return
     cwd = Path(str(hook_input.get("cwd") or worktree))
     if _leaves(_cd_targets(command), cwd, Path(worktree)):
