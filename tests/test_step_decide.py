@@ -41,6 +41,7 @@ from deckhand.step import Refusal
 from deckhand.steps.after import After
 from deckhand.steps.decide import UNTIMED, Decide
 from deckhand.steps.stories import map_records
+from deckhand.store import Store
 from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
@@ -627,6 +628,21 @@ def test_done_on_a_hands_prompt_reaches_the_engine_while_linear_is_down(state: P
     with LocalState(default_path()) as rows:
         assert list(rows.keyed(wakes.PROMPTED)) == ["prompted:spike-k1"]
     assert not decisions.pending_path(shown["nonce"], state).exists()
+    assert capsys.readouterr().out.splitlines()[-1] == UNTIMED
+
+
+class Unreachable(Decide):
+    def _store_for_run(self) -> Store:
+        raise LinearError("NETWORK", "Linear could not be reached")
+
+
+def test_done_on_a_hands_prompt_reaches_the_engine_when_the_store_cannot_open(state: Path, capsys):
+    prompting_spike()
+    shown = ask_prompt(capsys)
+    record_answer(state, shown["tool_input"]["questions"][0], "Done")
+    Unreachable(LinearDown()).apply([shown["nonce"]])
+    with LocalState(default_path()) as rows:
+        assert list(rows.keyed(wakes.PROMPTED)) == ["prompted:spike-k1"]
     assert capsys.readouterr().out.splitlines()[-1] == UNTIMED
 
 
