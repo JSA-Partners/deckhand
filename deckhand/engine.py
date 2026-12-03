@@ -269,7 +269,8 @@ class Engine:
             return None
         try:
             app = good.stores("app")
-            fresh = {s["id"]: features.owned(s, app.records(s["id"]), f.approval) for f in held for s in f.stories}
+            read = [features.refreshed(f, {s["id"]: app.records(s["id"]) for s in f.stories}) for f in held]
+            fresh = {id: found for f in read for id, found in f.records.items()}
         except Refusal:
             return None
         kept = {s["id"]: feature.records.get(s["id"], []) for feature in held for s in feature.stories}

@@ -18,7 +18,9 @@ from deckhand import (
     budget,
     chores,
     engine,
+    features,
     fleet,
+    implplan,
     linker,
     policy,
     queue,
@@ -26,6 +28,7 @@ from deckhand import (
     stalls,
     status,
     upgrade,
+    versions,
     wakes,
     watch,
 )
@@ -62,7 +65,8 @@ from deckhand.worker import Worker
 from tests.origin import commit, publish
 from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
-from tests.test_feature_approval import P1, TEAM
+from tests.test_feature_approval import P1, TEAM, approved, decided, ready_with_an_algorithm_story
+from tests.test_implplan import manifest
 from tests.test_mirror import mapped_stub, named
 from tests.test_queue import asked, started
 from tests.test_step_after import CHORES
@@ -1393,3 +1397,36 @@ def test_a_flush_line_clears_a_while_after_nothing_waits(rig: Rig):
     assert rig.engine.note() == line
     rig.wait(RETRY_AFTER + 5)
     assert rig.engine.note() != line
+
+
+def stamped(store: FakeStore, version: str) -> Record:
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    found = {implplan.APPROVED: versions.approved_stamp(feature.approval, "s1")}
+    plan = Record(implplan.PURPOSE, "s1", version, "agent:implplan", manifest() | {"owner": None} | found)
+    store.put_record("s1", plan)
+    return plan
+
+
+def fresh_plan(rig: Rig) -> str | None:
+    assert rig.engine._good is not None
+    fresh = rig.engine._fresh_records(rig.engine._good)
+    assert fresh is not None
+    held = [r for r in fresh["s1"] if r.kind == implplan.PURPOSE]
+    return held[-1].version if held else None
+
+
+def test_the_engines_fresh_read_judges_a_plan_by_the_approval_it_reads_with_it(clone: Path):
+    configure(clone, 1)
+    store = ready_with_an_algorithm_story()
+    decided(store, "lean", "s1", "Not needed", ["s1"])
+    approved(store)
+    rig = Rig(store)
+    rig.ready()
+    stamped(store, "p1")
+    assert fresh_plan(rig) == "p1"
+    decided(store, "lean", "s1", "Prove it in Lean", ["s1"])
+    approved(store, "n2")
+    assert fresh_plan(rig) is None
+    stamped(store, "p2")
+    assert fresh_plan(rig) == "p2"
