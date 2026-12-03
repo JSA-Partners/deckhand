@@ -356,6 +356,21 @@ def test_no_reconcile_until_a_fleet_read_and_a_link_land_after_a_wake(rig: Rig):
     assert [a.name for a in rig.worker.submitted] == [NAME]
 
 
+def test_a_clock_stepped_back_is_a_wake_and_the_engine_acts_again_after_fresh_reads(rig: Rig):
+    rig.ready()
+    [launch] = rig.worker.submitted
+    rig.worker.finish(launch)
+    rig.step()
+    rig.step(-3600)
+    assert rig.state.heartbeat() == (42, rig.clock())
+    rig.step()
+    assert rig.worker.submitted == [launch]
+    rig.link()
+    rig.landed()
+    rig.step()
+    assert rig.worker.submitted == [launch, launch]
+
+
 def test_a_wake_while_linear_is_limited_still_delivers_mail(clone: Path):
     configure(clone, 1)
     rig = Rig(building(), row("ACME-1", "stopped"), row("ACME-2", "working", "busy"))

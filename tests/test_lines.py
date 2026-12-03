@@ -158,3 +158,12 @@ def test_a_failed_retire_stays_until_it_lands_or_linear_reopens_the_story():
     lines.heard(retire, "retire:ACME-1: network: Linear is unreachable", 200.0)
     lines.heard(retire, None, 300.0)
     assert lines.newest() == "" and not lines.backing_off(retire, 301.0)
+
+
+def test_a_rewound_clock_brings_every_mark_back_to_now():
+    close = ClosePull("pull:ACME-2", "s2", "ACME-2", "Alpha", Path("/clone"), "acme-2-receipts")
+    lines = Lines()
+    lines.heard(close, "ACME-2: gh pr failed: HTTP 502", 5000.0)
+    lines.rewind(100.0)
+    assert lines.backing_off(close, 100.0 + RETRY_AFTER / 2)
+    assert not lines.backing_off(close, 100.0 + RETRY_AFTER)

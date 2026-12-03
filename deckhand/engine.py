@@ -109,8 +109,10 @@ class Engine:
 
     def tick(self) -> None:
         now = self._clock()
-        woke, self._ticked = self._ticked is not None and now - self._ticked > SLEEP_GAP, now
-        if woke:
+        gap, self._ticked = (now - self._ticked if self._ticked is not None else 0.0), now
+        if gap < -SLEEP_GAP:
+            self._rewind(now)
+        if abs(gap) > SLEEP_GAP:
             self._woke = self._slept = now
             self.refresh()
             self._heartbeat(now)
@@ -123,6 +125,12 @@ class Engine:
             self._lines.say("state", f"cannot read the state: {error.rule}")
         else:
             self._lines.clear("state")
+
+    # A clock stepped back leaves each mark in the future, holding its gate shut until the clock catches up.
+    def _rewind(self, now: float) -> None:
+        self._beat = self._reconciled = self._turn_poked = float("-inf")
+        self._settling = {name: (now, holds) for name, (_, holds) in self._settling.items()}
+        self._lines.rewind(now)
 
     def _step(self, now: float) -> None:
         changed = self._state.changed()
@@ -146,8 +154,9 @@ class Engine:
         now_facts = self._facts(now, read, hands, busy)
         # Reconcile before the snapshot, so a stop decided this tick already holds its story's stalled item.
         began = self._fleets.began()
-        linked_since = self._slept is None or (answered is not None and answered > self._slept)
-        if due and began is not None and began > self._woke and linked_since and self._reading is not None:
+        # A read that began past now did so before the clock stepped back, so it is no read since the wake.
+        linked_since = self._slept is None or (answered is not None and self._slept < answered <= now)
+        if due and began is not None and self._woke < began <= now and linked_since and self._reading is not None:
             self._reconciled = now
             self._reconcile(good, now_facts)
         quiet, slots, resuming = shown.held(now_facts, frozenset(self._holding | self._settled()))

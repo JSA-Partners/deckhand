@@ -101,6 +101,11 @@ class Lines:
         self._held.pop(key, None)
         self._tries.pop(key, None)
 
+    def rewind(self, now: float) -> None:
+        self._held = {key: (line, min(at, now)) for key, (line, at) in self._held.items()}
+        self._tries = {key: (tries, min(at, now)) for key, (tries, at) in self._tries.items()}
+        self._waits = {name: min(at, now) for name, at in self._waits.items()}
+
     def backoff(self) -> dict[str, tuple[int, float]]:
         found = {name: (1, at) for name, at in self._waits.items()}
         for (kind, name, _), (tries, last) in self._tries.items():
