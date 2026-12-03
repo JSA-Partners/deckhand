@@ -221,15 +221,15 @@ class Decide(StoryStep):
         nonce = parsed["words"][0]
         state = answers.state_dir()
         pending = decisions.load_pending(nonce, state)
-        store = self._store_for_run()
         if pending.kind == queue.PROMPT:
             found = _prompted(pending, state)
             try:
                 by, _ = self._viewer()
-                _timed(store, pending, found, found.answer == signoff.DONE, by, _team_or_none(parsed))
+                _timed(self._store_for_run(), pending, found, found.answer == signoff.DONE, by, _team_or_none(parsed))
             except LinearError:
                 print(UNTIMED)
             return
+        store = self._store_for_run()
         by, name = self._viewer()
         made = partial(_made, store, pending, team_key(parsed), by, self._now())
         recorded = decisions.decide(store, pending, state, by, name, made=made)
