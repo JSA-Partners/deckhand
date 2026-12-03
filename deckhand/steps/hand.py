@@ -109,7 +109,7 @@ class Hand:
         with LocalState(default_path()) as rows:
             rows.want(name, key, "", launch.SPIKE, str(git.worktree_path(clone, name)))
             rows.put(timebox.ROW.format(key=key), timebox.row(minutes, clock.stamp(self._now())))
-        print("asked: the engine starts it")
+        print(f"asked spike {key}: the engine starts it")
 
 
 def _minutes(parsed: dict) -> int:

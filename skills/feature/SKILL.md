@@ -31,7 +31,7 @@ with `deckhand plan apply SECTION --file PATH --drafted`. Structured sections ta
 At Facts, ask as a spike each fact that needs a command run, its one-line question in a file:
 `deckhand hand apply spike --repository LABEL --file QUESTION.md`. Draft what does not rest
 on it, then end the turn. On `deckhand: a spike was answered`, read it with
-`deckhand plan context spike KEY` and fold it in.
+`deckhand plan context spike KEY` and name KEY in its fact.
 
 Map the stories from `deckhand stories context`. Save the map with
 `deckhand stories apply --file MAP.json`, which names each REF; ask each item with
