@@ -411,7 +411,7 @@ def test_an_unread_spike_answer_outlives_the_story_map(state: Path):
     answer(store, project, key)
     found = [i for i in waiting(store, me=OTHER) if i.kind == "spike"]
     [doc] = store.project_documents(project)
-    assert [(i.rank, i.ref, i.at, i.next) for i in found] == [(2, key, doc["at"], [doc["url"]])]
+    assert [(i.rank, i.ref, i.at, i.next) for i in found] == [(2, key, doc["at"], [doc["url"], queue.FEATURE_SKILL])]
     store.create_issue("s9", "ACME", "Orders", "Outcome.", project, [])
     assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
 
@@ -704,9 +704,10 @@ def test_one_feature_finding_makes_one_queue_item_across_stories():
     assert (item.ref, item.next) == ("Alpha", [f"decide context finding {project} --finding {finding['id']}"])
 
 
-def facts(*spiked: str, read: str = "Read orders.py.") -> str:
-    named = [{"fact": "The queue keeps order.", "verified_by": None, "spike": key} for key in spiked]
-    plain = {"fact": "Orders exist.", "verified_by": read, "spike": None}
+def facts(*spiked: str, folded: bool = False) -> str:
+    verified = "Its spike found order kept per partition." if folded else None
+    named = [{"fact": "The queue keeps order.", "verified_by": verified, "spike": key} for key in spiked]
+    plain = {"fact": "Orders exist.", "verified_by": "Read orders.py.", "spike": None}
     return sections.render("Facts", {"facts": [plain, *named]})
 
 
@@ -717,7 +718,10 @@ def test_a_spike_item_drops_once_facts_names_it_after_the_answer(state: Path):
     planning.save_section(store, feature, "Facts", facts(key), False)
     answer(store, project, key)
     assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
-    planning.save_section(store, feature, "Facts", facts(key, read="Read orders.py again."), False)
+    [item] = [i for i in waiting(store, me=OTHER) if i.kind == "spike"]
+    [doc] = [d for d in store.project_documents(project) if d["id"] == spikes.answer_id(project, key)]
+    assert item.next == [doc["url"], queue.FEATURE_SKILL]
+    planning.save_section(store, feature, "Facts", facts(key, folded=True), False)
     assert [i for i in waiting(store, me=OTHER) if i.kind == "spike"] == []
 
 

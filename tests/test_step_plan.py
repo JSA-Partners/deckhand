@@ -30,6 +30,11 @@ def test_plan_context_lists_and_prints_answered_spikes(capsys: pytest.CaptureFix
     assert "answered spikes" not in capsys.readouterr().out
     key = answered(store)
     plan.context(["--team-key", KEY])
+    assert capsys.readouterr().out.endswith(f"answered spikes:\n{key} Spike: Does the queue keep order?, unread\n")
+    feature = features.open_feature(store, KEY)
+    fact = {"fact": "The queue keeps order.", "verified_by": "Its spike ran it twice.", "spike": key}
+    planning.save_section(store, feature, "Facts", sections.render("Facts", {"facts": [fact]}), False)
+    plan.context(["--team-key", KEY])
     assert capsys.readouterr().out.endswith(f"answered spikes:\n{key} Spike: Does the queue keep order?\n")
     plan.context(["spike", key, "--team-key", KEY])
     assert capsys.readouterr().out == "Yes, see x.io and a_b.\n"

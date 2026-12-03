@@ -217,3 +217,13 @@ def gaps(store: Store, feature: Feature, stopped: set[str]) -> list[str]:
                 else:
                     found.append(f"fact {n} is unverified: spike {key} has no answer yet")
     return found
+
+
+# An answer is read once a Facts saved after it names its key; a Facts saved for other reasons leaves it unread.
+def unread(store: Store, feature: Feature) -> set[str]:
+    project, body = feature.project["id"], planning.section(store, feature, "Facts")
+    held = (data(body) or {}).get("facts") if body is not None else None
+    named = {f.get("spike") for f in held if isinstance(f, dict)} if isinstance(held, list) else set()
+    saved = planning.saved_at(store, feature, "Facts") or ""
+    found = {(spikes.key_of(project, d), d["at"]) for d in spikes.answered(store, feature)}
+    return {key for key, at in found if key and (key not in named or saved <= at)}

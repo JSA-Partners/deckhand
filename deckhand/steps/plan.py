@@ -75,7 +75,8 @@ class Plan:
             return
         saved = {name: planning.section(store, feature, name) is not None for name in planning.SECTIONS}
         following = planning.next_section(store, feature)
-        titles = {key: d["title"] for key, d in answered_spikes.items()}
+        unread = sections.unread(store, feature)
+        titles = {key: d["title"] + (", unread" if key in unread else "") for key, d in answered_spikes.items()}
         if parsed["json"]:
             print(json.dumps({"sections": saved, "next": following, "spikes": titles}, indent=2))
             return

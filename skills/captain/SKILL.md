@@ -28,7 +28,8 @@ line:
   hand's question in their own words.
 - A `claude attach` line, or none: show the item in a dialog with Done and Later. A prompt in a
   hand is the person's to answer, never yours.
-- A link, for a spike's answer: give it; the feature skill reads it with the person.
+- A link and `/deckhand:feature`, for a spike's answer: give the link, then run the skill, which
+  reads it with the person.
 
 An item the person put off (Later, Back, a pause, a dismissed dialog) or just answered is not asked
 again until the person writes something or another item is on top; run a `put off` line once
