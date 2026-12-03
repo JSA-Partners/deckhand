@@ -65,7 +65,7 @@ def _objects(name: str, field: str, value: object, item: str, keys: tuple[str, .
     return value
 
 
-def _check(name: str, data: object, asked: set[str] | None) -> dict:
+def _check(name: str, data: object, asked: set[str] | None, running: set[str] | None = None) -> dict:
     if not isinstance(data, dict):
         raise Refusal(f"{name} takes the JSON shape plan context {name} prints; give one JSON object")
     shape = SHAPES[name]
@@ -96,17 +96,22 @@ def _check(name: str, data: object, asked: set[str] | None) -> dict:
                 raise Refusal(f"Facts fact {n} needs verified_by or a spike")
             if asked is not None and fact["spike"] is not None and fact["spike"] not in asked:
                 raise Refusal(f"Facts fact {n} names spike {fact['spike']}, which was not asked")
+            if running and fact["verified_by"] is not None and fact["spike"] in running:
+                raise Refusal(
+                    f"Facts fact {n} rests on spike {fact['spike']}, which has not answered;"
+                    " leave verified_by null until its answer is read"
+                )
     return data
 
 
-def parse(name: str, text: str, asked: set[str]) -> dict:
+def parse(name: str, text: str, asked: set[str], running: set[str] | None = None) -> dict:
     try:
         loaded = json.loads(text)
     except json.JSONDecodeError as error:
         raise Refusal(
             f"{name} takes the JSON shape plan context {name} prints; line {error.lineno}: {error.msg}"
         ) from None
-    return _check(name, loaded, asked)
+    return _check(name, loaded, asked, running)
 
 
 def _hung(lead: str, text: str, indent: str) -> str:
@@ -219,11 +224,12 @@ def gaps(store: Store, feature: Feature, stopped: set[str]) -> list[str]:
     return found
 
 
-# An answer is read once a Facts saved after it names its key; a Facts saved for other reasons leaves it unread.
+# A spike's fact takes verified_by only once its spike answered, so a filled one after the answer marks it read.
 def unread(store: Store, feature: Feature) -> set[str]:
     project, body = feature.project["id"], planning.section(store, feature, "Facts")
     held = (data(body) or {}).get("facts") if body is not None else None
-    named = {f.get("spike") for f in held if isinstance(f, dict)} if isinstance(held, list) else set()
+    facts = [f for f in held if isinstance(f, dict)] if isinstance(held, list) else []
+    named = {f.get("spike") for f in facts if f.get("verified_by") is not None}
     saved = planning.saved_at(store, feature, "Facts") or ""
     found = {(spikes.key_of(project, d), d["at"]) for d in spikes.answered(store, feature)}
     return {key for key, at in found if key and (key not in named or saved <= at)}

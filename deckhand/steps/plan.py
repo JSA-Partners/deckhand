@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, approval, claims, crew, features, inputs, planning, sections, spec, spikes
+from deckhand import answers, approval, claims, crew, features, inputs, planning, sections, spec, spikes, timebox
 from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
 from deckhand.store.open import Stores
@@ -99,7 +99,8 @@ class Plan:
         if name in sections.STRUCTURED:
             project = feature.project["id"]
             answered = {k for d in spikes.answered(store, feature) if (k := spikes.key_of(project, d))}
-            asked = spikes.keys(answers.state_dir(), project) | answered
-            body = sections.render(name, sections.parse(name, body, asked))
+            waiting = spikes.keys(answers.state_dir(), project) - answered
+            running = waiting - timebox.stopped(timebox.held())
+            body = sections.render(name, sections.parse(name, body, waiting | answered, running))
         planning.save_section(store, feature, name, body, parsed["drafted"])
         print(f"done: saved {name}")

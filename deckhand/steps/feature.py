@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from deckhand import brief, clock, config, features, git, launch, ops, planning, settings
+from deckhand import brief, clock, config, features, git, launch, ops, planning, sections, settings, spikes
 from deckhand.features import Phase
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import DEFAULT_BASE, fetch_origin
@@ -79,6 +79,7 @@ class Feature:
                     "next_planning_step": planning.next_section(store, feature),
                     "gaps": features.approval_gaps(store, team, feature, captain=True) if replanning else [],
                     "approval_void": feature.reapproval_due,
+                    "unread_spikes": _unread(store, feature) if current is Phase.PLANNING else [],
                     "story_hint": None
                     if budget is None
                     else {
@@ -129,6 +130,11 @@ class Feature:
                 print("approval: the feature changed after it was approved; approve it again")
             for gap in held["gaps"]:
                 print(f"gap: {gap}")
+            for spike in held["unread_spikes"]:
+                key = spike["key"]
+                print(
+                    f"unread spike: {key} {brief.clean(spike['title'])}; read it with deckhand plan context spike {key}"
+                )
             hint = held["story_hint"]
             if hint and hint["over"]:
                 print(f"note: {hint['stories']} stories against a hint of {hint['hint']} for the budget")
@@ -280,3 +286,9 @@ def _input_folder() -> str | None:
         return str(launch.input_folder())
     except OSError:
         return None
+
+
+def _unread(store: Store, feature: features.Feature) -> list[dict]:
+    project, unread = feature.project["id"], sections.unread(store, feature)
+    found = [(spikes.key_of(project, d), d["title"]) for d in spikes.answered(store, feature)]
+    return [{"key": key, "title": title} for key, title in found if key in unread]

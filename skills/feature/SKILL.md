@@ -24,14 +24,15 @@ dialog, then `deckhand decide apply NONCE` once answered. At the Frame the perso
 weeks with `deckhand decide context budget PROJECT`; approval waits for it. feature-approval takes
 the project id.
 
-`deckhand plan context` lists the sections and each answered spike's KEY. Save each section
+`deckhand plan context` lists the sections. Save each section
 with `deckhand plan apply SECTION --file PATH --drafted`. Structured sections take the JSON
 `deckhand plan context SECTION` prints.
 
 At Facts, ask as a spike each fact that needs a command run, its one-line question in a file:
-`deckhand hand apply spike --repository LABEL --file QUESTION.md`. Draft the rest, then end
-the turn. Read each spike `deckhand plan context` marks unread with
-`deckhand plan context spike KEY` and fold it into its fact, which names KEY.
+`deckhand hand apply spike --repository LABEL --file QUESTION.md`; its fact names the printed
+KEY. Draft the rest and end the turn. Read each unread spike with
+`deckhand plan context spike KEY` and fill its fact's verified_by from it; keep
+the fact even if moot.
 
 Map the stories from `deckhand stories context`. Save the map with
 `deckhand stories apply --file MAP.json`, which names each REF; ask each item with

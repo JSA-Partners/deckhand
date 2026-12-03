@@ -888,3 +888,22 @@ def test_a_spike_answer_comes_before_the_planning_item_it_feeds(state: Path):
     store, project, key = spiked(state)
     answer(store, project, key)
     assert [(i.kind, i.ref) for i in waiting(store)][:2] == [("spike", key), ("planning", "Beta")]
+
+
+def test_an_early_linked_spike_stays_unread_through_an_unrelated_facts_save(state: Path):
+    store, project, key = spiked(state)
+    other = "Does the queue drop messages?"
+    second = spikes.key(project, other)
+    asked_spike(state, second, other)
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    planning.save_section(store, feature, "Facts", facts(key, second), False)
+    answer(store, project, key)
+    answer(store, project, second, "Spike: " + other)
+    extra = {"fact": "Refunds exist.", "verified_by": "Read refunds.py.", "spike": None}
+    held = sections.data(planning.section(store, feature, "Facts"))
+    planning.save_section(store, feature, "Facts", sections.render("Facts", {"facts": [*held["facts"], extra]}), False)
+    assert sorted(i.ref for i in waiting(store, me=OTHER) if i.kind == "spike") == sorted([key, second])
+    held["facts"][2]["verified_by"] = "Its spike found nothing dropped."
+    planning.save_section(store, feature, "Facts", sections.render("Facts", held), False)
+    assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
