@@ -978,7 +978,7 @@ def test_a_hand_cd_inside_its_worktree_is_told_to_name_paths(monkeypatch, capsys
     assert (out["hookEventName"], out["permissionDecision"]) == ("PreToolUse", "deny")
     assert str(worktree) in out["permissionDecisionReason"]
     assert "sh tests/" in out["permissionDecisionReason"]
-    assert "sh -c 'cd tests && sh name_test.sh'" in out["permissionDecisionReason"]
+    assert "sh -c 'cd folder && command'" in out["permissionDecisionReason"]
 
 
 @pytest.mark.parametrize(

@@ -31,7 +31,7 @@ BARE = re.compile(r"""deckhand(?: +(?:[A-Za-z0-9_./:=@,+%-]+|'[ -&(-~]*'|"[ #%-\
 AWAY = (
     "a hand's shell starts and ends each command at its worktree root, {}: run the command from there without cd,"
     ' a test script by its path relative to the worktree, such as sh tests/name_test.sh; echo "exit=$?",'
-    " and one that must run in its own folder as sh -c 'cd tests && sh name_test.sh'"
+    " and a command that must run in a folder as sh -c 'cd folder && command'"
 )
 # A newline ends a command as ; does, so it splits the line too.
 SEPARATORS = frozenset(";|&()\n")
