@@ -157,6 +157,16 @@ def test_a_waived_p1_is_never_carried_into_the_next_round():
     assert review.carried([*rounds, proceed_at(rounds[-1])], "s1:plan") == []
 
 
+def test_an_accepted_p1_waived_by_proceed_is_neither_unfixed_nor_carried():
+    p1 = raw(severity="P1")
+    rounds = [done(n, f"h{n}", p1) for n in (1, 2, 3)]
+    accepted = [*rounds, person(id_of(p1), version="h1")]
+    assert summaries(accepted) == [p1["summary"]]
+    waived = [*accepted, proceed_at(rounds[-1]), done(4, "h4", p1, carried=(id_of(p1),))]
+    assert review.unfixed(waived) == []
+    assert review.carried(waived, "s1:plan") == []
+
+
 def test_an_accepted_finding_at_the_old_cap_count_is_carried_then_dropped_as_fixed():
     p2 = raw(severity="P2")
     rounds = [done(1, "h1", p2), done(2, "h2", p2), done(3, "h3", p2)]

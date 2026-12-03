@@ -163,11 +163,13 @@ def _fixed(rounds: list[Record], id: str) -> bool:
 def _unfixed(records: list[Record], prefix: str) -> list[dict]:
     answers = decided(records)
     rounds = rounds_of(records, prefix)
+    settled = waived(records, prefix)
     found: dict[str, dict] = {}
     for round in rounds:
         for item in round.data["findings"]:
-            if answers.get(item["id"]) == ACCEPT and item["id"] not in found and not _fixed(rounds, item["id"]):
-                found[item["id"]] = item
+            id = item["id"]
+            if answers.get(id) == ACCEPT and id not in found and id not in settled and not _fixed(rounds, id):
+                found[id] = item
     return list(found.values())
 
 
