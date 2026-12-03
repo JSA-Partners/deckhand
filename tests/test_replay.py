@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, checks, features, queue, review, signoff
+from deckhand import asks, checks, clock, close, deadline, features, queue, review, signoff, versions
 from deckhand.records import Record, iso
 from deckhand.store import shared
 from deckhand.store.cache import SharedCache
@@ -22,6 +22,9 @@ _found.loader.exec_module(replay)
 
 ISSUE = "0b6c8a52-1111-4222-8333-444455556666"
 FEATURE = "7d2e9f10-aaaa-4bbb-8ccc-dddddddddddd"
+OTHER = "3c1b2a09-eeee-4fff-8aaa-bbbbbbbbbbbb"
+SETTINGS = "9f8e7d6c-2222-4333-8444-555566667777"
+STORY = "1a2b3c4d-5555-4666-8777-888899990000"
 WRITER = "5e4d3c2b-1234-4567-89ab-cdef01234567"
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}")
 
@@ -30,20 +33,21 @@ def at(second: int) -> str:
     return iso(second * 1000)
 
 
-def put(path: Path, *rows: tuple[int, Record]) -> Path:
+def put(path: Path, *rows: tuple[int, Record], issue: str = ISSUE) -> Path:
     connect(path).close()
     db = sqlite3.connect(path)
     with db:
         for second, record in rows:
-            values = (ISSUE, record.kind, record.subject, record.to_json(), at(second))
+            values = (issue, record.kind, record.subject, record.to_json(), at(second))
             db.execute("INSERT INTO records (issue, kind, subject, body, written) VALUES (?, ?, ?, ?, ?)", values)
     db.close()
     return path
 
 
-def exported(path: Path) -> list[dict]:
+def exported(path: Path, *given: str) -> list[dict]:
     out = path.with_suffix(".jsonl")
-    assert replay.main([str(path), str(out), "--feature", f"{ISSUE}={FEATURE}"]) == 0
+    pairs = [arg for pair in given or (f"{ISSUE}={FEATURE}",) for arg in ("--feature", pair)]
+    assert replay.main([str(path), str(out), *pairs]) == 0
     return [json.loads(line) for line in out.read_text().splitlines()]
 
 
@@ -129,3 +133,60 @@ def test_a_record_held_locally_and_shared_is_replayed_once_from_shared(tmp_path:
     snapshot_of(path, Record(**{**vars(sign(signoff.SIGN)), "at": at(5)}))
     rows = exported(path)
     assert [(row["kind"], row["data"]["answer"], row["at"]) for row in rows] == [(signoff.KIND, signoff.SIGN, at(5))]
+
+
+def answer(kind: str, subject: str, label: str, version: str = "v1") -> Record:
+    return Record(kind, subject, version, "person:sess", {"answer": label, "nonce": "ab12cd34", "by": WRITER})
+
+
+def approval(feature: str, *stories: str) -> Record:
+    data = {"answer": "Approve", "by": WRITER, versions.STORIES: {story: {} for story in stories}}
+    return Record(features.APPROVAL, feature, "a1", "person:sess", data)
+
+
+def test_each_feature_answer_on_one_issue_takes_the_feature_it_names(tmp_path: Path):
+    path = put(
+        tmp_path / "state.db",
+        (1, answer(clock.BUDGET, FEATURE, clock.OPTIONS[0])),
+        (2, answer(deadline.KIND, OTHER, deadline.CUT)),
+        (3, answer(close.KIND, close.subject(FEATURE, WRITER), close.DONE)),
+        (4, answer(close.OFFER, "lens:correctness", close.MAKE, OTHER)),
+        issue=SETTINGS,
+    )
+    rows = exported(path, f"{SETTINGS}=nowhere")
+    assert [(row["kind"], row["feature"]) for row in rows] == [
+        (clock.BUDGET, "feature-1"),
+        (deadline.KIND, "feature-2"),
+        (close.KIND, "feature-1"),
+        (close.OFFER, "feature-2"),
+    ]
+
+
+def test_a_record_that_names_its_feature_overrides_the_given_one(tmp_path: Path):
+    path = put(tmp_path / "state.db", (1, approval(OTHER)), (2, sign(signoff.SIGN)))
+    rows = exported(path)
+    assert [(row["kind"], row["feature"]) for row in rows] == [
+        (features.APPROVAL, "feature-1"),
+        (signoff.KIND, "feature-2"),
+    ]
+
+
+def test_a_story_an_approval_names_takes_its_feature(tmp_path: Path):
+    path = put(tmp_path / "state.db", (1, approval(FEATURE, STORY)), (2, approval(OTHER)))
+    put(path, (3, sign(signoff.SIGN)), issue=STORY)
+    out = path.with_suffix(".jsonl")
+    assert replay.main([str(path), str(out)]) == 0
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert [(row["issue"], row["kind"], row["feature"]) for row in rows] == [
+        ("issue-1", features.APPROVAL, "feature-1"),
+        ("issue-1", features.APPROVAL, "feature-2"),
+        ("issue-2", signoff.KIND, "feature-1"),
+    ]
+
+
+def test_an_issue_that_names_no_feature_among_several_refuses(tmp_path: Path):
+    path = put(tmp_path / "state.db", (1, approval(FEATURE)), (2, approval(OTHER)))
+    put(path, (3, sign(signoff.SIGN)), issue=STORY)
+    with pytest.raises(SystemExit) as refused:
+        replay.main([str(path), str(path.with_suffix(".jsonl"))])
+    assert str(refused.value) == f"replay: issue {STORY} names 0 features; pass --feature {STORY}=FEATURE"

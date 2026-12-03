@@ -15,7 +15,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from deckhand import asks, checks, claims, dialogs, features, invariants, queue, review, signoff
+from deckhand import (
+    asks,
+    checks,
+    claims,
+    clock,
+    close,
+    deadline,
+    dialogs,
+    features,
+    invariants,
+    queue,
+    review,
+    signoff,
+    versions,
+)
 from deckhand.invariants import Entry
 from deckhand.policy import STAGES
 from deckhand.records import Record, epoch
@@ -91,24 +105,38 @@ def read(path: Path) -> list[Row]:
             db.close()
 
 
-def _named(record: Record) -> set[str]:
-    if record.kind == features.APPROVAL:
-        return {record.subject}
+def _owned(record: Record) -> str | None:
+    if record.kind in (features.APPROVAL, clock.BUDGET, deadline.KIND):
+        return record.subject
+    if record.kind == close.KIND:
+        return record.subject.partition(":")[0]
+    if record.kind == close.OFFER:
+        return record.version
     owner, stage, _ = [*record.subject.rsplit(":", 2), "", ""][:3]
-    return {owner} if record.kind == review.KIND and stage == "feature" else set()
+    return owner if record.kind == review.KIND and stage == "feature" else None
 
 
-def _features(rows: list[Row], given: dict[str, str]) -> dict[str, str]:
+def _named(rows: list[Row]) -> dict[str, set[str]]:
     named: dict[str, set[str]] = {}
     for issue, record in rows:
-        named.setdefault(issue, set()).update(_named(record))
+        feature = _owned(record)
+        named.setdefault(issue, set()).update([feature] if feature else [])
+        if record.kind == features.APPROVAL:
+            for story in record.data.get(versions.STORIES) or {}:
+                named.setdefault(story, set()).add(record.subject)
+    return named
+
+
+def _features(rows: list[Row], given: dict[str, str]) -> list[str]:
+    named = _named(rows)
     every = set().union(*named.values())
-    found = {}
-    for issue, held in named.items():
-        if issue in given:
-            found[issue] = given[issue]
+    found = []
+    for issue, record in rows:
+        held = named[issue]
+        if feature := _owned(record) or given.get(issue):
+            found.append(feature)
         elif len(held) == 1 or (not held and len(every) == 1):
-            found[issue] = next(iter(held or every))
+            found.append(next(iter(held or every)))
         else:
             raise SystemExit(f"replay: issue {issue} names {len(held)} features; pass --feature {issue}=FEATURE")
     return found
@@ -155,11 +183,10 @@ def _minimized(record: Record, alias: Aliases) -> Record:
 
 def replay(rows: list[Row], given: dict[str, str]) -> dict[str, list[Entry]]:
     kept = [row for row in rows if row[1].kind in KINDS]
-    feature_of = _features(kept, given)
     alias = Aliases()
     history: dict[str, list[Entry]] = {}
-    for issue, record in kept:
-        key, feature = alias(issue, "issue"), alias(feature_of[issue], "feature")
+    for (issue, record), feature in zip(kept, _features(kept, given), strict=True):
+        key, feature = alias(issue, "issue"), alias(feature, "feature")
         history.setdefault(key, []).append(Entry(feature, _minimized(record, alias)))
     return history
 
