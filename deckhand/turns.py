@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from deckhand import asks, chores, claims, features, fleet, queue, spikes, stalls, startable, wakes
-from deckhand.actions import Action, Post, Stop
+from deckhand import asks, chores, claims, features, fleet, queue, spikes, stalls, startable, timebox, wakes
+from deckhand.actions import Action, Launch, Post, Resume, Stop
 from deckhand.features import Feature
 from deckhand.idle import over
+from deckhand.launch import SPIKE
 from deckhand.records import HAND, Record, epoch
 from deckhand.store import Store
+from deckhand.store.state import HandRow
 
 if TYPE_CHECKING:
     from deckhand.reconcile import _Tick
@@ -128,3 +131,48 @@ def prompted(tick: _Tick) -> list[Action]:
         if answer.get("short") == session.id:
             found.append(Post(name, posted, wakes.NUDGE, wakes.nudge_body(), row.issue, None))
     return found
+
+
+def wanted_spikes(tick: _Tick) -> list[Action]:
+    found = []
+    boxed = timebox.stopped(tick.facts.boxes)
+    for row in tick.facts.hands.values():
+        parents = Path(row.cwd).parents
+        if row.kind != SPIKE or row.short or len(parents) < 2 or tick.alive(row.name) is not None:
+            continue
+        if tick.free() and row.name not in tick.acted and row.ref not in boxed and not tick.backing_off(row.name):
+            restart = any(s.name == row.name for s in tick.sessions)
+            spike = Launch(row.name, row.ref, SPIKE, parents[1], None, tick.me, restart)
+            found.append(tick.take(spike, slot=True))
+    return found
+
+
+# A spike that died or idles with no answer gets one restart, and a failed turn a nudge that keeps it.
+def stalled_spikes(tick: _Tick, store: Store, feature: Feature | None) -> list[Action]:
+    asked, hands = tick.facts.asked, tick.facts.hands.values()
+    due = (r for r in hands if not r.restarts or failed_turn(r.turn_failures))
+    boxed = timebox.stopped(tick.facts.boxes)
+    rows = [r for r in due if r.kind == SPIKE and r.short and r.ref in asked and r.ref not in boxed]
+    if feature is None or feature.stories or not tick.facts.readable or not rows:
+        return []
+    project = feature.project["id"]
+    answered = {spikes.key_of(project, document) for document in spikes.answered(store, feature)}
+    found: list[Action] = []
+    for row in sorted(rows, key=lambda held: held.name):
+        if row.ref in answered or row.name in tick.acted:
+            continue
+        session = tick.alive(row.name)
+        if session is not None and row.name in tick.facts.idle and row.turn_ended:
+            key = f"nudge:{row.ref}:{row.turn_ended}"
+            restart = not failed_turn(row.turn_failures)
+            found.append(Post(row.name, key, wakes.NUDGE, wakes.nudge_body(), row.issue, None, restart=restart))
+        elif session is None and not row.restarts and tick.free() and not tick.backing_off(row.name):
+            found += [tick.take(action, slot=True) for action in _restarted_spike(tick, row)]
+    return found
+
+
+def _restarted_spike(tick: _Tick, row: HandRow) -> list[Launch | Resume]:
+    if row.session and tick.listed(row.session):
+        return [Resume(row.name, row.session, row.cwd, wakes.nudge_body(), (), None, restart=True)]
+    parents = Path(row.cwd).parents
+    return [Launch(row.name, row.ref, SPIKE, parents[1], None, tick.me, restart=True)] if len(parents) > 1 else []
