@@ -965,6 +965,8 @@ def test_a_hand_that_cds_out_of_its_worktree_is_told_to_stay(monkeypatch, capsys
         ("cd - && ls", "."),
         ("cat <<EOF\ncd /tmp\nEOF", "."),
         ("cat <<-'EOF'\n\tcd /tmp\n\tEOF\nls", "."),
+        ("cat <<\\EOF\ncd /tmp\nEOF", "."),
+        ("cat <<1x\ncd /tmp\n1x", "."),
         ('git commit -F - <<"EOF" && ls\ncd /tmp\nEOF', "."),
         ("ls 2>&1 | grep cd", "."),
     ],

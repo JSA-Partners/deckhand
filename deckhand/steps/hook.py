@@ -35,7 +35,7 @@ AWAY = (
 # A newline ends a command as ; does, so it splits the line too.
 SEPARATORS = frozenset(";|&()\n")
 LEADS = frozenset({"then", "do", "else", "elif", "{", "!"})
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\1")
+HEREDOC = re.compile(r"<<-?[ \t]*\\?(['\"]?)([^\s'\"<>|&;()]+)\1")
 FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {}"
 REASON = "A deckhand question must match its pending question and must not mark an option as recommended."
 REASON_BRAINSTORM = "Mark no option as recommended in any dialog the captain shows."
