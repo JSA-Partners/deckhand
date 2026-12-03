@@ -81,6 +81,10 @@ def _header(found: Board, g: Glyphs, note: str, width: int) -> Line:
     return Line((*lead, *middle, *rest))
 
 
+def _features(found: Board) -> list[Line]:
+    return [Line(((" ", ""), (line, ""))) for line in found.features]
+
+
 def _fleet(found: Board, g: Glyphs) -> list[Line]:
     return [Line(((" ", ""), (g.queued, "dim"), (" ", ""), (FLEET_FAILED, "dim")))] if found.fleet_failed else []
 
@@ -203,7 +207,7 @@ def render(
     asking: bool = False,
 ) -> list[Line]:
     width = cols
-    top = [_header(found, g, note, width), *_banner(found, g, width), *_fleet(found, g)]
+    top = [_header(found, g, note, width), *_banner(found, g, width), *_fleet(found, g), *_features(found)]
     if rows is not None and rows < SHORT:
         return [_clip(line, width, g) for line in top[:2][:rows]]
     body, end = _body(found, g, width, selected, expanded)

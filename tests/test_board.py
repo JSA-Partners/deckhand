@@ -324,23 +324,26 @@ def test_a_teammates_story_shows_as_theirs_in_plain_text():
 ALPHA = sample()["budget"]
 
 
-def test_the_header_carries_each_features_owner_and_who_it_waits_on():
+def test_each_feature_gets_a_line_under_the_header_with_its_owner_and_who_it_waits_on():
     named = [
         {"name": "Alpha", "owner": "Pat", "phase": "building", "mine": True, "waiting_on": None, "budget": ALPHA},
         {"name": "Beta", "owner": "Sam", "phase": "planning", "mine": False, "waiting_on": "Sam", "budget": None},
     ]
-    top = texts(shown(sample(items=[], features=named), cols=160))[0]
-    assert "Alpha, owned by Pat | day 2 of 7 | Beta, owned by Sam | waiting on Sam | slots" in top
+    found = texts(shown(sample(items=[], features=named), cols=frame.WIDTH))
+    assert "Alpha" not in found[0]
+    assert found[1:3] == [" Alpha, owned by Pat | day 2 of 7", " Beta, owned by Sam | waiting on Sam"]
 
 
-def test_the_header_carries_each_open_features_day_count():
-    late = {"feature": "Beta", "project": "p2", "days_used": 8, "budget_days": 7, "half": True, "over": True}
+@pytest.mark.parametrize("cols", [frame.WIDTH, 80])
+def test_every_open_features_day_count_shows_at_the_boards_widths(cols: int):
+    late = {"feature": "Mooring book", "project": "p2", "days_used": 8, "budget_days": 7, "half": True, "over": True}
     named = [
         {"name": "Alpha", "owner": "Pat", "phase": "building", "mine": True, "waiting_on": None, "budget": ALPHA},
-        {"name": "Beta", "owner": "Pat", "phase": "building", "mine": True, "waiting_on": None, "budget": late},
+        {"name": "Mooring book", "owner": "Pat", "phase": "building", "mine": True, "waiting_on": None, "budget": late},
     ]
-    top = texts(shown(sample(items=[], features=named), cols=200))[0]
-    assert "Alpha, owned by Pat | day 2 of 7 | Beta, owned by Pat | day 8 of 7, past its deadline | slots" in top
+    found = texts(shown(sample(items=[], features=named), cols=cols))
+    assert " Mooring book, owned by Pat | day 8 of 7, past its deadline" in found
+    assert " Alpha, owned by Pat | day 2 of 7" in found
 
 
 def test_board_lists_a_team_features_stories_under_team():

@@ -47,6 +47,7 @@ class Board:
     fleet_failed: bool = False
     quiet: str = ""
     captain: str = ""
+    features: tuple[str, ...] = ()
 
     def keys(self) -> list[str]:
         return [row.key for section in self.sections for row in section.rows]
@@ -152,14 +153,12 @@ def _slots(status: dict) -> tuple[int, int]:
     return _number(slots, "used") or 0, _number(slots, "cap") or 0
 
 
-def _facts(status: dict, g: Glyphs) -> tuple[str, ...]:
+# Feature lines get rows of their own, so a second feature's day count is never cut from the header.
+def _facts(status: dict, named: tuple[str, ...]) -> tuple[str, ...]:
     chores = _number(status, "chores")
     held = chores_line(chores) if chores else ""
-    named = tuple(brief.feature_lines(status, g, current=True)) or (
-        _clean(status, "feature"),
-        brief.day(status.get("budget")),
-    )
-    return tuple(part for part in (*named, held) if part)
+    lone = () if named else (_clean(status, "feature"), brief.day(status.get("budget")))
+    return tuple(part for part in (*lone, held) if part)
 
 
 def _stale(status: dict, since: float | None) -> str:
@@ -207,4 +206,6 @@ def build(status: dict | None, read: fleet.Fleet | None, now: float, today: floa
     failed = read is not None and bool(read.note)
     quiet = brief.UNKNOWN if brief.unknown(status) else brief.nothing(since, old)
     slots = (str(used), str(cap))
-    return Board(True, lead, _facts(status, g), slots, updated, stale, sections, working, failed, quiet, _captain(read))
+    named = tuple(brief.feature_lines(status, g, current=True))
+    facts = _facts(status, named)
+    return Board(True, lead, facts, slots, updated, stale, sections, working, failed, quiet, _captain(read), named)
