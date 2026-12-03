@@ -34,7 +34,7 @@ if one is, say so before the sign-off question.
 
 Last, decide `deckhand decide context sign-off REF`. While anything is missing it offers
 "Not yet" and "Back"; "Back" records nothing. "Not yet" reaches the hand only as the person's own
-words, typed in the dialog, of what to change. A bare "Not yet" holds the story without them, so
-ask for those words in the same turn and decide again with them. Otherwise the answer is final:
-never ask again. On "Sign off", tell the person the hand merges it next, pinned to this head. Any
+words, typed in the dialog, of what to change. A bare "Not yet" holds the story without them: say
+so in one line and stop, and decide again only once the person writes them. Otherwise the answer is
+final: never ask again. On "Sign off", tell the person the hand merges it next, pinned to this head. Any
 new commit needs review and sign-off again.
