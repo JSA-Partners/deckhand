@@ -31,8 +31,9 @@ def _cached(home: Path) -> bool:
     return any(place.is_dir() for place in ([Path(xdg) / "deckhand"] if xdg else []) + [home / ".cache" / "deckhand"])
 
 
+# 6.0 writes refs of its own under refs/deckhand, so only the reviewed refs mark a 5.x clone.
 def _ran_here(clone: Path, runner: git.Runner) -> bool:
-    if git.call(["git", "for-each-ref", "refs/deckhand"], clone, runner).strip():
+    if git.call(["git", "for-each-ref", "refs/deckhand/reviewed"], clone, runner).strip():
         return True
     try:
         return MARKER in (clone / SETTINGS).read_text(encoding="utf-8")

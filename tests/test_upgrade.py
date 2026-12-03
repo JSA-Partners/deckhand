@@ -51,6 +51,13 @@ def test_claude_code_worktrees_alone_are_not_5x(tmp_path: Path, monkeypatch: pyt
     assert upgrade.legacy({"widgets": clone}, home) == [named("widgets", "a", "b")]
 
 
+def test_the_refs_6_0_writes_are_not_5x(tmp_path: Path):
+    clone = five_x_clone(tmp_path / "widgets", ref=False)
+    _git(clone, "update-ref", "refs/deckhand/review/acme-1-orders", "HEAD")
+    _git(clone, "update-ref", "refs/deckhand/stale/ACME-1/3-hand", "HEAD")
+    assert upgrade.legacy({"widgets": clone}, tmp_path / "home") == []
+
+
 def test_a_5x_project_setting_marks_the_clone(tmp_path: Path):
     clone = five_x_clone(tmp_path / "widgets", ref=False, worktrees=("a",))
     (clone / ".claude" / "settings.json").write_text('{"env": {"DECKHAND_PROJECT": "1"}}')
