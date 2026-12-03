@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from deckhand import fleet
-from deckhand.actions import Attach, Close, ClosePull, Flush, Launch, Resume, Stop
+from deckhand.actions import Attach, Close, ClosePull, Flush, Launch, Resume, RetireMerge, SettleMerge, Stop
 from deckhand.features import Feature
 from deckhand.lines import Lines, Said, Stories, Waiting
 from deckhand.retry import RETRY_AFTER
@@ -129,3 +129,32 @@ def test_a_failed_close_backs_off_across_a_settle_until_it_lands():
     assert lines.newest() == "close:p1: network: Linear is unreachable"
     lines.heard(close, None, 200.0)
     assert not lines.backing_off(close, 201.0)
+
+
+def waiting(finished: bool = False) -> Stories:
+    return Stories(frozenset({NAME} if finished else ()), frozenset({NAME}), frozenset({NAME}))
+
+
+def test_a_failed_merge_check_stays_and_backs_off_until_the_story_finishes():
+    check = SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-orders", Path("/clone"))
+    lines = Lines()
+    lines.heard(check, "merged:ACME-1: gh pr view failed: auth", 100.0)
+    lines.settle(fleet.Fleet([]), waiting(), now=101.0)
+    assert lines.newest() == "merged:ACME-1: gh pr view failed: auth"
+    assert lines.backing_off(check, 101.0)
+    lines.settle(fleet.Fleet([]), waiting(finished=True), now=102.0)
+    assert lines.newest() == ""
+
+
+def test_a_failed_retire_stays_until_it_lands_or_linear_reopens_the_story():
+    retire = RetireMerge("retire:ACME-1", "s1", "ACME-1")
+    lines = Lines()
+    lines.heard(retire, "retire:ACME-1: network: Linear is unreachable", 100.0)
+    lines.settle(fleet.Fleet([]), waiting(finished=True), now=101.0)
+    assert lines.newest() == "retire:ACME-1: network: Linear is unreachable"
+    assert lines.backing_off(retire, 101.0)
+    lines.settle(fleet.Fleet([]), waiting(), now=102.0)
+    assert lines.newest() == ""
+    lines.heard(retire, "retire:ACME-1: network: Linear is unreachable", 200.0)
+    lines.heard(retire, None, 300.0)
+    assert lines.newest() == "" and not lines.backing_off(retire, 301.0)

@@ -15,6 +15,8 @@ from deckhand.actions import (
     PutDocument,
     Remove,
     Resume,
+    RetireMerge,
+    SettleMerge,
     Stop,
 )
 from deckhand.retry import RETRY_AFTER, wait
@@ -26,6 +28,7 @@ LAUNCH = f"{START}:Launch"
 MIRRORS = (Attach.__name__, PutDocument.__name__, MarkApproved.__name__)
 FLUSH = Flush.__name__
 CLOSES = (ClosePull.__name__, Close.__name__)
+SETTLE, RETIRE = SettleMerge.__name__, RetireMerge.__name__
 
 
 # A line an action that landed has for the person, so it is shown a while and never backs off.
@@ -57,6 +60,8 @@ def _key(action: Action) -> tuple[str, str, str]:
         return REMOVE, action.name, action.short
     if isinstance(action, Attach | PutDocument | MarkApproved):
         return type(action).__name__, action.name, action.key
+    if isinstance(action, SettleMerge | RetireMerge):
+        return type(action).__name__, action.name, action.ref
     return type(action).__name__, action.name, ""
 
 
@@ -105,7 +110,8 @@ class Lines:
         return found
 
     def backing_off(self, action: Action, now: float) -> bool:
-        if not isinstance(action, Stop | Remove | Attach | PutDocument | MarkApproved | ClosePull | Close):
+        backs = Stop | Remove | Attach | PutDocument | MarkApproved | ClosePull | Close | SettleMerge | RetireMerge
+        if not isinstance(action, backs):
             return False
         tries, last = self._tries.get(_key(action), (0, now))
         return bool(tries) and now - last < wait(tries)
@@ -134,7 +140,7 @@ class Lines:
                 gone = short not in running
             else:
                 gone = kind == REMOVE and short not in listed
-            if gone or (stories is not None and _settled(kind, name, stories)):
+            if gone or (stories is not None and _settled(kind, name, stories, short)):
                 self._forget(key)
         for name in list(self._waits):
             if name in alive or (stories is not None and _settled(LAUNCH, name, stories)):
@@ -144,7 +150,12 @@ class Lines:
         return next(reversed(self._held.values()))[0] if self._held else ""
 
 
-def _settled(kind: str, name: str, stories: Stories) -> bool:
+def _settled(kind: str, name: str, stories: Stories, short: str = "") -> bool:
+    # A merge check's failure stays until its story finishes or leaves, a retire's until Linear reopens the story.
+    if kind == SETTLE:
+        return fleet.hand_name(short) in stories.finished or fleet.hand_name(short) not in stories.wanted
+    if kind == RETIRE:
+        return fleet.hand_name(short) not in stories.finished
     if kind == LAUNCH:
         return name.startswith(fleet.HAND) and (name in stories.finished or name not in stories.mine)
     if kind.startswith(START):
