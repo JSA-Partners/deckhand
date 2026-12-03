@@ -553,3 +553,20 @@ def test_context_notes_a_budget_read_from_linears_dates(capsys: pytest.CaptureFi
     store.set_project_dates(P1, "2026-11-16", "2026-11-26")
     step(store).context(TEAM)
     assert "the budget of Alpha is not recorded; read from Linear's dates" in capsys.readouterr().out.splitlines()
+
+
+def test_feature_context_names_each_unread_spike_answer(capsys: pytest.CaptureFixture[str]):
+    from deckhand import spikes
+
+    store = approved_setup()
+    question = "Does the queue keep order?"
+    key = spikes.key(P1, question)
+    store.put_document(spikes.answer_id(P1, key), P1, spikes.TITLE + question, "Yes.", True)
+    capsys.readouterr()
+    step(store).context(TEAM)
+    line = f"unread spike: {key} {spikes.TITLE}{question}; read it with deckhand plan context spike {key}"
+    assert line in capsys.readouterr().out.splitlines()
+    step(store).context([*TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["open"][0]["unread_spikes"] == [
+        {"key": key, "title": spikes.TITLE + question}
+    ]
