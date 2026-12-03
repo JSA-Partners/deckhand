@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, checks, claims, clock, close, deadline, features, queue, review, signoff, versions
+from deckhand import asks, checks, claims, clock, close, crew, deadline, features, queue, review, signoff, versions
 from deckhand.records import Record, iso
 from deckhand.store import shared
 from deckhand.store.cache import SharedCache
@@ -205,3 +205,34 @@ def test_a_story_this_state_did_not_build_is_left_out_but_its_approval_kept(tmp_
     kept = [("issue-1", features.APPROVAL), ("issue-2", asks.HAND_START)]
     assert [(row["issue"], row["kind"]) for row in rows] == kept
     assert capsys.readouterr().err == "replay: left out 1 story with no hand-start or checks in this state\n"
+
+
+@pytest.mark.parametrize("built", [asks.HAND_START, checks.KIND])
+def test_a_claimed_story_this_state_built_is_kept_with_every_record(tmp_path: Path, built: str, capsys):
+    path = tmp_path / "state.db"
+    LocalRecords(path, now=lambda: at(3)).put_record(STORY, Record(built, STORY, "v1", "agent:hand", {}))
+    claim = Record(claims.KIND, STORY, WRITER, "agent:engine", {"by": WRITER}, at(1))
+    signed = Record(**{**vars(sign(signoff.SIGN)), "subject": STORY, "at": at(4)})
+    snapshot_of(path, claim, Record(**{**vars(approval(FEATURE)), "at": at(2)}), signed, issue=STORY)
+    out = path.with_suffix(".jsonl")
+    assert replay.main([str(path), str(out)]) == 0
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert [row["kind"] for row in rows] == [claims.KIND, features.APPROVAL, built, signoff.KIND]
+    assert capsys.readouterr().err == ""
+
+
+def test_a_story_that_names_no_feature_refuses_when_the_one_feature_is_not_approved(tmp_path: Path):
+    path = put(tmp_path / "state.db", (1, answer(clock.BUDGET, FEATURE, clock.OPTIONS[0])), issue=SETTINGS)
+    put(path, (2, sign(signoff.SIGN)), issue=STORY)
+    with pytest.raises(SystemExit) as refused:
+        replay.main([str(path), str(path.with_suffix(".jsonl"))])
+    assert str(refused.value) == f"replay: issue {STORY} names 0 features; pass --feature {STORY}=FEATURE"
+
+
+def test_a_crew_join_takes_the_feature_its_subject_names(tmp_path: Path):
+    join = answer(crew.JOIN, f"{OTHER}:{WRITER}", crew.OPTIONS[0])
+    rows = exported(put(tmp_path / "state.db", (1, approval(FEATURE)), (2, join)))
+    assert [(row["kind"], row["feature"]) for row in rows] == [
+        (features.APPROVAL, "feature-1"),
+        (crew.JOIN, "feature-2"),
+    ]

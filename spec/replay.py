@@ -108,7 +108,9 @@ def read(path: Path) -> tuple[list[Row], set[str]]:
 
 
 def _owned(record: Record) -> str | None:
-    if record.kind in (features.APPROVAL, clock.BUDGET, deadline.KIND):
+    if feature := shared.project_of(record.kind, record.subject):
+        return feature
+    if record.kind in (clock.BUDGET, deadline.KIND):
         return record.subject
     if record.kind == close.KIND:
         return record.subject.partition(":")[0]
@@ -132,13 +134,15 @@ def _named(rows: list[Row]) -> dict[str, set[str]]:
 def _features(rows: list[Row], given: dict[str, str]) -> list[str]:
     named = _named(rows)
     every = set().union(*named.values())
+    approved = {record.subject for _, record in rows if record.kind == features.APPROVAL}
+    only = every if len(every) == 1 and every <= approved else set()
     found = []
     for issue, record in rows:
         held = named[issue]
         if feature := _owned(record) or given.get(issue):
             found.append(feature)
-        elif len(held) == 1 or (not held and len(every) == 1):
-            found.append(next(iter(held or every)))
+        elif len(held) == 1 or (not held and only):
+            found.append(next(iter(held or only)))
         else:
             raise SystemExit(f"replay: issue {issue} names {len(held)} features; pass --feature {issue}=FEATURE")
     return found
