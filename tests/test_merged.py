@@ -4,9 +4,12 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from deckhand import claims, cuts, features, merged, order
 from deckhand.actions import SettleMerge
 from deckhand.features import FEATURE_LABEL
+from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
 from deckhand.records import Record
 from deckhand.store.fake import FakeStore
@@ -142,6 +145,24 @@ def test_find_by_the_branch_takes_only_the_signed_head():
     listed = ["gh", "pr", "list", "--repo", "acme/widgets", "--head", "acme-1-one", "--state", "merged"]
     assert shell.argvs == [[*listed, "--json", "number,url,state,headRefName,headRefOid"]]
     assert found(store, Gh(older)) is None
+
+
+class AttachDown(FakeStore):
+    def attach(self, issue: str, url: str, title: str, subtitle: str, metadata: dict[str, str | int]) -> dict:
+        raise LinearError("RATELIMITED", "too many requests")
+
+
+def test_a_link_that_fails_leaves_the_merge_due_so_the_next_check_links_it():
+    down = AttachDown()
+    down.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    down.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    down.create_issue("s1", "ACME", "One", "Outcome.", P1, ["widgets"])
+    down.assign("s1", ME)
+    signed(down)
+    with pytest.raises(LinearError):
+        settled(down)
+    expected = SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-one", CLONES["widgets"])
+    assert merged.checks([loaded(down)], ME, CLONES) == [expected]
 
 
 def test_find_asks_nothing_without_a_repository_or_once_a_merge_is_recorded():

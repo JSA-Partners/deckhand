@@ -103,9 +103,10 @@ def find(
 
 # An attachment is not a status: Linear's own rules may move the story once it sees the link.
 def settle(store: Store, story: dict, pr: dict) -> None:
-    ops.ensure_record(store, story["id"], record(story, pr, store.records(story["id"])))
+    # The link goes first, since once the record is held nothing checks for this merge again.
     if all(a.get("url") != pr["url"] for a in store.attachments_of(story["id"])):
         store.attach(story["id"], pr["url"], f"Pull request #{pr['number']}", "merged", {})
+    ops.ensure_record(store, story["id"], record(story, pr, store.records(story["id"])))
 
 
 # Once Linear reports the story finished, Linear governs it and the record is retired for good.
