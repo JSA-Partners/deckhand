@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from deckhand import brief, clock, config, features, git, launch, ops, planning, sections, settings, spikes
+from deckhand import approval, brief, clock, config, features, git, launch, ops, planning, sections, settings, spikes
 from deckhand.features import Phase
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import DEFAULT_BASE, fetch_origin
@@ -77,7 +77,7 @@ class Feature:
                     "phase": current.value,
                     "stories": len(feature.stories),
                     "next_planning_step": planning.next_section(store, feature),
-                    "gaps": features.approval_gaps(store, team, feature, captain=True) if replanning else [],
+                    "gaps": approval.approval_gaps(store, team, feature, captain=True) if replanning else [],
                     "approval_void": feature.reapproval_due,
                     "unread_spikes": _unread(store, feature) if current is Phase.PLANNING else [],
                     "story_hint": None

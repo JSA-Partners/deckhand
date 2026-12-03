@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from deckhand import claims, features, ops, queue
+from deckhand import approval, claims, features, ops, queue
 from deckhand.records import Record
 from deckhand.store.fake import FakeStore
 from tests.test_crew import BEA, owned
@@ -18,7 +18,7 @@ def added(store: FakeStore) -> FakeStore:
 
 
 def plain(store: FakeStore) -> list[str]:
-    return features.plain_gaps(store, "ACME", load(store))
+    return approval.plain_gaps(store, "ACME", load(store))
 
 
 def needs(feature: features.Feature) -> bool:

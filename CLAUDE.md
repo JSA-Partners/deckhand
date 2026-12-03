@@ -22,8 +22,8 @@
   and their checks, review rounds and their stops, lenses, checks, the change summary and its lines
   to check, tuicr and the sign-off; `screens.py` the sign-off screens, folded copy-safe for the
   dialog question; `review_gaps.py` the review's gaps, worded for the hand or the person, and the
-  shared outcome of the feature review they are read from, and `approval.py` the feature's one
-  approval screen; `queue.py` the person's ranked items, `fleet.py` the Claude Code sessions and
+  shared outcome of the feature review they are read from, and `approval.py` the feature's approval
+  screen and its gaps; `queue.py` the person's ranked items, `fleet.py` the Claude Code sessions and
   their slots, `startable.py` which stories a hand may start and when one is due, `claims.py` who
   owns a story, `asks.py` a hand's questions and wakes, `wakes.py` the text of the messages a hand
   is sent, `gaps.py` permission gaps, `spikes.py` spike questions and answers, `order.py` the build
@@ -34,9 +34,9 @@
   snapshot and the fleet sort into needs you, working, stopped, queued, team and done today,
   `brief.py` the brief and the status line segment, `board.py` the board's sections and rows,
   `chores.py` the after-merge chores of a merged story and their answers, `merged.py` a merge GitHub
-  reports, recorded and read as finished while Linear lags, `stalls.py` a hand that
-  stopped before its work was done; `watch.py` when a session's watcher rings and when the
-  captain's has gone silent
+  reports, recorded and read as finished while Linear lags, `stalls.py` a hand that stopped before
+  its work was done; `watch.py` when a session's watcher rings and when the captain's has gone
+  silent
 - The engine: `reconcile.py` turns the fleet, the local rows and the last Linear read into the
   actions of `actions.py` and writes nothing, `idle.py` which live hands sit idle past their turn,
   `turns.py` a hand's turn rules, which finished hands and answered spikes stop, answers posted as

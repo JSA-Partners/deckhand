@@ -9,6 +9,7 @@ import pytest
 
 from deckhand import (
     answers,
+    approval,
     asks,
     chores,
     clock,
@@ -253,8 +254,8 @@ def test_a_bare_change_records_nothing_and_the_item_is_asked_again(state: Path, 
     assert without_times(store.writes) == []
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert features.approval_gaps(store, "ACME", feature)[-1:] != []
-    assert "ACME-1: decision item Greeting wording is not decided" in features.approval_gaps(store, "ACME", feature)
+    assert approval.approval_gaps(store, "ACME", feature)[-1:] != []
+    assert "ACME-1: decision item Greeting wording is not decided" in approval.approval_gaps(store, "ACME", feature)
 
 
 def test_a_changed_draft_is_asked_again(state: Path, capsys):
@@ -264,11 +265,11 @@ def test_a_changed_draft_is_asked_again(state: Path, capsys):
     gap = "ACME-1: decision item Greeting wording is not decided"
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert gap not in features.approval_gaps(store, "ACME", feature)
+    assert gap not in approval.approval_gaps(store, "ACME", feature)
     mapped_item(store, "'Salut'")
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert gap in features.approval_gaps(store, "ACME", feature)
+    assert gap in approval.approval_gaps(store, "ACME", feature)
 
 
 def test_an_item_outside_the_map_or_with_two_drafts_is_refused(state: Path):
@@ -803,7 +804,7 @@ def test_a_feature_decision_acts_on_the_feature_its_subject_names(state: Path, c
     for name in planning.SECTIONS:
         planning.save_section(store, beta_feature, name, sample(name, "Beta"), False)
     mapped(store, "s3")
-    target = content_hash(features.review_text(store, features.of_project(store, "ACME", beta)))
+    target = content_hash(approval.review_text(store, features.of_project(store, "ACME", beta)))
     clean = review.round_record(beta, "feature", review.RoundPlan(1, scoped=False, base_hash=""), target, [])
     ops.ensure_record(store, "s3", clean)
     ops.ensure_record(store, "s3", Record(queue.TAKEN, "s3", "d1", "agent:captain", {}))

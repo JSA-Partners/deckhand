@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from deckhand import answers, asks, claims, crew, features, git, implplan, inputs, lenses, ops, review, spec, versions
+from deckhand.approval import review_text, share_review
 from deckhand.checks import passing
 from deckhand.policy import ORIGIN, STAGES, Policy
 from deckhand.records import Record, content_hash
@@ -130,7 +131,7 @@ class Review(StoryStep):
     def _target(self, store: Store, subject: Subject, repo: Path) -> Target:
         state = answers.state_dir()
         if subject.stage == FEATURE:
-            text = features.review_text(store, subject.feature)
+            text = review_text(store, subject.feature)
             if text is None:
                 raise Refusal("the Contract section is not saved")
             found = Target(content_hash(text), text=spec.plain(text))
@@ -337,7 +338,7 @@ class FeatureReview(Review):
 
 def _share(store: Store, subject: Subject) -> None:
     if subject.stage == FEATURE and subject.feature is not None:
-        features.share_review(store, subject.feature, [r for s in subject.stories for r in store.records(s)])
+        share_review(store, subject.feature, [r for s in subject.stories for r in store.records(s)])
 
 
 def _read(path: str) -> str:

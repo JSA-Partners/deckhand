@@ -3,15 +3,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import TYPE_CHECKING
 
-from deckhand import claims, implplan, ops, planning, review, review_gaps, sections, signoff, versions
-from deckhand.records import Record, content_hash, epoch
+from deckhand import claims, implplan, ops, review, signoff, versions
+from deckhand.records import Record, epoch
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
-
-if TYPE_CHECKING:
-    from deckhand.models import Skeletons
 
 APPROVAL = "feature-approval"
 PURPOSE = "feature"
@@ -96,111 +92,6 @@ def needs_draft(feature: Feature, story: dict) -> bool:
     records = feature.records.get(story["id"], [])
     unstarted = not drafts.built(records) and not drafts.drafted(records)
     return feature.reapproval_due and not finished(story) and story["state"] not in drafts.PUSHED and unstarted
-
-
-def _map_gaps(feature: Feature, story: dict, skeletons: Skeletons | None) -> list[str]:
-    from deckhand import drafts, models
-
-    records, ref = feature.records.get(story["id"], []), story["identifier"]
-    level = versions.tier(records, story["id"])
-    if level is None:
-        found = [f"{ref}: the story map gives no tier; save the map again"]
-    elif level.level in STATE_CHART_TIERS and not versions.chart(records, story["id"]).strip():
-        found = [f"{ref}: tier {level.level} needs a state chart in the story map"]
-    else:
-        found = []
-    model = models.gap(records, story) if level is not None and level.level == models.LEVEL else None
-    found += [model] if model else []
-    edge = models.skeleton_gap(skeletons, feature, story) if skeletons is not None else None
-    found += [edge] if edge else []
-    if versions.algorithm(records, story["id"]) and versions.lean(records, story["id"]) is None:
-        found.append(f"{ref}: whether to prove it in Lean is not decided")
-    return found + drafts.gaps(records, ref, needs_draft(feature, story))
-
-
-def approval_gaps(store: Store, team: str, feature: Feature, captain: bool = False) -> list[str]:
-    review = [gap.hand if captain else gap.person for gap in review_gap_list(store, feature)]
-    return [*plain_gaps(store, team, feature), *review]
-
-
-def plain_gaps(store: Store, team: str, feature: Feature) -> list[str]:
-    from deckhand import clock, models, timebox
-
-    gaps = [
-        f"the {name} section is not saved"
-        for name in planning.SECTIONS
-        if planning.section(store, feature, name) is None
-    ] + clock.gaps(store, team, feature)
-    gaps += sections.gaps(store, feature, timebox.stopped(timebox.held()))
-    live = feature.live
-    if not live:
-        return [*gaps, "the feature has no stories"]
-    tier_three = any(models.tier_three(feature, story) for story in live)
-    skeletons = models.skeletons(store, feature) if tier_three else None
-    for story in live:
-        gaps += _map_gaps(feature, story, skeletons) + _undecided_lines(feature, story)
-    firsts = {first["id"]: first for first in skeletons.first.values()} if skeletons is not None else {}
-    gaps += [gap for first in firsts.values() if (gap := models.union_gap(skeletons, feature, first))]
-    return gaps + _open_items(feature)
-
-
-def decision_gaps(feature: Feature) -> list[str]:
-    if not feature.live:
-        return []
-    return [line for story in feature.live for line in _undecided_lines(feature, story)] + _open_items(feature)
-
-
-def _undecided_lines(feature: Feature, story: dict) -> list[str]:
-    return [f"{story['identifier']}: decision item {item} is not decided" for item in undecided(feature, story)]
-
-
-def _open_items(feature: Feature) -> list[str]:
-    live = feature.live
-    items: dict[str, str] = {}
-    settled: set[str] = set()
-    for story in sorted(feature.stories, key=lambda s: s["id"]):
-        records = feature.records.get(story["id"], [])
-        drafts = {versions.item_subject(i): (i, d) for i, d in versions.drafts(records).items()}
-        for record in records:
-            if record.kind != "decision-item":
-                continue
-            items.setdefault(record.subject, str(record.data.get("item", record.subject)))
-            drafted = drafts.get(record.subject)
-            by_person = record.author.startswith(review.PERSON)
-            if story in live and by_person and (drafted is None or versions.settles(record, *drafted)):
-                settled.add(record.subject)
-    return [f"decision item {items[subject]} is open" for subject in sorted(items) if subject not in settled]
-
-
-def review_gap_list(store: Store, feature: Feature) -> list[review_gaps.Gap]:
-    if not feature.live:
-        return []
-    text = review_text(store, feature)
-    at = content_hash(text) if text is not None else ""
-    return review_gaps.outcome_gaps(review_outcome(feature), at, feature.project["id"])
-
-
-# The planner's machine shares what its feature review rounds hold, so every machine reads that first.
-def review_outcome(feature: Feature) -> review_gaps.Outcome:
-    project = feature.project["id"]
-    held = feature.shared.get((review_gaps.KIND, project))
-    found = review_gaps.Outcome.read(held.data) if held is not None else None
-    records = [r for s in feature.live for r in feature.records.get(s["id"], [])]
-    return found if found is not None else review_gaps.outcome(project, records)
-
-
-def share_review(store: Store, feature: Feature, records: list[Record]) -> None:
-    ops.ensure_record(store, anchor(store, feature)["id"], review_gaps.shared(feature.project["id"], records))
-
-
-def review_text(store: Store, feature: Feature) -> str | None:
-    contract = planning.section(store, feature, "Contract")
-    if contract is None:
-        return None
-    parts = ["# Contract", contract]
-    for story in sorted(feature.live, key=lambda s: s["id"]):
-        parts += [f"# {story['identifier']} {story['title']}", story["description"] or ""]
-    return "\n\n".join(parts) + "\n"
 
 
 def story(store: Store, feature: Feature, ref: str) -> dict:

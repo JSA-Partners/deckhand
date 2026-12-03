@@ -8,6 +8,7 @@ from pathlib import Path
 
 from deckhand import (
     answers,
+    approval,
     chores,
     crew,
     deadline,
@@ -310,4 +311,4 @@ def _share_review(store: Store, pending: Pending) -> None:
     project = store.project(issue["project"]) if issue is not None and issue["project"] else None
     if project is not None:
         feature = features.load(store, project)
-        features.share_review(store, feature, [r for s in feature.live for r in feature.records.get(s["id"], [])])
+        approval.share_review(store, feature, [r for s in feature.live for r in feature.records.get(s["id"], [])])

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import crew, feature_items, features, fleet, queue, spikes, timebox
+from deckhand import approval, crew, feature_items, features, fleet, queue, spikes, timebox
 from deckhand.fleet import Fleet, Session
 from deckhand.records import iso
 from deckhand.step import Refusal
@@ -120,10 +120,10 @@ def test_a_fact_resting_on_a_stopped_spike_is_a_gap():
     key = spikes.key(PROJECT, QUESTION)
     saved(store, feature, "Facts", spike_fact(key))
     unanswered = f"fact 1 is unverified: spike {key} has no answer yet"
-    assert unanswered in features.plain_gaps(store, "ACME", feature)
+    assert unanswered in approval.plain_gaps(store, "ACME", feature)
     put(key, stopped=True)
     stopped = f"fact 1 rested on spike {key}, which stopped unanswered; verify it another way"
-    found = features.plain_gaps(store, "ACME", feature)
+    found = approval.plain_gaps(store, "ACME", feature)
     assert stopped in found and unanswered not in found
 
 

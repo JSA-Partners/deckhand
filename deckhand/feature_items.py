@@ -5,6 +5,7 @@ from datetime import datetime
 
 from deckhand import (
     answers,
+    approval,
     asks,
     clock,
     crew,
@@ -51,7 +52,7 @@ def items(
 
 
 def _decisions(feature: Feature, at: str) -> list[queue.Item]:
-    gaps = features.decision_gaps(feature) if features.replanning(feature) else []
+    gaps = approval.decision_gaps(feature) if features.replanning(feature) else []
     return [_planning_item(feature, gaps[0], at)] if gaps else []
 
 
@@ -93,11 +94,11 @@ def _cap(feature: Feature) -> list[queue.Item]:
 def _planning(store: Store, team: str, feature: Feature, at: str) -> list[queue.Item]:
     if not features.replanning(feature):
         return []
-    held = features.review_outcome(feature)
+    held = approval.review_outcome(feature)
     asked = {p.id for p in held.p1 if p.proposed or held.capped}
-    typed = features.review_gap_list(store, feature)
+    typed = approval.review_gap_list(store, feature)
     shown = [g for g in typed if not (g.kind == review_gaps.P1_KIND and g.id in asked)]
-    plain = features.plain_gaps(store, team, feature)
+    plain = approval.plain_gaps(store, team, feature)
     covered = len(shown) < len(typed)
     found = [*plain, *(g.person for g in shown)] or (
         [] if covered else [queue.REAPPROVE if feature.reapproval_due else queue.READY]

@@ -4,7 +4,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from deckhand import crew, features, review_gaps, startable, strays
+from deckhand import approval, crew, features, review_gaps, startable, strays
 from deckhand.actions import Flush, Heal, Launch
 from deckhand.acts import Acts
 from deckhand.features import FEATURE_LABEL, Phase
@@ -163,7 +163,7 @@ def test_a_review_outcome_that_left_is_written_once(clone: Path):
     store.set_project_lead(P1, ME)
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    features.share_review(store, feature, [r for s in feature.live for r in feature.records.get(s["id"], [])])
+    approval.share_review(store, feature, [r for s in feature.live for r in feature.records.get(s["id"], [])])
     moved_away(store)
     [flush] = flushed(store, ME)
     assert [h.record.kind for h in flush.heals] == [features.APPROVAL, review_gaps.KIND] and flush.shares == ()

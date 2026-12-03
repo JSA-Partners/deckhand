@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import (
+    approval,
     asks,
     chores,
     claims,
@@ -1235,16 +1236,16 @@ def test_a_story_added_mid_build_is_drafted_before_the_approval(clone: Path, tmp
     assert launched == [added]
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert "ACME-3: it has no draft yet" in features.approval_gaps(store, "ACME", feature)
+    assert "ACME-3: it has no draft yet" in approval.approval_gaps(store, "ACME", feature)
     step = Draft(store, me=lambda: ME)
     step.apply(["ACME-3", "--file", draft_file(tmp_path), *TEAM])
-    assert "ACME-3: its draft is not taken" in features.approval_gaps(
+    assert "ACME-3: its draft is not taken" in approval.approval_gaps(
         store, "ACME", features.open_feature(store, "ACME")
     )
     step.apply(["ACME-3", "take", *TEAM])
     feature = features.open_feature(store, "ACME")
     assert feature is not None and feature.reapproval_due
-    assert not [gap for gap in features.approval_gaps(store, "ACME", feature) if gap.startswith("ACME-3")]
+    assert not [gap for gap in approval.approval_gaps(store, "ACME", feature) if gap.startswith("ACME-3")]
     assert [a for a in reconcile(facts(store, working, cap=3), store) if isinstance(a, Launch)] == []
 
 

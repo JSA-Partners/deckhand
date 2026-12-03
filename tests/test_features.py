@@ -8,7 +8,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from deckhand import chores, features, implplan, models, ops, signoff
+from deckhand import approval, chores, features, implplan, models, ops, signoff
 from deckhand.features import (
     FEATURE_LABEL,
     Feature,
@@ -208,7 +208,7 @@ def test_unlabeled_project_is_not_a_feature():
 def test_approval_waits_for_the_budget():
     store = setup()
     store.put_record(SETTINGS, Record("budget", P1, "v0", "person:s", {"answer": "nothing", "weeks": 0}))
-    assert "the budget is not set" in features.approval_gaps(store, "ACME", open_feature(store, "ACME"))
+    assert "the budget is not set" in approval.approval_gaps(store, "ACME", open_feature(store, "ACME"))
     budgeted(store)
     approve_everything(store)
 
@@ -479,10 +479,10 @@ def test_two_models_one_skeleton_cannot_write_together_are_a_gap(extra: dict, ru
     with_model(feature, "a", model())
     moved = json.loads(json.dumps(shape()).replace("spec/", "other/"))
     with_model(feature, "b", models.parse(json.dumps(moved | {"files": moved["files"] | extra})))
-    found = features.plain_gaps(store, "ACME", feature)
+    found = approval.plain_gaps(store, "ACME", feature)
     assert f"ACME-1: the models of ACME-1 and ACME-2 cannot be written together: {rule}" in found
     with_model(feature, "b", models.parse(json.dumps(moved)))
-    assert not [gap for gap in features.plain_gaps(store, "ACME", feature) if "written together" in gap]
+    assert not [gap for gap in approval.plain_gaps(store, "ACME", feature) if "written together" in gap]
 
 
 def test_a_released_tie_breaks_on_a_merge_linear_lags_on():
