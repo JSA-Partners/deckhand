@@ -37,11 +37,9 @@ def finished(tick: _Tick, feature: Feature) -> list[Action]:
 
 
 # A saved answer ends a spike's work, so its session gives back the slot it holds.
-def answered(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
-    project = feature.project["id"]
-    keys = {spikes.key_of(project, document) for document in spikes.answered(store, feature)}
+def answered(tick: _Tick) -> list[Action]:
     found = []
-    for key in sorted(key for key in keys if key):
+    for key in sorted(tick.facts.reading.answered if tick.facts.reading is not None else ()):
         name = fleet.spike_name(key)
         session = tick.alive(name)
         if session is not None and name not in tick.acted:

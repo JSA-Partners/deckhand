@@ -138,7 +138,8 @@ def facts(
     alive = frozenset(s.name for s in read.sessions if fleet.alive(s))
     elsewhere = chores.elsewhere(store, "ACME", seen, alive)
     crewed = [current] if current is not None else []
-    reading = Reading("ACME", current, me, [], {}, [], elsewhere, crewed=crewed)
+    answered = reading.answered(store, crewed, read)
+    read_now = Reading("ACME", current, me, [], {}, [], elsewhere, crewed=crewed, answered=answered)
     rest.setdefault("asked", frozenset(h.ref for h in hands if h.kind == "spike"))
     if "labels" not in rest:
         rest["labels"] = {"ACME": store.repository_labels("ACME")}
@@ -151,7 +152,7 @@ def facts(
         read=read,
         hands={h.name: h for h in hands},
         pending=list(pending),
-        reading=reading,
+        reading=read_now,
         cap=cap,
         **rest,
     )

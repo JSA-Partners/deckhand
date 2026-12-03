@@ -128,9 +128,9 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         read = (reading.held, reading.worked, reading.team_records)
         left += gone(*read, facts.hands, hands, facts.launching) if facts.readable else []
         found += stopped + left
+        found += turns.answered(tick)
         for feature in reading.worked:
-            found += turns.finished(tick, feature) + turns.answered(tick, store, feature)
-            found += turns.answers(tick, feature)
+            found += turns.finished(tick, feature) + turns.answers(tick, feature)
             found += turns.nudges(tick, store, feature) + turns.sync(tick, feature)
         for chore in reading.chores:
             found += turns.finished(tick, chore) + turns.answers(tick, chore) + turns.nudges(tick, store, chore)

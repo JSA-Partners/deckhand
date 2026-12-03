@@ -11,8 +11,24 @@ from deckhand.store.state import Message
 from tests.shell import row
 from tests.test_chores import opened_next, released
 from tests.test_feature_approval import TEAM, setup
-from tests.test_reconcile import T, alone, at, clone, facts, hand_row, held, launch, mail, resume, started, state
-from tests.test_step_hand import ME, building
+from tests.test_reconcile import (
+    T,
+    alone,
+    at,
+    clone,
+    facts,
+    hand_row,
+    held,
+    launch,
+    mail,
+    resume,
+    spike_answered,
+    spike_hand,
+    started,
+    state,
+)
+from tests.test_step_hand import ME, building, spike_row
+from tests.test_step_stories import setup as empty_feature
 
 __all__ = ["clone", "state"]
 
@@ -195,3 +211,17 @@ def test_a_reassigned_hand_is_never_restarted_for_its_mail(clone: Path):
     assert isinstance(restart, Resume) and restart.restart and restart.record is not None
     store.assign("s1", "bob")
     assert reconcile(facts(store, *stopped, hands=(held(),), pending=(mail(),)), store) == [MARKED]
+
+
+def test_an_answered_spike_with_mail_is_never_resumed_nor_holds_a_slot(clone: Path):
+    store, spike = empty_feature(), spike_hand(clone)
+    stopped = spike_row(spike.ref, "stopped")
+    for pending in (mail(hand=spike.name), mail(hand=spike.name, delivered=at(T + 5))):
+        found = reconcile(facts(store, stopped, hands=(spike,), pending=(pending,)), store)
+        assert [a.name for a in found if isinstance(a, Resume)] == [spike.name]
+    spike_answered(store)
+    for pending in (mail(hand=spike.name), mail(hand=spike.name, delivered=at(T + 5))):
+        unheard = facts(store, stopped, hands=(spike,), pending=(pending,), unheard=frozenset({1}))
+        assert reconcile(facts(store, stopped, hands=(spike,), pending=(pending,)), store) == []
+        assert reconcile(unheard, store) == []
+        assert reserved(unheard) == frozenset()

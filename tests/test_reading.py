@@ -6,10 +6,25 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import board, brief, close, cuts, features, frame, git, implplan, reading, settings, signoff, status
+from deckhand import (
+    board,
+    brief,
+    close,
+    cuts,
+    features,
+    fleet,
+    frame,
+    git,
+    implplan,
+    reading,
+    settings,
+    signoff,
+    spikes,
+    status,
+)
 from deckhand.config import LocalConfig
 from deckhand.features import FEATURE_LABEL
-from deckhand.fleet import Fleet
+from deckhand.fleet import Fleet, Session
 from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
 from deckhand.policy import Policy
@@ -478,3 +493,14 @@ def test_a_story_moved_back_into_a_feature_it_was_cut_from_is_named_in_a_note():
     assert [n for n in read(store).notes if "cut from" in n] == [
         "ACME-2 was cut from Alpha and is back in it, so it starts no hand there"
     ]
+
+
+def test_spike_answers_are_read_only_while_a_spike_session_is_listed():
+    store = setup()
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    key = spikes.key(P1, "Does the queue keep order?")
+    store.put_document(spikes.answer_id(P1, key), P1, spikes.TITLE + "Does the queue keep order?", "Yes.")
+    stopped = Session("id-x", fleet.spike_name(key), "sid-x", "/w", "", "stopped", None, None)
+    assert reading.answered(store, [feature], Fleet([], "")) == frozenset()
+    assert reading.answered(store, [feature], Fleet([stopped], "")) == frozenset({key})

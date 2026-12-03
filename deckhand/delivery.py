@@ -75,6 +75,8 @@ def resumable_session(facts: Facts, name: str) -> str | None:
     if not session or not any(s.session_id == session for s in facts.read.sessions):
         return None
     reading = facts.reading
+    if reading is not None and name.startswith(fleet.SPIKE) and fleet.ref_of(name) in reading.answered:
+        return None
     feature, story = story_of(reading.held if reading is not None else [], name)
     if feature is None or story is None:
         return None if reading is not None and _cut_since(facts, reading, row, session) else session

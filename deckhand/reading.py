@@ -21,6 +21,7 @@ from deckhand import (
     order,
     queue,
     settings,
+    spikes,
     stage,
     strays,
 )
@@ -49,6 +50,7 @@ class Reading:
     team_records: dict[tuple[str, str], Record] = field(default_factory=dict)
     closed_pulls: frozenset[str] = frozenset()
     closing: list[Feature] = field(default_factory=list)
+    answered: frozenset[str] = frozenset()
 
     @property
     def worked(self) -> list[Feature]:
@@ -112,7 +114,16 @@ def read(
     closed = frozenset(store.recorded(cuts.PULL_CLOSED))
     closing = _closing(store, team, feature, me, list(team_records.values()))
     closes = {"team_records": team_records, "closed_pulls": closed, "closing": closing}
+    closes["answered"] = answered(store, [*crewed, *assigned], fleet_read)
     return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=limits, **groups, **closes)
+
+
+# Only a listed spike session can be stopped or resumed, so the answers are read only then.
+def answered(store: Store, worked: list[Feature], read: fleet.Fleet) -> frozenset[str]:
+    if not fleet.spikes(read.sessions):
+        return frozenset()
+    found = {spikes.key_of(f.project["id"], document) for f in worked for document in spikes.answered(store, f)}
+    return frozenset(key for key in found if key)
 
 
 def _closes(team_records: list[Record], me: str | None) -> list[queue.Item]:
