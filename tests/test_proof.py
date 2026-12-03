@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -130,7 +131,7 @@ def test_model_runs_happen_outside_the_worktree(tmp_path: Path):
         return Outcome(command, 0, "")
 
     found = carried_by_b(worktree)
-    outcomes = proof.run(found, policy(), worktree, runner)
+    outcomes = proof.run(found, policy(), worktree, runner, status(lambda: False))
     assert [o.command.key for o in outcomes] == ["checks", "model.check"]
     [checked] = [c for c in ran if c.key == "model.check"]
     assert not checked.cwd.is_relative_to(worktree) and not checked.cwd.exists()
@@ -372,9 +373,9 @@ def test_a_crossing_story_without_a_contract_table_is_a_gap(tmp_path: Path):
     assert [c.key for c in found.commands] == ["checks"]
 
 
-def status(changed: bool):
+def status(changed: Callable[[], bool]):
     def runner(argv, cwd=None, stdin=None):
-        out = " M api.json\n" if changed and argv[:2] == ["git", "status"] else ""
+        out = " M api.json\n" if changed() and argv[:2] == ["git", "status"] else ""
         return subprocess.CompletedProcess(argv, 0, out, "")
 
     return runner
@@ -386,12 +387,20 @@ def passing(command: Command) -> Outcome:
 
 def test_a_generate_that_changes_the_worktree_fails_before_the_test(tmp_path: Path):
     found = crossing(tmp_path, contract=CONTRACT)
-    changed = proof.run(found, policy(contract=CONTRACT), tmp_path, passing, status(True))
+    ran: list[str] = []
+
+    def generating(command: Command) -> Outcome:
+        ran.append(command.key)
+        return passing(command)
+
+    changed = proof.run(
+        found, policy(contract=CONTRACT), tmp_path, generating, status(lambda: "contract.generate" in ran)
+    )
     assert [(o.command.key, o.passed, o.tail) for o in changed] == [
         ("checks", True, ""),
         ("contract.generate", False, CHANGED),
     ]
-    clean = proof.run(found, policy(contract=CONTRACT), tmp_path, passing, status(False))
+    clean = proof.run(found, policy(contract=CONTRACT), tmp_path, passing, status(lambda: False))
     assert [o.command.key for o in clean] == ["checks", "contract.generate", "contract.test"]
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -87,6 +88,29 @@ def test_failing_check_is_recorded_then_refused_and_stops(tmp_path: Path, repo: 
     data = held(store).data
     assert (data["passed"], data["command"], data["tail"]) == (False, "make lint", "E501 line too long")
     assert data["keys"] == ["checks"]
+
+
+class Fixing(Commands):
+    def __init__(self, shell: Shell, fixer: str) -> None:
+        super().__init__()
+        self.shell, self.fixer = shell, fixer
+
+    def __call__(self, command: Command) -> Outcome:
+        self.shell.dirty = self.shell.dirty or command.run == self.fixer
+        return super().__call__(command)
+
+
+def test_a_check_that_rewrites_the_worktree_is_a_failure_that_names_it(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    configured(repo, "ruff check --fix .", "make test")
+    shell = Shell(head="c2")
+    commands = Fixing(shell, "ruff check --fix .")
+    changed = "ruff check --fix . changed the worktree; commit what it changed and run checks again"
+    with pytest.raises(Refusal, match=re.escape(changed)):
+        Checks(store, shell, repo, commands).apply(["s1", *TEAM])
+    assert [c.run for c in commands.ran] == ["ruff check --fix ."]
+    data = held(store).data
+    assert (data["passed"], data["command"], data["tail"]) == (False, "ruff check --fix .", changed)
 
 
 def test_empty_checks_record_a_pass_and_context_says_so(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
