@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import Enum
 
-from deckhand import claims, implplan, ops, review, signoff, versions
+from deckhand import claims, implplan, ops, planning, review, signoff, versions
 from deckhand.records import Record, epoch
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
