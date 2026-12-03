@@ -51,14 +51,14 @@ def cut_record(story: str, cause: str, **data: str) -> Record:
 
 
 def test_a_feature_closes_once_its_last_chore_settles():
-    assert close.due(alpha(closed_feature(["deploy the queue"]))) is False
-    assert close.due(alpha(closed_feature())) is True
+    assert close.due(alpha(closed_feature(["deploy the queue"])), ()) is False
+    assert close.due(alpha(closed_feature()), ()) is True
     building_store = building()
-    assert close.due(alpha(building_store)) is False
+    assert close.due(alpha(building_store), ()) is False
     canceled = closed_feature()
     for story in ("s1", "s2"):
         canceled.set_issue_state(story, "Canceled")
-    assert close.due(alpha(canceled)) is True
+    assert close.due(alpha(canceled), ()) is True
 
 
 def test_a_feature_whose_last_merge_linear_lags_on_closes_and_keeps_its_label():
@@ -188,10 +188,10 @@ def answered(kind: str, subject: str, answer: str, version: str) -> Record:
 
 def test_the_close_item_reaches_every_crew_member_until_done():
     held = [closed(P1, "Alpha", "2026-11-20T15:00:00Z", {})]
-    line = "Alpha is closed: 3 planned, 1 discovered, 1 cut, day 6 of 7"
-    lines = [line, f"report: https://linear.invalid/document/{P1}", "the production release is yours"]
+    tally = ["closed: 3 planned, 1 discovered, 1 cut, day 6 of 7", f"report: https://linear.invalid/document/{P1}"]
+    lines = ["Alpha is ready to release, and the production release is yours", *tally]
     item = Item(close.KIND, 3, "Alpha", "Alpha", "2026-11-20T15:00:00Z", 0, lines, [f"decide context close {P1}"])
-    theirs = replace(item, lines=[*lines[:2], "the production release is Ada's"])
+    theirs = replace(item, lines=["Alpha is ready to release, and the production release is Ada's", *tally])
     assert close.items(held, ME) == [item]
     assert close.items(held, OTHER) == [theirs]
     assert close.items(held, "viewer-3") == []

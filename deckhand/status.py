@@ -67,7 +67,6 @@ def snapshot(
         "team_stories": facts.get("team_stories", []),
         "cycle": facts.get("cycle", []),
         "hands": _hands(sessions, idle, resuming),
-        "release": facts["release"],
         "chores": facts.get("chores", 0),
         "stale_since": None,
         "person_unknown": person_unknown,
@@ -152,7 +151,6 @@ def _valid(found: dict) -> bool:
         and _maybe(found["feature"], str)
         and "budget" in found
         and _budget_ok(found["budget"])
-        and isinstance(found.get("release"), bool)
         and _maybe(found.get("me"), str)
         and _count(found.get("chores", 0))
         and isinstance(items, list)

@@ -44,5 +44,5 @@ held, a spike or draft that lands or asks still rings: take it, plan on.
 On `deckhand: the engine stopped`, say so once and give the start command. On any other
 `deckhand:` line, run the context.
 
-On `ready to release`, say its last story merged and the production release is
-theirs. Offer `/deckhand:feature` next.
+Once a close item, which says a feature is ready to release, is answered, offer
+`/deckhand:feature` next.

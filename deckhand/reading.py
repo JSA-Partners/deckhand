@@ -108,8 +108,7 @@ def read(
     waiting = _waiting(store, team, worked, me, fleet_read, local, notes, quiet, counts, idle, limits, now)
     waiting = queue.ranked([*waiting, *_closes(list(team_records.values()), me)])
     held = (team, now)
-    feature_closed = feature is not None and close.closed(team_records.values(), feature.project["id"])
-    facts = _facts(store, held, feature, opened, elsewhere, fleet_read, me, local, notes, feature_closed)
+    facts = _facts(store, held, feature, opened, elsewhere, fleet_read, me, local, notes)
     groups = {"crewed": crewed, "others": others, "assigned": assigned}
     closed = frozenset(store.recorded(cuts.PULL_CLOSED))
     closing = _closing(store, team, feature, me, list(team_records.values()))
@@ -351,12 +350,9 @@ def _facts(
     me: str | None,
     local: config.LocalConfig,
     notes: list[str],
-    feature_closed: bool = False,
 ) -> dict:
-    released = feature is not None and close.due(feature, elsewhere) and not feature_closed
     facts = empty(notes, read, local) | {
         "feature": feature.project["name"] if feature is not None else None,
-        "release": released and _done(feature),
         "chores": sum(chores.unsettled(f) for f in elsewhere),
         "me": me,
         "features": [_listed(store, held, f, me) for f in opened],
@@ -368,10 +364,6 @@ def _facts(
     return facts
 
 
-def _done(feature: Feature | None) -> bool:
-    return feature is not None and any(features.done(s) for s in feature.live)
-
-
 def empty(notes: list[str], read: fleet.Fleet, local: config.LocalConfig) -> dict:
     return {
         "notes": notes,
@@ -381,7 +373,6 @@ def empty(notes: list[str], read: fleet.Fleet, local: config.LocalConfig) -> dic
         "budget": None,
         "order": [],
         "cycle": [],
-        "release": False,
         "chores": 0,
         "features": [],
         "team_stories": [],

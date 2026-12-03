@@ -93,7 +93,6 @@ def test_read_returns_the_building_facts():
             story("ACME-2", "Receipts", "2026-11-18T11:06:59.000Z"),
         ],
         "cycle": [],
-        "release": False,
         "chores": 0,
         "me": ME,
     }
@@ -175,12 +174,11 @@ def test_the_feature_merged_last_stays_current_over_one_released_on_the_same_dat
     store.set_issue_state("s9", "Done")
     clock.ms = merged
     found = read(store)
-    assert (found.facts["feature"], found.facts["release"]) == ("Alpha", False)
+    assert found.facts["feature"] == "Alpha" and "release" not in found.facts
     assert [row["ref"] for row in found.facts["order"]] == ["ACME-1", "ACME-2"]
     for n in ("1", "2"):
         After(store).apply(["ACME-1", "done", n, "--note", "ran it", *TEAM])
-    found = read(store)
-    assert (found.facts["feature"], found.facts["release"]) == ("Alpha", True)
+    assert read(store).facts["feature"] == "Alpha"
 
 
 def test_a_story_row_carries_its_draft_until_it_is_taken():
@@ -411,7 +409,7 @@ def test_a_feature_closes_while_another_is_open():
     opened_next(store)
     found = read(store)
     assert [f["name"] for f in found.facts["features"]] == ["Beta"]
-    assert [f.project["id"] for f in found.closing if close.due(f)] == [P1]
+    assert [f.project["id"] for f in found.closing if close.due(f, ())] == [P1]
     assert all(f.project["id"] != P1 for f in found.held)
 
 
@@ -447,27 +445,6 @@ def test_closing_loads_only_unclosed_features(linear: Serve):
     before = Counter(queries(served))
     assert engine_read().closing == []
     assert Counter(queries(served)) - before == plain
-
-
-def test_an_all_cut_feature_is_not_ready_to_release():
-    store = building()
-    for story in ("s1", "s2"):
-        store.set_issue_state(story, "Canceled")
-    found = read(store)
-    assert found.feature is not None and found.feature.project["id"] == P1
-    assert found.facts["release"] is False
-    store.set_issue_state("s1", "Done")
-    assert read(store).facts["release"] is True
-
-
-def test_a_feature_with_its_close_record_is_not_ready_to_release():
-    store = building()
-    store.set_issue_state("s1", "Done")
-    store.set_issue_state("s2", "Done")
-    assert read(store).facts["release"] is True
-    store.put_record(settings.issue_id("ACME"), closed_record(P1, "Alpha"))
-    found = read(store)
-    assert (found.facts["feature"], found.facts["release"]) == ("Alpha", False)
 
 
 def test_a_story_merged_while_linear_lags_shows_done_with_linears_state():

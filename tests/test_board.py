@@ -63,7 +63,6 @@ def sample(**changes) -> dict:
             {"name": "hand-ACME-15", "ref": "ACME-15", "state": "working", "waiting_for": None, "started_at": at(30)},
             {"name": "hand-ACME-17", "ref": "ACME-17", "state": "working", "waiting_for": None, "started_at": at(9)},
         ],
-        "release": False,
         "stale_since": None,
     }
     return found | changes

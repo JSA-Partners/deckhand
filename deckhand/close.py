@@ -48,8 +48,8 @@ class Tally:
     classes: dict[str, int]
 
 
-# A chore open in any loaded feature holds the release line, so it holds the close too.
-def due(feature: Feature, loaded: Iterable[Feature | None] = ()) -> bool:
+# The close item says ready to release, so a chore open in any loaded feature holds it.
+def due(feature: Feature, loaded: Iterable[Feature | None]) -> bool:
     held = [feature, *(f for f in loaded if f is not None)]
     return features.phase(feature) is Phase.RELEASED and not any(chores.open_in(f) for f in held)
 
@@ -241,19 +241,19 @@ def items(team_records: Iterable[Record], me: str) -> list[Item]:
         name = str(data.get("name", ""))
         counts = f"{data.get('planned')} planned, {data.get('discovered')} discovered, {data.get('cut')} cut"
         lines = [
-            f"{name} is closed: {counts}, day {data.get('days_used')} of {data.get('budget_days')}",
+            f"{name} is ready to release, and the production release is {_releaser(data, me)}",
+            f"closed: {counts}, day {data.get('days_used')} of {data.get('budget_days')}",
             f"report: {data.get('url')}",
-            _release(data, me),
         ]
         at = str(data.get("at", ""))
         found.append(Item(KIND, RANK, name, name, at, 0, lines, [f"decide context {KIND} {project}"]))
     return found
 
 
-def _release(data: dict, me: str) -> str:
+def _releaser(data: dict, me: str) -> str:
     if data.get("owner") == me:
-        return "the production release is yours"
-    return f"the production release is {data.get('owner_name') or 'the owner'}'s"
+        return "yours"
+    return f"{data.get('owner_name') or 'the owner'}'s"
 
 
 def _showing(records: list[Record], held: str) -> list[Record]:

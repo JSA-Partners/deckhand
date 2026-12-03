@@ -292,9 +292,10 @@ the answer you type in your own words is recorded.
 
 A branch finding you accept or decline is also marked plannable or not, meaning the planning could
 have caught it. When a feature is released and every chore is settled, every crew member gets a
-close item and reads one close report document: stories planned, discovered, cut and reshaped, the
-days used against the budget, the classes of miss, and the queue time of the items answered on the
-owner's machine, since the owner's engine writes the report. A class of miss seen in two features is
+close item, which says the feature is ready to release and whose the production release is, and
+reads one close report document: stories planned, discovered, cut and reshaped, the days used
+against the budget, the classes of miss, and the queue time of the items answered on the owner's
+machine, since the owner's engine writes the report. A class of miss seen in two features is
 offered as a check: Make it a story or Not now.
 
 ### Parking a feature

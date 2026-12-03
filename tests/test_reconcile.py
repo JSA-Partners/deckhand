@@ -1733,14 +1733,13 @@ def test_a_feature_released_while_another_holds_a_person_chore_closes_after_its_
     store.set_issue_state("s3", "Done")
     _, seen = seen_by(store, ME)
     assert seen.reading is not None and seen.reading.facts["feature"] == "Beta"
-    assert seen.reading.facts["release"] is False
     assert closes(seen, store) == []
+    assert not [item for item in seen.reading.waiting if item.kind == close.KIND]
     answered(state, Decide(store), capsys, ["after-merge", "ACME-1", "--item", "1"], "Done")
     _, seen = seen_by(store, ME)
-    assert seen.reading is not None and seen.reading.facts["release"] is True
     assert sorted(closes(seen, store)) == ["Alpha", "Beta"]
     _, seen = seen_by(store, ME)
-    assert seen.reading is not None and seen.reading.facts["release"] is False
+    assert seen.reading is not None and closes(seen, store) == []
     assert sorted(item.ref for item in seen.reading.waiting if item.kind == close.KIND) == ["Alpha", "Beta"]
 
 

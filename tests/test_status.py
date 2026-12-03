@@ -30,7 +30,6 @@ FACTS = {
     "slots": {"used": 1, "cap": 2},
     "order": [ROW],
     "cycle": ["ACME-1", "ACME-2"],
-    "release": False,
 }
 
 
@@ -102,7 +101,6 @@ def test_snapshot_shape():
                 "alive": True,
             },
         ],
-        "release": False,
         "chores": 0,
         "stale_since": None,
         "person_unknown": False,

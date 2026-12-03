@@ -119,7 +119,7 @@ def _encoding() -> str | None:
 # A frozen snapshot would ask an answered item again, so a stopped engine shows no item.
 def _facts(shown: dict | None, running: bool, now: float) -> dict:
     facts: dict = {"engine": RUNNING if running else STOPPED, "brief": None, "top": None, "put_off": []}
-    facts |= {"release": None, "cycle": []}
+    facts["cycle"] = []
     if not running or shown is None:
         return facts
     items = shown["items"]
@@ -127,7 +127,6 @@ def _facts(shown: dict | None, running: bool, now: float) -> dict:
     top = standing.asked(items)
     facts["top"] = {"lines": top["lines"], "next": top["next"]} if top else None
     facts["put_off"] = [command for item in items if item.get("put_off") is True for command in item["next"]]
-    facts["release"] = shown["feature"] if shown["release"] else None
     facts["cycle"] = shown.get("cycle", [])
     return facts
 
@@ -163,7 +162,5 @@ def _print(facts: dict) -> None:
         print(f"{PUT_OFF} {command}")
     if facts["cycle"]:
         print(status.cycle_line(facts["cycle"]))
-    if facts["release"]:
-        print(f"ready to release: {brief.clean(facts['release'])}")
     if facts["settings"]:
         print(facts["settings"])
