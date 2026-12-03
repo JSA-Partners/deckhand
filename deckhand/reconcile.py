@@ -151,7 +151,8 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
 
 
 def _closes(feature: Feature, me: str, reading: Reading) -> bool:
-    return close.due(feature, [reading.feature, *reading.chores]) and features.owner(feature)[0] == me
+    loaded = [reading.feature, *reading.crewed, *reading.others, *reading.chores]
+    return close.due(feature, loaded) and features.owner(feature)[0] == me
 
 
 def _flush(facts: Facts, store: Store) -> list[Flush]:

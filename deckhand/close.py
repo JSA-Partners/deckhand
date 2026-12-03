@@ -48,10 +48,12 @@ class Tally:
     classes: dict[str, int]
 
 
-# The close item says ready to release, so a chore open in any loaded feature holds it.
+# The close item says ready to release, so any loaded open chore holds it; a feature with nothing done only retires.
 def due(feature: Feature, loaded: Iterable[Feature | None]) -> bool:
+    if features.phase(feature) is not Phase.RELEASED:
+        return False
     held = [feature, *(f for f in loaded if f is not None)]
-    return features.phase(feature) is Phase.RELEASED and not any(chores.open_in(f) for f in held)
+    return not any(features.done(s) for s in feature.live) or not any(chores.open_in(f) for f in held)
 
 
 def closing(store: Store, team_projects: list[dict], team_records: Iterable[Record]) -> list[dict]:

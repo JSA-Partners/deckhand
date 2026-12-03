@@ -1743,6 +1743,31 @@ def test_a_feature_released_while_another_holds_a_person_chore_closes_after_its_
     assert sorted(item.ref for item in seen.reading.waiting if item.kind == close.KIND) == ["Alpha", "Beta"]
 
 
+def test_a_chore_in_a_teammates_open_feature_holds_the_close(clone: Path):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    beta = opened_next(store)
+    store.set_project_lead(beta, "viewer-2")
+    store.create_issue("s4", "ACME", "Four", "Outcome.", beta, [])
+    store.put_record("s3", Record(implplan.PURPOSE, "s3", "p1", "agent:implplan", manifest(after_merge=CHORES)))
+    store.set_issue_state("s3", "Done")
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and [f.project["name"] for f in seen.reading.others] == ["Beta"]
+    assert closes(seen, store) == []
+
+
+def test_a_canceled_feature_retires_while_a_chore_is_open_elsewhere(state: Path, capsys: pytest.CaptureFixture[str]):
+    store = released(["rotate the webhook secret"])
+    store.set_project_lead(P1, ME)
+    After(store).apply(["ACME-1", "person", "1", "--why", "the secret lives in the vault", *TEAM])
+    beta = opened_next(store)
+    store.set_project_lead(beta, ME)
+    clock_started(store, "2026-11-23T00:00:00Z", beta)
+    store.set_issue_state("s3", "Canceled")
+    _, seen = seen_by(store, ME)
+    assert closes(seen, store) == ["Beta"]
+
+
 def test_a_signed_story_linear_has_not_finished_is_checked_against_github(tmp_path: Path):
     from deckhand.actions import SettleMerge
     from tests.test_merged import alpha, signed
