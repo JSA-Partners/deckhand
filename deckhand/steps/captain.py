@@ -53,7 +53,7 @@ class Captain:
         self._runner = runner
         self._clock = clock
 
-    def context(self, args: list[str]) -> None:
+    def context(self, args: list[str], tell: bool = True) -> None:
         parsed = _parse(args)
         if parsed["words"]:
             raise Refusal(f"unknown argument {parsed['words'][0]}; {USAGE}")
@@ -70,7 +70,7 @@ class Captain:
             print(json.dumps(facts, indent=2))
             return
         _print(facts)
-        if facts["brief"] is not None:
+        if tell and facts["brief"] is not None:
             _tell(shown)
 
     def _line(self, color: bool) -> None:

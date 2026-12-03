@@ -300,8 +300,9 @@ class Hook(StoryStep):
             with LocalState(default_path()) as rows:
                 rows.drop(HOLD)
         buffer = io.StringIO()
+        # A hook's reminder is not read to the person, so only the captain's own context spends a note.
         with contextlib.redirect_stdout(buffer):
-            (self._captain or Captain()).context([])
+            (self._captain or Captain()).context([], tell=False)
         print(buffer.getvalue(), end="")
 
     def _turn(self, action: str) -> None:

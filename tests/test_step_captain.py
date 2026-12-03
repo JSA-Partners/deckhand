@@ -352,6 +352,7 @@ def test_the_half_week_line_is_printed_once_while_planning(clone: Path, capsys: 
     engine_wrote(store, now=datetime(2026, 11, 20, 8, tzinfo=UTC))
     output(["--line"], capsys)
     output(["--json"], capsys)
+    output(["--board"], capsys)
     shown = output([], capsys).splitlines()
     assert shown[-1] == f"{captain.SAY} Alpha has passed half of one week in planning"
     assert captain.SAY not in output([], capsys)

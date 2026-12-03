@@ -220,6 +220,24 @@ def test_session_hook_prints_captain_context_only_for_captain(monkeypatch, capsy
     assert capsys.readouterr().out == ""
 
 
+def test_session_hook_leaves_the_half_week_line_for_the_captain(monkeypatch, capsys, tmp_path: Path):
+    from datetime import UTC, datetime
+
+    from deckhand.steps.captain import SAY, Captain
+    from tests.test_clock import started
+    from tests.test_feature_approval import setup
+    from tests.test_step_captain import NOW, engine_wrote
+
+    store = setup()
+    started(store, "2026-11-16T09:00:00Z")
+    engine_wrote(store, now=datetime(2026, 11, 20, 8, tzinfo=UTC))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    hook_with(monkeypatch, store, ["session"], {"hook_event_name": "SessionStart"}, Captain(clock=lambda: NOW))
+    assert SAY not in capsys.readouterr().out
+    Captain(clock=lambda: NOW).context([])
+    assert SAY in capsys.readouterr().out
+
+
 class Raising:
     def __getattr__(self, name: str):
         raise AssertionError(f"the store was called: {name}")
@@ -546,11 +564,11 @@ def test_a_captain_startup_clears_the_hold_and_a_compact_keeps_it(tmp_path: Path
     Captain().apply(["hold"])
     capsys.readouterr()
     context = []
-    stub = type("Stub", (), {"context": lambda self, args: context.append(args)})()
+    stub = type("Stub", (), {"context": lambda self, args, tell: context.append((args, tell))})()
     hook_with(monkeypatch, Raising(), ["session"], {"hook_event_name": "SessionStart", "source": source}, stub)
     with LocalState(default_path()) as rows:
         assert (rows.get(HOLD) is not None) is kept
-    assert context == [[]]
+    assert context == [([], False)]
     assert capsys.readouterr().err == ""
 
 
@@ -583,11 +601,11 @@ def test_a_captain_session_with_unreadable_input_still_prints_its_context_as_a_s
     Captain().apply(["hold"])
     capsys.readouterr()
     context = []
-    stub = type("Stub", (), {"context": lambda self, args: context.append(args)})()
+    stub = type("Stub", (), {"context": lambda self, args, tell: context.append((args, tell))})()
     hook_with(monkeypatch, Raising(), ["session"], payload, stub)
     with LocalState(default_path()) as rows:
         assert rows.get(HOLD) is None
-    assert context == [[]]
+    assert context == [([], False)]
     assert capsys.readouterr().err == ""
 
 
