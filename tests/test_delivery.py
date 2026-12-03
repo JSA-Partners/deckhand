@@ -225,3 +225,16 @@ def test_an_answered_spike_with_mail_is_never_resumed_nor_holds_a_slot(clone: Pa
         assert reconcile(facts(store, stopped, hands=(spike,), pending=(pending,)), store) == []
         assert reconcile(unheard, store) == []
         assert reserved(unheard) == frozenset()
+
+
+def test_a_spike_stopped_at_its_box_with_mail_is_never_resumed_nor_holds_a_slot(clone: Path):
+    store, spike = empty_feature(), spike_hand(clone)
+    stopped = spike_row(spike.ref, "stopped")
+    box = {"minutes": 120, "asked_at": "2026-12-01T09:00:00Z", "boxes": 1, "stopped": True}
+    for pending in (mail(hand=spike.name), mail(hand=spike.name, delivered=at(T + 5))):
+        unheard = facts(
+            store, stopped, hands=(spike,), pending=(pending,), unheard=frozenset({1}), boxes={spike.ref: box}
+        )
+        assert reconcile(facts(store, stopped, hands=(spike,), pending=(pending,), boxes={spike.ref: box}), store) == []
+        assert reconcile(unheard, store) == []
+        assert reserved(unheard) == frozenset()
