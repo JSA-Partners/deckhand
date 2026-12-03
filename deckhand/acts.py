@@ -104,6 +104,7 @@ class Acts:
         runner: git.Runner = git.run,
         app: Callable[[], Store] | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        fresh: Callable[[], None] = lambda: None,
     ) -> None:
         self._state = state
         self._records = records
@@ -111,10 +112,12 @@ class Acts:
         self._runner = runner
         self._app = app or person
         self._now = now
+        self._fresh = fresh
         self._claude_checked = False
         self._claims = claiming.Claiming(state, records, person, runner)
 
     def run(self, action: Action) -> Heard:
+        self._fresh()
         try:
             if isinstance(action, Flush):
                 return self._flush(action)

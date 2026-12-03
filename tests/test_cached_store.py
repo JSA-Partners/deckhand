@@ -150,3 +150,11 @@ def test_a_write_still_clears_reads_for_the_new_writes() -> None:
     cached.cancel_issue(ISSUE)
     cached.project_issues(PROJECT)
     assert inner.calls == ["project_issues", "project_issues"]
+
+
+def test_forget_drops_every_cached_read() -> None:
+    inner, cached = seeded()
+    cached.issue(ISSUE)
+    cached.forget()
+    cached.issue(ISSUE)
+    assert inner.calls == ["issue", "issue"]

@@ -62,8 +62,11 @@ class CachedStore(Store):
             self._memo[key] = getattr(self._inner, method)(*args, **kwargs)
         return copy.deepcopy(self._memo[key])
 
-    def _write(self, method: str, *args: Any, **kwargs: Any) -> Any:
+    def forget(self) -> None:
         self._memo.clear()
+
+    def _write(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        self.forget()
         return getattr(self._inner, method)(*args, **kwargs)
 
     def create_issue(

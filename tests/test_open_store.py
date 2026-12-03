@@ -7,6 +7,7 @@ import pytest
 from deckhand import budget, config
 from deckhand.records import Record
 from deckhand.store import open as store_open
+from deckhand.store.cached import CachedStore
 from deckhand.store.state import LocalState
 from tests.fake_graphql import FakeGraphQL, team_id
 from tests.test_step_stories import setup as feature_store
@@ -114,3 +115,13 @@ def test_the_app_store_writes_shared_records_through_one_person_store(monkeypatc
     assert clients["app"].names == ["Issue"]
     assert clients["person"].names == ["Viewer", "AttachmentCreate", "AttachmentCreate", "AttachmentDelete"]
     assert stores("app").records("s1")[0] == item
+
+
+def test_forget_drops_what_every_opened_store_read() -> None:
+    inner = feature_store()
+    stores = store_open.Stores(app=CachedStore(inner), person=inner)
+    [before] = stores("app").team_projects("ACME")
+    inner.set_project_dates(before["id"], "2026-12-01", "2026-12-08")
+    assert stores("app").team_projects("ACME") == [before]
+    stores.forget()
+    assert stores("app").team_projects("ACME")[0]["target_date"] == "2026-12-08"

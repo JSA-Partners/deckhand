@@ -69,3 +69,9 @@ class Stores:
 
     def person(self) -> Store:
         return self("person")
+
+    # A long-lived opener forgets what its stores read, so each action decides on Linear as it is now.
+    def forget(self) -> None:
+        for held in self._held.values():
+            if isinstance(held, CachedStore):
+                held.forget()

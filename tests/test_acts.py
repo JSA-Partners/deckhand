@@ -55,6 +55,7 @@ from deckhand.reading import Reading
 from deckhand.reconcile import Facts, reconcile
 from deckhand.records import HAND, Record
 from deckhand.retry import RETRY_AFTER
+from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from deckhand.store.linear import LinearStore
 from deckhand.store.local import LocalRecords
@@ -990,6 +991,23 @@ def test_settle_merge_asks_the_sign_offs_repository_once_a_minute(rows: LocalSta
     assert [w for w in store.writes if w[0] == "set_issue_state"] == []
     asked = len(shell.calls)
     assert executor.run(action) is None and len(shell.calls) == asked
+
+
+def test_retire_merge_reads_linear_fresh_through_a_long_lived_cache(rows: LocalState, db: Path):
+    store = building()
+    store.assign("s1", ME)
+    store.put_record("s1", Record("sign-off", "s1", "c2:v", "person:s", {"answer": "Sign off", "by": ME}))
+    pr = {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "headRefOid": "c2"}
+    merged.settle(store, store.issues(["s1"])[0], pr)
+    cached = CachedStore(store)
+    executor = Acts(rows, LocalRecords(db), lambda: cached, Shell(), fresh=cached.forget)
+    executor.run(RetireMerge("retire:ACME-1", "s1", "ACME-1"))
+    store.set_issue_state("s1", "Done")
+    executor.run(RetireMerge("retire:ACME-1", "s1", "ACME-1"))
+    assert [r.data.get("retired") for r in store.records("s1") if r.kind == "merged"] == [True]
+    held = len(store.writes)
+    executor.run(RetireMerge("retire:ACME-1", "s1", "ACME-1"))
+    assert len(store.writes) == held
 
 
 def test_settle_merge_names_the_repository_from_the_clone_when_the_sign_off_has_none(
