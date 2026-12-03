@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import budget, config, git, linker, settings
+from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
 from deckhand.linear.client import LinearError
 from deckhand.linear.client import Unauthorized as Rejected
@@ -15,8 +16,10 @@ from deckhand.store.fake import FakeStore
 from deckhand.store.open import Stores
 from tests.conftest import CountingStore, Wire
 from tests.origin import commit, publish
+from tests.test_clock import budgeted, started
 from tests.test_feature_approval import P1
-from tests.test_mirror import named
+from tests.test_mirror import CONTRACT, named
+from tests.test_step_feature import P2
 from tests.test_step_hand import building
 
 T = 1_763_546_400.0
@@ -197,3 +200,18 @@ def test_the_link_takes_second_signoff_from_the_team_settings(monkeypatch: pytes
     assert not linked(CountingStore(store), T, linker.Kept()).policies[clone].second_signoff
     settings.put(store, "ACME", settings.Settings(1, True))
     assert linked(CountingStore(store), T, linker.Kept()).policies[clone].second_signoff
+
+
+def test_the_link_reads_the_contract_of_every_open_feature_it_owns() -> None:
+    store = named(building())
+    settings.put(store, "ACME", settings.Settings(2, False))
+    store.create_project(P2, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(P2, "2026-11-20", "2026-11-27")
+    started(store, "2026-11-20T00:00:00Z", P2)
+    budgeted(store, P2)
+    for project in (P1, P2):
+        store.set_project_lead(project, "viewer-1")
+    found = linked(CountingStore(store), T, linker.Kept())
+    assert found.reading is not None and found.reading.feature is not None
+    assert found.reading.feature.project["id"] == P2
+    assert found.contracts == {P1: CONTRACT}

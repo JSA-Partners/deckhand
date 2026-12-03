@@ -234,7 +234,7 @@ class Engine:
             policies=good.policies if good is not None else {},
             unheard=acts.unheard(self._state),
             labels=good.labels if good is not None else {},
-            contract=good.contract if good is not None else "",
+            contracts=good.contracts if good is not None else {},
             configured=good is not None and good.configured,
             idle=self._idle,
             readable=self._newest is not None and not self._newest.error and not self._budget.limited(now),

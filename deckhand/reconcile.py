@@ -60,7 +60,7 @@ class Facts:
     asked: frozenset[str] = frozenset()
     prompted: Mapping[str, dict] = field(default_factory=dict)
     launching: Mapping[str, dict] = field(default_factory=dict)
-    contract: str = ""
+    contracts: Mapping[str, str] = field(default_factory=dict)
     configured: bool = True
     outbox: int = 0
     boxes: Mapping[str, dict] = field(default_factory=dict)
@@ -187,11 +187,11 @@ def _unshared(store: Store, feature: Feature, me: str | None) -> tuple[str, Reco
     return features.anchor(store, feature)["id"], review_gaps.shared(project, records)
 
 
-# The link reads only the current feature's Contract, so an older feature's approvals are not resent.
+# The link reads only the Contracts of open features, so an older feature's approvals are not resent.
 def _mirrors(facts: Facts, reading: Reading) -> list[Action]:
     if reading.me is None:
         return []
-    held = [(f, facts.contract if f is reading.feature else "") for f in [*reading.held, *reading.leaving]]
+    held = [(f, facts.contracts.get(f.project["id"], "")) for f in [*reading.held, *reading.leaving]]
     due = [action for feature, contract in held for action in mirror.due(feature, contract, facts.mirrored, reading.me)]
     return due + [action for feature in reading.held for action in mirror.marks(feature, facts.mirrored, reading.me)]
 

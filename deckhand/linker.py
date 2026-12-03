@@ -31,7 +31,7 @@ class Linked:
     problems: tuple[str, ...] = ()
     labels: Mapping[str, list[str]] = field(default_factory=dict)
     broken: Mapping[Path, str] = field(default_factory=dict)
-    contract: str = ""
+    contracts: Mapping[str, str] = field(default_factory=dict)
     configured: bool = True
 
 
@@ -107,10 +107,9 @@ def link(
                 kept.labels[name] = held("app").repository_labels(name)
         labels = {name: kept.labels[name] for name in teams}
         policies = {clone: settings.policy(policy, found.settings) for clone, policy in policies.items()}
-        # Reads the Contract here, so the engine's mirrors never make a Linear read of their own.
-        held_contract = None
-        if found.feature is not None and found.me is not None and mirror.needs_contract(found.feature, found.me):
-            held_contract = planning.document(held("app"), found.feature, "Contract")
+        # Reads each Contract here, so the engine's mirrors never make a Linear read of their own.
+        owned = {f.project["id"]: f for f in shown if found.me is not None and mirror.needs_contract(f, found.me)}
+        documents = {project: planning.document(held("app"), f, "Contract") for project, f in owned.items()}
     except (LinearError, Refusal) as error:
         return Linked(
             None,
@@ -124,7 +123,7 @@ def link(
             broken=broken,
             configured=loaded,
         )
-    contract = held_contract["url"] if held_contract else ""
+    contracts = {project: document["url"] for project, document in documents.items() if document}
     return Linked(
         held,
         found,
@@ -135,7 +134,7 @@ def link(
         problems=tuple(problems),
         labels=labels,
         broken=broken,
-        contract=contract,
+        contracts=contracts,
         configured=loaded,
     )
 

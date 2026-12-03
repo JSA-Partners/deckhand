@@ -33,6 +33,7 @@ from deckhand import (
 from deckhand.actions import (
     Action,
     Adopt,
+    Attach,
     Close,
     ClosePull,
     Flush,
@@ -327,8 +328,9 @@ def test_an_older_feature_keeps_its_story_map_and_sign_offs_mirrored(clone: Path
     [alpha] = chores.elsewhere(store, "ACME", {s["id"] for s in current.stories})
     wanted = mirror.wanted(alpha, "", ME)
     assert {type(a).__name__ for a in wanted} == {"Attach", "PutDocument"}
-    assert reconcile(facts(store, cap=0, contract=CONTRACT), store) == wanted
-    assert reconcile(facts(store, cap=0, contract=CONTRACT, readable=False), store) == []
+    contracts = {current.project["id"]: CONTRACT}
+    assert reconcile(facts(store, cap=0, contracts=contracts), store) == wanted
+    assert reconcile(facts(store, cap=0, contracts=contracts, readable=False), store) == []
 
 
 def test_a_chore_with_no_clone_here_goes_to_the_person(clone: Path):
@@ -1138,11 +1140,22 @@ def test_reconcile_wants_each_mirror_not_yet_written_and_none_when_unreadable(cl
     feature = features.current(store, "ACME")
     assert feature is not None
     wanted = mirror.wanted(feature, CONTRACT, ME)
-    assert reconcile(facts(store, cap=0, contract=CONTRACT), store) == wanted
+    assert reconcile(facts(store, cap=0, contracts={P1: CONTRACT}), store) == wanted
     written = {a.key: a.digest for a in wanted}
-    assert reconcile(facts(store, cap=0, contract=CONTRACT, mirrored=written), store) == []
-    assert reconcile(facts(store, cap=0, contract=CONTRACT, readable=False), store) == []
-    assert reconcile(facts(store, cap=0, contract=CONTRACT, busy=frozenset({"mirror:s1"})), store) == wanted[1:]
+    assert reconcile(facts(store, cap=0, contracts={P1: CONTRACT}, mirrored=written), store) == []
+    assert reconcile(facts(store, cap=0, contracts={P1: CONTRACT}, readable=False), store) == []
+    assert reconcile(facts(store, cap=0, contracts={P1: CONTRACT}, busy=frozenset({"mirror:s1"})), store) == wanted[1:]
+
+
+def test_a_crewed_feature_that_is_not_current_gets_its_approvals_mirrored(clone: Path):
+    store = named(building())
+    feature = features.current(store, "ACME")
+    assert feature is not None
+    seen = facts(store, cap=0, contracts={P1: CONTRACT})
+    aside = replace(seen, reading=replace(seen.reading, feature=None))
+    approvals = [a for a in mirror.wanted(feature, CONTRACT, ME) if isinstance(a, Attach)]
+    assert len(approvals) == 2
+    assert [a for a in reconcile(aside, store) if isinstance(a, Attach)] == approvals
 
 
 def replanned(section: str = "Invariants") -> FakeStore:
