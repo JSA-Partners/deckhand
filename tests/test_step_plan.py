@@ -185,3 +185,21 @@ def test_plan_context_spike_honors_the_project(capsys: pytest.CaptureFixture[str
     capsys.readouterr()
     Plan(store).context(["spike", key, "--team-key", KEY, "--project", P2])
     assert capsys.readouterr().out == f"no answered spike {key}\n"
+
+
+def test_a_fact_resting_on_an_unanswered_spike_takes_no_verified_by(tmp_path: Path):
+    store = feature_store()
+    key = spikes.key(P1, "Does the queue keep order?")
+    question = spikes.question_path(answers.state_dir(), key)
+    question.parent.mkdir(parents=True)
+    question.write_text("Does the queue keep order?")
+    facts = {"facts": [{"fact": "the queue keeps order", "verified_by": "Its spike says so.", "spike": key}]}
+    path = tmp_path / "facts.json"
+    path.write_text(json.dumps(facts))
+    store.writes.clear()
+    with pytest.raises(Refusal, match=f"^Facts fact 1 rests on spike {key}, which has not answered;"):
+        Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY])
+    assert store.writes == []
+    answered(store)
+    Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY])
+    assert planning.section(store, features.open_feature(store, KEY), "Facts") is not None
