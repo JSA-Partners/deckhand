@@ -260,3 +260,16 @@ def test_an_answer_rewritten_after_facts_took_it_reads_as_unread_until_facts_is_
     assert sections.unread(store, feature) == {key}
     apply_facts(store, tmp_path, key, "Its spike ran it twice.")
     assert sections.unread(store, feature) == set()
+
+
+def test_a_read_stamp_sent_with_facts_is_replaced_by_the_one_deckhand_takes(tmp_path: Path):
+    store = feature_store()
+    key = answered(store)
+    fact = {"fact": "the queue keeps order", "verified_by": "Its spike ran it twice.", "spike": key}
+    path = tmp_path / "facts.json"
+    path.write_text(json.dumps({"facts": [fact], sections.READ: {key: "forged", "other": "forged"}}))
+    Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY])
+    feature = features.open_feature(store, KEY)
+    held = sections.data(planning.section(store, feature, "Facts"))
+    assert set(held[sections.READ]) == {key} and held[sections.READ][key] != "forged"
+    assert sections.unread(store, feature) == set()

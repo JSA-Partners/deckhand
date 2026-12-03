@@ -1483,3 +1483,17 @@ def test_a_reapproval_records_what_it_changed_for_each_story(state: Path, capsys
     again = features.open_feature(store, "ACME")
     assert again is not None and again.approval is not None and not again.reapproval_due
     assert again.approval.data["changed"] == {"s1": ["scope"]}
+
+
+def test_an_approval_marks_nothing_when_a_section_changed_after_its_screen(state: Path, capsys):
+    store = approved_ready()
+    drafted_again(store)
+    Decide(store).context(["feature-approval", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], "Approve")
+    feature = features.of_project(store, "ACME", P1)
+    planning.save_section(store, feature, "Contract", "POST /orders returns 202.", True)
+    Decide(store).apply([shown["nonce"], *TEAM])
+    [approval] = [r for r in store.records("s1") if r.kind == features.APPROVAL]
+    assert approval.version != features.of_project(store, "ACME", P1).version
+    assert approved_names(store) == {planning.DRAFTED}
