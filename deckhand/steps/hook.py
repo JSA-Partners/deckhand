@@ -31,12 +31,15 @@ BARE = re.compile(r"""deckhand(?: +(?:[A-Za-z0-9_./:=@,+%-]+|'[ -&(-~]*'|"[ #%-\
 AWAY = (
     "a hand's shell starts and ends each command at its worktree root, {}: run the command from there without cd,"
     ' a test script by its path relative to the worktree, such as sh tests/name_test.sh; echo "exit=$?",'
-    " and a command that must run in a folder as sh -c 'cd folder && command'"
+    " and a command that must run in a folder of the worktree as sh -c 'cd folder && command';"
+    " quote the word 'cd' where it is only text"
 )
 # A newline ends a command as ; does, so it splits the line too.
 SEPARATORS = frozenset(";|&()\n")
 LEADS = frozenset({"then", "do", "else", "elif", "{", "!"})
-HEREDOC = re.compile(r"<<(-?)[ \t]*\\?(['\"]?)([^\s'\"<>|&;()]+)\2")
+HEREDOC = re.compile(r"<<(-?)[ \t]*(\\?)(['\"]?)([^\s'\"<>|&;()]+)\3")
+# A cd or pushd word, outside single quotes, wherever bash could run it.
+CD_WORD = re.compile(r"(?<![^\s;|&(){}`!\"])(?:cd|pushd)(?![^\s;|&()`\"])")
 FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {}"
 REASON = "A deckhand question must match its pending question and must not mark an option as recommended."
 REASON_BRAINSTORM = "Mark no option as recommended in any dialog the captain shows."
@@ -146,25 +149,50 @@ def _check_captain_bash(hook_input: dict) -> None:
 # A heredoc body is text, not commands, so its lines are dropped before the rest is read.
 def _commands(command: str) -> str:
     kept: list[str] = []
-    ends: list[tuple[str, bool]] = []
+    ends: list[tuple[str, bool, bool]] = []
+    joined = False
     for line in command.split("\n"):
         if ends:
-            word, dashed = ends[0]
-            if (line.lstrip("\t") if dashed else line) == word:
+            word, dashed, quoted = ends[0]
+            # Bash joins a backslash-newline in an unquoted body before it looks for the terminator.
+            if not joined and (line.lstrip("\t") if dashed else line) == word:
                 ends.pop(0)
+            joined = not quoted and line.endswith("\\")
             continue
         if kept and kept[-1].endswith("\\"):
             kept[-1] = kept[-1][:-1] + " " + line
         else:
             kept.append(line)
         found = HEREDOC.finditer(line.replace("<<<", "   "))
-        ends.extend((match.group(3), match.group(1) == "-") for match in found)
+        ends.extend((match.group(4), match.group(1) == "-", bool(match.group(2) or match.group(3))) for match in found)
     return "\n".join(kept)
 
 
+# Single-quoted text never runs, so it is blanked; the sh -c folder form passes for that reason.
+def _unquoted(command: str) -> str:
+    kept, single, double, escaped = [], False, False, False
+    for char in command:
+        if single:
+            single = char != "'"
+            kept.append(" ")
+            continue
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == '"':
+            double = not double
+        elif char == "'" and not double:
+            single = True
+            kept.append(" ")
+            continue
+        kept.append(char)
+    return "".join(kept)
+
+
 def _cd_targets(command: str) -> list[str]:
-    lexer = shlex.shlex(_commands(command), posix=True, punctuation_chars="".join(SEPARATORS) + "<>")
-    lexer.whitespace, lexer.whitespace_split = " \t\r", True
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="".join(SEPARATORS) + "<>")
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
     tokens, targets, leading = list(lexer), [], True
     for at, token in enumerate(tokens):
         if set(token) <= SEPARATORS:
@@ -178,12 +206,10 @@ def _cd_targets(command: str) -> list[str]:
     return targets
 
 
-# Claude Code prompts on some commands with any cd in them, so a cd only brings a shell back to its root.
+# Only a cd that traceably brings a shell in a subfolder back to its root passes.
 def _strays(targets: list[str], cwd: Path, worktree: Path) -> bool:
     root = worktree.resolve()
-    if not targets:
-        return False
-    if sandbox._key(cwd.resolve()) == sandbox._key(root):
+    if not targets or sandbox._key(cwd.resolve()) == sandbox._key(root):
         return True
     for target in targets:
         # An expansion or the previous directory cannot be resolved here, and Claude Code prompts on it too.
@@ -201,8 +227,20 @@ def _check_hand_bash(hook_input: dict) -> None:
     if not worktree or not isinstance(command, str):
         return
     cwd = Path(str(hook_input.get("cwd") or worktree))
-    if _strays(_cd_targets(command), cwd, Path(worktree)):
+    commands = _commands(command)
+    # Claude Code prompts on some commands with any cd in them, so a cd that cannot be traced is denied.
+    words = len(CD_WORD.findall(_unquoted(commands)))
+    if words and _strays(_traced(commands, words), cwd, Path(worktree)):
         _pre_tool_denial(AWAY.format(worktree))
+
+
+# A cd word the token scan did not place is one it cannot follow, so nothing is traced.
+def _traced(commands: str, words: int) -> list[str]:
+    try:
+        targets = _cd_targets(commands)
+    except ValueError:
+        return []
+    return targets if len(targets) == words else []
 
 
 def allowed_host(url: str, domains: list[str]) -> bool:

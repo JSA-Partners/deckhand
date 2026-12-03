@@ -969,6 +969,24 @@ def test_a_hand_that_cds_out_of_its_worktree_is_told_to_stay(monkeypatch, capsys
         ("echo ====; cd {w} && ls -R | head -50", "."),
         ("cd tests && cd ..", "."),
         ("cd {w}/tests; cd ..", "."),
+        ('if cd tests; then echo "x=1"; fi', "."),
+        ("while cd tests; do break; done", "."),
+        ("until cd tests; do :; done", "."),
+        ("ls # list\ncd tests && echo x=1", "."),
+        ("echo ${{f#tests/}}; cd tests && echo x=1", "."),
+        ("git log --format=%h#x; cd tests", "."),
+        ("echo `cd tests && echo x=1`", "."),
+        ('echo "$(cd tests && ls)"', "."),
+        ("builtin cd tests && echo x=1", "."),
+        ("command cd tests", "."),
+        ("FOO=1 cd tests && echo x", "."),
+        ("time cd tests", "."),
+        ('"cd" tests', "."),
+        ("cd 'unbalanced", "."),
+        ("builtin cd ..", "tests"),
+        ("builtin cd /tmp; cd ..", "tests"),
+        ("ls 2>&1 | grep cd", "."),
+        ("sh tests/about_test.sh; echo cd /tmp", "."),
     ],
 )
 def test_a_hand_cd_inside_its_worktree_is_told_to_name_paths(monkeypatch, capsys, worktree, command, at):
@@ -979,14 +997,18 @@ def test_a_hand_cd_inside_its_worktree_is_told_to_name_paths(monkeypatch, capsys
     assert str(worktree) in out["permissionDecisionReason"]
     assert "sh tests/" in out["permissionDecisionReason"]
     assert "sh -c 'cd folder && command'" in out["permissionDecisionReason"]
+    assert "a folder of the worktree" in out["permissionDecisionReason"]
 
 
 @pytest.mark.parametrize(
     "command,at",
     [
         ("cd .. && ls", "tests"),
-        ("sh tests/about_test.sh; echo cd /tmp", "."),
         ("git log --format='cd /tmp'", "."),
+        ("ls 2>&1 | grep 'cd'", "."),
+        ('echo "#"; ls', "."),
+        ("sh -c 'cd tests && echo \"x=1\"'", "."),
+        ("cat <<EOF\nfoo \\\nEOF\ncd /tmp\nEOF", "."),
         ("cd {w} && ls", "tests"),
         ("cd {w}/tests/.. && ls", "tests/sub"),
         ('for t in tests/*_test.sh; do sh "$t"; echo "exit=$?"; done', "."),
@@ -997,7 +1019,6 @@ def test_a_hand_cd_inside_its_worktree_is_told_to_name_paths(monkeypatch, capsys
         ("cat <<1x\ncd /tmp\n1x", "."),
         ("cat <<EOF\n\tEOF\ncd /tmp\nEOF", "."),
         ('git commit -F - <<"EOF" && ls\ncd /tmp\nEOF', "."),
-        ("ls 2>&1 | grep cd", "."),
     ],
 )
 def test_a_hand_that_stays_in_its_worktree_is_left_alone(monkeypatch, capsys, worktree, command, at):
@@ -1005,7 +1026,7 @@ def test_a_hand_that_stays_in_its_worktree_is_left_alone(monkeypatch, capsys, wo
     assert capsys.readouterr().out == ""
 
 
-@pytest.mark.parametrize("payload", ["not json", [], "", {"tool_name": "Bash"}, bash("cd 'unbalanced")])
+@pytest.mark.parametrize("payload", ["not json", [], "", {"tool_name": "Bash"}, bash("ls 'unbalanced")])
 def test_a_hand_bash_call_that_cannot_be_read_is_left_to_the_prompt(monkeypatch, capsys, worktree, payload):
     assert run(monkeypatch, ["bash"], payload) == 0
     assert capsys.readouterr().out == ""
