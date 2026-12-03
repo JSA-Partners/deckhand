@@ -913,12 +913,12 @@ def test_a_plan_waits_until_the_hand_has_read_the_approval_change(
     store.put_record("s1", Record(asks.HAND_START, "s1", "", "agent:hand", {"kind": "story", "session": "hand-ACME-1"}))
     decided(store, "lean", "s1", "Prove it in Lean", ["s1"])
     approved(store, "n2")
-    refused = "the person approved a change to what ACME-1 builds to.*deckhand mail context ACME-1"
-    with pytest.raises(Refusal, match=refused):
+    changed = "the person approved a change to what ACME-1 builds to, and this hand has not read it yet: "
+    with pytest.raises(Refusal, match=changed + "no message waits; end your turn, and the message wakes you"):
         submitted(store, tmp_path, repo, "s1")
     with LocalState(default_path()) as rows:
         rows.post("approved:s1:n2", "hand-ACME-1", "approval", "changed")
-    with pytest.raises(Refusal, match=refused):
+    with pytest.raises(Refusal, match=changed + "run deckhand mail context ACME-1, ack it"):
         submitted(store, tmp_path, repo, "s1")
     assert plans_of(store, "s1") == []
     submitted(store, tmp_path, repo, "s2")

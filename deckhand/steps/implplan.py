@@ -31,10 +31,17 @@ def _parse(args: list[str]) -> dict:
     return found
 
 
-def _unread(key: str, ref: str) -> bool:
+def _unread(key: str, ref: str) -> str | None:
     hand = fleet.session_of(ref)
     with LocalState(default_path()) as rows:
-        return key not in rows.posted([hand]) or any(m.key == key for m in rows.pending(hand))
+        posted, waiting = key in rows.posted([hand]), any(m.key == key for m in rows.pending(hand))
+    if not posted:
+        return "no message waits; end your turn, and the message wakes you"
+    if waiting:
+        return (
+            f"run deckhand mail context {ref}, ack it, then run deckhand build context {ref} and write the plan to it"
+        )
+    return None
 
 
 def _read(path: str, flag: str) -> tuple[bytes, str]:
@@ -60,11 +67,10 @@ class ImplPlan(StoryStep):
         at = self.locate(parsed["words"][0], team_key(parsed))
         self.owned(at)
         due, ref = wakes.approval_due(at.feature, at.story), at.story["identifier"]
-        if due is not None and _unread(due, ref):
+        unread = _unread(due, ref) if due is not None else None
+        if unread is not None:
             raise Refusal(
-                f"the person approved a change to what {ref} builds to, and this hand has not read it yet:"
-                f" run deckhand mail context {ref} (the message comes within seconds), ack it,"
-                f" then run deckhand build context {ref} and write the plan to it"
+                f"the person approved a change to what {ref} builds to, and this hand has not read it yet: {unread}"
             )
         for item in versions.after_merge(at.records):
             if item not in manifest.get("after_merge", []):
