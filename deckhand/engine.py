@@ -29,19 +29,7 @@ from deckhand import (
     wakes,
     watch,
 )
-from deckhand.actions import (
-    Adopt,
-    Attach,
-    Close,
-    Launch,
-    Leave,
-    MarkApproved,
-    Post,
-    PutDocument,
-    Resume,
-    Stop,
-    Withdraw,
-)
+from deckhand.actions import Launch, Remove, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines, Stories
 from deckhand.linker import Linked
@@ -57,6 +45,7 @@ FLEET_EVERY, LINEAR_EVERY, RECONCILE_EVERY, HEARTBEAT_EVERY = 5.0, 60.0, 1.0, 5.
 LOCK = "engine.lock"
 READING = "reading Linear"
 HOLDS = Launch | Resume | Stop
+SESSIONS = Launch | Resume | Stop | Remove
 
 
 def lock(state_dir: Path) -> IO[str] | None:
@@ -206,7 +195,7 @@ class Engine:
             if isinstance(action, HOLDS):
                 self._holding.discard(action.name)
             self._lines.heard(action, line, now)
-            if not isinstance(action, Post | Adopt | Leave | Withdraw | Attach | PutDocument | MarkApproved | Close):
+            if isinstance(action, SESSIONS):
                 self._settling[action.name] = (now, isinstance(action, HOLDS))
                 self._fleets.poke()
         began = self._fleets.began()

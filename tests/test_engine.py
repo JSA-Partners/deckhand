@@ -29,7 +29,22 @@ from deckhand import (
     wakes,
     watch,
 )
-from deckhand.actions import Action, Adopt, Attach, Flush, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
+from deckhand.actions import (
+    Action,
+    Adopt,
+    Attach,
+    ClosePull,
+    Flush,
+    Launch,
+    Leave,
+    Post,
+    PutDocument,
+    Remove,
+    Resume,
+    RetireMerge,
+    SettleMerge,
+    Stop,
+)
 from deckhand.engine import Engine
 from deckhand.linear.client import LinearError, Unauthorized
 from deckhand.linker import Linked
@@ -1035,6 +1050,23 @@ def test_a_leave_result_pokes_no_fleet_read(clone: Path):
     [leave] = [a for a in rig.worker.submitted if isinstance(a, Leave)]
     pokes = rig.fleets.pokes
     rig.worker.finish(leave)
+    rig.step()
+    assert rig.fleets.pokes == pokes
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-orders", None),
+        RetireMerge("retire:ACME-1", "s1", "ACME-1"),
+        ClosePull("close:ACME-1", "s1", "ACME-1", "Alpha", Path("/w/widgets"), "acme-1-orders"),
+        Flush(),
+    ],
+)
+def test_a_result_that_changes_no_session_pokes_no_fleet_read(rig: Rig, action: Action):
+    rig.ready()
+    pokes = rig.fleets.pokes
+    rig.worker.done.append((action, None))
     rig.step()
     assert rig.fleets.pokes == pokes
 
