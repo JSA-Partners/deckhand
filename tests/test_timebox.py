@@ -136,3 +136,23 @@ def test_a_stop_is_made_once_for_a_live_session():
     assert (stop.name, stop.short, stop.why, stop.say, stop.seqs) == ("spike-k1", "id-s", line, line, ())
     assert timebox.stops(rows, {"k1": dead}) == []
     assert timebox.stops({"k2": box()}, {"k1": live}) == []
+
+
+def test_box_prompt_and_stall_items_end_at_the_story_map(tmp_path: Path):
+    store, project, key = spiked(tmp_path / "isolated-state")
+    gone = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "failed", None, None)
+    asking = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "idle", "idle", "input needed")
+
+    def kinds(session: Session, now: datetime) -> list[str]:
+        feature = features.open_feature(store, "ACME")
+        restarts = ({key: 1}, {})
+        found = feature_items.items(
+            store, "ACME", feature, Fleet([session], ""), restarts, frozenset(), frozenset(), crew.PLANS, now
+        )
+        return [i.kind for i in found if i.ref == key]
+
+    put(key)
+    late = ASKED + timedelta(hours=3)
+    assert (kinds(gone, ASKED), kinds(asking, ASKED), kinds(gone, late)) == (["stalled"], ["prompt"], ["spike-box"])
+    store.create_issue("s9", "ACME", "Orders", "Outcome.", project, [])
+    assert (kinds(gone, ASKED), kinds(asking, ASKED), kinds(gone, late)) == ([], [], [])
