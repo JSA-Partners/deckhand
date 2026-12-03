@@ -31,7 +31,7 @@ from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet, Session
 from deckhand.ops import create_id
 from deckhand.policy import Policy
-from deckhand.records import HAND, Record, iso
+from deckhand.records import HAND, Record, content_hash, iso
 from deckhand.store.fake import FakeStore
 from deckhand.store.state import HandRow
 from deckhand.summary import ChangeSummary, ToCheck
@@ -762,7 +762,7 @@ def capped_rounds(store: FakeStore) -> list[Record]:
     feature = features.open_feature(store, "ACME")
     project = feature.project["id"]
     p1 = review.parse_findings(json.dumps([raw(severity="P1")]))
-    current = approval.content_hash(approval.review_text(store, feature))
+    current = content_hash(approval.review_text(store, feature))
     rounds = []
     for n in (1, 2, 3):
         plan = review.RoundPlan(n, n > 1, f"h{n - 1}" if n > 1 else "")
@@ -811,7 +811,7 @@ def test_a_capped_feature_leaves_no_planning_line():
 def proposed_p1(store: FakeStore) -> None:
     feature = features.open_feature(store, "ACME")
     project = feature.project["id"]
-    current = approval.content_hash(approval.review_text(store, feature))
+    current = content_hash(approval.review_text(store, feature))
     p1 = review.parse_findings(json.dumps([raw(severity="P1", changes_delivery=True)]))
     round = review.round_record(project, "feature", review.RoundPlan(1, False, ""), current, p1)
     for story in ("s1", "s2"):
