@@ -14,6 +14,7 @@ from deckhand import (
     queue,
     review,
     review_gaps,
+    sections,
     spikes,
     stalls,
     timebox,
@@ -115,18 +116,20 @@ def _spikes(
     quiet: frozenset[str],
     now: datetime | None,
 ) -> list[queue.Item]:
-    if feature.stories:
+    if feature.stories and features.phase(feature) is not Phase.PLANNING:
         return []
     project = feature.project["id"]
     found, answered = [], set()
-    facts = planning.saved_at(store, feature, "Facts")
+    facts, linked = planning.saved_at(store, feature, "Facts"), _linked(store, feature)
     for document in spikes.answered(store, feature):
         key = spikes.key_of(project, document) or ""
         answered.add(key)
-        if facts is not None and facts > document["at"]:
+        if facts is not None and facts > document["at"] and key in linked:
             continue
         lines = [f"spike answered, read it: {document['title']}"]
         found.append(queue.Item(queue.SPIKE, 3, key, document["title"], document["at"], 0, lines, [document["url"]]))
+    if feature.stories:
+        return found
     boxes = timebox.held()
     waiting = timebox.items(boxes, feature, answered, now) if now is not None else []
     found += waiting
@@ -150,3 +153,11 @@ def _spikes(
             lines = [f"{session.name} is {'idle' if key in idle else session.state} with no answer document"]
             found.append(queue.Item(stalls.STALLED, 4, key, session.name, session.started_at, 0, lines, next))
     return found
+
+
+# An answer is read once a Facts saved after it names its key; a Facts saved for other reasons leaves it unread.
+def _linked(store: Store, feature: Feature) -> set[str]:
+    body = planning.section(store, feature, "Facts")
+    held = sections.data(body) if body is not None else None
+    found = held.get("facts") if held is not None else None
+    return {f.get("spike") for f in found if isinstance(f, dict)} if isinstance(found, list) else set()

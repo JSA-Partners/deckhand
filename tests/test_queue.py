@@ -21,6 +21,7 @@ from deckhand import (
     queue,
     review,
     review_gaps,
+    sections,
     signoff,
     spikes,
     stalls,
@@ -405,14 +406,14 @@ def answer(store: FakeStore, project: str, key: str, title: str = "Spike: Does t
     store.put_document(spikes.answer_id(project, key), project, title, "Yes.")
 
 
-def test_spike_answer_is_planning_item_until_story_map(state: Path):
+def test_an_unread_spike_answer_outlives_the_story_map(state: Path):
     store, project, key = spiked(state)
     answer(store, project, key)
     found = [i for i in waiting(store, me=OTHER) if i.kind == "spike"]
     [doc] = store.project_documents(project)
     assert [(i.rank, i.ref, i.at, i.next) for i in found] == [(3, key, doc["at"], [doc["url"]])]
     store.create_issue("s9", "ACME", "Orders", "Outcome.", project, [])
-    assert [i for i in waiting(store, me=OTHER) if i.kind == "spike"] == []
+    assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
 
 
 def test_renamed_spike_document_not_counted(state: Path):
@@ -703,15 +704,31 @@ def test_one_feature_finding_makes_one_queue_item_across_stories():
     assert (item.ref, item.next) == ("Alpha", [f"decide context finding {project} --finding {finding['id']}"])
 
 
-def test_a_spike_item_drops_once_facts_is_saved_after_the_answer(state: Path):
+def facts(*spiked: str, read: str = "Read orders.py.") -> str:
+    named = [{"fact": "The queue keeps order.", "verified_by": None, "spike": key} for key in spiked]
+    plain = {"fact": "Orders exist.", "verified_by": read, "spike": None}
+    return sections.render("Facts", {"facts": [plain, *named]})
+
+
+def test_a_spike_item_drops_once_facts_names_it_after_the_answer(state: Path):
     store, project, key = spiked(state)
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    planning.save_section(store, feature, "Facts", "Before the answer.", False)
+    planning.save_section(store, feature, "Facts", facts(key), False)
     answer(store, project, key)
     assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
-    planning.save_section(store, feature, "Facts", "Folded in.", False)
+    planning.save_section(store, feature, "Facts", facts(key, read="Read orders.py again."), False)
     assert [i for i in waiting(store, me=OTHER) if i.kind == "spike"] == []
+
+
+def test_facts_saved_after_the_answer_without_its_key_leave_it_unread(state: Path):
+    store, project, key = spiked(state)
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    answer(store, project, key)
+    planning.save_section(store, feature, "Facts", facts(), False)
+    store.create_issue("s9", "ACME", "Orders", "Outcome.", project, [])
+    assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
 
 
 def capped_rounds(store: FakeStore) -> list[Record]:
