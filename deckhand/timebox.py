@@ -7,6 +7,7 @@ from deckhand import answers, fleet, queue, spikes
 from deckhand.actions import Stop
 from deckhand.features import Feature
 from deckhand.step import Refusal
+from deckhand.store import Store
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 
@@ -91,3 +92,9 @@ def made(state: LocalState, key: str, answer: str) -> None:
         raise Refusal(f"no time box is recorded for spike {key}")
     kept = body | ({"stopped": True} if answer == STOP else {"boxes": int(body["boxes"]) + 1})
     state.put(ROW.format(key=key), kept)
+
+
+def unanswered(store: Store, feature: Feature, key: str) -> None:
+    project = feature.project["id"]
+    if key in {spikes.key_of(project, document) for document in spikes.answered(store, feature)}:
+        raise Refusal(f"spike {key} has answered, so its box needs no decision")

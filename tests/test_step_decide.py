@@ -1385,6 +1385,24 @@ def test_a_box_of_a_stopped_spike_is_refused(state: Path, capsys):
         Decide(store).context(["spike-box", "k2", *TEAM])
 
 
+def test_a_box_of_an_answered_spike_is_refused_before_and_after_the_dialog(state: Path, capsys):
+    store, question = feature_store(), "Does the queue keep order?"
+    key = spikes.key(P1, question)
+    spikes.question_path(answers.state_dir(), key).parent.mkdir(parents=True, exist_ok=True)
+    spikes.question_path(answers.state_dir(), key).write_text(question)
+    with LocalState(default_path()) as rows:
+        rows.put(f"spike-box:{key}", box_row(key))
+    nonce = asked_as(store, capsys, state, ["spike-box", key], "Stop it")
+    store.put_document(spikes.answer_id(P1, key), P1, spikes.TITLE + question, "Yes.", True)
+    refused = f"^spike {key} has answered, so its box needs no decision$"
+    with pytest.raises(Refusal, match=refused):
+        Decide(store).context(["spike-box", key, *TEAM])
+    with pytest.raises(Refusal, match=refused):
+        Decide(store).apply([nonce, *TEAM])
+    with LocalState(default_path()) as rows:
+        assert rows.get(f"spike-box:{key}") == box_row(key)
+
+
 def closed_alpha() -> FakeStore:
     store = chores_released([])
     store.set_project_lead(P1, "viewer-1")

@@ -96,7 +96,7 @@ def _made(store: Store, pending: decisions.Pending, team: str, by: str, now: dat
         clock.settable(feature)
         return clock.set_weeks(store, team, feature.project, clock.WEEKS[answer])
     if pending.kind == timebox.KIND:
-        spikes.feature_of(store, team, by, pending.subject)
+        timebox.unanswered(store, spikes.feature_of(store, team, by, pending.subject), pending.subject)
         with LocalState(default_path()) as rows:
             timebox.made(rows, pending.subject, answer)
         return {}

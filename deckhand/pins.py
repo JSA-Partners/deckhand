@@ -189,7 +189,8 @@ def _stalled_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
     return Pin(story["id"], start.at, [story["id"]], detail, story["identifier"], [story["identifier"]])
 
 
-def _box_pin(key: str) -> Pin:
+def _box_pin(store: Store, feature: features.Feature, key: str) -> Pin:
+    timebox.unanswered(store, feature, key)
     body = timebox.held().get(key)
     if body is None:
         raise Refusal(f"no time box is recorded for spike {key}")
@@ -242,7 +243,7 @@ def pin(
     if kind == signoff.IN_TUICR:
         return _tuicr_pin(store, feature, subject, head)
     if kind == timebox.KIND:
-        return _box_pin(subject)
+        return _box_pin(store, feature, subject)
     if kind == signoff.SECOND:
         return _second_pin(store, feature, subject)
     if kind == chores.AFTER:
