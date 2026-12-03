@@ -209,6 +209,18 @@ def test_spike_already_live_starts_nothing(clone: Path, tmp_path: Path, capsys: 
     assert capsys.readouterr().out.strip() == f"spike-{key} is already live"
 
 
+def test_spike_refused_once_it_has_answered(clone: Path, tmp_path: Path):
+    store = empty_feature()
+    key = spikes.key(P1, QUESTION)
+    store.put_document(spikes.answer_id(P1, key), P1, spikes.TITLE + QUESTION, "Yes.")
+    for shell in (Shell(), Shell(spike_row(key, "working", "busy"))):
+        with pytest.raises(Refusal, match=f"spike {key} has answered; read it with deckhand plan context spike {key}"):
+            hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+        assert shell.launches() == []
+        assert wanted() == {}
+        assert not spikes.question_path(answers.state_dir(), key).exists()
+
+
 def test_spike_takes_a_question_file_with_one_trailing_newline(clone: Path, tmp_path: Path):
     store, shell = empty_feature(), Shell()
     hand(store, shell).apply(

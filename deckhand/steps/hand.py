@@ -96,6 +96,8 @@ class Hand:
         Policy.load(clone, self._runner)
         read = self._fleet()
         key = spikes.key(feature.project["id"], question)
+        if any(spikes.key_of(feature.project["id"], document) == key for document in spikes.answered(store, feature)):
+            raise Refusal(f"spike {key} has answered; read it with deckhand plan context spike {key}")
         name = fleet.spike_name(key)
         session = fleet.spikes(read.sessions).get(key)
         if session is not None and fleet.alive(session):
