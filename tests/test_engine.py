@@ -1086,6 +1086,41 @@ def test_a_result_that_changes_no_session_pokes_no_fleet_read(rig: Rig, action: 
     assert rig.fleets.pokes == pokes
 
 
+def signed_story(rig: Rig) -> None:
+    rig.store.assign("s1", "viewer-1")
+    sign = {"answer": "Sign off", "by": "viewer-1", "repo": "acme/widgets"}
+    rig.store.put_record("s1", Record("sign-off", "s1", "c2:v", "person:s", sign))
+    rig.store.put_record("s1", Record("worktree", "s1", "1", "agent:build", {"branch": "acme-1-orders"}))
+
+
+def test_a_failed_merge_check_stays_the_note_and_is_not_retried_inside_its_backoff(rig: Rig):
+    signed_story(rig)
+    rig.ready()
+    [check] = [a for a in rig.worker.submitted if isinstance(a, SettleMerge)]
+    rig.worker.finish(check, "merged:ACME-1: gh pr view failed: auth")
+    for _ in range(5):
+        rig.landed()
+        rig.step()
+    assert rig.engine.note() == "merged:ACME-1: gh pr view failed: auth"
+    assert [a for a in rig.worker.submitted if isinstance(a, SettleMerge)] == [check]
+
+
+@pytest.mark.parametrize("items,next_open", [(CHORES[:1], False), (CHORES[:1], True), ([], False)])
+def test_a_failed_retire_stays_the_note_once_every_story_is_done(clone: Path, items: list[str], next_open: bool):
+    configure(clone, 1)
+    store = released(items)
+    if next_open:
+        opened_next(store)
+    rig = Rig(store)
+    rig.ready()
+    retire = RetireMerge("retire:ACME-1", "s1", "ACME-1")
+    rig.worker.done.append((retire, "retire:ACME-1: network: Linear is unreachable"))
+    for _ in range(5):
+        rig.landed()
+        rig.step()
+    assert rig.engine.note() == "retire:ACME-1: network: Linear is unreachable"
+
+
 def test_a_released_feature_mirrors_with_no_linear_read_between_links(clone: Path):
     configure(clone, 1)
     store = named(building())

@@ -64,9 +64,9 @@ def lock(state_dir: Path) -> IO[str] | None:
 
 def _stories(facts: Facts) -> Stories | None:
     found = facts.reading
-    if found is None or not found.worked or found.me is None:
+    if found is None or not found.held or found.me is None:
         return None
-    live = [s for feature in found.worked for s in feature.live]
+    live = [s for feature in found.held for s in feature.live]
     names = {s["id"]: fleet.hand_name(s["identifier"]) for s in live}
     finished = frozenset(names[s["id"]] for s in live if features.finished(s))
     mine = frozenset(names[s["id"]] for s in live if s["assignee"] in (None, found.me))
