@@ -1756,6 +1756,17 @@ def test_a_chore_in_a_teammates_open_feature_holds_the_close(clone: Path):
     assert closes(seen, store) == []
 
 
+@pytest.mark.parametrize("lead", [ME, "viewer-2"])
+def test_a_planned_chore_of_an_unmerged_story_holds_no_close(clone: Path, lead: str):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    beta = opened_next(store)
+    store.set_project_lead(beta, lead)
+    store.put_record("s3", Record(implplan.PURPOSE, "s3", "p1", "agent:implplan", manifest(after_merge=CHORES)))
+    _, seen = seen_by(store, ME)
+    assert closes(seen, store) == ["Alpha"]
+
+
 def test_a_canceled_feature_retires_while_a_chore_is_open_elsewhere(state: Path, capsys: pytest.CaptureFixture[str]):
     store = released(["rotate the webhook secret"])
     store.set_project_lead(P1, ME)

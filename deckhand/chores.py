@@ -66,8 +66,9 @@ def _unsettled(records: list[Record], story: str) -> int:
     return sum(not settled(after_status(records, story, n, text)[0]) for n, text in items)
 
 
+# A chore is due only once its story merged, so an unmerged story's planned items count for nothing yet.
 def unsettled(feature: features.Feature) -> int:
-    return sum(_unsettled(feature.records.get(s["id"], []), s["id"]) for s in feature.live)
+    return sum(_unsettled(feature.records.get(s["id"], []), s["id"]) for s in feature.live if features.done(s))
 
 
 def open_in(feature: features.Feature) -> bool:
