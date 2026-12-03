@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from deckhand import asks, chores, claims, features, fleet, queue, spikes, stalls, startable, timebox, versions, wakes
+from deckhand import asks, chores, claims, features, fleet, queue, spikes, stalls, startable, timebox, wakes
 from deckhand.actions import Action, Launch, Post, Resume, Stop
 from deckhand.features import Feature
 from deckhand.idle import over
@@ -100,20 +100,16 @@ def nudges(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
     return found
 
 
-# A hand started before an approval that changed its story builds to the old one until it is told.
 def approvals(tick: _Tick, feature: Feature) -> list[Action]:
-    approval, found = feature.approval, []
-    changed = approval.data.get(versions.CHANGED, {}) if approval is not None else {}
-    for story in feature.live if approval is not None and isinstance(changed, dict) else []:
+    found: list[Action] = []
+    for story in feature.live:
         name, records = fleet.hand_name(story["identifier"]), records_of(feature, story)
-        key = f"approved:{story['id']}:{approval.data.get('nonce') or approval.version}"
-        start, row = queue.last_start(records, queue.STORY_HAND), tick.facts.hands.get(name)
-        if not changed.get(story["id"]) or start is None or start.at > approval.at or features.done(story):
-            continue
-        if row is None or row.kind != queue.STORY_HAND:
+        key, row = wakes.approval_due(feature, story), tick.facts.hands.get(name)
+        if key is None or feature.approval is None or row is None or row.kind != queue.STORY_HAND:
             continue
         if claims.holds(story, records, tick.me) and key not in tick.facts.posted:
-            found.append(Post(name, key, wakes.APPROVAL, wakes.approval_body(story, approval), story["id"], None))
+            body = wakes.approval_body(story, feature.approval)
+            found.append(Post(name, key, wakes.APPROVAL, body, story["id"], None))
     return found
 
 

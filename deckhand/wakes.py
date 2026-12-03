@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import fleet, queue, review, versions
+from deckhand import features, fleet, queue, review, versions
 from deckhand.records import Record
 from deckhand.store.state import Message
 
@@ -46,6 +46,20 @@ def behind_body() -> str:
 
 def sync_body(merged: dict) -> str:
     return f"{merged['identifier']} merged. Bring main in before your next commit."
+
+
+def approval_key(story: dict, approval: Record) -> str:
+    return f"approved:{story['id']}:{approval.data.get('nonce') or approval.version}"
+
+
+# A hand started before an approval that changed its story builds to the old one until it reads the change.
+def approval_due(feature: features.Feature, story: dict) -> str | None:
+    approval = feature.approval
+    changed = approval.data.get(versions.CHANGED) if approval is not None else None
+    if approval is None or not isinstance(changed, dict) or not changed.get(story["id"]) or features.done(story):
+        return None
+    start = queue.last_start(feature.records.get(story["id"], []), queue.STORY_HAND)
+    return approval_key(story, approval) if start is not None and start.at <= approval.at else None
 
 
 def approval_body(story: dict, approval: Record) -> str:

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, claims, git, implplan, inputs, ops, review, versions
+from deckhand import answers, claims, fleet, git, implplan, inputs, ops, review, versions, wakes
 from deckhand.records import Record
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import StoryStep
+from deckhand.store.local import default_path
+from deckhand.store.state import LocalState
 
 USAGE = (
     "implplan takes REF and [--team-key KEY] on both verbs, context also [--json],"
@@ -27,6 +29,12 @@ def _parse(args: list[str]) -> dict:
     if len(found["words"]) != 1:
         raise Refusal(f"implplan takes one story REF; {USAGE}")
     return found
+
+
+def _unread(key: str, ref: str) -> bool:
+    hand = fleet.session_of(ref)
+    with LocalState(default_path()) as rows:
+        return key not in rows.posted([hand]) or any(m.key == key for m in rows.pending(hand))
 
 
 def _read(path: str, flag: str) -> tuple[bytes, str]:
@@ -51,6 +59,13 @@ class ImplPlan(StoryStep):
         manifest = implplan.parse_manifest(_read(parsed.get("manifest", ""), "--manifest")[1])
         at = self.locate(parsed["words"][0], team_key(parsed))
         self.owned(at)
+        due, ref = wakes.approval_due(at.feature, at.story), at.story["identifier"]
+        if due is not None and _unread(due, ref):
+            raise Refusal(
+                f"the person approved a change to what {ref} builds to, and this hand has not read it yet:"
+                f" run deckhand mail context {ref} (the message comes within seconds), ack it,"
+                f" then run deckhand build context {ref} and write the plan to it"
+            )
         for item in versions.after_merge(at.records):
             if item not in manifest.get("after_merge", []):
                 raise Refusal(f"the plan drops the after-merge item {item} the person approved")

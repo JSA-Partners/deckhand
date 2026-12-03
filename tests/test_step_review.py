@@ -17,6 +17,8 @@ from deckhand.steps.decide import Decide
 from deckhand.steps.implplan import ImplPlan
 from deckhand.steps.review import FeatureReview, Review
 from deckhand.store.fake import FakeStore
+from deckhand.store.local import default_path
+from deckhand.store.state import LocalState
 from tests import origin
 from tests.test_feature_approval import (
     P1,
@@ -896,3 +898,31 @@ def test_a_reapproval_that_changed_the_story_sends_its_plan_back_to_a_whole_revi
     assert held_plan(store, "s1").data[implplan.APPROVED] == stamp
     record_round(step, tmp_path)
     assert [r.data[implplan.APPROVED] for r in rounds(store) if r.data.get(implplan.APPROVED) == stamp] != []
+
+
+def plans_of(store: FakeStore, story: str) -> list[Record]:
+    return [r for r in store.records(story) if r.kind == implplan.PURPOSE]
+
+
+def test_a_plan_waits_until_the_hand_has_read_the_approval_change(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready_with_an_algorithm_story()
+    decided(store, "lean", "s1", "Not needed", ["s1"])
+    approved(store)
+    store.put_record("s1", Record(asks.HAND_START, "s1", "", "agent:hand", {"kind": "story", "session": "hand-ACME-1"}))
+    decided(store, "lean", "s1", "Prove it in Lean", ["s1"])
+    approved(store, "n2")
+    refused = "the person approved a change to what ACME-1 builds to.*deckhand mail context ACME-1"
+    with pytest.raises(Refusal, match=refused):
+        submitted(store, tmp_path, repo, "s1")
+    with LocalState(default_path()) as rows:
+        rows.post("approved:s1:n2", "hand-ACME-1", "approval", "changed")
+    with pytest.raises(Refusal, match=refused):
+        submitted(store, tmp_path, repo, "s1")
+    assert plans_of(store, "s1") == []
+    submitted(store, tmp_path, repo, "s2")
+    with LocalState(default_path()) as rows:
+        rows.ack("hand-ACME-1", rows.pending("hand-ACME-1")[0].seq)
+    submitted(store, tmp_path, repo, "s1")
+    assert len(plans_of(store, "s1")) == 1
