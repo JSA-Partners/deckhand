@@ -37,6 +37,8 @@ REAPPROVE = "the plan changed since approval; approve it again"
 SIGNOFF_SKILL = "/deckhand:signoff"
 STAGES = ("plan", "branch")
 SPIKE, PROMPT = "spike", "prompt"
+# Above the planning item, which stays until approval and would otherwise hide every spike item for good.
+SPIKE_RANK = 2
 POLICY = "policy"
 # Below every story's item, so a policy the person puts off never holds back work already in flight.
 POLICY_RANK = 5

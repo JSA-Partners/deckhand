@@ -411,7 +411,7 @@ def test_an_unread_spike_answer_outlives_the_story_map(state: Path):
     answer(store, project, key)
     found = [i for i in waiting(store, me=OTHER) if i.kind == "spike"]
     [doc] = store.project_documents(project)
-    assert [(i.rank, i.ref, i.at, i.next) for i in found] == [(3, key, doc["at"], [doc["url"]])]
+    assert [(i.rank, i.ref, i.at, i.next) for i in found] == [(2, key, doc["at"], [doc["url"]])]
     store.create_issue("s9", "ACME", "Orders", "Outcome.", project, [])
     assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
 
@@ -427,12 +427,12 @@ def test_failed_spike_hand_is_stalled(state: Path):
     store, project, key = spiked(state)
     gone = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "failed", None, None)
     found = [i for i in waiting(store, me=OTHER, sessions=(gone,)) if i.kind == "stalled"]
-    assert [(i.rank, i.ref, i.next) for i in found] == [(4, key, ["claude attach id-s"])]
+    assert [(i.rank, i.ref, i.next) for i in found] == [(2, key, ["claude attach id-s"])]
     working = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "working", "busy", None)
     assert [i for i in waiting(store, sessions=(working,)) if i.kind == "stalled"] == []
     assert [i for i in waiting(store, sessions=(gone,), note="the fleet read failed") if i.kind == "stalled"] == []
     answer(store, project, key)
-    assert [i.kind for i in waiting(store, sessions=(gone,))] == ["planning", "spike"]
+    assert [i.kind for i in waiting(store, sessions=(gone,))] == ["spike", "planning"]
 
 
 def spike_items(store: FakeStore, session: Session, restarts: int, idle: frozenset[str] = frozenset(), **rest) -> list:
@@ -637,7 +637,7 @@ def test_spike_hand_on_a_prompt_is_shown(state: Path):
         "id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "waiting", fleet.PERMISSION
     )
     found = [i for i in waiting(store, me=OTHER, sessions=(blocked,)) if i.kind == "prompt"]
-    assert [(i.rank, i.ref, i.next) for i in found] == [(4, key, ["decide context prompt id-s"])]
+    assert [(i.rank, i.ref, i.next) for i in found] == [(2, key, ["decide context prompt id-s"])]
 
 
 def test_a_broken_clone_is_one_item_for_the_clones_its_stories_use(tmp_path: Path):
@@ -878,3 +878,9 @@ def test_a_bare_not_yet_waits_below_every_other_item(
     found = queue.ranked([*waiting(store), *queue.policy_items(feature, {"widgets": Path("/w")}, broken)])
     assert kinds(found) == [("question", 2, "ACME-2"), ("policy", 5, "widgets"), ("sign-off", 6, "ACME-1")]
     assert found[-1].lines[1:] == [signoff.WORDS]
+
+
+def test_a_spike_answer_comes_before_the_planning_item_it_feeds(state: Path):
+    store, project, key = spiked(state)
+    answer(store, project, key)
+    assert [(i.kind, i.ref) for i in waiting(store)][:2] == [("spike", key), ("planning", "Beta")]

@@ -50,7 +50,7 @@ def test_a_spike_past_its_box_is_an_item_for_the_owner_only(tmp_path: Path):
     end = ASKED + timedelta(minutes=120)
     assert due(store, crew.PLANS, end - timedelta(seconds=1)) == []
     [item] = due(store, crew.PLANS, end)
-    assert (item.kind, item.rank, item.ref, item.at) == ("spike-box", 4, key, stamp(end))
+    assert (item.kind, item.rank, item.ref, item.at) == ("spike-box", 2, key, stamp(end))
     assert item.lines == [f"spike {key} ran past its 120-minute box: {QUESTION}"]
     assert item.next == [f"decide context spike-box {key}"]
     assert due(store, crew.CREWS, end) == []
