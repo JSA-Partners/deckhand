@@ -11,13 +11,14 @@ import pytest
 
 from deckhand import answers, cuts, decisions, dialogs, features, ops, planning, settings, spikes, tiers, versions
 from deckhand.features import FEATURE_LABEL
+from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.feature import Feature
 from deckhand.steps.plan import Plan
 from deckhand.steps.stories import Stories
-from deckhand.store.fake import FakeStore
+from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 
@@ -174,6 +175,41 @@ def test_map_twice_writes_once(tmp_path: Path):
     store.writes.clear()
     run(store, tmp_path, entries)
     assert store.writes == []
+
+
+class LinearRelations(FakeStore):
+    def relate(self, blocker: str, blocked: str) -> None:
+        if self.issue(blocker) is None or self.issue(blocked) is None:
+            raise LinearError("INPUT_ERROR", "Entity not found: Issue")
+        super().relate(blocker, blocked)
+
+
+def linear_setup() -> LinearRelations:
+    store = LinearRelations()
+    store.add_repository_label("ACME", "widgets")
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    return store
+
+
+def test_a_map_listing_a_story_before_its_blocker_links_them(tmp_path: Path):
+    store = linear_setup()
+    run(store, tmp_path, [entry("ui", depends_on=["api"]), entry("api")])
+    assert store.relations(story_id("api")) == [(story_id("api"), story_id("ui"))]
+    assert {r.kind for r in store.records(story_id("ui"))} >= {"stub", "tier", "state-chart"}
+
+
+def test_a_rerun_finishes_what_a_failed_map_left(tmp_path: Path):
+    store = linear_setup()
+    entries = [entry("ui", depends_on=["api"]), entry("api")]
+    store.fail_after_write(len(store.writes) + 1)
+    with pytest.raises(WriteFailed, match="create_issue"):
+        run(store, tmp_path, entries)
+    store.fail_after_write(0)
+    run(store, tmp_path, entries)
+    assert store.relations(story_id("api")) == [(story_id("api"), story_id("ui"))]
+    for key in ("api", "ui"):
+        assert {r.kind for r in store.records(story_id(key))} >= {"stub", "tier", "state-chart"}
 
 
 def test_map_rerun_keeps_a_label_a_person_added_and_swaps_only_the_repository(tmp_path: Path):

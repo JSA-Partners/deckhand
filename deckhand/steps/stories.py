@@ -363,6 +363,8 @@ class Stories:
                     project=project,
                     labels=[entry["repository"]],
                 )
+        for entry in entries:
+            id = ids[entry["key"]]
             ops.ensure_issue_text(store, id, entry["title"], _description(entry))
             ops.ensure_labels(store, id, [entry["repository"]], known)
             for dep in entry["depends_on"]:
