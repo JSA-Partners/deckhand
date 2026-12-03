@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import features, launch, ops, planning, queue, sections, spec, versions
+from deckhand import features, inputs, launch, ops, planning, queue, sections, spec, versions
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.draft import Draft
@@ -178,7 +178,7 @@ def test_draft_context_names_the_hands_input_folder(hand_in, capsys: pytest.Capt
     store = setup()
     line = hand_in("ACME-1", "draft")
     Draft(store, me=lambda: "viewer-1").context(["ACME-1", *TEAM])
-    assert capsys.readouterr().out.splitlines()[0] == line
+    assert capsys.readouterr().out.splitlines()[:2] == [line, inputs.COMMANDS]
 
 
 def test_draft_refused_once_the_draft_is_taken(tmp_path: Path):

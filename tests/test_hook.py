@@ -407,7 +407,8 @@ def test_hooks_json_uses_the_full_path_form():
         )
     pre = {entry["matcher"]: [h["command"] for h in entry["hooks"]] for entry in hooks["PreToolUse"]}
     assert pre["Bash"] == [
-        '[ "$DECKHAND_ROLE" = captain ] || exit 0; "${CLAUDE_PLUGIN_ROOT}/bin/deckhand" hook apply bash || exit 2'
+        '[ "$DECKHAND_ROLE" = captain ] || exit 0; "${CLAUDE_PLUGIN_ROOT}/bin/deckhand" hook apply bash || exit 2',
+        '[ "$DECKHAND_ROLE" = hand ] || exit 0; "${CLAUDE_PLUGIN_ROOT}/bin/deckhand" hook apply bash || exit 0',
     ]
     assert pre["WebFetch"] == [
         '[ "$DECKHAND_ROLE" = hand ] || exit 0; "${CLAUDE_PLUGIN_ROOT}/bin/deckhand" hook apply fetch || exit 2'
@@ -707,7 +708,7 @@ def every_hook() -> list[tuple[str, str | None]]:
 
 
 def run_hook_process(
-    base: Path, event: str, matcher: str | None, role: str | None, stub: str | None
+    base: Path, event: str, matcher: str | None, role: str | None, stub: str | None, at: int = 0
 ) -> subprocess.CompletedProcess[str]:
     entry = next(e for e in hooks()[event] if e.get("matcher") == matcher)
     root = base / "plugin root"
@@ -720,7 +721,7 @@ def run_hook_process(
     env = {"PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(root)}
     if role:
         env["DECKHAND_ROLE"] = role
-    command = entry["hooks"][0]["command"]
+    command = entry["hooks"][at]["command"]
     return subprocess.run(["/bin/sh", "-c", command], env=env, input="{}", text=True, capture_output=True)
 
 
@@ -894,3 +895,86 @@ def test_the_fetch_hook_command_starts_nothing_outside_a_hand(tmp_path: Path, ro
 
 def test_the_fetch_hook_command_exits_2_in_a_hand_when_deckhand_cannot_start(tmp_path: Path):
     assert run_hook(tmp_path, "PreToolUse", "WebFetch", "hand", None) == 2
+
+
+@pytest.mark.parametrize("role,starts", [("hand", True), ("captain", False), (None, False)])
+def test_the_hands_bash_hook_starts_deckhand_only_for_a_hand_and_never_blocks_on_its_failure(tmp_path, role, starts):
+    argv = tmp_path / "argv"
+    done = run_hook_process(tmp_path, "PreToolUse", "Bash", role, f"#!/bin/sh\necho \"$@\" >> '{argv}'\nexit 2\n", at=1)
+    assert done.returncode == 0
+    assert argv.exists() == starts
+
+
+SPIKE_TESTS = 'cd /tmp && sh {w}/tests/about_test.sh; echo "about rc=$?"; sh {w}/tests/coracle_test.sh'
+
+
+@pytest.fixture
+def worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "widgets" / ".worktrees" / "spike-abc"
+    (path / "tests").mkdir(parents=True)
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_WORKTREE", str(path))
+    return path
+
+
+def hand_bash(command: object, cwd: Path) -> dict:
+    return bash(command) | {"cwd": str(cwd)}
+
+
+@pytest.mark.parametrize(
+    "command,at",
+    [
+        (SPIKE_TESTS, "."),
+        ("cd", "."),
+        ("cd ~ && ls", "."),
+        ("git status\ncd /tmp", "."),
+        ("ls; cd ..", "."),
+        ("true && pushd /tmp", "."),
+        ("if true; then cd /tmp; fi", "."),
+        ("cd -P /tmp && ls", "."),
+        ("(cd /tmp && ls)", "."),
+        ("cd ../.. && ls", "tests"),
+        ("cd tests && cd ../..", "."),
+        ("cd {w}/../other && ls", "."),
+    ],
+)
+def test_a_hand_that_cds_out_of_its_worktree_is_told_to_stay(monkeypatch, capsys, worktree, command, at):
+    assert run(monkeypatch, ["bash"], hand_bash(command.format(w=worktree), worktree / at)) == 0
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert (out["hookEventName"], out["permissionDecision"]) == ("PreToolUse", "deny")
+    assert str(worktree) in out["permissionDecisionReason"]
+    assert "sh tests/" in out["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    "command,at",
+    [
+        ('cd tests && for f in *.sh; do sh "$f"; done', "."),
+        ("cd {w}/tests && sh about_test.sh", "."),
+        ("cd .. && ls", "tests"),
+        ("cd tests && cd ..", "."),
+        ("cd tests && sh x.sh && cd ..", "."),
+        ("cd {w}/tests; cd ..", "."),
+        ("sh tests/about_test.sh; echo cd /tmp", "."),
+        ("git log --format='cd /tmp'", "."),
+        ('cd "$TMPDIR" && ls', "."),
+        ("cd - && ls", "."),
+        ("cat <<EOF\ncd /tmp\nEOF", "."),
+        ("ls 2>&1 | grep cd", "."),
+    ],
+)
+def test_a_hand_that_stays_in_its_worktree_is_left_alone(monkeypatch, capsys, worktree, command, at):
+    assert run(monkeypatch, ["bash"], hand_bash(command.format(w=worktree), worktree / at)) == 0
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("payload", ["not json", [], "", {"tool_name": "Bash"}, bash("cd 'unbalanced")])
+def test_a_hand_bash_call_that_cannot_be_read_is_left_to_the_prompt(monkeypatch, capsys, worktree, payload):
+    assert run(monkeypatch, ["bash"], payload) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_a_hand_launched_without_its_worktree_named_is_left_to_the_prompt(monkeypatch, capsys, worktree):
+    monkeypatch.delenv("DECKHAND_WORKTREE")
+    assert run(monkeypatch, ["bash"], hand_bash(SPIKE_TESTS.format(w=worktree), worktree)) == 0
+    assert capsys.readouterr().out == ""

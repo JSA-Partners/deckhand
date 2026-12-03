@@ -9,12 +9,17 @@ from deckhand import answers, config, git, launch
 from deckhand.step import Refusal, hand_role, own_ref
 
 CONFINED = "a hand reads files only from its worktree or the temporary directory, never the config or state dir"
+COMMANDS = (
+    "commands: run each from your worktree and never cd out of it, not even to /tmp; no time and no subshell;"
+    " run a test script by its path relative to the worktree, such as sh tests/name_test.sh"
+)
 
 
 def name_folder() -> None:
     ref, kind = own_ref(), os.environ.get("DECKHAND_HAND_KIND", "")
     if hand_role() and ref and kind:
         print(f"input folder: {launch.hand_input(ref, kind)}", flush=True)
+        print(COMMANDS, flush=True)
 
 
 def read(path: str, flag: str, usage: str) -> str:

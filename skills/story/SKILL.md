@@ -20,9 +20,8 @@ then stop. A Claude Code config change adds `--edit`. On `deckhand: a message wa
 with message text, do what `deckhand mail context REF` says, then `deckhand mail apply REF ack SEQ`.
 A rerun resumes at the first step the contexts show undone; `deckhand merge context REF` shows a
 sign-off. Fix the rule a refusing command names; on RATELIMITED, wait in-turn and rerun.
-Run commands from the worktree, no `cd` away, `time` or subshell. Write input files in the context's
-input folder, FOLDER, by literal path, never a variable. Never narrate reviewer returns or reread a
-context.
+Write input files in the context's input folder, FOLDER, by literal path, never a variable. Never
+narrate reviewer returns or reread a context.
 
 Plan with superpowers:writing-plans and a manifest shaped as
 `deckhand implplan context REF` prints; save both with `deckhand implplan apply REF --plan FOLDER/PLAN.md --manifest FOLDER/MANIFEST.json`.

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import git, implplan, launch, ops, review, spec, step, versions
+from deckhand import git, implplan, inputs, launch, ops, review, spec, step, versions
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
 from deckhand.records import Record
@@ -340,7 +340,7 @@ def test_build_context_names_the_hands_input_folder(
     capsys.readouterr()
     line = hand_in("s1", "story")
     Build(store, Shell(), repo).context(["s1", *TEAM])
-    assert capsys.readouterr().out.splitlines()[0] == line
+    assert capsys.readouterr().out.splitlines()[:2] == [line, inputs.COMMANDS]
 
 
 @pytest.mark.parametrize(

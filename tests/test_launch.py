@@ -319,6 +319,7 @@ def test_hand_env_carries_dirs_and_plugin_bin_first(
         "DECKHAND_STORY": "ACME-7",
         "DECKHAND_CONFIG_DIR": "/c",
         "DECKHAND_STATE_DIR": "/s",
+        "DECKHAND_WORKTREE": str(tmp_path),
         "DECKHAND_WEB": "",
         "PATH": f"{PLUGIN_BIN}:/usr/bin",
     }

@@ -5,10 +5,12 @@ import io
 import json
 import os
 import re
+import shlex
 import sys
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from deckhand import answers, decisions, features, fleet, gaps, launch, ops, spec
+from deckhand import answers, decisions, features, fleet, gaps, launch, ops, sandbox, spec
 from deckhand.questions import HEADER_PREFIX, RECOMMENDED, valid_nonce
 from deckhand.step import Refusal, hand_role, own_ref, register, team_key
 from deckhand.steps.build import StoryStep
@@ -26,6 +28,13 @@ BASH_DENIED = (
 )
 # Quoted text is printable ASCII, and double quotes also leave out $ ` \ ! since bash expands them there.
 BARE = re.compile(r"""deckhand(?: +(?:[A-Za-z0-9_./:=@,+%-]+|'[ -&(-~]*'|"[ #%-\[\]-_a-~]*"))*""")
+AWAY = (
+    "a hand's shell stays in its worktree, {}: run the command from there without cd,"
+    " and a test script by its path relative to the worktree, such as sh tests/name_test.sh"
+)
+# A newline ends a command as ; does, so it splits the line too.
+SEPARATORS = frozenset(";|&()\n")
+LEADS = frozenset({"then", "do", "else", "elif", "{", "!"})
 FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {}"
 REASON = "A deckhand question must match its pending question and must not mark an option as recommended."
 REASON_BRAINSTORM = "Mark no option as recommended in any dialog the captain shows."
@@ -130,6 +139,44 @@ def bare_deckhand(command: object) -> bool:
 def _check_captain_bash(hook_input: dict) -> None:
     if not bare_deckhand((hook_input.get("tool_input") or {}).get("command")):
         _pre_tool_denial(BASH_DENIED)
+
+
+def _cd_targets(command: str) -> list[str]:
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="".join(SEPARATORS) + "<>")
+    lexer.whitespace, lexer.whitespace_split = " \t\r", True
+    tokens, targets, leading = list(lexer), [], True
+    for at, token in enumerate(tokens):
+        if set(token) <= SEPARATORS:
+            leading = True
+            continue
+        if leading and token in ("cd", "pushd"):
+            rest = [t for t in tokens[at + 1 :] if not t.startswith("-") or t == "-"]
+            ends = not rest or set(rest[0]) <= SEPARATORS
+            targets.append("~" if ends else rest[0])
+        leading = leading and token in LEADS
+    return targets
+
+
+# Each cd moves the shell for the next, so the chain is followed from the hook's cwd.
+def _leaves(targets: list[str], cwd: Path, worktree: Path) -> bool:
+    for target in targets:
+        # An expansion or the previous directory cannot be resolved here, so the rest is left to the prompt.
+        if "$" in target or "`" in target or target == "-":
+            return False
+        cwd = (cwd / Path(target).expanduser()).resolve()
+        if not sandbox._holds(worktree.resolve(), cwd):
+            return True
+    return False
+
+
+# A hand that cds out of its worktree stalls on a prompt nobody watches, so it is told to stay instead.
+def _check_hand_bash(hook_input: dict) -> None:
+    worktree, command = os.environ.get("DECKHAND_WORKTREE"), (hook_input.get("tool_input") or {}).get("command")
+    if not worktree or not isinstance(command, str) or "<<" in command:
+        return
+    cwd = Path(str(hook_input.get("cwd") or worktree))
+    if _leaves(_cd_targets(command), cwd, Path(worktree)):
+        _pre_tool_denial(AWAY.format(worktree))
 
 
 def allowed_host(url: str, domains: list[str]) -> bool:
@@ -247,6 +294,8 @@ class Hook(StoryStep):
                 self._turn(action)
                 return
             if action == "bash" and os.environ.get("DECKHAND_ROLE") != "captain":
+                if hand_role():
+                    _check_hand_bash(_read())
                 return
             hook_input = _read()
             if action == "bash":
@@ -263,7 +312,7 @@ class Hook(StoryStep):
         except Exception as problem:
             if action == "permission" and os.environ.get("DECKHAND_ROLE") == "captain":
                 _captain_denial()
-            if action == "bash":
+            if action == "bash" and os.environ.get("DECKHAND_ROLE") == "captain":
                 _pre_tool_denial(BASH_DENIED)
             if action == "fetch":
                 _fetch_denial(domains)

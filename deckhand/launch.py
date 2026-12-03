@@ -169,12 +169,13 @@ def denied_env(environ: Mapping[str, str]) -> list[str]:
     return sorted({*SECRET_ENV, *filter(process.secret, environ)})
 
 
-def _hand_env(ref: str, roots: list[Path], kind: str, web: list[str]) -> dict[str, str]:
+def _hand_env(ref: str, roots: list[Path], kind: str, web: list[str], worktree: Path) -> dict[str, str]:
     env = {
         "UV_NO_CACHE": "1",
         "DECKHAND_ROLE": "hand",
         "DECKHAND_HAND_KIND": kind,
         ("DECKHAND_SPIKE" if kind == SPIKE else "DECKHAND_STORY"): ref,
+        "DECKHAND_WORKTREE": str(worktree),
     }
     env.update({name: os.environ[name] for name in PASSED_DIRS if os.environ.get(name)})
     env["DECKHAND_WEB"] = " ".join(web)
@@ -206,7 +207,7 @@ def hand_settings(
     check_hand(clone, worktree, local, protected)
     clones = forms(clone)
     worktrees = forms(worktree)
-    env = _hand_env(ref, clones + worktrees, kind, policy.sandbox_domains)
+    env = _hand_env(ref, clones + worktrees, kind, policy.sandbox_domains, worktree)
     deny = [*NO_DIALOG, "WebSearch", *([] if policy.sandbox_domains else ["WebFetch"])]
     deny += [_rule("Edit", path / ".git", "/**") for path in clones]
     deny += [_rule("Edit", path / ".git") for path in worktrees]

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, features, spikes
+from deckhand import answers, features, inputs, spikes
 from deckhand.step import Refusal
 from deckhand.steps.spike import SHAPE, Spike
 from deckhand.store.fake import FakeStore
@@ -108,7 +108,7 @@ def test_spike_context_names_the_hands_input_folder(hand_in, capsys: pytest.Capt
     key = asked()
     line = hand_in(key, "spike")
     Spike(FakeStore()).context([key])
-    assert capsys.readouterr().out.splitlines()[0] == line
+    assert capsys.readouterr().out.splitlines()[:2] == [line, inputs.COMMANDS]
     Spike(FakeStore()).context([key, "--json"])
     assert json.loads(capsys.readouterr().out)["spike"] == key
 
