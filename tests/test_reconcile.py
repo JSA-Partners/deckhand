@@ -846,7 +846,7 @@ def test_an_idle_hand_after_a_killed_turn_gets_its_nudge(clone: Path):
     assert reconcile(facts(store, blocked, hands=(idle,)), store) == []
     assert reconcile(facts(store, blocked, hands=(replace(idle, restarts=1),), idle=quiet), store) == []
     spike_answered(store)
-    assert reconcile(facts(store, blocked, hands=(idle,), idle=quiet), store) == []
+    assert reconcile(facts(store, blocked, hands=(idle,), idle=quiet), store) == [Stop(idle.name, "id-x", "answered")]
 
 
 def test_a_failed_spike_turn_gets_a_nudge_that_keeps_its_restart(clone: Path):
@@ -1648,6 +1648,21 @@ def test_a_stopped_spike_is_stopped_once(clone: Path):
     gone = spike_row(hand.ref, "stopped")
     assert reconcile(facts(store, gone, hands=(hand,), boxes={hand.ref: box}), store) == []
     assert reconcile(facts(store, live, hands=(hand,), boxes={hand.ref: box | {"stopped": False}}), store) == []
+
+
+def test_an_answered_spike_is_stopped_and_gives_back_its_slot(clone: Path):
+    store, hand = empty_feature(), spike_hand(clone)
+    working = spike_row(hand.ref, "working", "busy")
+    asking = spike_row(hand.ref, "blocked", "busy") | {"waitingFor": fleet.PERMISSION}
+    for live in (working, asking):
+        assert reconcile(facts(store, live, hands=(hand,), cap=2), store) == []
+    spike_answered(store)
+    store.create_issue("s9", "ACME", "Orders", "Outcome.", P1, [])
+    for live in (working, asking):
+        assert reconcile(facts(store, live, hands=(hand,), cap=2), store) == [Stop(hand.name, "id-x", "answered")]
+    gone = spike_row(hand.ref, "stopped")
+    assert fleet.slots_used(fleet.sessions(Shell(gone)).sessions) == 0
+    assert reconcile(facts(store, gone, hands=(hand,), cap=2), store) == []
 
 
 def test_only_the_owners_engine_writes_the_report_and_only_once():

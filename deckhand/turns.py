@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from deckhand import asks, chores, claims, features, fleet, queue, stalls, startable, wakes
+from deckhand import asks, chores, claims, features, fleet, queue, spikes, stalls, startable, wakes
 from deckhand.actions import Action, Post, Stop
 from deckhand.features import Feature
 from deckhand.idle import over
@@ -30,6 +30,19 @@ def finished(tick: _Tick, feature: Feature) -> list[Action]:
             continue
         if (drafting and not features.replanning(feature)) or chores.finished(story, records, start):
             found.append(tick.take(Stop(name, session.id, "finished"), slot=False))
+    return found
+
+
+# A saved answer ends a spike's work, so its session gives back the slot it holds.
+def answered(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
+    project = feature.project["id"]
+    keys = {spikes.key_of(project, document) for document in spikes.answered(store, feature)}
+    found = []
+    for key in sorted(key for key in keys if key):
+        name = fleet.spike_name(key)
+        session = tick.alive(name)
+        if session is not None and name not in tick.acted:
+            found.append(tick.take(Stop(name, session.id, "answered"), slot=False))
     return found
 
 

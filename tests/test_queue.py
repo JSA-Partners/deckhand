@@ -416,6 +416,15 @@ def test_an_unread_spike_answer_outlives_the_story_map(state: Path):
     assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
 
 
+def test_an_answer_stays_unread_after_its_spike_is_stopped(state: Path):
+    store, project, key = spiked(state)
+    answer(store, project, key)
+    stopped = Session("id-x", fleet.spike_name(key), "sid-x", "/w", "", "stopped", None, None)
+    assert [i.ref for i in waiting(store, me=OTHER, sessions=(stopped,)) if i.kind == "spike"] == [key]
+    store.create_issue("s9", "ACME", "Orders", "Outcome.", project, [])
+    assert [i.ref for i in waiting(store, me=OTHER, sessions=(stopped,)) if i.kind == "spike"] == [key]
+
+
 def test_renamed_spike_document_not_counted(state: Path):
     store, project, key = spiked(state)
     answer(store, project, key, "Spike: Does the queue keep order? Renamed")
