@@ -5,9 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, features, planning, sections, spikes, status
+from deckhand import answers, features, planning, sections, spikes, status, timebox
 from deckhand.step import Refusal
 from deckhand.steps.plan import Plan
+from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 from tests.test_chores import opened_next
 from tests.test_sections import SAMPLES
@@ -201,5 +202,20 @@ def test_a_fact_resting_on_an_unanswered_spike_takes_no_verified_by(tmp_path: Pa
         Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY])
     assert store.writes == []
     answered(store)
+    Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY])
+    assert planning.section(store, features.open_feature(store, KEY), "Facts") is not None
+
+
+def test_a_fact_resting_on_a_stopped_spike_may_be_verified_another_way(tmp_path: Path):
+    store = feature_store()
+    key = spikes.key(P1, "Does the queue keep order?")
+    question = spikes.question_path(answers.state_dir(), key)
+    question.parent.mkdir(parents=True)
+    question.write_text("Does the queue keep order?")
+    with LocalState(default_path()) as rows:
+        rows.put(timebox.ROW.format(key=key), timebox.row(30, AT) | {"stopped": True})
+    facts = {"facts": [{"fact": "the queue keeps order", "verified_by": "Read queue.py.", "spike": key}]}
+    path = tmp_path / "facts.json"
+    path.write_text(json.dumps(facts))
     Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY])
     assert planning.section(store, features.open_feature(store, KEY), "Facts") is not None

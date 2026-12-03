@@ -735,6 +735,19 @@ def test_facts_saved_after_the_answer_without_its_key_leave_it_unread(state: Pat
     assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
 
 
+def test_an_answer_that_lands_after_its_fact_was_verified_stays_until_facts_is_saved_again(state: Path):
+    store, project, key = spiked(state)
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    planning.save_section(store, feature, "Facts", facts(key, folded=True), False)
+    answer(store, project, key)
+    assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
+    held = sections.data(planning.section(store, feature, "Facts"))
+    held["facts"][1]["verified_by"] = "Its spike found order kept."
+    planning.save_section(store, feature, "Facts", sections.render("Facts", held), False)
+    assert [i for i in waiting(store, me=OTHER) if i.kind == "spike"] == []
+
+
 def capped_rounds(store: FakeStore) -> list[Record]:
     feature = features.open_feature(store, "ACME")
     project = feature.project["id"]
