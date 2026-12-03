@@ -36,7 +36,7 @@ AWAY = (
 # A newline ends a command as ; does, so it splits the line too.
 SEPARATORS = frozenset(";|&()\n")
 LEADS = frozenset({"then", "do", "else", "elif", "{", "!"})
-HEREDOC = re.compile(r"<<-?[ \t]*\\?(['\"]?)([^\s'\"<>|&;()]+)\1")
+HEREDOC = re.compile(r"<<(-?)[ \t]*\\?(['\"]?)([^\s'\"<>|&;()]+)\2")
 FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {}"
 REASON = "A deckhand question must match its pending question and must not mark an option as recommended."
 REASON_BRAINSTORM = "Mark no option as recommended in any dialog the captain shows."
@@ -146,14 +146,19 @@ def _check_captain_bash(hook_input: dict) -> None:
 # A heredoc body is text, not commands, so its lines are dropped before the rest is read.
 def _commands(command: str) -> str:
     kept: list[str] = []
-    ends: list[str] = []
-    for line in command.replace("\\\n", " ").split("\n"):
+    ends: list[tuple[str, bool]] = []
+    for line in command.split("\n"):
         if ends:
-            if line.lstrip("\t") == ends[0]:
+            word, dashed = ends[0]
+            if (line.lstrip("\t") if dashed else line) == word:
                 ends.pop(0)
             continue
-        kept.append(line)
-        ends.extend(found.group(2) for found in HEREDOC.finditer(line.replace("<<<", "   ")))
+        if kept and kept[-1].endswith("\\"):
+            kept[-1] = kept[-1][:-1] + " " + line
+        else:
+            kept.append(line)
+        found = HEREDOC.finditer(line.replace("<<<", "   "))
+        ends.extend((match.group(3), match.group(1) == "-") for match in found)
     return "\n".join(kept)
 
 

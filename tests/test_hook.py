@@ -941,6 +941,7 @@ def hand_bash(command: object, cwd: Path) -> dict:
         ("cd /tmp && git log <<< x", "."),
         ("echo a && \\\ncd /tmp", "."),
         ("cat <<EOF\ncd tests\nEOF\ncd /tmp", "."),
+        ("cat > s.sh <<'EOF'\nfoo \\\nEOF\ncd /tmp", "."),
     ],
 )
 def test_a_hand_that_cds_out_of_its_worktree_is_told_to_stay(monkeypatch, capsys, worktree, command, at):
@@ -994,6 +995,7 @@ def test_a_hand_cd_inside_its_worktree_is_told_to_name_paths(monkeypatch, capsys
         ("cat <<-'EOF'\n\tcd /tmp\n\tEOF\nls", "."),
         ("cat <<\\EOF\ncd /tmp\nEOF", "."),
         ("cat <<1x\ncd /tmp\n1x", "."),
+        ("cat <<EOF\n\tEOF\ncd /tmp\nEOF", "."),
         ('git commit -F - <<"EOF" && ls\ncd /tmp\nEOF', "."),
         ("ls 2>&1 | grep cd", "."),
     ],
