@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import queue
+from deckhand import worker as worker_module
 from deckhand.actions import Action, Adopt, Post, Resume
 from deckhand.linear.client import default_transport
 from deckhand.step import Refusal
@@ -41,6 +42,17 @@ def test_the_worker_runs_actions_on_its_own_connection_and_closes_it():
     worker.stop()
     with LocalState(default_path()) as rows:
         assert rows.hands()[NAME].session == "sid-ACME-1"
+
+
+def test_each_action_forgets_what_the_last_one_read(monkeypatch: pytest.MonkeyPatch):
+    forgot: list[int] = []
+    monkeypatch.setattr(worker_module.Stores, "forget", lambda self: forgot.append(1))
+    with LocalState(default_path()) as rows:
+        rows.want(NAME, "ACME-1", "s1", queue.STORY_HAND, "/w/acme-1")
+    with opened_acts(Shell()) as runs:
+        runs.run(Adopt(NAME, "id-ACME-1", "sid-ACME-1"))
+        runs.run(Adopt(NAME, "id-ACME-1", "sid-ACME-1"))
+    assert forgot == [1, 1]
 
 
 def test_two_actions_for_one_name_both_run_in_order_and_hold_it_busy():
