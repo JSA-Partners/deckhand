@@ -34,11 +34,12 @@ from deckhand import (
 )
 from deckhand.credentials import Credentials
 from deckhand.features import FEATURE_LABEL
+from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
 from deckhand.records import HAND, Record, content_hash, iso
 from deckhand.step import Refusal
 from deckhand.steps.after import After
-from deckhand.steps.decide import Decide
+from deckhand.steps.decide import UNTIMED, Decide
 from deckhand.steps.stories import map_records
 from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore, WriteFailed
@@ -608,6 +609,25 @@ def test_done_on_a_hands_prompt_is_recorded_for_the_engine_with_no_open_feature(
             "prompted:spike-k1": {"short": "1c8696c0", "at": iso(int(found.at * 1000))}
         }
     assert not decisions.pending_path(shown["nonce"], state).exists()
+
+
+class LinearDown(FakeStore):
+    def viewer(self) -> dict:
+        raise LinearError("NETWORK", "Linear could not be reached")
+
+    def put_record(self, issue: str, record: Record) -> int:
+        raise LinearError("NETWORK", "Linear could not be reached")
+
+
+def test_done_on_a_hands_prompt_reaches_the_engine_while_linear_is_down(state: Path, capsys):
+    prompting_spike()
+    shown = ask_prompt(capsys)
+    record_answer(state, shown["tool_input"]["questions"][0], "Done")
+    Decide(LinearDown()).apply([shown["nonce"]])
+    with LocalState(default_path()) as rows:
+        assert list(rows.keyed(wakes.PROMPTED)) == ["prompted:spike-k1"]
+    assert not decisions.pending_path(shown["nonce"], state).exists()
+    assert capsys.readouterr().out.splitlines()[-1] == UNTIMED
 
 
 def test_later_on_a_hands_prompt_records_nothing(state: Path, capsys):

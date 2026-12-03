@@ -78,6 +78,7 @@ def _parse(args: list[str]) -> dict:
 
 PROJECT_KINDS = (clock.BUDGET, deadline.KIND)
 CLOSE_KINDS = (close.KIND, close.OFFER)
+UNTIMED = "the answer time is not recorded, since Linear could not be reached; the hand is still nudged"
 UNMARKED = "the drafted sections still read as not approved; the owner's engine marks them on its next read"
 
 
@@ -221,11 +222,15 @@ class Decide(StoryStep):
         state = answers.state_dir()
         pending = decisions.load_pending(nonce, state)
         store = self._store_for_run()
-        by, name = self._viewer()
         if pending.kind == queue.PROMPT:
             found = _prompted(pending, state)
-            _timed(store, pending, found, found.answer == signoff.DONE, by, _team_or_none(parsed))
+            try:
+                by, _ = self._viewer()
+                _timed(store, pending, found, found.answer == signoff.DONE, by, _team_or_none(parsed))
+            except LinearError:
+                print(UNTIMED)
             return
+        by, name = self._viewer()
         made = partial(_made, store, pending, team_key(parsed), by, self._now())
         recorded = decisions.decide(store, pending, state, by, name, made=made)
         _timed(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))
