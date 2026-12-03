@@ -10,8 +10,9 @@ from deckhand.step import Refusal, hand_role, own_ref
 
 CONFINED = "a hand reads files only from its worktree or the temporary directory, never the config or state dir"
 COMMANDS = (
-    "commands: run each from your worktree and never cd out of it, not even to /tmp; no time and no subshell;"
-    " run a test script by its path relative to the worktree, such as sh tests/name_test.sh"
+    "commands: run each from your worktree root without cd, not even into one of its folders; no time and no"
+    " subshell; run a test script by its path relative to the worktree, such as sh tests/name_test.sh, and one"
+    " that must run in its own folder as sh -c 'cd tests && sh name_test.sh'"
 )
 
 

@@ -906,6 +906,7 @@ def test_the_hands_bash_hook_starts_deckhand_only_for_a_hand_and_never_blocks_on
 
 
 SPIKE_TESTS = 'cd /tmp && sh {w}/tests/about_test.sh; echo "about rc=$?"; sh {w}/tests/coracle_test.sh'
+STALLED = 'cd tests && sh about_test.sh; echo "about exit=$?"; ./about_test.sh; echo "direct about exit=$?"'
 
 
 @pytest.fixture
@@ -953,16 +954,42 @@ def test_a_hand_that_cds_out_of_its_worktree_is_told_to_stay(monkeypatch, capsys
 @pytest.mark.parametrize(
     "command,at",
     [
+        (STALLED, "."),
         ('cd tests && for f in *.sh; do sh "$f"; done', "."),
         ("cd {w}/tests && sh about_test.sh", "."),
-        ("cd .. && ls", "tests"),
-        ("cd tests && cd ..", "."),
-        ("cd tests && sh x.sh && cd ..", "."),
-        ("cd {w}/tests; cd ..", "."),
-        ("sh tests/about_test.sh; echo cd /tmp", "."),
-        ("git log --format='cd /tmp'", "."),
+        ('cd tests && echo "x=1"', "."),
+        ("pushd tests && ls", "."),
+        ("cd tests && cd .. && cd tests", "."),
+        ("cd ..", "tests/sub"),
+        ('cd "$PWD/tests" && echo "x=1"', "."),
         ('cd "$TMPDIR" && ls', "."),
         ("cd - && ls", "."),
+        ("cd . && ls", "."),
+        ("echo ====; cd {w} && ls -R | head -50", "."),
+        ("cd tests && cd ..", "."),
+        ("cd {w}/tests; cd ..", "."),
+    ],
+)
+def test_a_hand_cd_inside_its_worktree_is_told_to_name_paths(monkeypatch, capsys, worktree, command, at):
+    (worktree / "tests" / "sub").mkdir()
+    assert run(monkeypatch, ["bash"], hand_bash(command.format(w=worktree), worktree / at)) == 0
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert (out["hookEventName"], out["permissionDecision"]) == ("PreToolUse", "deny")
+    assert str(worktree) in out["permissionDecisionReason"]
+    assert "sh tests/" in out["permissionDecisionReason"]
+    assert "sh -c 'cd tests && sh name_test.sh'" in out["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    "command,at",
+    [
+        ("cd .. && ls", "tests"),
+        ("sh tests/about_test.sh; echo cd /tmp", "."),
+        ("git log --format='cd /tmp'", "."),
+        ("cd {w} && ls", "tests"),
+        ("cd {w}/tests/.. && ls", "tests/sub"),
+        ('for t in tests/*_test.sh; do sh "$t"; echo "exit=$?"; done', "."),
+        ("sh -c 'cd tests && sh about_test.sh'", "."),
         ("cat <<EOF\ncd /tmp\nEOF", "."),
         ("cat <<-'EOF'\n\tcd /tmp\n\tEOF\nls", "."),
         ("cat <<\\EOF\ncd /tmp\nEOF", "."),

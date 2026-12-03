@@ -29,8 +29,9 @@ BASH_DENIED = (
 # Quoted text is printable ASCII, and double quotes also leave out $ ` \ ! since bash expands them there.
 BARE = re.compile(r"""deckhand(?: +(?:[A-Za-z0-9_./:=@,+%-]+|'[ -&(-~]*'|"[ #%-\[\]-_a-~]*"))*""")
 AWAY = (
-    "a hand's shell stays in its worktree, {}: run the command from there without cd,"
-    " and a test script by its path relative to the worktree, such as sh tests/name_test.sh"
+    "a hand's shell starts and ends each command at its worktree root, {}: run the command from there without cd,"
+    ' a test script by its path relative to the worktree, such as sh tests/name_test.sh; echo "exit=$?",'
+    " and one that must run in its own folder as sh -c 'cd tests && sh name_test.sh'"
 )
 # A newline ends a command as ; does, so it splits the line too.
 SEPARATORS = frozenset(";|&()\n")
@@ -172,25 +173,30 @@ def _cd_targets(command: str) -> list[str]:
     return targets
 
 
-# Each cd moves the shell for the next, so the chain is followed from the hook's cwd.
-def _leaves(targets: list[str], cwd: Path, worktree: Path) -> bool:
+# Claude Code prompts on some commands with any cd in them, so a cd only brings a shell back to its root.
+def _strays(targets: list[str], cwd: Path, worktree: Path) -> bool:
+    root = worktree.resolve()
+    if not targets:
+        return False
+    if sandbox._key(cwd.resolve()) == sandbox._key(root):
+        return True
     for target in targets:
-        # An expansion or the previous directory cannot be resolved here, so the rest is left to the prompt.
+        # An expansion or the previous directory cannot be resolved here, and Claude Code prompts on it too.
         if "$" in target or "`" in target or target == "-":
-            return False
-        cwd = (cwd / Path(target).expanduser()).resolve()
-        if not sandbox._holds(worktree.resolve(), cwd):
             return True
-    return False
+        cwd = (cwd / Path(target).expanduser()).resolve()
+        if not sandbox._holds(root, cwd):
+            return True
+    return sandbox._key(cwd) != sandbox._key(root)
 
 
-# A hand that cds out of its worktree stalls on a prompt nobody watches, so it is told to stay instead.
+# A hand whose cd strays stalls on a prompt nobody watches, so it is told to name paths from its root instead.
 def _check_hand_bash(hook_input: dict) -> None:
     worktree, command = os.environ.get("DECKHAND_WORKTREE"), (hook_input.get("tool_input") or {}).get("command")
     if not worktree or not isinstance(command, str):
         return
     cwd = Path(str(hook_input.get("cwd") or worktree))
-    if _leaves(_cd_targets(command), cwd, Path(worktree)):
+    if _strays(_cd_targets(command), cwd, Path(worktree)):
         _pre_tool_denial(AWAY.format(worktree))
 
 
