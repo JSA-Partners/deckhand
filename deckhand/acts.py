@@ -185,7 +185,7 @@ class Acts:
     def _settle(self, action: SettleMerge) -> Said | None:
         key, now = f"{SETTLE}{action.story}", self._now()
         last = (self._state.get(key) or {}).get("at", "")
-        if last and now - datetime.fromisoformat(last) < SETTLE_EVERY:
+        if last and timedelta(0) <= now - datetime.fromisoformat(last) < SETTLE_EVERY:
             return None
         self._state.put(key, {"at": now.isoformat()})
         store = self._app()

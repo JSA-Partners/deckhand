@@ -4,7 +4,7 @@ import json
 import subprocess
 import time
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -1008,6 +1008,21 @@ def test_retire_merge_reads_linear_fresh_through_a_long_lived_cache(rows: LocalS
     held = len(store.writes)
     executor.run(RetireMerge("retire:ACME-1", "s1", "ACME-1"))
     assert len(store.writes) == held
+
+
+def test_settle_merge_asks_again_once_the_clock_steps_back(rows: LocalState, db: Path, tmp_path: Path):
+    store = building()
+    store.assign("s1", ME)
+    signed = {"answer": "Sign off", "by": ME, "repo": "acme/widgets"}
+    store.put_record("s1", Record("sign-off", "s1", "c2:v", "person:s", signed))
+    shell, now = Gh([]), [datetime(2026, 12, 2, 16, 40, tzinfo=UTC)]
+    executor = Acts(rows, LocalRecords(db), lambda: store, shell, now=lambda: now[0])
+    action = SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-orders", tmp_path)
+    executor.run(action)
+    asked = len(shell.calls)
+    now[0] -= timedelta(hours=1)
+    executor.run(action)
+    assert len(shell.calls) > asked
 
 
 def test_settle_merge_names_the_repository_from_the_clone_when_the_sign_off_has_none(
