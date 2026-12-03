@@ -1272,6 +1272,19 @@ def test_a_story_merged_after_the_first_run_still_gets_its_chore_hand(clone: Pat
     assert chores.after_merge_for_person(store.records("s1"), "s1") == []
 
 
+def test_a_failed_chore_launch_keeps_its_line_and_backs_off(clone: Path):
+    rig = Rig(released(CHORES[:1], FakeStore(now=ticking(T + 60))))
+    rig.ready()
+    rig.step()
+    [launch] = [a for a in rig.worker.submitted if isinstance(a, Launch)]
+    rig.worker.finish(launch, "ACME-1: cannot fetch origin")
+    rig.step()
+    rig.sessions()
+    rig.wait(3)
+    assert rig.engine.note() == "ACME-1: cannot fetch origin"
+    assert [a.name for a in rig.worker.submitted if isinstance(a, Launch)] == [NAME]
+
+
 def test_a_first_run_note_keeps_the_linear_failure_and_adds_the_5x_work(clone: Path):
     five_x_clone(clone, worktrees=("acme-7",))
     rig = Rig(building())

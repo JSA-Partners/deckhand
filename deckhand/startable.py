@@ -90,18 +90,18 @@ def launchable(feature: Feature, story: dict, team_records: Mapping[tuple[str, s
     return not cuts.cut_from(team_records, feature.project["id"], story["id"])
 
 
-def _chores(feature: Feature, me: str) -> list[dict]:
+def owing(feature: Feature, me: str) -> list[dict]:
     done = [s for s in feature.live if features.done(s)]
     return [s for s in done if s["assignee"] == me and chores.open_chores(s, feature.records.get(s["id"], []))]
 
 
 # A released feature only ever starts a hand for its own after-merge items, so its build order is never read.
 def after_merge(feature: Feature, me: str, clones: Mapping[str, Path]) -> list[Work]:
-    return [Work(s, AFTER, clone) for s in _chores(feature, me) if (clone := clone_of(s, clones)) is not None]
+    return [Work(s, AFTER, clone) for s in owing(feature, me) if (clone := clone_of(s, clones)) is not None]
 
 
 def cloneless(feature: Feature, me: str, clones: Mapping[str, Path]) -> list[dict]:
-    return [s for s in _chores(feature, me) if clone_of(s, clones) is None]
+    return [s for s in owing(feature, me) if clone_of(s, clones) is None]
 
 
 def launch_of(kind: str) -> str:

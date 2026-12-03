@@ -49,6 +49,7 @@ class Stories:
     finished: frozenset[str]
     mine: frozenset[str]
     wanted: frozenset[str]
+    owing: frozenset[str] = frozenset()
 
 
 def _key(action: Action) -> tuple[str, str, str]:
@@ -161,10 +162,12 @@ def _settled(kind: str, name: str, stories: Stories, short: str = "") -> bool:
         return fleet.hand_name(short) in stories.finished or fleet.hand_name(short) not in stories.wanted
     if kind == RETIRE:
         return fleet.hand_name(short) not in stories.finished
+    # A finished story that still owes its after-merge chores keeps its hand's launch failure.
+    ended = name in stories.finished and name not in stories.owing
     if kind == LAUNCH:
-        return name.startswith(fleet.HAND) and (name in stories.finished or name not in stories.mine)
+        return name.startswith(fleet.HAND) and (ended or name not in stories.mine)
     if kind.startswith(START):
-        return name in stories.finished
+        return ended
     if kind == FINISHED_STOP:
         return name not in stories.finished
     if kind.startswith(STOP) or kind in (REMOVE, FLUSH, SAID, *CLOSES, *MIRRORS):
