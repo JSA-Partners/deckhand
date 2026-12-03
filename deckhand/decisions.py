@@ -19,6 +19,7 @@ from deckhand import (
     review,
     signoff,
     stalls,
+    versions,
 )
 from deckhand.answers import Answer
 from deckhand.questions import Question, as_tool_input, build
@@ -270,7 +271,7 @@ def decide(
             raise Refusal(f"no feature {pending.subject} is left to approve")
         feature = features.load(store, project)
         crew_approves(feature, by)
-        kept = _owner_kept(feature, by, name)
+        kept = _owner_kept(feature, by, name) | versions.approved(store, feature)
     record = Record(
         pending.kind,
         pending.subject,

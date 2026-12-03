@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from deckhand import fleet, queue, review
+from deckhand import fleet, queue, review, versions
 from deckhand.records import Record
 from deckhand.store.state import Message
 
-NUDGE, SYNC = "nudge", "sync"
+NUDGE, SYNC, APPROVAL = "nudge", "sync", "approval"
 PROMPTED = "prompted:"
 ACK = "Then acknowledge with: deckhand mail apply {ref} ack {seq}"
 
@@ -46,6 +46,21 @@ def behind_body() -> str:
 
 def sync_body(merged: dict) -> str:
     return f"{merged['identifier']} merged. Bring main in before your next commit."
+
+
+def approval_body(story: dict, approval: Record) -> str:
+    ref, id = story["identifier"], story["id"]
+    names = approval.data.get(versions.CHANGED, {}).get(id, [])
+    now = approval.data.get(versions.STORIES, {}).get(id, {})
+    shown = [f"- {name}" if name in versions.HASHED else f"- {name}: now {now.get(name) or 'none'}" for name in names]
+    return "\n".join(
+        [
+            f"The person approved the feature again, and what {ref} builds to changed:",
+            *shown,
+            f"Run deckhand build context {ref} again and build to it. A plan saved before this approval no longer"
+            " counts: write it to the change and save it again, and its review starts over.",
+        ]
+    )
 
 
 def prompt(messages: list[Message]) -> str:

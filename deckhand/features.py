@@ -244,17 +244,19 @@ def feature_records(held: list[list[Record]]) -> dict[tuple[str, str], Record]:
 
 
 # A story reassigned mid-build starts its plan, review and sign-off again; a finished one keeps those its merge used.
-def owned(story: dict, records: list[Record]) -> list[Record]:
+def owned(story: dict, records: list[Record], approval: Record | None = None) -> list[Record]:
     if finished(story):
         return records
-    return claims.of_tenure(implplan.owned(signoff.by_owner(records, story["assignee"]), story["assignee"]))
+    held = claims.of_tenure(implplan.owned(signoff.by_owner(records, story["assignee"]), story["assignee"]))
+    return implplan.of_approval(held, story["id"], approval)
 
 
 def refreshed(feature: Feature, records: dict[str, list[Record]]) -> Feature:
     stories = {s["id"]: s for s in feature.stories}
-    records = {id: owned(stories[id], found) if id in stories else found for id, found in records.items()}
-    own = [found for id, found in records.items() if id in stories]
-    return replace(feature, records=records, shared=feature_records([list(feature.shared.values()), *own]))
+    held = feature_records([list(feature.shared.values()), *(found for id, found in records.items() if id in stories)])
+    approval = held.get((APPROVAL, feature.project["id"]))
+    records = {id: owned(stories[id], found, approval) if id in stories else found for id, found in records.items()}
+    return replace(feature, records=records, shared=held)
 
 
 def read_stories(store: Store, issues: list[dict]) -> tuple[list[dict], dict[str, list[Record]]]:
@@ -281,6 +283,7 @@ def load(store: Store, project: dict) -> Feature:
     stories, records = read_stories(store, store.project_issues(project["id"]))
     archived = [id for id in store.archived_issues(project["id"]) if id not in records]
     held = feature_records([*records.values(), *(store.records(id) for id in archived)])
+    records = {s["id"]: owned(s, records[s["id"]], held.get((APPROVAL, project["id"]))) for s in stories}
     feature = Feature(project, stories, records, shared=held, issues=frozenset([*records, *archived]))
     if phase(feature) is not Phase.RELEASED:
         feature.version = versions.feature_version(store, feature)

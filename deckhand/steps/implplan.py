@@ -62,7 +62,12 @@ class ImplPlan(StoryStep):
         if failures:
             raise Refusal("the plan fails its checks: " + "; ".join(failures))
         ops.ensure_document(store, story["id"], implplan.PURPOSE, story["id"], TITLE, plan_text)
-        data = manifest | {implplan.OWNER: story["assignee"]} | claims.stamp(at.records)
+        data = (
+            manifest
+            | {implplan.OWNER: story["assignee"]}
+            | claims.stamp(at.records)
+            | implplan.stamp(at.feature, story)
+        )
         record = Record(implplan.PURPOSE, story["id"], implplan.version(plan, manifest), "agent:implplan", data)
         ops.ensure_record(store, story["id"], record)
         review.save_text(answers.state_dir(), story["id"], record.version, plan_text)

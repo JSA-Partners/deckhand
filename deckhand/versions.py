@@ -170,3 +170,56 @@ def version_for(store: Store, feature: Feature, kind: str, subject: str) -> str:
 
 def current(store: Store, feature: Feature, record: Record) -> bool:
     return record.version == version_for(store, feature, record.kind, record.subject)
+
+
+STORIES, CHANGED = "stories", "changed"
+PROOF = {True: "Lean", False: "no Lean proof", None: ""}
+HASHED = (
+    "Contract",
+    "Examples",
+    "Invariants",
+    "scope",
+    "state chart",
+    "model",
+    "decisions",
+    "after merge",
+    "depends on",
+)
+
+
+def _short(text: str) -> str:
+    return content_hash(text)[:12]
+
+
+# What a story's hand builds to, by name, so a re-approval can say which part moved and leave the rest alone.
+def story_parts(store: Store, feature: Feature, story: dict, sections: list[str]) -> dict[str, str]:
+    from deckhand import models
+
+    records, id = feature.records.get(story["id"], []), story["id"]
+    level, model = tier(records, id), models.held(records, id)
+    items = [json.dumps(found, sort_keys=True) for found in (expected_items(records), after_merge(records))]
+    hashed = [*sections, story_text_version(story), chart(records, id), model.version if model else "", *items]
+    hashed.append(json.dumps(blockers(store, feature, story)))
+    said = lean(records, id) if algorithm(records, id) else None
+    named = dict(zip(HASHED, map(_short, hashed), strict=True))
+    return {"tier": level.label if level else "", "proof": PROOF[said]} | named
+
+
+def approved(store: Store, feature: Feature) -> dict:
+    sections = [planning.section(store, feature, name) or "" for name in HASHED[:3]]
+    parts = {s["id"]: story_parts(store, feature, s, sections) for s in feature.live}
+    held = feature.approval.data.get(STORIES) if feature.approval is not None else None
+    before = held if isinstance(held, dict) else {}
+    changed = {
+        id: [name for name in now if before[id].get(name) != now[name]]
+        for id, now in parts.items()
+        if isinstance(before.get(id), dict)
+    }
+    moved = {id: names for id, names in changed.items() if names}
+    return ({STORIES: parts} if parts else {}) | ({CHANGED: moved} if moved else {})
+
+
+def approved_stamp(approval: Record | None, story: str) -> str | None:
+    held = approval.data.get(STORIES) if approval is not None else None
+    parts = held.get(story) if isinstance(held, dict) else None
+    return _short(json.dumps(parts, sort_keys=True)) if isinstance(parts, dict) else None

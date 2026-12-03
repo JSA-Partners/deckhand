@@ -48,7 +48,7 @@ from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 from tests.test_chores import released as chores_released
 from tests.test_clock import budgeted
-from tests.test_feature_approval import approve_everything, mapped, reviewed, setup
+from tests.test_feature_approval import approve_everything, mapped, reviewed, setup, taken
 from tests.test_implplan import manifest
 from tests.test_queue import alpha, started
 from tests.test_sections import sample
@@ -1466,3 +1466,19 @@ def test_a_spike_box_finds_its_feature_by_the_spikes_key(state: Path, capsys):
     assert timed.data["project"] == P1
     with pytest.raises(Refusal, match="^no spike k9 was asked in an open feature you plan$"):
         Decide(store).context(["spike-box", "k9", *TEAM, "--json"])
+
+
+def test_a_reapproval_records_what_it_changed_for_each_story(state: Path, capsys):
+    store = approved_ready()
+    for story in ("s1", "s2"):
+        taken(store, story)
+    asked_approval(store, capsys, state, "Approve")
+    first = features.open_feature(store, "ACME")
+    assert first is not None and first.approval is not None
+    assert sorted(first.approval.data["stories"]) == ["s1", "s2"]
+    store.set_issue_text("s1", "Orders by email", "Outcome: an order is placed.")
+    reviewed(store)
+    asked_approval(store, capsys, state, "Approve")
+    again = features.open_feature(store, "ACME")
+    assert again is not None and again.approval is not None and not again.reapproval_due
+    assert again.approval.data["changed"] == {"s1": ["scope"]}

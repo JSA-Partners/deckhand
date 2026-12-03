@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+from typing import TYPE_CHECKING
 
-from deckhand import claims, versions
+from deckhand import claims, review, versions
 from deckhand.records import Record
 from deckhand.step import Refusal
 
+if TYPE_CHECKING:
+    from deckhand.features import Feature
+
 PURPOSE = "implplan"
 OWNER = "owner"
+APPROVED = "approved"
 CHANGES = ("create", "modify")
 SHAPE = {
     "files": 'a list of {"path", "change"}, change is create or modify',
@@ -116,7 +121,7 @@ def plan_checks(manifest: dict, paths_at_base: set[str]) -> list[str]:
 
 
 def version(plan: bytes, manifest: dict) -> str:
-    planned = {name: value for name, value in manifest.items() if name not in (OWNER, claims.TENURE)}
+    planned = {name: value for name, value in manifest.items() if name not in (OWNER, claims.TENURE, APPROVED)}
     canonical = json.dumps(planned, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(plan + b"\0" + canonical).hexdigest()
 
@@ -127,3 +132,20 @@ def owned(records: list[Record], assignee: str | None) -> list[Record]:
 
 def held(records: list[Record], story: dict) -> Record | None:
     return versions.held(owned(records, story["assignee"]), PURPOSE, story["id"])
+
+
+def stamp(feature: Feature | None, story: dict | None) -> dict:
+    held = versions.approved_stamp(feature.approval, story["id"]) if feature and story else None
+    return {APPROVED: held} if held else {}
+
+
+# A plan, or a round of its review, saved before an approval that changed its story never counts; unstamped ones do.
+def of_approval(records: list[Record], story: str, approval: Record | None) -> list[Record]:
+    held = versions.approved_stamp(approval, story)
+    rounds = f"{story}:plan"
+
+    def stale(record: Record) -> bool:
+        planned = record.kind == PURPOSE or (record.kind == review.KIND and record.subject.rsplit(":", 1)[0] == rounds)
+        return planned and record.data.get(APPROVED) not in (None, held)
+
+    return records if held is None else [r for r in records if not stale(r)]

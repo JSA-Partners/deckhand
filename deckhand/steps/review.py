@@ -292,7 +292,8 @@ class Review(StoryStep):
             ordered = review.ordered(found)
             record = review.round_record(owner, subject.stage, plan, target.hash, ordered, target.head, carried)
         if subject.story is not None:
-            record = replace(record, data=record.data | claims.stamp(subject.records))
+            planned = implplan.stamp(subject.feature, subject.story) if subject.stage == "plan" else {}
+            record = replace(record, data=record.data | claims.stamp(subject.records) | planned)
         for story in subject.stories:
             ops.ensure_record(store, story, record)
         _share(store, subject)

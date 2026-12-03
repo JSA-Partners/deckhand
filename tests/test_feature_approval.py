@@ -613,3 +613,46 @@ def test_the_skeletons_read_the_dependencies_once_and_only_for_a_tier_three_stor
     mapped(store, "s2", "concurrency", CHART)
     features.approval_gaps(store, "ACME", load(store))
     assert read == [P1]
+
+
+def approved(store: FakeStore, nonce: str = "n1") -> None:
+    feature = load(store)
+    data = {"answer": "Approve", "nonce": nonce} | versions.approved(store, feature)
+    record = Record(features.APPROVAL, P1, feature.version, "person:s", data)
+    ops.ensure_record(store, features.anchor(store, feature)["id"], record)
+
+
+def test_an_approval_holds_what_each_story_builds_to():
+    store = ready_with_an_algorithm_story()
+    decided(store, "lean", "s1", "Not needed", ["s1"])
+    approved(store)
+    held = load(store).approval
+    assert held is not None and "changed" not in held.data
+    assert held.data["stories"]["s1"]["proof"] == "no Lean proof"
+    assert held.data["stories"]["s2"]["proof"] == ""
+    assert held.data["stories"]["s1"]["tier"] == "None of these"
+
+
+def test_a_reapproval_names_what_changed_for_the_story_it_changed():
+    store = ready_with_an_algorithm_story()
+    decided(store, "lean", "s1", "Not needed", ["s1"])
+    approved(store)
+    decided(store, "lean", "s1", "Prove it in Lean", ["s1"])
+    approved(store)
+    held = load(store).approval
+    assert held is not None and held.data["changed"] == {"s1": ["proof"]}
+
+
+def test_a_contract_change_reaches_every_story_and_a_frame_change_none():
+    store = ready_with_an_algorithm_story()
+    decided(store, "lean", "s1", "Not needed", ["s1"])
+    approved(store)
+    planning.save_section(store, load(store), "Frame", "A wider frame.", False)
+    assert load(store).reapproval_due
+    approved(store)
+    held = load(store).approval
+    assert held is not None and "changed" not in held.data
+    planning.save_section(store, load(store), "Contract", "An order is placed once.", False)
+    approved(store)
+    held = load(store).approval
+    assert held is not None and held.data["changed"] == {"s1": ["Contract"], "s2": ["Contract"]}

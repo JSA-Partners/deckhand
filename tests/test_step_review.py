@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, asks, claims, features, planning, review, review_gaps
+from deckhand import answers, asks, claims, features, implplan, planning, review, review_gaps, versions
 from deckhand.features import FEATURE_LABEL
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -18,7 +18,17 @@ from deckhand.steps.implplan import ImplPlan
 from deckhand.steps.review import FeatureReview, Review
 from deckhand.store.fake import FakeStore
 from tests import origin
-from tests.test_feature_approval import P1, approve_everything, decided, load, mapped, reapprove, setup
+from tests.test_feature_approval import (
+    P1,
+    approve_everything,
+    approved,
+    decided,
+    load,
+    mapped,
+    ready_with_an_algorithm_story,
+    reapprove,
+    setup,
+)
 from tests.test_implplan import BASE, Git, manifest, repo
 from tests.times import without_times
 
@@ -844,3 +854,45 @@ def test_the_feature_review_with_two_features_open_takes_the_project(state: Path
     first = shown(FeatureReview(store), capsys, "--project", P1)
     alpha = features.of_project(store, "ACME", P1)
     assert first["target_hash"] == review.content_hash(features.review_text(store, alpha) or "")
+
+
+def submitted(store: FakeStore, tmp_path: Path, repo: Path, ref: str, text: str = PLAN) -> None:
+    plan, found = tmp_path / f"{ref}-plan.md", tmp_path / f"{ref}-manifest.json"
+    plan.write_text(text)
+    found.write_text(json.dumps(manifest()))
+    ImplPlan(store, Git(BASE), repo).apply([ref, *TEAM, "--plan", str(plan), "--manifest", str(found)])
+
+
+def held_plan(store: FakeStore, story: str) -> Record | None:
+    feature = load(store)
+    return implplan.held(feature.records[story], features.story(store, feature, story))
+
+
+# The live order: plan, review, the person turns Lean on, plan again, then approves the feature again.
+def test_a_reapproval_that_changed_the_story_sends_its_plan_back_to_a_whole_review(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready_with_an_algorithm_story()
+    decided(store, "lean", "s1", "Not needed", ["s1"])
+    approved(store)
+    step = Review(store, Git(BASE), repo)
+    submitted(store, tmp_path, repo, "s1")
+    submitted(store, tmp_path, repo, "s2")
+    record_round(step, tmp_path)
+    decided(store, "lean", "s1", "Prove it in Lean", ["s1"])
+    submitted(store, tmp_path, repo, "s1", PLAN + "- [ ] count the lines\n")
+    record_round(step, tmp_path)
+    assert held_plan(store, "s1") is not None
+    kept = held_plan(store, "s2")
+    approved(store)
+    assert held_plan(store, "s1") is None
+    assert held_plan(store, "s2") == kept
+    with pytest.raises(Refusal, match="has no implementation plan saved"):
+        target_of(step)
+    submitted(store, tmp_path, repo, "s1", PLAN + "- [ ] count the lines\n")
+    facts = shown(step, capsys, "s1", "--stage", "plan")
+    assert (facts["round"], facts["scoped"]) == (1, False)
+    stamp = versions.approved_stamp(load(store).approval, "s1")
+    assert held_plan(store, "s1").data[implplan.APPROVED] == stamp
+    record_round(step, tmp_path)
+    assert [r.data[implplan.APPROVED] for r in rounds(store) if r.data.get(implplan.APPROVED) == stamp] != []

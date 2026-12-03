@@ -64,8 +64,18 @@ from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
 from tests.test_crew import joined
 from tests.test_cuts import building as cut_building
-from tests.test_feature_approval import P1, TEAM, approve_everything, mapped, reapprove, setup
+from tests.test_feature_approval import (
+    P1,
+    TEAM,
+    approve_everything,
+    approved,
+    mapped,
+    ready_with_an_algorithm_story,
+    reapprove,
+    setup,
+)
 from tests.test_feature_approval import approved_while_drafting as drafting_approved
+from tests.test_feature_approval import decided as decided_by_person
 from tests.test_implplan import manifest, repo
 from tests.test_mirror import CONTRACT, mapped_stub, named, signed
 from tests.test_queue import asked, waiting
@@ -1711,3 +1721,58 @@ def test_a_signed_story_linear_has_not_finished_is_checked_against_github(tmp_pa
     found = facts(store, clones={"widgets": clone}, policies={clone: Policy("widgets")})
     settles = [a for a in reconcile(found, store) if isinstance(a, SettleMerge)]
     assert settles == [SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-one", clone)]
+
+
+def relean(store: FakeStore) -> FakeStore:
+    store.assign("s1", ME)
+    store.assign("s2", ME)
+    decided_by_person(store, "lean", "s1", "Not needed", ["s1"])
+    approved(store)
+    started(store, "s1")
+    started(store, "s2")
+    decided_by_person(store, "lean", "s1", "Prove it in Lean", ["s1"])
+    approved(store)
+    return store
+
+
+def test_a_reapproval_tells_the_hand_of_each_story_it_changed_once(clone: Path):
+    store = relean(ready_with_an_algorithm_story())
+    sessions = (row("ACME-1", "working", "busy"), row("ACME-2", "working", "busy"))
+    hands = (held("ACME-1"), held("ACME-2", issue="s2"))
+    feature = features.current(store, "ACME")
+    assert feature is not None and feature.approval is not None
+    key = "approved:s1:n1"
+    body = wakes.approval_body(story(store, "ACME-1"), feature.approval)
+    assert "- proof: now Lean\n" in body
+    expected = [Post("hand-ACME-1", key, wakes.APPROVAL, body, "s1", None)]
+    assert reconcile(facts(store, *sessions, hands=hands, cap=2), store) == expected
+    assert reconcile(facts(store, *sessions, hands=hands, cap=2, posted=frozenset({key})), store) == []
+
+
+def test_a_hand_started_after_the_reapproval_is_not_told(clone: Path):
+    store = relean(ready_with_an_algorithm_story())
+    started(store, "s1")
+    sessions = (row("ACME-1", "working", "busy"), row("ACME-2", "working", "busy"))
+    hands = (held("ACME-1"), held("ACME-2", issue="s2"))
+    assert reconcile(facts(store, *sessions, hands=hands, cap=2), store) == []
+
+
+def test_each_reapproval_of_a_lean_flip_and_back_tells_the_hand(clone: Path):
+    store = relean(ready_with_an_algorithm_story())
+    sessions = (row("ACME-1", "working", "busy"), row("ACME-2", "working", "busy"))
+    hands = (held("ACME-1"), held("ACME-2", issue="s2"))
+    posted: set[str] = set()
+    for answer, nonce in (("Not needed", "n2"), ("Prove it in Lean", "n3")):
+        posted |= {
+            a.key for a in reconcile(facts(store, *sessions, hands=hands, cap=2, posted=frozenset(posted)), store)
+        }
+        decided_by_person(store, "lean", "s1", answer, ["s1"])
+        approved(store, nonce)
+    posted |= {a.key for a in reconcile(facts(store, *sessions, hands=hands, cap=2, posted=frozenset(posted)), store)}
+    assert posted == {"approved:s1:n1", "approved:s1:n2", "approved:s1:n3"}
+
+
+def test_a_story_with_no_hand_row_gets_no_approval_post(clone: Path):
+    store = relean(ready_with_an_algorithm_story())
+    sessions = (row("ACME-1", "working", "busy"), row("ACME-2", "working", "busy"))
+    assert [a for a in reconcile(facts(store, *sessions, cap=2), store) if isinstance(a, Post)] == []
