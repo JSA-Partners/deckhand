@@ -153,14 +153,13 @@ def _slots(status: dict) -> tuple[int, int]:
 
 
 def _facts(status: dict, g: Glyphs) -> tuple[str, ...]:
-    budget = status.get("budget")
-    used, days = _number(budget, "days_used"), _number(budget, "budget_days")
-    late = ", past its deadline" if isinstance(budget, dict) and budget.get("over") is True else ""
-    day = f"day {used} of {days}{late}" if used is not None and days is not None else ""
     chores = _number(status, "chores")
     held = chores_line(chores) if chores else ""
-    named = tuple(brief.feature_lines(status, g)) or (_clean(status, "feature"),)
-    return tuple(part for part in (*named, day, held) if part)
+    named = tuple(brief.feature_lines(status, g, current=True)) or (
+        _clean(status, "feature"),
+        brief.day(status.get("budget")),
+    )
+    return tuple(part for part in (*named, held) if part)
 
 
 def _stale(status: dict, since: float | None) -> str:

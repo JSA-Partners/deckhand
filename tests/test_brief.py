@@ -285,6 +285,26 @@ def test_a_feature_past_its_deadline_says_so():
     assert found[-1].endswith(" · slots 1/2 · Alpha day 9 of 7, past its deadline")
 
 
+def test_every_open_feature_shows_its_own_day_count():
+    other = feature("Beta", "Sam") | {"budget": budget(feature="Beta", project="p2", days_used=8, over=True)}
+    mine = feature("Alpha", "Pat") | {"budget": budget()}
+    found = lines(brief.text(held([], features=[mine, other]), NOW, brief.UNICODE))
+    assert found[-3].endswith(" · Alpha day 4 of 7")
+    assert found[-2:] == ["Alpha, owned by Pat", "Beta, owned by Sam · day 8 of 7, past its deadline"]
+
+
+def test_a_second_feature_shows_its_day_count_with_no_owner():
+    other = feature("Beta", None) | {"budget": budget(feature="Beta", project="p2", days_used=2)}
+    found = lines(brief.text(held([], features=[feature("Alpha", None), other]), NOW, brief.UNICODE))
+    assert found[-2:] == ["Alpha", "Beta · day 2 of 7"]
+
+
+def test_a_second_features_budget_read_from_linears_dates_is_noted():
+    other = feature("Beta", "Sam") | {"budget": budget(feature="Beta", project="p2", recorded=False)}
+    found = lines(brief.text(held([], features=[feature("Alpha", "Pat"), other]), NOW, brief.UNICODE))
+    assert "the budget of Beta is not recorded; read from Linear's dates" in found
+
+
 def test_a_budget_read_from_linears_dates_is_noted():
     found = lines(brief.text(held([], budget=budget(recorded=False)), NOW, brief.UNICODE))
     assert found[-1] == "the budget of Alpha is not recorded; read from Linear's dates"

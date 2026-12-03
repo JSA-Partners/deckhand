@@ -130,13 +130,28 @@ def _top(items: list[dict], stories: list[dict], now: float, g: Glyphs) -> str:
     return line
 
 
-def feature_lines(status: dict, g: Glyphs) -> list[str]:
-    lines, shown = [], False
+def day(budget: object) -> str:
+    if not isinstance(budget, dict) or budget.get("days_used") is None or budget.get("budget_days") is None:
+        return ""
+    late = ", past its deadline" if budget.get("over") is True else ""
+    return f"day {budget['days_used']} of {budget['budget_days']}{late}"
+
+
+def _project(budget: object) -> object:
+    return budget.get("project") if isinstance(budget, dict) else None
+
+
+# The quiet line names the current feature's day, so its own line repeats it only when asked.
+def feature_lines(status: dict, g: Glyphs, current: bool = False) -> list[str]:
+    lines, shown, primary = [], False, _project(status.get("budget"))
     for found in standing.dicts(status, "features"):
         name, owner, waiting = (clean(standing.text(found, key)) for key in ("name", "owner", "waiting_on"))
-        shown = shown or bool(owner or waiting)
-        parts = [f"{name}, owned by {owner}" if owner else name]
-        lines.append(g.sep.join(parts + ([f"waiting on {waiting}"] if waiting else [])))
+        budget = found.get("budget")
+        other = _project(budget) != primary
+        days = day(budget) if current or other else ""
+        shown = shown or bool(owner or waiting or (days and other))
+        parts = [f"{name}, owned by {owner}" if owner else name, days, f"waiting on {waiting}" if waiting else ""]
+        lines.append(g.sep.join(part for part in parts if part))
     return lines if shown else []
 
 
@@ -159,10 +174,10 @@ def drift_lines(status: dict) -> list[str]:
 
 
 def _unrecorded(status: dict) -> list[str]:
-    budget = status.get("budget")
-    if not isinstance(budget, dict) or budget.get("recorded") is not False:
-        return []
-    return [f"the budget of {clean(standing.text(budget, 'feature'))} is not recorded; read from Linear's dates"]
+    budgets = [status.get("budget"), *(found.get("budget") for found in standing.dicts(status, "features"))]
+    named = {_project(b): b for b in budgets if isinstance(b, dict) and b.get("recorded") is False}
+    unread = "is not recorded; read from Linear's dates"
+    return [f"the budget of {clean(standing.text(b, 'feature'))} {unread}" for b in named.values()]
 
 
 def _quiet(status: dict, now: float, g: Glyphs) -> str:
@@ -176,8 +191,7 @@ def _quiet(status: dict, now: float, g: Glyphs) -> str:
     parts.append(f"slots {status['slots']['used']}/{status['slots']['cap']}")
     budget = status.get("budget")
     if budget:
-        late = ", past its deadline" if budget.get("over") is True else ""
-        parts.append(f"{clean(budget['feature'])} day {budget['days_used']} of {budget['budget_days']}{late}")
+        parts.append(f"{clean(budget['feature'])} {day(budget)}")
     elif status.get("feature"):
         parts.append(clean(status["feature"]))
     return g.sep.join(parts)
