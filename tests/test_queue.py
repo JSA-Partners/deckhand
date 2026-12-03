@@ -721,6 +721,11 @@ def facts(*spiked: str, folded: bool = False) -> str:
     return sections.render("Facts", {"facts": [plain, *named]})
 
 
+def save_facts(store: FakeStore, feature: features.Feature, held: dict) -> None:
+    body = sections.render("Facts", sections.stamped(store, feature, held))
+    planning.save_section(store, feature, "Facts", body, False)
+
+
 def test_a_spike_item_drops_once_facts_names_it_after_the_answer(state: Path):
     store, project, key = spiked(state)
     feature = features.open_feature(store, "ACME")
@@ -731,7 +736,7 @@ def test_a_spike_item_drops_once_facts_names_it_after_the_answer(state: Path):
     [item] = [i for i in waiting(store, me=OTHER) if i.kind == "spike"]
     [doc] = [d for d in store.project_documents(project) if d["id"] == spikes.answer_id(project, key)]
     assert item.next == [doc["url"], queue.FEATURE_SKILL]
-    planning.save_section(store, feature, "Facts", facts(key, folded=True), False)
+    save_facts(store, feature, sections.data(facts(key, folded=True)))
     assert [i for i in waiting(store, me=OTHER) if i.kind == "spike"] == []
 
 
@@ -753,8 +758,7 @@ def test_an_answer_that_lands_after_its_fact_was_verified_stays_until_facts_is_s
     answer(store, project, key)
     assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
     held = sections.data(planning.section(store, feature, "Facts"))
-    held["facts"][1]["verified_by"] = "Its spike found order kept."
-    planning.save_section(store, feature, "Facts", sections.render("Facts", held), False)
+    save_facts(store, feature, held)
     assert [i for i in waiting(store, me=OTHER) if i.kind == "spike"] == []
 
 
@@ -925,8 +929,8 @@ def test_an_early_linked_spike_stays_unread_through_an_unrelated_facts_save(stat
     answer(store, project, second, "Spike: " + other)
     extra = {"fact": "Refunds exist.", "verified_by": "Read refunds.py.", "spike": None}
     held = sections.data(planning.section(store, feature, "Facts"))
-    planning.save_section(store, feature, "Facts", sections.render("Facts", {"facts": [*held["facts"], extra]}), False)
+    save_facts(store, feature, {"facts": [*held["facts"], extra]})
     assert sorted(i.ref for i in waiting(store, me=OTHER) if i.kind == "spike") == sorted([key, second])
     held["facts"][2]["verified_by"] = "Its spike found nothing dropped."
-    planning.save_section(store, feature, "Facts", sections.render("Facts", held), False)
+    save_facts(store, feature, held)
     assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]

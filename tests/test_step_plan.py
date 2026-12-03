@@ -34,7 +34,8 @@ def test_plan_context_lists_and_prints_answered_spikes(capsys: pytest.CaptureFix
     assert capsys.readouterr().out.endswith(f"answered spikes:\n{key} Spike: Does the queue keep order?, unread\n")
     feature = features.open_feature(store, KEY)
     fact = {"fact": "The queue keeps order.", "verified_by": "Its spike ran it twice.", "spike": key}
-    planning.save_section(store, feature, "Facts", sections.render("Facts", {"facts": [fact]}), False)
+    taken = sections.stamped(store, feature, {"facts": [fact]})
+    planning.save_section(store, feature, "Facts", sections.render("Facts", taken), False)
     plan.context(["--team-key", KEY])
     assert capsys.readouterr().out.endswith(f"answered spikes:\n{key} Spike: Does the queue keep order?\n")
     plan.context(["spike", key, "--team-key", KEY])
@@ -219,3 +220,43 @@ def test_a_fact_resting_on_a_stopped_spike_may_be_verified_another_way(tmp_path:
     path.write_text(json.dumps(facts))
     Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY])
     assert planning.section(store, features.open_feature(store, KEY), "Facts") is not None
+
+
+def apply_facts(store, tmp_path: Path, key: str, verified_by: str | None) -> None:
+    facts = {"facts": [{"fact": "the queue keeps order", "verified_by": verified_by, "spike": key}]}
+    path = tmp_path / "facts.json"
+    path.write_text(json.dumps(facts))
+    Plan(store).apply(["Facts", "--file", str(path), "--team-key", KEY])
+
+
+def test_a_spike_reads_as_read_once_facts_takes_its_answer_though_linear_keeps_the_facts_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    store = feature_store()
+    key = spikes.key(P1, "Does the queue keep order?")
+    question = spikes.question_path(answers.state_dir(), key)
+    question.parent.mkdir(parents=True)
+    question.write_text("Does the queue keep order?")
+    apply_facts(store, tmp_path, key, None)
+    answered(store)
+    feature = features.open_feature(store, KEY)
+    assert sections.unread(store, feature) == {key}
+    apply_facts(store, tmp_path, key, "Its spike ran it twice.")
+    assert sections.unread(store, feature) == set()
+    store.writes.clear()
+    apply_facts(store, tmp_path, key, "Its spike ran it twice.")
+    assert store.writes == []
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path / "another-machine"))
+    assert sections.unread(store, feature) == set()
+
+
+def test_an_answer_rewritten_after_facts_took_it_reads_as_unread_until_facts_is_saved_again(tmp_path: Path):
+    store = feature_store()
+    key = answered(store)
+    apply_facts(store, tmp_path, key, "Its spike ran it twice.")
+    feature = features.open_feature(store, KEY)
+    assert sections.unread(store, feature) == set()
+    answered(store, "No, it reorders under load.")
+    assert sections.unread(store, feature) == {key}
+    apply_facts(store, tmp_path, key, "Its spike ran it twice.")
+    assert sections.unread(store, feature) == set()

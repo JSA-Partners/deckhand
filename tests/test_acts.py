@@ -65,7 +65,6 @@ from tests.shell import Shell, World, row
 from tests.test_chores import released
 from tests.test_feature_approval import P1
 from tests.test_mirror import CONTRACT, named
-from tests.test_planning import LATER
 from tests.test_reconcile import story
 from tests.test_shared import PROJECT, STORY, A, Flaky, approval, creates, legacy, team
 from tests.test_step_hand import ME, building, clone, state
@@ -760,18 +759,19 @@ def test_a_failed_attach_leaves_no_digest_and_is_due_next_read(rows: LocalState,
     assert first in mirror.due(feature, CONTRACT, done, ME)
 
 
-def drafted_sections(store: FakeStore) -> None:
+def drafted_sections(store: FakeStore) -> tuple[tuple[str, str], ...]:
     feature = features.load(store, store.project(P1))
     for name in ("Frame", "Contract"):
         planning.save_section(store, feature, name, f"The {name}.", name == "Frame")
+    return tuple(sorted(planning.digests(store, feature).items()))
 
 
 def test_a_mark_reads_once_rewrites_only_drafted_sections_then_its_digest(rows: LocalState, db: Path):
     app = FakeStore()
     app.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
-    drafted_sections(app)
+    approved = drafted_sections(app)
     app.writes.clear()
-    mark = MarkApproved(f"mirror:{P1}", f"mirror:{P1}:approved", "d1", P1, "Ada", LATER)
+    mark = MarkApproved(f"mirror:{P1}", f"mirror:{P1}:approved", "d1", P1, "Ada", approved)
     counting = CountingStore(app)
     assert Acts(rows, LocalRecords(db), lambda: app, Shell(), app=lambda: counting).run(mark) is None
     assert counting.calls == {"project_documents": 1, "put_document": 1}
@@ -808,9 +808,9 @@ def test_a_failed_mark_leaves_no_digest(rows: LocalState, db: Path, monkeypatch:
 
     app = FakeStore()
     app.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
-    drafted_sections(app)
+    approved = drafted_sections(app)
     monkeypatch.setattr(app, "put_document", down)
-    mark = MarkApproved(f"mirror:{P1}", f"mirror:{P1}:approved", "d1", P1, "Ada", LATER)
+    mark = MarkApproved(f"mirror:{P1}", f"mirror:{P1}:approved", "d1", P1, "Ada", approved)
     line = Acts(rows, LocalRecords(db), lambda: app, Shell(), app=lambda: app).run(mark)
     assert line == f"mirror:{P1}: network: Linear is unreachable"
     assert rows.keyed(mirror.PREFIX) == {}

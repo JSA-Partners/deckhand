@@ -184,7 +184,9 @@ class FakeStore(Store):
         return sorted(self._repositories.get(team, []))
 
     def put_document(self, id: str, parent: str, title: str, body: str, project: bool = False) -> None:
-        self._documents[id] = {"id": id, "parent": parent, "title": title, "body": body, "at": self._now()}
+        held = self._documents.get(id)
+        at = held["at"] if held else self._now()
+        self._documents[id] = {"id": id, "parent": parent, "title": title, "body": body, "at": at}
         self._wrote("put_document", id)
 
     def document(self, id: str) -> dict | None:

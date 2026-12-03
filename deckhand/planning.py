@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from deckhand import ops
+from deckhand.records import content_hash
 from deckhand.step import Refusal
 from deckhand.store import Store
 
@@ -61,11 +63,6 @@ def provenance(store: Store, feature: Feature, name: str) -> str | None:
     return _split(found["body"])[0] if found else None
 
 
-def saved_at(store: Store, feature: Feature, name: str) -> str | None:
-    found = document(store, feature, name)
-    return found["at"] if found else None
-
-
 def next_section(store: Store, feature: Feature) -> str | None:
     for name in SECTIONS:
         if section(store, feature, name) is None:
@@ -73,12 +70,16 @@ def next_section(store: Store, feature: Feature) -> str | None:
     return None if feature.stories else STORY_MAP
 
 
-# A section saved after the approval is left drafted: the approval did not see it.
-def mark_project(store: Store, project: str, name: str, approved_at: str) -> None:
+def digests(store: Store, feature: Feature) -> dict[str, str]:
+    return {name: content_hash(text) for name in SECTIONS if (text := section(store, feature, name)) is not None}
+
+
+# A section whose text is not the one the approval saw is left drafted; Linear does not move updatedAt on every edit.
+def mark_project(store: Store, project: str, name: str, approved: Mapping[str, str]) -> None:
     held = {d["id"]: d for d in store.project_documents(project)}
     for section_name in SECTIONS:
         id = ops.create_id(project, "section:" + section_name)
         found = held.get(id)
         line, rest = _split(found["body"]) if found else (None, "")
-        if line == DRAFTED and found is not None and found["at"] <= approved_at:
+        if line == DRAFTED and approved.get(section_name) == content_hash(rest):
             store.put_document(id, project, section_name, f"{APPROVED.format(name=name)}\n\n{rest}", True)

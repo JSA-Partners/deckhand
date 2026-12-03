@@ -101,6 +101,7 @@ class Plan:
             answered = {k for d in spikes.answered(store, feature) if (k := spikes.key_of(project, d))}
             waiting = spikes.keys(answers.state_dir(), project) - answered
             running = waiting - timebox.stopped(timebox.held())
-            body = sections.render(name, sections.parse(name, body, waiting | answered, running))
+            held = sections.parse(name, body, waiting | answered, running)
+            body = sections.render(name, sections.stamped(store, feature, held) if name == "Facts" else held)
         planning.save_section(store, feature, name, body, parsed["drafted"])
         print(f"done: saved {name}")

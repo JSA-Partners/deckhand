@@ -266,11 +266,10 @@ def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> 
 
 
 def _mark(store: Store, pending: decisions.Pending, name: str) -> None:
-    held = [
-        r for r in store.records(pending.stories[0]) if r.kind == features.APPROVAL and r.subject == pending.subject
-    ]
-    if held:
-        planning.mark_project(store, pending.subject, name, max(r.at for r in held))
+    project = store.project(pending.subject)
+    feature = features.load(store, project) if project is not None else None
+    if feature is not None and feature.version == pending.version:
+        planning.mark_project(store, pending.subject, name, feature.sections)
 
 
 def _no_flags(kind: str, parsed: dict) -> None:

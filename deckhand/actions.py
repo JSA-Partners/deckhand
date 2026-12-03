@@ -110,7 +110,7 @@ class MarkApproved:
     digest: str
     project: str
     approver: str
-    approved_at: str
+    sections: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True)
