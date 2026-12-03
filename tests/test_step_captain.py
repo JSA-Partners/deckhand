@@ -254,6 +254,19 @@ def test_an_open_chore_in_an_older_released_feature_holds_the_release_line(
     assert output([], capsys).splitlines()[-1] == "ready to release: Beta"
 
 
+def test_another_features_close_item_leaves_the_release_line(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), DAY)
+    gamma = opened_next(store)
+    store.set_project_dates(gamma, "2026-11-23", "2026-11-30")
+    store.set_issue_state("s3", "Done")
+    engine_wrote(store)
+    shown = output([], capsys)
+    assert "Alpha is closed: 2 planned, 0 discovered, 0 cut, day 1 of 7" in shown
+    assert shown.splitlines()[-1] == "ready to release: Beta"
+
+
 def test_the_json_carries_the_brief_the_engine_and_the_top_item(clone: Path, capsys: pytest.CaptureFixture[str]):
     store = owned()
     asked(store, "s1")

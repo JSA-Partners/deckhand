@@ -7,7 +7,7 @@ import sys
 import time
 from collections.abc import Callable
 
-from deckhand import answers, board, brief, close, config, fleet, frame, git, launch, standing, status, watch
+from deckhand import answers, board, brief, config, fleet, frame, git, launch, standing, status, watch
 from deckhand.step import Refusal, register
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState, alive
@@ -127,8 +127,7 @@ def _facts(shown: dict | None, running: bool, now: float) -> dict:
     top = standing.asked(items)
     facts["top"] = {"lines": top["lines"], "next": top["next"]} if top else None
     facts["put_off"] = [command for item in items if item.get("put_off") is True for command in item["next"]]
-    closing = any(item["kind"] == close.KIND for item in items)
-    facts["release"] = shown["feature"] if shown["release"] and not closing else None
+    facts["release"] = shown["feature"] if shown["release"] else None
     facts["cycle"] = shown.get("cycle", [])
     return facts
 
