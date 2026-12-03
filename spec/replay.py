@@ -50,6 +50,7 @@ LABELS = {
 }
 HANDS = {queue.STORY_HAND, queue.DRAFT_HAND, queue.SPIKE}
 SPLIT = {signoff.KIND, review.CAP_DECISION}
+BUILT = {asks.HAND_START, checks.KIND}
 FLAGS = ("passed", "carry")
 WORDS = {*STAGES, "feature"}
 AGENT = re.compile(r"agent:[a-z]+")
@@ -74,7 +75,7 @@ class Aliases:
         return ":".join(p if p.isdigit() or p in WORDS else self(p, role) for p in text.split(":"))
 
 
-def _rows(db: sqlite3.Connection) -> list[Row]:
+def _rows(db: sqlite3.Connection) -> tuple[list[Row], set[str]]:
     local: dict[str, list[Record]] = {}
     for issue, body, written in db.execute("SELECT issue, body, written FROM records"):
         at = json.loads(body).get("at") or written
@@ -88,10 +89,11 @@ def _rows(db: sqlite3.Connection) -> list[Row]:
         for issue in dict.fromkeys([*local, *held])
         for record in shared.merged(held.get(issue, []), local.get(issue, []))
     ]
-    return sorted(found, key=lambda row: epoch(row[1].at))
+    built = {issue for issue, records in local.items() if any(r.kind in BUILT for r in records)}
+    return sorted(found, key=lambda row: epoch(row[1].at)), built
 
 
-def read(path: Path) -> list[Row]:
+def read(path: Path) -> tuple[list[Row], set[str]]:
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / path.name
         for suffix in ("", "-wal", "-shm"):
@@ -181,6 +183,13 @@ def _minimized(record: Record, alias: Aliases) -> Record:
     return Record(record.kind, subject, version, _author(record), _data(record, alias), record.at)
 
 
+# A story built elsewhere has its checks and rounds there, but its approval still covers its feature.
+def _witnessed(rows: list[Row], built: set[str]) -> tuple[list[Row], int]:
+    elsewhere = {issue for issue, record in rows if record.kind == claims.KIND} - built
+    kept = [(issue, record) for issue, record in rows if issue not in elsewhere or record.kind == features.APPROVAL]
+    return kept, len(elsewhere)
+
+
 def replay(rows: list[Row], given: dict[str, str]) -> dict[str, list[Entry]]:
     kept = [row for row in rows if row[1].kind in KINDS]
     alias = Aliases()
@@ -201,7 +210,13 @@ def main(argv: list[str] | None = None) -> int:
     if any(not issue or not sep or not feature for issue, sep, feature in pairs):
         parser.error("--feature takes ISSUE=FEATURE")
     given = {issue: feature for issue, _, feature in pairs}
-    args.out.write_text(invariants.dump(replay(read(args.db), given)))
+    rows, left = _witnessed(*read(args.db))
+    if left:
+        print(
+            f"replay: left out {left} {'story' if left == 1 else 'stories'} with no hand-start or checks in this state",
+            file=sys.stderr,
+        )
+    args.out.write_text(invariants.dump(replay(rows, given)))
     return 0
 
 

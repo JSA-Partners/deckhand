@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, checks, clock, close, deadline, features, queue, review, signoff, versions
+from deckhand import asks, checks, claims, clock, close, deadline, features, queue, review, signoff, versions
 from deckhand.records import Record, iso
 from deckhand.store import shared
 from deckhand.store.cache import SharedCache
@@ -101,11 +101,11 @@ def test_an_unlisted_kind_with_a_nonce_is_left_out(tmp_path: Path):
     assert [row["kind"] for row in exported(path)] == [signoff.KIND]
 
 
-def snapshot_of(path: Path, *records: Record) -> None:
-    held = [shared.Shared("att-1", ISSUE, record, n, WRITER) for n, record in enumerate(records, 1)]
+def snapshot_of(path: Path, *records: Record, issue: str = ISSUE) -> None:
+    held = [shared.Shared(f"att-{issue}", issue, record, n, WRITER) for n, record in enumerate(records, 1)]
     metadata = shared.snapshot(held, WRITER, at(9), "tok-1")
-    attachment = {"id": "att-1", "creator": WRITER, "url": "https://linear.invalid/a", "metadata": metadata}
-    SharedCache(path).absorb(ISSUE, [attachment])
+    attachment = {"id": f"att-{issue}", "creator": WRITER, "url": "https://linear.invalid/a", "metadata": metadata}
+    SharedCache(path).absorb(issue, [attachment])
 
 
 def test_a_schema_6_database_replays_its_shared_records_in_order(tmp_path: Path):
@@ -190,3 +190,18 @@ def test_an_issue_that_names_no_feature_among_several_refuses(tmp_path: Path):
     with pytest.raises(SystemExit) as refused:
         replay.main([str(path), str(path.with_suffix(".jsonl"))])
     assert str(refused.value) == f"replay: issue {STORY} names 0 features; pass --feature {STORY}=FEATURE"
+
+
+def test_a_story_this_state_did_not_build_is_left_out_but_its_approval_kept(tmp_path: Path, capsys):
+    path = tmp_path / "state.db"
+    local = LocalRecords(path, now=lambda: at(3))
+    local.put_record(ISSUE, Record(asks.HAND_START, ISSUE, "v1", "agent:hand", {"kind": queue.STORY_HAND}))
+    claim = Record(claims.KIND, STORY, WRITER, "agent:engine", {"by": WRITER}, at(1))
+    signed = Record(**{**vars(sign(signoff.SIGN)), "subject": STORY, "at": at(4)})
+    snapshot_of(path, claim, Record(**{**vars(approval(FEATURE)), "at": at(2)}), signed, issue=STORY)
+    out = path.with_suffix(".jsonl")
+    assert replay.main([str(path), str(out)]) == 0
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    kept = [("issue-1", features.APPROVAL), ("issue-2", asks.HAND_START)]
+    assert [(row["issue"], row["kind"]) for row in rows] == kept
+    assert capsys.readouterr().err == "replay: left out 1 story with no hand-start or checks in this state\n"
