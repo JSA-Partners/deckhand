@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import status, watch
+from deckhand.queue import Item
 from deckhand.step import Refusal, hand_may_apply
 from deckhand.steps.watch import POLL, USAGE, Watch
 from deckhand.store.state import LocalState
@@ -101,6 +102,21 @@ def test_an_item_rings_through_a_hold_older_than_ten_minutes(db: Path, capsys):
 
     with pytest.raises(StopIteration):
         Watch(sleep=passes({2: newer}, 4)).apply(["captain"])
+    assert capsys.readouterr().out == watch.QUEUE + "\n"
+
+
+def planning_item(line: str) -> Item:
+    return Item("planning", 3, "Alpha", "Alpha", "2026-11-20T09:30:00.000Z", 0, [line], ["/deckhand:feature"])
+
+
+def test_the_captain_watcher_rings_once_when_the_top_item_changes_its_state(db: Path, capsys):
+    write(db.parent, snapshot([planning_item("ACME-1: its draft is being written")]))
+
+    def taken() -> None:
+        write(db.parent, snapshot([planning_item("ACME-1: its draft is not taken")]))
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: taken, 4: taken}, 6)).apply(["captain"])
     assert capsys.readouterr().out == watch.QUEUE + "\n"
 
 

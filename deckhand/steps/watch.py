@@ -47,6 +47,11 @@ def _drafts(read: dict) -> Rings:
     return tuple(found)
 
 
+# The top rings again when its lines change, so a planning item whose draft lands wakes an unheld captain.
+def _state(item: dict | None) -> str:
+    return json.dumps([item["key"], item.get("lines", [])]) if item is not None else ""
+
+
 def _said(rows: LocalState) -> tuple[str, ...]:
     body = rows.get(watch.SAID)
     keys = body.get("keys") if isinstance(body, dict) else None
@@ -57,7 +62,7 @@ def _captain_facts(rows: LocalState) -> Facts:
     read, top, spikes, drafts, notes = status.read(answers.state_dir()), None, (), (), ()
     if read is not None:
         items = read.get("items") or []
-        top = (standing.asked(items) or {}).get("key", "")
+        top = _state(standing.asked(items))
         spikes, drafts, notes = _spikes(read), _drafts(read), watch.notes(read)
     beat = rows.heartbeat()
     stale = read is not None and bool(read.get("stale_since"))
