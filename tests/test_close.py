@@ -104,6 +104,14 @@ def test_the_report_totals_planned_discovered_cut_and_reshaped():
     assert section(report, "Stories") == [f"{stories}, 2 reshaped into Alpha (reshaped)"]
 
 
+def test_days_used_end_at_the_last_merge_however_long_a_chore_holds_the_close():
+    store = closed_feature()
+    store._issues["s1"]["completed_at"] = "2026-11-17T09:00:00.000Z"
+    store._issues["s2"]["completed_at"] = "2026-11-18T10:00:00.000Z"
+    held = close.tally(store, "ACME", alpha(store), team_records(store), datetime(2026, 11, 25, tzinfo=UTC))
+    assert (held.days_used, held.budget_days) == (2, 7)
+
+
 def test_a_discovered_story_cut_at_the_deadline_counts_once_as_discovered():
     store = closed_feature()
     store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
