@@ -236,6 +236,20 @@ def test_alone_gives_a_child_no_terminal_input():
     assert process.alone(["cat"]).stdout == ""
 
 
+def test_run_never_hands_a_child_what_is_typed_into_this_terminal():
+    read, write = os.pipe()
+    os.write(write, b"typed\n")
+    os.close(write)
+    saved = os.dup(0)
+    os.dup2(read, 0)
+    try:
+        assert process.run(["cat"]).stdout == ""
+    finally:
+        os.dup2(saved, 0)
+        os.close(saved)
+        os.close(read)
+
+
 @pytest.mark.parametrize(
     "stderr",
     [

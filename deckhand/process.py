@@ -142,6 +142,7 @@ def run(
             # Without a directory, gh and claude would run git in a repository a hand may have planted.
             cwd=cwd or Path.home(),
             input=stdin,
+            stdin=subprocess.DEVNULL if stdin is None else None,
             capture_output=True,
             text=True,
             check=False,
