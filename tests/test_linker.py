@@ -14,6 +14,7 @@ from deckhand.store import open as store_open
 from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from deckhand.store.open import Stores
+from deckhand.store.state import LocalState
 from tests.conftest import CountingStore, Wire
 from tests.origin import commit, publish
 from tests.test_clock import budgeted, started
@@ -89,7 +90,7 @@ class Links:
 def gated(monkeypatch: pytest.MonkeyPatch, found: budget.Budget) -> tuple[linker.Linker, Links, list[float]]:
     links, now = Links(), [T]
     monkeypatch.setattr(linker, "link", links)
-    monkeypatch.setattr(budget, "current", lambda: found)
+    monkeypatch.setattr(budget, "current", lambda now: found)
     return linker.Linker("ACME", Fleet, lambda: now[0]), links, now
 
 
@@ -108,6 +109,20 @@ def test_a_limited_budget_keeps_the_last_link_until_it_lifts(monkeypatch: pytest
     assert linked_now() is first and len(links.made) == 1
     now[0] = T + 600
     assert linked_now() is not first and len(links.made) == 2
+
+
+def test_a_limited_person_key_holds_the_link_until_it_lifts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    links, now = Links(), [T]
+    monkeypatch.setattr(linker, "link", links)
+    monkeypatch.setattr(budget, "default_path", lambda: tmp_path / "deckhand.db")
+    with LocalState(tmp_path / "deckhand.db") as rows:
+        budget.keep(rows, "person", {"budget": {"at": T, "until": T + 600}, "costs": {}})
+    linked_now = linker.Linker("ACME", Fleet, lambda: now[0])
+    first = linked_now()
+    now[0] = T + 599
+    assert linked_now() is first and len(links.made) == 1
+    now[0] = T + 600
+    assert linked_now() is not first
 
 
 def test_a_low_budget_reads_every_five_minutes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,7 +148,7 @@ def test_a_link_after_a_network_error_reads_again(monkeypatch: pytest.MonkeyPatc
 
     now = [T]
     monkeypatch.setattr(linker, "link", link)
-    monkeypatch.setattr(budget, "current", lambda: budget.Budget(limit=100, remaining=90))
+    monkeypatch.setattr(budget, "current", lambda now: budget.Budget(limit=100, remaining=90))
     linked_now = linker.Linker("ACME", Fleet, lambda: now[0])
     assert linked_now().error == "network"
     wire.up, now[0] = True, T + 1

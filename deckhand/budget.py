@@ -39,12 +39,22 @@ def phrase(found: Budget, now: float) -> str:
     return "Linear budget low" if found.low(now) else ""
 
 
-def current() -> Budget:
+def current(now: float) -> Budget:
     try:
         with LocalState(default_path()) as rows:
-            return kept(rows)
+            return held(rows, now)
     except Refusal:
         return Budget()
+
+
+# Nothing reads until every key is clear, so the latest end of any limit is the pause.
+def held(state: LocalState, now: float) -> Budget:
+    body = state.get(KEY)
+    found = [kept(state, role) for role in (body if isinstance(body, dict) else {})]
+    paused = [each for each in found if each.limited(now)]
+    if paused:
+        return max(paused, key=lambda each: each.until or 0.0)
+    return next((each for each in found if each.low(now)), Budget())
 
 
 def _number(found: dict, key: str) -> float | None:
@@ -52,7 +62,7 @@ def _number(found: dict, key: str) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
-def kept(state: LocalState, role: str = "app") -> Budget:
+def kept(state: LocalState, role: str) -> Budget:
     body = state.get(KEY)
     held = body.get(role) if isinstance(body, dict) else None
     found = held.get("budget") if isinstance(held, dict) else None

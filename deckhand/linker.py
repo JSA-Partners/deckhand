@@ -148,7 +148,8 @@ class Linker:
 
     def __call__(self) -> Linked:
         last = self._last
-        if last is not None and not budget.due(budget.current(), self._clock(), last.at):
+        now = self._clock()
+        if last is not None and not budget.due(budget.current(now), now, last.at):
             return last
         default_transport.revive()
         try:

@@ -309,8 +309,8 @@ def test_turn_ends_poke_the_linear_poller_at_most_once_in_thirty_seconds(rig: Ri
     assert rig.linear.pokes == pokes + 2
 
 
-def kept_budget(rig: Rig, **found: float) -> None:
-    budget.keep(rig.state, "app", {"budget": {"at": rig.clock(), **found}, "costs": {}})
+def kept_budget(rig: Rig, role: str = "app", **found: float) -> None:
+    budget.keep(rig.state, role, {"budget": {"at": rig.clock(), **found}, "costs": {}})
 
 
 def test_a_low_budget_drops_turn_end_pokes_and_says_so(rig: Rig):
@@ -339,6 +339,15 @@ def test_a_limited_budget_names_its_end_even_after_a_refresh(rig: Rig):
     rig.step()
     rig.engine.refresh()
     assert rig.engine.note() == f"Linear paused until {budget.clock(rig.clock() + 600)}"
+
+
+def test_a_limited_person_key_pauses_the_engine_and_the_snapshot(rig: Rig):
+    rig.ready()
+    until = rig.clock() + 600
+    kept_budget(rig, "person", until=until)
+    rig.step()
+    assert rig.engine.note() == f"Linear paused until {budget.clock(until)}"
+    assert rig.shown()["limited_until"] == iso(int(until * 1000))
 
 
 def test_a_gap_over_thirty_seconds_pokes_both_and_reconciles_nothing_that_tick(rig: Rig):

@@ -136,7 +136,7 @@ class Engine:
 
     def _step(self, now: float) -> None:
         changed = self._state.changed()
-        self._budget = budget.kept(self._state)
+        self._budget = budget.held(self._state, now)
         hands = self._state.hands()
         self._shown.limit(self._limit(now))
         # Any link landing after a wake counts, a budget-gated one included; read first so it matches the link taken.
