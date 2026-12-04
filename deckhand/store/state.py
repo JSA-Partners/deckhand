@@ -154,14 +154,21 @@ class LocalState:
         with self._write() as db:
             db.execute(sql, params)
 
-    def launched(self, name: str, short: str) -> None:
+    def stamp(self) -> str:
+        return self._now()
+
+    # A hook can stamp the first turn before the launch returns its id, so a stamp since the launch is kept.
+    def launched(self, name: str, short: str, since: str | None = None) -> None:
+        bound = since or self._now()
+        kept = "CASE WHEN {0} >= ? THEN {0} END"
         self._update(
-            "UPDATE hands SET short = ?, turn_ended = NULL, turn_started = NULL, turn_failures = 0 WHERE name = ?",
-            (short, name),
+            f"UPDATE hands SET short = ?, turn_ended = {kept.format('turn_ended')}, "
+            f"turn_started = {kept.format('turn_started')}, turn_failures = 0 WHERE name = ?",
+            (short, bound, bound, name),
         )
 
-    def resumed(self, name: str) -> None:
-        self._update("UPDATE hands SET resumed = ? WHERE name = ?", (self._now(), name))
+    def resumed(self, name: str, at: str | None = None) -> None:
+        self._update("UPDATE hands SET resumed = ? WHERE name = ?", (at or self._now(), name))
 
     def restarted(self, name: str) -> None:
         self._update("UPDATE hands SET restarts = restarts + 1 WHERE name = ?", (name,))

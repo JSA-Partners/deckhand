@@ -342,6 +342,17 @@ def test_a_launch_clears_the_last_turn_end_and_start(tmp_path: Path) -> None:
     assert (row.turn_started, row.turn_ended) == (None, None)
 
 
+def test_a_launch_keeps_a_turn_stamped_since_it_began(tmp_path: Path) -> None:
+    rows = state(tmp_path, now=ticking())
+    rows.want("hand", "ACME-1", ISSUE, STORY_HAND, "/work")
+    rows.turn_ended("hand")
+    since = rows.stamp()
+    rows.turn_started("hand")
+    rows.launched("hand", "1444880d", since)
+    row = rows.hands()["hand"]
+    assert (row.turn_started, row.turn_ended) == ("2026-11-19T10:00:03.000Z", None)
+
+
 def test_want_for_another_kind_clears_the_last_turn_end_and_start(tmp_path: Path) -> None:
     rows = state(tmp_path)
     rows.want("hand", "ACME-1", ISSUE, DRAFT_HAND, "/work")

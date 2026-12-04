@@ -273,6 +273,7 @@ class Acts:
             # The old row lasts until the claim lands, so a retried start names the same kept ref.
             if action.backup:
                 self._claims.fresh(action, story["id"], worktree)
+        since = self._state.stamp()
         output = git.call(command, worktree, self._runner)
         if start is not None:
             ops.ensure_record(self._records, start.subject, start)
@@ -280,7 +281,7 @@ class Acts:
             self._state.restarted(action.name)
         short = self._short(action.name, output)
         if short is not None:
-            self._state.launched(action.name, short)
+            self._state.launched(action.name, short, since)
 
     # A resumed session keeps the settings, mode and plugin it was launched with.
     def _resume(self, action: Resume) -> None:
@@ -294,6 +295,7 @@ class Acts:
         launch.check_hand(_clone_of(worktree), worktree, config.local(), _protected())
         launch.make_hand_input(row.ref, row.kind)
         cwd = Path(action.cwd) if action.cwd else None
+        since = self._state.stamp()
         output, note = git.streams(launch.resume_argv(action.session, action.text), cwd, self._runner)
         short = launch.backgrounded(output)[0]
         try:
@@ -308,9 +310,9 @@ class Acts:
             ops.ensure_record(self._records, action.record.subject, action.record)
         if action.restart:
             self._state.restarted(action.name)
-        self._state.resumed(action.name)
+        self._state.resumed(action.name, since)
         if short is not None:
-            self._state.launched(action.name, short)
+            self._state.launched(action.name, short, since)
 
     # The short a resume prints decides; the copy note decides only when either short is missing.
     def _refuse_new(self, held: str | None, short: str | None, noted: str | None) -> None:

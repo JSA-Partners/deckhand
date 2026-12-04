@@ -159,6 +159,26 @@ def test_a_launch_reads_the_policy_after_fetching_origin(clone: Path, rows: Loca
     assert read == [FETCH, show]
 
 
+class Hooked(Shell):
+    def __init__(self, rows: LocalState, *found: dict) -> None:
+        super().__init__(*found)
+        self.state = rows
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:2] == ["claude", "--bg"]:
+            self.state.turn_started(NAME)
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_a_first_turn_stamped_while_the_launch_runs_outlives_the_recorded_id(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    rows.want(NAME, "ACME-1", "s1", queue.STORY_HAND, "/w")
+    rows.turn_ended(NAME)
+    assert acts(rows, db, Hooked(rows), store).run(a_launch(store, clone)) is None
+    held = rows.hands()[NAME]
+    assert held.short == "1444880d" and held.turn_started is not None and held.turn_ended is None
+
+
 def test_a_launch_finding_a_live_session_adopts_it_and_starts_nothing(clone: Path, rows: LocalState, db: Path):
     store, shell = building(), Shell(row("ACME-1", "working", "busy"))
     before = list(store.writes)
@@ -317,6 +337,15 @@ def test_a_resume_of_a_stopped_hand_continues_its_session_and_removes_nothing(ro
     found = rows.hands()[NAME]
     assert (found.short, found.session, found.restarts) == ("7c0cf5f1", "sid-ACME-1", 1) and found.resumed
     assert rows.pending()[0].delivered is not None and kinds(db) == [asks.HAND_START]
+
+
+def test_a_turn_stamped_while_the_resume_runs_is_newer_than_the_resume_stamp(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held, short="7c0cf5f1")
+    rows.adopt(NAME, "7c0cf5f1", "sid-ACME-1")
+    shell = Hooked(rows, row("ACME-1", "stopped") | {"id": "7c0cf5f1"})
+    assert acts(rows, db, shell).run(a_resume(held, restart=True)) is None
+    found = rows.hands()[NAME]
+    assert found.resumed is not None and found.turn_started is not None and found.turn_started >= found.resumed
 
 
 def test_a_resume_that_starts_a_new_session_removes_it_and_records_nothing(rows: LocalState, db: Path, held: Path):
