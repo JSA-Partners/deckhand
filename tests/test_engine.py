@@ -38,6 +38,7 @@ from deckhand.actions import (
     Action,
     Adopt,
     Attach,
+    CheckFloor,
     ClosePull,
     Flush,
     Launch,
@@ -1562,15 +1563,27 @@ def test_the_floor_outlasts_a_linear_read(clone: Path):
     assert rig.shown()["floor"] == FLOOR_RULE
 
 
-def test_an_upgrade_clears_the_floor_with_no_start_to_prove_it(clone: Path):
-    shell = Shell(version="2.1.1 (Claude Code)")
+class Hung(Shell):
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:2] == ["claude", "--version"]:
+            time.sleep(2)
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_the_floor_check_runs_on_the_worker_and_never_holds_the_tick(clone: Path):
+    shell = Hung(version="2.1.1 (Claude Code)")
     rig, _ = floored(clone, shell)
+    began = time.monotonic()
     rig.wait(RETRY_AFTER)
-    assert rig.shown()["floor"] == FLOOR_RULE
-    shell.version = "2.1.333 (Claude Code)"
-    rig.wait(RETRY_AFTER + 5)
+    assert time.monotonic() - began < 1.0
+    assert ["claude", "--version"] not in [argv for argv, _ in shell.calls]
+    checks = [a for a in rig.worker.submitted if isinstance(a, CheckFloor)]
+    assert len(checks) == 1 and rig.shown()["floor"] == FLOOR_RULE
+    rig.wait(RETRY_AFTER)
+    assert len([a for a in rig.worker.submitted if isinstance(a, CheckFloor)]) == 1
+    rig.worker.finish(checks[0], None)
+    rig.step()
     assert rig.shown()["floor"] is None
-    assert [argv for argv, _ in shell.calls].count(["claude", "--version"]) == 3
 
 
 def test_a_restarted_engine_drops_the_floor_its_last_run_left(clone: Path):

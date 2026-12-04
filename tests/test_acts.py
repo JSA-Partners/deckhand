@@ -32,6 +32,7 @@ from deckhand import (
 from deckhand.actions import (
     Adopt,
     Attach,
+    CheckFloor,
     Close,
     ClosePull,
     Flush,
@@ -424,6 +425,18 @@ def test_an_unreadable_claude_version_launches_no_hand(rows: LocalState, db: Pat
     line = acts(rows, db, shell).run(a_resume(held))
     assert line == f"ACME-1: {OLD_CLAUDE.format('claude: bad output')}"
     assert argvs(shell) == [["claude", "--version"]] and rows.pending()[0].delivered is None
+
+
+def test_a_floor_check_reads_the_version_afresh_on_the_worker(clone: Path, rows: LocalState, db: Path):
+    store, shell = building(), Shell()
+    executor = acts(rows, db, shell, store)
+    assert executor.run(a_launch(store, clone)) is None
+    shell.version, written = "2.1.1 (Claude Code)", kinds(db)
+    line = executor.run(CheckFloor())
+    assert isinstance(line, Floor) and line.rule == OLD_CLAUDE.format("2.1.1")
+    shell.version = "2.1.333 (Claude Code)"
+    assert executor.run(CheckFloor()) is None
+    assert argvs(shell).count(["claude", "--version"]) == 3 and kinds(db) == written
 
 
 def test_the_claude_version_is_read_once_per_instance(clone: Path, rows: LocalState, db: Path):

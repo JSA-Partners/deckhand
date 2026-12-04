@@ -169,6 +169,12 @@ class Flush:
     heals: tuple[Heal, ...] = ()
 
 
+# Reads the Claude Code version on the worker, so a hung CLI never holds the engine's tick.
+@dataclass(frozen=True)
+class CheckFloor:
+    name: str = "floor"
+
+
 Mirror = Attach | PutDocument | MarkApproved
 Action = (
     Launch
@@ -187,4 +193,5 @@ Action = (
     | RetireMerge
     | Close
     | Flush
+    | CheckFloor
 )

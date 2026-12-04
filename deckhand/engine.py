@@ -5,7 +5,6 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from typing import IO
 
@@ -20,7 +19,6 @@ from deckhand import (
     fleet,
     git,
     idle,
-    launch,
     mirror,
     reading,
     shown,
@@ -32,7 +30,7 @@ from deckhand import (
     wakes,
     watch,
 )
-from deckhand.actions import Launch, Remove, Resume, Stop
+from deckhand.actions import CheckFloor, Launch, Remove, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines, Stories
 from deckhand.linker import Linked
@@ -145,7 +143,8 @@ class Engine:
         linked = self._take_link(now)
         self._poke_on_turn_end(hands, now)
         busy = self._collect(now)
-        self._lines.recheck(now, partial(launch.meets_floor, self._runner))
+        if self._lines.recheck(now) and CheckFloor().name not in busy:
+            self._worker.submit(CheckFloor())
         self._shown.engine(self._limit(now))
         read, good = self._fleets.latest(), self._good
         if read is None or good is None or good.stores is None:

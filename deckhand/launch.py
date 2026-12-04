@@ -168,14 +168,6 @@ def require_claude(version_output: str) -> None:
         )
 
 
-def meets_floor(runner: git.Runner) -> bool:
-    try:
-        require_claude(git.call(["claude", "--version"], None, runner))
-    except (BelowFloor, git.GitError):
-        return False
-    return True
-
-
 # The claude process needs its model credential; a hand's Bash never does.
 def denied_env(environ: Mapping[str, str]) -> list[str]:
     return sorted({*SECRET_ENV, *filter(process.secret, environ)})

@@ -3,10 +3,8 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-import pytest
-
 from deckhand import fleet
-from deckhand.actions import Attach, Close, ClosePull, Flush, Launch, Resume, RetireMerge, SettleMerge, Stop
+from deckhand.actions import Attach, CheckFloor, Close, ClosePull, Flush, Launch, Resume, RetireMerge, SettleMerge, Stop
 from deckhand.features import Feature
 from deckhand.lines import Floor, Lines, Said, Stories, Waiting
 from deckhand.retry import RETRY_AFTER
@@ -219,17 +217,26 @@ def test_a_floor_refusal_is_named_without_its_hand_until_a_start_lands():
     assert lines.floor() is None and lines.backoff() == {}
 
 
-def test_a_floor_no_start_wants_clears_once_a_paced_recheck_meets_it():
-    lines, checks = Lines(), []
+def test_a_floor_no_start_wants_clears_once_a_paced_check_meets_it():
+    lines = Lines()
     lines.heard(spike_launch(), Floor(f"6378fa555e8d: {OLD}", OLD), 100.0)
     lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()), now=101.0)
-    lines.recheck(110.0, lambda: checks.append(110.0) or False)
-    lines.recheck(110.0 + RETRY_AFTER - 1, lambda: checks.append(0.0) or True)
-    assert lines.floor() == OLD and checks == [110.0]
-    lines.recheck(110.0 + RETRY_AFTER, lambda: True)
+    assert lines.recheck(110.0) and not lines.recheck(110.0 + RETRY_AFTER - 1)
+    lines.heard(CheckFloor(), Floor(f"floor: {OLD}", OLD), 111.0)
+    lines.heard(CheckFloor(), "floor: claude --version failed: timed out after 120 seconds", 112.0)
+    assert lines.floor() == OLD and lines.newest() == f"6378fa555e8d: {OLD}"
+    assert lines.recheck(110.0 + RETRY_AFTER)
+    lines.heard(CheckFloor(), None, 200.0)
     assert lines.floor() is None and lines.newest() == ""
 
 
-def test_no_recheck_runs_while_no_floor_is_held():
+def test_no_check_is_due_while_no_floor_is_held():
+    assert not Lines().recheck(100.0)
+
+
+def test_a_clock_stepped_back_brings_the_floor_check_back_to_now():
     lines = Lines()
-    lines.recheck(100.0, lambda: pytest.fail("checked with no floor held"))
+    lines.heard(launch(), Floor(f"ACME-1: {OLD}", OLD), 100.0)
+    assert lines.recheck(5000.0)
+    lines.rewind(100.0)
+    assert lines.recheck(100.0 + RETRY_AFTER)

@@ -31,6 +31,7 @@ from deckhand.actions import (
     Action,
     Adopt,
     Attach,
+    CheckFloor,
     Close,
     ClosePull,
     Flush,
@@ -182,6 +183,9 @@ class Acts:
                 merged.retire(self._app(), story)
         elif isinstance(action, Close):
             close.write(self._app(), action.team, action.feature, self._now())
+        elif isinstance(action, CheckFloor):
+            self._claude_checked = False
+            self._require_claude()
         return None
 
     # GitHub is asked at most once a minute per story, since a signed story may wait on its checks for long.

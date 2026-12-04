@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
@@ -8,6 +7,7 @@ from deckhand import fleet
 from deckhand.actions import (
     Action,
     Attach,
+    CheckFloor,
     Close,
     ClosePull,
     Flush,
@@ -93,6 +93,10 @@ class Lines:
         self._held.pop((key, "", ""), None)
 
     def heard(self, action: Action, line: Heard, now: float) -> None:
+        if isinstance(action, CheckFloor):
+            if line is None:
+                self._met()
+            return
         key = _key(action)
         self._waits.pop(action.name, None)
         # A start that landed or waits on its claim proves the floor met; a failure may be the version read itself.
@@ -122,6 +126,7 @@ class Lines:
         self._held = {key: (line, min(at, now)) for key, (line, at) in self._held.items()}
         self._tries = {key: (tries, min(at, now)) for key, (tries, at) in self._tries.items()}
         self._waits = {name: min(at, now) for name, at in self._waits.items()}
+        self._checked = min(self._checked, now)
 
     def backoff(self) -> dict[str, tuple[int, float]]:
         found = {name: (1, at) for name, at in self._waits.items()}
@@ -180,12 +185,11 @@ class Lines:
                 del self._waits[name]
 
     # A floor with no start left to prove it met is read again on its own, at the first backoff's pace.
-    def recheck(self, now: float, met: Callable[[], bool]) -> None:
+    def recheck(self, now: float) -> bool:
         if self.floor() is None or now - self._checked < RETRY_AFTER:
-            return
+            return False
         self._checked = now
-        if met():
-            self._met()
+        return True
 
     def _met(self) -> None:
         for refused in [key for key, (held, _) in self._held.items() if isinstance(held, Floor)]:
