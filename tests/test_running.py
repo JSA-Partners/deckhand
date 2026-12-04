@@ -126,3 +126,14 @@ def test_lineage_walks_up_to_the_parent_of_the_group_leader():
 def test_lineage_walks_to_the_root_when_the_leader_is_not_above():
     table = {10: 9, 9: 5, 5: 1}
     assert running.walk(table, 10, 42) == [9, 5]
+
+
+# The hand's claude process is the last one watched; its own host may exit or upgrade under live runs.
+def test_the_topmost_watched_process_is_held_to_being_alive_not_to_its_parent():
+    table = {10: 9, 9: 7, 7: 5, 5: 3, 3: 1}
+    assert running.watched(table, 10, 7) == {9: 7, 7: 5, 5: None}
+
+
+def test_a_watched_process_with_no_parent_to_keep_confirms_while_alive(tmp_path: Path):
+    with running.sole("checks", "s1", "ACME-1", tmp_path, chain={os.getpid(): None}) as live:
+        live.confirm()

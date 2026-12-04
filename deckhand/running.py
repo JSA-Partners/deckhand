@@ -40,19 +40,25 @@ def _table() -> dict[int, int] | None:
     return {int(pid): int(ppid) for pid, ppid in (row for row in rows if len(row) == 2)}
 
 
-def lineage() -> dict[int, int]:
+# The topmost is the hand's claude process, whose own host may exit or upgrade under live runs, so it only must live.
+def watched(table: Mapping[int, int], pid: int, leader: int) -> dict[int, int | None]:
+    chain = walk(table, pid, leader)
+    return {above: table[above] if above != chain[-1] else None for above in chain}
+
+
+def lineage() -> dict[int, int | None]:
     table = _table() or {}
-    return {pid: table[pid] for pid in walk(table, os.getpid(), os.getpgrp())}
+    return watched(table, os.getpid(), os.getpgrp())
 
 
 # An exiting process reparents its children even while it lingers as a zombie, so a changed parent means gone.
-def intact(chain: Mapping[int, int]) -> bool:
+def intact(chain: Mapping[int, int | None]) -> bool:
     if not chain:
         return True
     table = _table()
     if table is None:
         return all(map(_alive, chain))
-    return all(table.get(pid) == parent for pid, parent in chain.items())
+    return all(pid in table if parent is None else table.get(pid) == parent for pid, parent in chain.items())
 
 
 def _alive(pid: int) -> bool:
@@ -66,7 +72,7 @@ def _alive(pid: int) -> bool:
 
 
 class Live:
-    def __init__(self, kind: str, label: str, chain: Mapping[int, int]) -> None:
+    def __init__(self, kind: str, label: str, chain: Mapping[int, int | None]) -> None:
         self.kind, self.label, self.chain = kind, label, dict(chain)
 
     def ended(self) -> Refusal:
@@ -115,7 +121,7 @@ def _watch(live: Live, done: threading.Event) -> None:
 # A stopped hand's shell outlives it, so a run watches every process above it and ends when one is gone.
 @contextlib.contextmanager
 def sole(
-    kind: str, story: str, label: str, state_dir: Path | None = None, chain: Mapping[int, int] | None = None
+    kind: str, story: str, label: str, state_dir: Path | None = None, chain: Mapping[int, int | None] | None = None
 ) -> Iterator[Live]:
     folder = (state_dir or answers.state_dir()) / FOLDER
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
