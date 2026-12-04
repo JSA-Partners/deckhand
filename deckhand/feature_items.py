@@ -9,6 +9,7 @@ from deckhand import (
     asks,
     clock,
     crew,
+    drafts,
     features,
     fleet,
     queue,
@@ -24,6 +25,9 @@ from deckhand.features import Feature, Phase
 from deckhand.records import Record
 from deckhand.store import Store
 
+# Behind the hand's own item: a planning line that only waits on a hand is not one the person can act on.
+BEHIND_HAND = queue.POLICY_RANK
+
 
 # A crew member who did not plan the feature answers its decision items and its approval, never its planning.
 def items(
@@ -36,11 +40,12 @@ def items(
     quiet: frozenset[str],
     role: str,
     now: datetime | None = None,
+    asking: Mapping[str, str] | None = None,
 ) -> list[queue.Item]:
     if role not in (crew.CREWS, crew.PLANS):
         return []
     at = clock.since(store, team, feature.project)
-    planned = _planning(store, team, feature, at)
+    planned = _planning(store, team, feature, at, asking or {})
     if role == crew.CREWS:
         return _decisions(feature, at) + [i for i in planned if i.lines[0] in (queue.READY, queue.REAPPROVE)]
     cap = _cap(feature) if features.replanning(feature) else []
@@ -56,9 +61,9 @@ def _decisions(feature: Feature, at: str) -> list[queue.Item]:
     return [_planning_item(feature, gaps[0], at)] if gaps else []
 
 
-def _planning_item(feature: Feature, line: str, at: str) -> queue.Item:
+def _planning_item(feature: Feature, line: str, at: str, rank: int = 3) -> queue.Item:
     name = feature.project["name"]
-    return queue.Item("planning", 3, name, name, at, 0, [line], [queue.FEATURE_SKILL])
+    return queue.Item("planning", rank, name, name, at, 0, [line], [queue.FEATURE_SKILL])
 
 
 def _feature_records(feature: Feature) -> list[Record]:
@@ -91,7 +96,7 @@ def _cap(feature: Feature) -> list[queue.Item]:
     return [queue.Item(review.DECISION, 1, name, name, latest.at, 0, lines, next)]
 
 
-def _planning(store: Store, team: str, feature: Feature, at: str) -> list[queue.Item]:
+def _planning(store: Store, team: str, feature: Feature, at: str, asking: Mapping[str, str]) -> list[queue.Item]:
     if not features.replanning(feature):
         return []
     held = approval.review_outcome(feature)
@@ -103,7 +108,19 @@ def _planning(store: Store, team: str, feature: Feature, at: str) -> list[queue.
     found = [*plain, *(g.person for g in shown)] or (
         [] if covered else [queue.REAPPROVE if feature.reapproval_due else queue.READY]
     )
-    return [_planning_item(feature, found[0], at)] if found else []
+    return [_waiting_on_hands(feature, found, at, asking)] if found else []
+
+
+# A draft hand that asks the person holds its planning line; the person answers the hand's item first.
+def _waiting_on_hands(feature: Feature, found: list[str], at: str, asking: Mapping[str, str]) -> queue.Item:
+    held = {f"{ref}: {drafts.WRITING}": f"{ref}: its draft waits on its {kind} item" for ref, kind in asking.items()}
+    if not any(line in held for line in found):
+        return _planning_item(feature, found[0], at)
+    actionable = [line for line in found if not line.endswith(f": {drafts.WRITING}")]
+    if actionable:
+        return _planning_item(feature, actionable[0], at)
+    line = next(held[line] for line in found if line in held)
+    return _planning_item(feature, line, at, BEHIND_HAND)
 
 
 def _spikes(

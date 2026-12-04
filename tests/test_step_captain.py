@@ -677,3 +677,19 @@ def test_a_hand_that_stalls_again_after_a_restart_prints_a_new_item(state: Path,
     assert f"item: {status.item_key(first)}" in before.splitlines()
     assert f"item: {status.item_key(second)}" in after.splitlines()
     assert status.item_key(first) != status.item_key(second)
+
+
+def test_a_stalled_draft_hand_is_the_item_the_captain_prints_under_its_count(
+    state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_feature_items import STOPPED, drafting
+    from tests.test_queue import waiting
+
+    found = waiting(drafting("s1"), sessions=STOPPED)
+    write(answers.state_dir(), status.snapshot(AT, "ACME", FACTS, found, []))
+    later = datetime.fromisoformat(found[0].at).timestamp() + 10 * 60
+    beat(later)
+    printed = output([], capsys, clock=later)
+    assert "2 need you" in printed
+    assert "next: decide context stalled ACME-1" in printed.splitlines()
+    assert "being written" not in printed

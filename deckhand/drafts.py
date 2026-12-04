@@ -6,6 +6,7 @@ from deckhand.store import Store
 
 # Linear moves a story here from its pull request, which only a story hand opens.
 PUSHED = ("In Progress", "In Review")
+WRITING = "its draft is being written"
 
 
 def drafted(records: list[Record]) -> bool:
@@ -45,7 +46,7 @@ def gaps(records: list[Record], ref: str, due: bool) -> list[str]:
     if stalls.stall_answer(records, queue.DRAFT_HAND) == stalls.LEAVE:
         return []
     if writing(records):
-        return [f"{ref}: its draft is being written"]
+        return [f"{ref}: {WRITING}"]
     return [f"{ref}: it has no draft yet"] if due else []
 
 

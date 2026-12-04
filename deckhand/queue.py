@@ -333,5 +333,9 @@ def _feature_items(
         elif story["assignee"] is not None and crew.crews(feature, me):
             found += _second(store, feature, story, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found]
-    found += feature_items.items(store, team, feature, read, counts, idle, quiet, crew.role(feature, me), now)
+    asking: dict[str, str] = {}
+    for item in ranked([i for i in found if not i.put_off]):
+        asking.setdefault(item.ref, item.kind)
+    role = crew.role(feature, me)
+    found += feature_items.items(store, team, feature, read, counts, idle, quiet, role, now, asking)
     return found + (deadline.items(store, team, feature, me, now) if now is not None else [])
