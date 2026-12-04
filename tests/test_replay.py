@@ -22,13 +22,16 @@ from deckhand import (
     queue,
     review,
     signoff,
+    status,
     versions,
 )
 from deckhand.records import Record, iso
 from deckhand.store import shared
 from deckhand.store.cache import SharedCache
 from deckhand.store.local import LocalRecords, connect
+from deckhand.store.state import LocalState
 from tests.conftest import ROOT
+from tests.test_status import AT, FACTS
 
 _found = importlib.util.spec_from_file_location("replay", ROOT / "spec" / "replay.py")
 assert _found is not None and _found.loader is not None
@@ -41,6 +44,7 @@ OTHER = "3c1b2a09-eeee-4fff-8aaa-bbbbbbbbbbbb"
 SETTINGS = "9f8e7d6c-2222-4333-8444-555566667777"
 STORY = "1a2b3c4d-5555-4666-8777-888899990000"
 WRITER = "5e4d3c2b-1234-4567-89ab-cdef01234567"
+TEAMMATE = "6f5e4d3c-2345-4678-9abc-def012345678"
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}")
 
 
@@ -234,6 +238,29 @@ def test_a_claimed_story_this_state_built_is_kept_with_every_record(tmp_path: Pa
     rows = [json.loads(line) for line in out.read_text().splitlines()]
     assert [row["kind"] for row in rows] == [claims.KIND, features.APPROVAL, built, signoff.KIND]
     assert capsys.readouterr().err == ""
+
+
+def signed_by_writer(path: Path, operator: str) -> dict[str, list[invariants.Entry]]:
+    LocalRecords(path, now=lambda: at(3)).put_record(STORY, Record(asks.HAND_START, STORY, "v1", "agent:hand", {}))
+    with LocalState(path) as rows:
+        status.put(rows, status.snapshot(AT, "ACME", FACTS | {"me": operator}, [], []))
+    claim = Record(claims.KIND, STORY, WRITER, "agent:engine", {"by": WRITER}, at(1))
+    signed = Record(**{**vars(sign(signoff.SIGN)), "subject": STORY, "at": at(4)})
+    snapshot_of(path, claim, Record(**{**vars(approval(FEATURE)), "at": at(2)}), signed, issue=STORY)
+    out = path.with_suffix(".jsonl")
+    assert replay.main([str(path), str(out)]) == 0
+    return invariants.load(out.read_text())
+
+
+def test_a_teammates_sign_off_needs_no_checks_or_review_in_this_state(tmp_path: Path):
+    assert invariants.ready_only_signed_reviewed(signed_by_writer(tmp_path / "state.db", TEAMMATE)) == []
+
+
+def test_an_own_sign_off_with_no_checks_or_review_in_this_state_fails(tmp_path: Path):
+    assert invariants.ready_only_signed_reviewed(signed_by_writer(tmp_path / "state.db", WRITER)) == [
+        "issue-1: signed off at ref-4 with no passing checks at ref-4 before it",
+        "issue-1: signed off at ref-4 with no review round of ref-4 before it",
+    ]
 
 
 def test_a_story_that_names_no_feature_refuses_when_the_one_feature_is_not_approved(tmp_path: Path):

@@ -12,6 +12,7 @@ from deckhand.records import Record, epoch
 class Entry:
     feature: str
     record: Record
+    operator: str = ""
 
 
 History = Mapping[str, list[Entry]]
@@ -55,12 +56,21 @@ def approved_before_build(history: History) -> list[str]:
     return found
 
 
+# Checks and review rounds stay in the signer's own state, so a teammate's sign-off has none in this one.
+def _teammates(entry: Entry) -> bool:
+    by = entry.record.data.get("by")
+    return bool(entry.operator and by and by != entry.operator)
+
+
 def ready_only_signed_reviewed(history: History) -> list[str]:
     found = []
     for issue, entries in history.items():
         records = _records(entries)
-        for sign in records:
+        for entry in sorted(entries, key=lambda e: _when(e.record)):
+            sign = entry.record
             if sign.kind != signoff.KIND or not _by_person(sign) or sign.data.get("answer") != signoff.SIGN:
+                continue
+            if _teammates(entry):
                 continue
             head, earlier = signoff.signed_head(sign), _before(records, sign)
             if not checks.passing(earlier, issue, head):
@@ -141,13 +151,18 @@ def load(text: str) -> dict[str, list[Entry]]:
     for line in filter(str.strip, text.splitlines()):
         row = json.loads(line)
         fields = {name: row[name] for name in _LINE[2:]}
-        found.setdefault(row["issue"], []).append(Entry(row["feature"], Record(**fields)))
+        found.setdefault(row["issue"], []).append(Entry(row["feature"], Record(**fields), row.get("operator", "")))
     return found
 
 
 def dump(history: History) -> str:
     rows = (
-        {"issue": issue, "feature": e.feature, **{name: getattr(e.record, name) for name in _LINE[2:]}}
+        {
+            "issue": issue,
+            "feature": e.feature,
+            **({"operator": e.operator} if e.operator else {}),
+            **{name: getattr(e.record, name) for name in _LINE[2:]},
+        }
         for issue, entries in history.items()
         for e in entries
     )

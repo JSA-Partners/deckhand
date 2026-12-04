@@ -29,6 +29,7 @@ from deckhand import (
     queue,
     review,
     signoff,
+    status,
     versions,
 )
 from deckhand.invariants import Entry
@@ -76,13 +77,25 @@ class Aliases:
         return ":".join(p if p.isdigit() or p in WORDS else self(p, role) for p in text.split(":"))
 
 
+def _tables(db: sqlite3.Connection) -> set[str]:
+    return {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
+def _operator(db: sqlite3.Connection) -> str | None:
+    if "engine" not in _tables(db):
+        return None
+    row = db.execute("SELECT body FROM engine WHERE key = ?", (status.SNAPSHOT,)).fetchone()
+    me = json.loads(row[0]).get("me") if row else None
+    return me if isinstance(me, str) and me else None
+
+
 def _rows(db: sqlite3.Connection) -> tuple[list[Row], set[str]]:
     local: dict[str, list[Record]] = {}
     for issue, body, written in db.execute("SELECT issue, body, written FROM records"):
         at = json.loads(body).get("at") or written
         local.setdefault(issue, []).append(replace(Record.from_json(body), at=at))
     held: dict[str, list[shared.Shared]] = {}
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'shared'").fetchone():
+    if "shared" in _tables(db):
         for issue, body in db.execute("SELECT issue, body FROM shared"):
             held.setdefault(issue, []).extend(shared.decoded(issue, json.loads(body)))
     found = [
@@ -115,7 +128,7 @@ def _replaced(rows: list[Row]) -> list[Row]:
     return found
 
 
-def read(path: Path) -> tuple[list[Row], set[str]]:
+def read(path: Path) -> tuple[list[Row], set[str], str | None]:
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / path.name
         for suffix in ("", "-wal", "-shm"):
@@ -124,7 +137,7 @@ def read(path: Path) -> tuple[list[Row], set[str]]:
                 shutil.copyfile(source, copy.with_name(copy.name + suffix))
         db = sqlite3.connect(f"{copy.as_uri()}?mode=ro", uri=True)
         try:
-            return _rows(db)
+            return *_rows(db), _operator(db)
         finally:
             db.close()
 
@@ -216,13 +229,18 @@ def _witnessed(rows: list[Row], built: set[str]) -> tuple[list[Row], int]:
     return kept, len(elsewhere)
 
 
-def replay(rows: list[Row], given: dict[str, str]) -> dict[str, list[Entry]]:
+# The operator is aliased after the records, so their aliases do not hang on whether the state has a snapshot.
+def replay(rows: list[Row], given: dict[str, str], me: str | None = None) -> dict[str, list[Entry]]:
     kept = [row for row in rows if row[1].kind in KINDS]
     alias = Aliases()
+    found = [
+        (alias(issue, "issue"), alias(feature, "feature"), _minimized(record, alias))
+        for (issue, record), feature in zip(kept, _features(kept, given), strict=True)
+    ]
+    operator = alias(me, "person") if me else ""
     history: dict[str, list[Entry]] = {}
-    for (issue, record), feature in zip(kept, _features(kept, given), strict=True):
-        key, feature = alias(issue, "issue"), alias(feature, "feature")
-        history.setdefault(key, []).append(Entry(feature, _minimized(record, alias)))
+    for key, feature, record in found:
+        history.setdefault(key, []).append(Entry(feature, record, operator))
     return history
 
 
@@ -236,13 +254,14 @@ def main(argv: list[str] | None = None) -> int:
     if any(not issue or not sep or not feature for issue, sep, feature in pairs):
         parser.error("--feature takes ISSUE=FEATURE")
     given = {issue: feature for issue, _, feature in pairs}
-    rows, left = _witnessed(*read(args.db))
+    rows, built, me = read(args.db)
+    rows, left = _witnessed(rows, built)
     if left:
         print(
             f"replay: left out {left} {'story' if left == 1 else 'stories'} with no hand-start or checks in this state",
             file=sys.stderr,
         )
-    args.out.write_text(invariants.dump(replay(rows, given)))
+    args.out.write_text(invariants.dump(replay(rows, given, me)))
     return 0
 
 
