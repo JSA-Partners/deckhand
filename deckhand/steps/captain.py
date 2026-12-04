@@ -125,7 +125,7 @@ def _facts(shown: dict | None, running: bool, now: float) -> dict:
     items = shown["items"]
     facts["brief"] = brief.text(shown, now, brief.glyphs(_encoding()))
     top = standing.asked(items)
-    facts["top"] = {"lines": top["lines"], "next": top["next"]} if top else None
+    facts["top"] = {"key": top["key"], "lines": top["lines"], "next": top["next"]} if top else None
     facts["put_off"] = [command for item in items if item.get("put_off") is True for command in item["next"]]
     facts["cycle"] = shown.get("cycle", [])
     return facts
@@ -158,6 +158,7 @@ def _print(facts: dict) -> None:
             print(brief.clean(line))
         for command in facts["top"]["next"]:
             print(f"next: {command}")
+        print(f"item: {facts['top']['key']}")
     for command in facts["put_off"]:
         print(f"{PUT_OFF} {command}")
     if facts["cycle"]:

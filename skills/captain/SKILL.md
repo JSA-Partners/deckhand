@@ -32,7 +32,7 @@ line:
   reads it with the person.
 
 An item the person put off (Later, Back, a pause, a dismissed dialog) or just answered is not asked
-again until the person writes something or another item is on top; run a `put off` line once
+again until the person writes something or the `item:` on top differs; run a `put off` line once
 they write about its story.
 
 Tell the person each `say once:` line before any dialog. When the person wants a feature stopped,

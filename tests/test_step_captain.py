@@ -10,7 +10,21 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, checks, close, config, features, fleet, launch, reading, signoff, status, watch
+from deckhand import (
+    answers,
+    checks,
+    close,
+    config,
+    features,
+    fleet,
+    launch,
+    queue,
+    reading,
+    signoff,
+    stalls,
+    status,
+    watch,
+)
 from deckhand.git import GitError
 from deckhand.records import HAND, Record, iso
 from deckhand.step import REGISTRY, Refusal
@@ -25,8 +39,10 @@ from tests.shell import Shell, row
 from tests.test_chores import released
 from tests.test_clock import started
 from tests.test_feature_approval import P1, approve_everything, setup
-from tests.test_queue import SUMMARY, asked, summarized
-from tests.test_status import write
+from tests.test_queue import SUMMARY, alpha, asked, summarized
+from tests.test_queue import started as hand_started
+from tests.test_stalls import stalled_items, stop_answered
+from tests.test_status import AT, FACTS, write
 from tests.test_step_hand import ME, building, clone, state
 
 __all__ = ["clone", "state"]
@@ -623,3 +639,24 @@ def test_a_released_feature_past_its_deadline_shows_no_deadline(clone: Path, cap
     engine_wrote(store, now=datetime(2026, 12, 1, tzinfo=UTC))
     shown = output([], capsys)
     assert "past its deadline" not in shown and "day 15 of 7" not in shown
+
+
+def stall_context(item: queue.Item, capsys: pytest.CaptureFixture[str]) -> str:
+    write(answers.state_dir(), status.snapshot(AT, "ACME", FACTS, [item], []))
+    later = datetime.fromisoformat(item.at).timestamp() + 10 * 60
+    beat(later)
+    return output([], capsys, clock=later)
+
+
+def test_a_hand_that_stalls_again_after_a_restart_prints_a_new_item(state: Path, capsys: pytest.CaptureFixture[str]):
+    store = alpha()
+    hand_started(store, "s1")
+    [first] = stalled_items(store, {"ACME-1": 1})
+    stop_answered(store, stalls.RESTART)
+    hand_started(store, "s1")
+    [second] = stalled_items(store, {"ACME-1": 1})
+    before, after = stall_context(first, capsys), stall_context(second, capsys)
+    assert before != after
+    assert f"item: {status.item_key(first)}" in before.splitlines()
+    assert f"item: {status.item_key(second)}" in after.splitlines()
+    assert status.item_key(first) != status.item_key(second)

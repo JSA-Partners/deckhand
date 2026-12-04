@@ -32,6 +32,7 @@ from deckhand.fleet import Fleet, Session
 from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.records import HAND, Record, content_hash, iso
+from deckhand.status import item_key
 from deckhand.store.fake import FakeStore
 from deckhand.store.state import HandRow
 from deckhand.summary import ChangeSummary, ToCheck
@@ -934,3 +935,20 @@ def test_an_early_linked_spike_stays_unread_through_an_unrelated_facts_save(stat
     held["facts"][2]["verified_by"] = "Its spike found nothing dropped."
     save_facts(store, feature, held)
     assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
+
+
+def test_a_cap_reached_again_after_a_rework_is_a_new_item():
+    store = alpha()
+    latest = rounds(store, "branch", raw(severity="P1"))
+    store.put_record("s1", Record("checks", "s1", "h6", "agent:checks", {"head": "h6", "passed": True}))
+    [first] = waiting(store)
+    data = {"answer": review.REWORK}
+    version = review.cap_version(latest)
+    store.put_record("s1", Record(review.CAP_DECISION, review.cap_subject(latest), version, review.PERSON + "s", data))
+    assert waiting(store) == []
+    found = review.parse_findings(json.dumps([raw(severity="P1")]))
+    for n in (4, 5, 6):
+        plan = review.RoundPlan(n, scoped=True, base_hash="")
+        store.put_record("s1", review.round_record("s1", "branch", plan, f"branch-hash{n}", found, f"h{n}"))
+    [second] = waiting(store)
+    assert second.lines == first.lines and item_key(second) != item_key(first)
