@@ -69,7 +69,7 @@ def test_a_working_hand_mid_turn_or_one_at_a_native_prompt_is_never_stopped_as_d
 
 def test_unheard_mail_stops_a_hand_whose_turn_ended_though_the_fleet_says_working(clone: Path):
     store = alone()
-    working = row("ACME-1", "working", "busy")
+    working = row("ACME-1", "working", "busy", at=int((T - 120) * 1000))
     ended = held(turn_started=at(T - 60), turn_ended=at(T - 30))
     found = reconcile(facts(store, working, hands=(ended,), pending=(mail(),), now=T + 601), store)
     assert found == [Stop("hand-ACME-1", "id-ACME-1", "unheard", (1,))]
@@ -179,7 +179,7 @@ def test_a_hand_that_left_its_chore_to_the_person_is_not_resumed_in_a_released_f
 
 def test_an_unheard_nudge_for_a_done_prompt_stops_a_working_hand_with_no_turn_end(clone: Path):
     store = alone()
-    working = row("ACME-1", "working", "busy")
+    working = row("ACME-1", "working", "busy", at=int((T - 120) * 1000))
     unended = held(turn_started=at(T - 60))
     nudge = Message(1, f"{wakes.PROMPTED}hand-ACME-1:{at(T)}", "hand-ACME-1", wakes.NUDGE, "x", at(T), None, None)
     early = reconcile(facts(store, working, hands=(unended,), pending=(nudge,), now=T + 599), store)

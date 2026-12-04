@@ -27,6 +27,7 @@ from deckhand import (
 )
 from deckhand.actions import Action, Adopt, Close, Flush, Launch, Leave, Remove, Resume, Stop
 from deckhand.features import Feature, Phase, phase
+from deckhand.idle import began
 from deckhand.policy import Policy
 from deckhand.reading import Reading
 from deckhand.reassign import came_back, gone, handed_back, held_elsewhere, marks, retired, stops
@@ -128,7 +129,7 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         read = (reading.held, reading.worked, reading.team_records)
         left += gone(*read, facts.hands, hands, facts.launching) if facts.readable else []
         found += stopped + left
-        found += turns.answered(tick)
+        found += turns.answered(tick) + turns.never_started(tick)
         for feature in reading.worked:
             found += turns.finished(tick, feature) + turns.answers(tick, feature)
             found += turns.nudges(tick, store, feature) + turns.sync(tick, feature) + turns.approvals(tick, feature)
@@ -312,8 +313,9 @@ def _start(tick: _Tick, store: Store, feature: Feature, works: list[startable.Wo
         if tick.backing_off(name):
             continue
         # A story reshaped since its last hand starts a fresh one, so its old session is never resumed.
+        # A hand that never took its first turn has no conversation to continue, so it starts fresh too.
         held = row if not chore and not back and restart else None
-        if held is not None and held.session and held.kind == launch and tick.listed(held.session):
+        if held is not None and held.session and held.kind == launch and tick.listed(held.session) and began(held):
             start = asks.hand_start(story, records, launch)
             nudge = Resume(name, held.session, held.cwd, wakes.nudge_body(), (), start, restart)
             found.append(tick.take(nudge, slot=True))

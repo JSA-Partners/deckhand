@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from pathlib import Path
 
 from tests import origin
@@ -143,7 +144,9 @@ class World:
     def _new(self, name: str, cwd: Path | None, session: str | None = None) -> dict:
         short = f"sh{len(self.calls):02d}"
         found = {"id": short, "name": name, "sessionId": session or f"sid-{short}", "cwd": str(cwd)}
-        self.rows.append(found | {"startedAt": 1795000000000 + len(self.calls), "state": "working", "status": "busy"})
+        # The engine's clock is the wall clock, so a session started now is not read as one that never began.
+        started = int(time.time() * 1000) + len(self.calls)
+        self.rows.append(found | {"startedAt": started, "state": "working", "status": "busy"})
         return found
 
     def _background(self, argv: list[str], cwd: Path | None) -> tuple[str, str]:

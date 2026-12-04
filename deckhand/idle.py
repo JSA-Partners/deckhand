@@ -11,6 +11,32 @@ IDLE_AFTER = 120.0
 WORKING_IDLE_AFTER = 600.0
 
 
+def began(row: HandRow) -> bool:
+    return bool(row.turn_started or row.turn_ended)
+
+
+def _launched(session: fleet.Session, row: HandRow) -> float:
+    return max(epoch(session.started_at), epoch(row.resumed) if row.resumed else 0.0)
+
+
+# A hand whose first turn never starts runs no hook, so only its launch and the absent turn stamps say so.
+def unstarted(sessions: list[fleet.Session], hands: Mapping[str, HandRow], now: float, woke: float) -> dict[str, str]:
+    found = {}
+    for name, row in hands.items():
+        for session in sessions:
+            if (session.id, session.session_id) != (row.short, row.session) or not session.started_at:
+                continue
+            if session.state != fleet.WORKING or session.waiting_for or session.starting:
+                continue
+            launched = _launched(session, row)
+            stamps = [epoch(stamp) for stamp in (row.turn_started, row.turn_ended) if stamp]
+            if any(stamp >= launched for stamp in stamps):
+                continue
+            if not fleet.alive(session) or now - max(launched, woke) > WORKING_IDLE_AFTER:
+                found[name] = session.id
+    return found
+
+
 def ended(row: HandRow) -> bool:
     if not row.turn_ended:
         return False
