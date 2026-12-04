@@ -217,6 +217,23 @@ def _owner_signs(store: Store, pending: Pending, by: str) -> None:
         raise Refusal(f"only {story['assignee_name']}, who owns {ref}, signs it off")
 
 
+# An answer that replaces a live sign-off voids it, or its attachment would stay live in Linear.
+# A sign-off at the same head rewrites that attachment instead.
+def _void_replaced(store: Store, story: str, record: Record) -> None:
+    records = store.records(story)
+    held = signoff.signed(records, story)
+    if held is None or held.data.get("answer") != signoff.SIGN or signoff.voided(records, story, held) is not None:
+        return
+    head = signoff.signed_head(record)
+    if signoff.signed_head(held) != head:
+        reason, cause = f"head moved to {head}", signoff.HEAD_MOVED
+    elif record.data.get("answer") != signoff.SIGN:
+        reason, cause = f"answered {record.data.get('answer')} at the same head", signoff.REPLACED
+    else:
+        return
+    ops.ensure_record(store, story, signoff.void_record(story, held, reason, cause, "agent:signoff"))
+
+
 def _another_signs(store: Store, pending: Pending, by: str) -> None:
     story = store.issue(pending.stories[0])
     if story["assignee"] == by:
@@ -286,6 +303,8 @@ def decide(
         | (made(answer) if made is not None else {})
         | kept,
     )
+    if pending.kind == signoff.KIND:
+        _void_replaced(store, pending.stories[0], record)
     homes = pending.stories[:1] if pending.kind in shared.FEATURE_KINDS else pending.stories
     for story in homes:
         ops.ensure_record(store, story, record)

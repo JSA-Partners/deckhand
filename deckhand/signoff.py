@@ -19,7 +19,7 @@ TUICR = "tuicr-review"
 IN_TUICR = "tuicr"
 TUICR_GAP = "tuicr"
 SECOND = "second-sign-off"
-CHECKS_FAILED, HEAD_MOVED, CONFLICT = "checks-failed", "head-moved", "conflict"
+CHECKS_FAILED, HEAD_MOVED, CONFLICT, REPLACED = "checks-failed", "head-moved", "conflict", "replaced"
 WORDS = "Not yet has no words for the hand; say what it should change"
 
 

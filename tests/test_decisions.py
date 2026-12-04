@@ -557,3 +557,65 @@ def test_a_plannable_finding_answer_records_its_base_answer(tmp_path: Path):
     assert review.declined(store.records("s1")) == {finding}
     [mark] = [r for r in store.records("s1") if r.kind == "plannable"]
     assert (mark.subject, mark.data["plannable"], mark.data["lens"]) == (finding, True, "correctness")
+
+
+def sign_at(tmp_path: Path, store: FakeStore, head: str, by: str, answer: str = signoff.SIGN) -> None:
+    shown = decisions.Pin("s1", f"{head}:digest", ["s1"], label="ACME-1", story_labels=["ACME-1"])
+    question = decisions.make_question(signoff.KIND, shown)
+    decisions.save_pending(question, shown, tmp_path)
+    answered(tmp_path, question, answer)
+    assert decisions.decide(store, decisions.load_pending(question.nonce, tmp_path), tmp_path, by, "Ann") is True
+
+
+def voids(store: FakeStore) -> list[tuple[str, str, str]]:
+    return [(r.subject, r.version, r.data["cause"]) for r in store.records("s1") if r.kind == signoff.VOID]
+
+
+@pytest.mark.parametrize("answer", [signoff.SIGN, signoff.NOT_YET])
+def test_an_answer_at_a_moved_head_voids_the_sign_off_it_replaces(tmp_path: Path, answer: str):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    sign_at(tmp_path, store, "c1", "ann")
+    [first] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    sign_at(tmp_path, store, "c2", "ann", answer if answer == signoff.SIGN else "Not yet, rename the file")
+    assert voids(store) == [(f"s1:{first.data['nonce']}", "c1", signoff.HEAD_MOVED)]
+    [held] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    assert signoff.voided(store.records("s1"), "s1", held) is None
+
+
+def test_a_sign_off_again_at_the_same_head_voids_nothing(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    sign_at(tmp_path, store, "c1", "ann")
+    sign_at(tmp_path, store, "c1", "ann")
+    assert voids(store) == []
+
+
+def test_a_sign_off_already_voided_is_not_voided_again(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    sign_at(tmp_path, store, "c1", "ann")
+    [first] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    store.put_record("s1", signoff.void_record("s1", first, "checks failed: lint", signoff.CHECKS_FAILED))
+    sign_at(tmp_path, store, "c2", "ann")
+    assert voids(store) == [(f"s1:{first.data['nonce']}", "c1", signoff.CHECKS_FAILED)]
+
+
+def test_a_new_owner_signing_at_a_moved_head_voids_the_old_owners_sign_off(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    sign_at(tmp_path, store, "c1", "ann")
+    [first] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    store.assign("s1", "bob")
+    sign_at(tmp_path, store, "c2", "bob")
+    assert voids(store) == [(f"s1:{first.data['nonce']}", "c1", signoff.HEAD_MOVED)]
+
+
+def test_a_new_owner_not_yet_at_the_same_head_voids_the_old_owners_sign_off(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    sign_at(tmp_path, store, "c1", "ann")
+    [first] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    store.assign("s1", "bob")
+    sign_at(tmp_path, store, "c1", "bob", "Not yet, rename the file")
+    assert voids(store) == [(f"s1:{first.data['nonce']}", "c1", signoff.REPLACED)]
