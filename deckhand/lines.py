@@ -37,6 +37,16 @@ class Said(str):
     pass
 
 
+# A start refused for an old Claude Code: its line names the hand, and rule is what every start shares.
+class Floor(str):
+    rule: str
+
+    def __new__(cls, line: str, rule: str) -> Floor:
+        found = super().__new__(cls, line)
+        found.rule = rule
+        return found
+
+
 # A launch whose claim Linear has not taken yet is no failure: it is unshown and retried at the first backoff's pace.
 class Waiting(Enum):
     CLAIM = "claim"
@@ -83,6 +93,10 @@ class Lines:
     def heard(self, action: Action, line: Heard, now: float) -> None:
         key = _key(action)
         self._waits.pop(action.name, None)
+        # Any start past the version check proves the floor met, so every start it refused may go again.
+        if key[0].startswith(START) and not isinstance(line, Floor):
+            for refused in [k for k, (held, _) in self._held.items() if isinstance(held, Floor)]:
+                self._forget(refused)
         if isinstance(line, Waiting):
             self._forget(key)
             self._waits[action.name] = now
@@ -163,6 +177,9 @@ class Lines:
         for name in list(self._waits):
             if name in alive or (stories is not None and _settled(LAUNCH, name, stories)):
                 del self._waits[name]
+
+    def floor(self) -> str | None:
+        return next((line.rule for line, _ in self._held.values() if isinstance(line, Floor)), None)
 
     def newest(self) -> str:
         return next(reversed(self._held.values()))[0] if self._held else ""

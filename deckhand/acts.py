@@ -47,7 +47,7 @@ from deckhand.actions import (
     Withdraw,
 )
 from deckhand.linear.client import LinearError
-from deckhand.lines import Heard, Said, Waiting
+from deckhand.lines import Floor, Heard, Said, Waiting
 from deckhand.policy import Policy
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -125,6 +125,8 @@ class Acts:
             said = self._run(action)
         except claiming.Queued:
             return Waiting.CLAIM
+        except launch.BelowFloor as refusal:
+            return Floor(f"{fleet.ref_of(action.name)}: {_one_line(refusal.rule)}", refusal.rule)
         except Refusal as refusal:
             problem = refusal.rule
         except git.GitError as error:

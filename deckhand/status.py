@@ -152,6 +152,7 @@ def _valid(found: dict) -> bool:
         and "budget" in found
         and _budget_ok(found["budget"])
         and _maybe(found.get("me"), str)
+        and _maybe(found.get("floor"), str)
         and _count(found.get("chores", 0))
         and isinstance(items, list)
         and all(_item_ok(entry) for entry in items)

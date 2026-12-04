@@ -48,7 +48,7 @@ from deckhand.actions import (
 )
 from deckhand.acts import Acts, unheard
 from deckhand.linear.client import LinearError
-from deckhand.lines import Said
+from deckhand.lines import Floor, Said
 from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.reading import Reading
@@ -413,6 +413,7 @@ def test_an_old_claude_launches_no_hand(clone: Path, rows: LocalState, db: Path,
     before = list(store.writes)
     line = acts(rows, db, shell, store).run(a_launch(store, clone))
     assert line == f"ACME-1: {OLD_CLAUDE.format(shown)}"
+    assert isinstance(line, Floor) and line.rule == OLD_CLAUDE.format(shown)
     assert argvs(shell) == [["claude", "--version"]]
     assert rows.hands() == {} and kinds(db) == [] and store.writes == before
 

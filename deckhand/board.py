@@ -204,7 +204,7 @@ def build(status: dict | None, read: fleet.Fleet | None, now: float, today: floa
     working = len(rows[standing.WORKING])
     updated = "" if old else _updated(since)
     failed = read is not None and bool(read.note)
-    quiet = brief.UNKNOWN if brief.unknown(status) else brief.nothing(since, old)
+    quiet = brief.UNKNOWN if brief.unknown(status) else brief.floor(status) or brief.nothing(since, old)
     slots = (str(used), str(cap))
     named = tuple(brief.feature_lines(status, g, current=True))
     facts = _facts(status, named)

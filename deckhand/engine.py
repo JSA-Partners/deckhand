@@ -138,12 +138,12 @@ class Engine:
         changed = self._state.changed()
         self._budget = budget.held(self._state, now)
         hands = self._state.hands()
-        self._shown.limit(self._limit(now))
         # Any link landing after a wake counts, a budget-gated one included; read first so it matches the link taken.
         answered = self._linear.began()
         linked = self._take_link(now)
         self._poke_on_turn_end(hands, now)
         busy = self._collect(now)
+        self._shown.engine(self._limit(now))
         read, good = self._fleets.latest(), self._good
         if read is None or good is None or good.stores is None:
             return

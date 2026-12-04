@@ -25,6 +25,7 @@ def held(facts: Facts, holding: frozenset[str]) -> tuple[frozenset[str], int, fr
 
 
 Seen = dict[str, tuple[str, str]]
+LIMITED, FLOOR = "limited_until", "floor"
 
 
 # A failed fleet read saw nothing clear, so it keeps every wait it had.
@@ -48,7 +49,7 @@ class Shown:
         self._quiet: frozenset[str] = frozenset()
         self._idle: frozenset[str] = frozenset()
         self._used: int | None = None
-        self._limit: str | None = None
+        self._kept: dict[str, str | None] = {LIMITED: None, FLOOR: None}
         self._seen: Seen = {}
 
     def stamp(self, read: fleet.Fleet, idle: frozenset[str]) -> fleet.Fleet:
@@ -63,11 +64,13 @@ class Shown:
         if previous is not None:
             self._write(status.stale(previous, at, why), previous)
 
-    def limit(self, limit: str | None) -> None:
-        previous = status.get(self._state) if limit != self._limit else None
+    # A limit or a floor shows between reads, since neither waits on Linear.
+    def engine(self, limit: str | None) -> None:
+        kept = {LIMITED: limit, FLOOR: self._lines.floor()}
+        previous = status.get(self._state) if kept != self._kept else None
         if previous is not None:
-            self._write(previous | {"limited_until": limit}, previous)
-            self._limit = limit
+            self._write(previous | kept, previous)
+            self._kept = kept
 
     def read(
         self,
@@ -108,7 +111,8 @@ class Shown:
         waiting = queue.ranked([*broken.values(), *found.waiting])
         at = iso(int(good.at * 1000))
         shown = status.snapshot(at, self._team, found.facts, waiting, read.sessions, found.me is None, idle, *slots)
-        shown["limited_until"] = self._limit = limit
+        self._kept = {LIMITED: limit, FLOOR: self._lines.floor()}
+        shown |= self._kept
         if stale is not None:
             shown["stale_since"] = (previous or {}).get("stale_since") or stale[0]
             shown["stale_why"] = stale[1]

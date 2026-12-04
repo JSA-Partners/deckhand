@@ -356,6 +356,23 @@ def test_a_build_order_cycle_is_a_line_for_the_person(clone: Path, capsys: pytes
     assert json.loads(output(["--json"], capsys))["cycle"] == ["ACME-1", "ACME-2"]
 
 
+FLOOR = "Claude Code 2.1.1 is older than 2.1.333, which a hand needs to keep your home unreadable; update Claude Code"
+
+
+def test_a_claude_code_below_the_floor_is_said_once_and_never_an_all_clear(
+    clone: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = owned()
+    engine_wrote(store)
+    with LocalState(default_path()) as rows:
+        rows.put(status.SNAPSHOT, status.get(rows) | {"floor": FLOOR})
+    shown = output([], capsys)
+    assert f"no hand can start: {FLOOR}" in shown.split("\n\n")
+    assert "nothing needs you" not in shown
+    assert shown.splitlines()[-1] == f"{captain.SAY} no hand can start: {FLOOR}"
+    assert captain.SAY not in output([], capsys)
+
+
 def test_board_refuses_arguments_it_cannot_combine(state: Path):
     for args in (["--watch"], ["--no-color"], ["--board", "--json"], ["--board", "--line"], ["--board", "--brief"]):
         with pytest.raises(Refusal):

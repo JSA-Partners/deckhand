@@ -148,6 +148,10 @@ def _sandbox(exempt: list[str], filesystem: dict, credentials: dict, auto_allow:
     }
 
 
+class BelowFloor(Refusal):
+    pass
+
+
 CLAUDE_FLOOR = (2, 1, 333)
 VERSION = re.compile(r"\s*(\d+)\.(\d+)\.(\d+)")
 
@@ -158,7 +162,7 @@ def require_claude(version_output: str) -> None:
     if version is None or version < CLAUDE_FLOOR:
         shown = ".".join(map(str, version)) if version else next(iter(version_output.strip().splitlines()), "unknown")
         floor = ".".join(map(str, CLAUDE_FLOOR))
-        raise Refusal(
+        raise BelowFloor(
             f"Claude Code {shown} is older than {floor}, which a hand needs to keep your home unreadable; "
             "update Claude Code"
         )

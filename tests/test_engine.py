@@ -52,6 +52,7 @@ from deckhand.actions import (
 )
 from deckhand.engine import Engine
 from deckhand.linear.client import LinearError, Unauthorized
+from deckhand.lines import Floor
 from deckhand.linker import Linked
 from deckhand.records import Record, iso
 from deckhand.retry import RETRY_AFTER
@@ -1528,3 +1529,19 @@ def test_a_prompt_that_clears_and_comes_back_on_one_session_is_a_new_item(clone:
         keys.append([item["key"] for item in rig.shown()["items"] if item["kind"] == "prompt"])
     [first], [], [second] = keys
     assert first != second
+
+
+def test_a_launch_refused_for_the_claude_code_floor_is_named_in_the_snapshot(clone: Path):
+    rig = Rig(released(CHORES[:1], FakeStore(now=ticking(T + 60))))
+    rig.ready()
+    rig.step()
+    assert rig.shown().get("floor") is None
+    [launch] = [a for a in rig.worker.submitted if isinstance(a, Launch)]
+    rule = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+    rig.worker.finish(launch, Floor(f"ACME-1: {rule}", rule))
+    rig.step()
+    assert rig.shown()["floor"] == rule
+    assert rig.engine.note() == f"ACME-1: {rule}"
+    rig.worker.finish(launch, None)
+    rig.step()
+    assert rig.shown()["floor"] is None

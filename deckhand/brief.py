@@ -14,6 +14,9 @@ REJECTED = "unauthorized"
 SETUP = "run /deckhand:setup"
 UNKNOWN = f"cannot tell what needs you: the personal Linear key could not be read; {SETUP}"
 UNKNOWN_LINE = "personal key unreadable"
+FLOOR = "no hand can start: {floor}"
+FLOOR_LINE = "Claude Code too old"
+FLOOR_FIX = "update Claude Code"
 RED, GREEN, DIM, RESET = "\x1b[31m", "\x1b[32m", "\x1b[2m", "\x1b[0m"
 PAINT = {"needs": RED, "working": GREEN, "stale": DIM}
 MARKERS = "*-+"
@@ -90,6 +93,11 @@ def unreachable_line(status: dict | None, now: float) -> str:
 
 def unknown(status: dict) -> bool:
     return status.get("person_unknown") is True
+
+
+def floor(status: dict) -> str:
+    found = status.get("floor")
+    return FLOOR.format(floor=clean(found)) if isinstance(found, str) and found else ""
 
 
 def nothing(since: float | None, stale: bool) -> str:
@@ -186,7 +194,7 @@ def _quiet(status: dict, now: float, g: Glyphs) -> str:
     parts = [f"{g.working} {tally[standing.WORKING]} working"]
     parts += [f"{g.stopped} {stopped} stopped"] if stopped else []
     parts.append(f"{g.queued} {tally[standing.QUEUED]} queued")
-    if not status["items"] and not unknown(status):
+    if not status["items"] and not unknown(status) and not floor(status):
         parts.append(nothing(elapsed(status["written_at"], now), bool(status.get("stale_since"))))
     parts.append(f"slots {status['slots']['used']}/{status['slots']['cap']}")
     budget = status.get("budget")
@@ -203,6 +211,8 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
         blocks.append(unreachable_line(status, now))
     if status is not None and unknown(status):
         blocks.append(UNKNOWN)
+    if status is not None and floor(status):
+        blocks.append(floor(status))
     if status is not None:
         items = status["items"]
         if items:
@@ -246,6 +256,8 @@ def segment(
         return g.queued, stale or f"captain stale {age(since) if since is not None else ''}".rstrip(), "stale"
     if unknown(status):
         return g.needs, f"{UNKNOWN_LINE}{g.sep}{SETUP}", "needs"
+    if floor(status):
+        return g.needs, f"{FLOOR_LINE}{g.sep}{FLOOR_FIX}", "needs"
     head, tail = _line_parts(status, now, g, entries)
     items = standing.dicts(status, "items")
     glyph, tone = (g.needs, "needs") if items else (g.working, "working")

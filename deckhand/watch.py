@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from deckhand import fleet
+from deckhand import brief, fleet
 from deckhand.records import epoch
 from deckhand.step import Refusal
 from deckhand.store import state
@@ -17,6 +17,7 @@ DRAFT = "deckhand: a draft was saved"
 DRAFT_STUCK = "deckhand: a draft hand needs the person"
 HALF = "deckhand: {feature} has passed half of one week in planning"
 HALF_KEY = "half:{project}"
+FLOOR_KEY = "floor:{floor}"
 HOLD = "hold"
 HOLD_FOR = 600.0
 WATCHER = "watcher"
@@ -40,8 +41,10 @@ class Seen:
 
 
 # A crewed feature's half-week note rings under its project, once, while the feature is still in planning.
+# A Claude Code below the floor rings once per refusal, which names the version found.
 def notes(read: dict) -> tuple[tuple[str, str], ...]:
-    found = []
+    floor = read.get("floor")
+    found = [(FLOOR_KEY.format(floor=floor), f"deckhand: {brief.floor(read)}")] if brief.floor(read) else []
     for feature in read.get("features") or []:
         if not isinstance(feature, dict) or feature.get("mine") is not True:
             continue

@@ -172,6 +172,17 @@ def test_an_unknown_person_is_never_an_all_clear_on_any_view():
     assert found.quiet == brief.UNKNOWN
 
 
+def test_a_claude_code_below_the_floor_is_never_an_all_clear_on_any_view():
+    floor = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+    status = quiet() | {"floor": floor}
+    shown, line, _ = counts_on_every_view(status)
+    found = board.build(status, None, NOW, TODAY, brief.UNICODE)
+    assert brief.text(status, NOW, brief.UNICODE).split("\n\n")[0] == f"no hand can start: {floor}"
+    assert "nothing needs you" not in shown
+    assert line == found.lead[0] + " " + found.lead[1] == "● Claude Code too old · update Claude Code"
+    assert found.quiet == f"no hand can start: {floor}"
+
+
 def test_an_idle_hand_reads_as_stopped_never_working():
     idle = [{**h, "idle": True} if h["ref"] == "ACME-17" else h for h in HANDS]
     status = sample(items=[], hands=idle)

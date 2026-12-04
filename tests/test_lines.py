@@ -6,7 +6,7 @@ from pathlib import Path
 from deckhand import fleet
 from deckhand.actions import Attach, Close, ClosePull, Flush, Launch, Resume, RetireMerge, SettleMerge, Stop
 from deckhand.features import Feature
-from deckhand.lines import Lines, Said, Stories, Waiting
+from deckhand.lines import Floor, Lines, Said, Stories, Waiting
 from deckhand.retry import RETRY_AFTER
 
 NAME = "hand-ACME-1"
@@ -197,3 +197,22 @@ def test_a_rewound_clock_brings_every_mark_back_to_now():
     lines.rewind(100.0)
     assert lines.backing_off(close, 100.0 + RETRY_AFTER / 2)
     assert not lines.backing_off(close, 100.0 + RETRY_AFTER)
+
+
+OLD = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+
+
+def test_a_floor_refusal_is_named_without_its_hand_until_a_start_passes():
+    lines = Lines()
+    lines.heard(launch(), Floor(f"ACME-1: {OLD}", OLD), 100.0)
+    assert lines.floor() == OLD and lines.newest() == f"ACME-1: {OLD}"
+    assert lines.backoff() == {NAME: (1, 100.0)}
+    lines.heard(resume(), "ACME-1: cannot resume", 200.0)
+    assert lines.floor() is None
+
+
+def test_a_floor_refusal_clears_with_the_story_that_wanted_the_hand():
+    lines = Lines()
+    lines.heard(launch(), Floor(f"ACME-1: {OLD}", OLD), 100.0)
+    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()), now=101.0)
+    assert lines.floor() is None
