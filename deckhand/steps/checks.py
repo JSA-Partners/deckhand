@@ -73,7 +73,7 @@ class Checks(StoryStep):
         planned = proof.plan(policy, store, at.feature, story, path)
         proof.ready(planned, path)
         # An ended run may have left files mid-write, so the tree is read only once the lock is held.
-        with running.sole(story["id"], story["identifier"]) as live:
+        with running.sole(KIND, story["id"], story["identifier"]) as live:
             if git.dirty(path, self._runner):
                 raise Refusal(f"{path} has uncommitted changes; commit them first so the pass is pinned to {head}")
             with proof.sides(planned, path, policy.repository_label, self._runner) as sides:

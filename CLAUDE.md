@@ -83,7 +83,7 @@
   and `gh.py` every `gh` call, each behind an injected runner; `policy.py` a repository's
   `.claude/deckhand.toml` and `policyfile.py` the file setup renders and proposes in a pull request;
   `commands.py` every policy command and its environment, `running.py` a story's one live checks
-  run, ended when its hand stops or a newer run begins, `models.py` a tier 3 model, its check and
+  or model run, ended when its session stops or a newer run begins, `models.py` a tier 3 model, its check and
   its skeleton, `proof.py` what checks run for a story and the model files a skeleton commits,
   `contracts.py` the other side of a repository boundary, `invariants.py` the lifecycle invariants
   that tests and replays assert;

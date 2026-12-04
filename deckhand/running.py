@@ -6,14 +6,14 @@ import os
 import signal
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import IO
 
 from deckhand import answers, process
 from deckhand.step import Refusal
 
-FOLDER = "checks"
+FOLDER = "runs"
 EVERY = 2.0
 WAIT = 30.0
 
@@ -31,14 +31,28 @@ def walk(table: Mapping[int, int], pid: int, leader: int) -> list[int]:
     return chain
 
 
-def lineage() -> list[int]:
+def _table() -> dict[int, int] | None:
     try:
         listed = process.run(["ps", "-A", "-o", "pid=,ppid="])
     except process.GitError:
-        return []
+        return None
     rows = (line.split() for line in listed.stdout.splitlines())
-    table = {int(pid): int(ppid) for pid, ppid in (row for row in rows if len(row) == 2)}
-    return walk(table, os.getpid(), os.getpgrp())
+    return {int(pid): int(ppid) for pid, ppid in (row for row in rows if len(row) == 2)}
+
+
+def lineage() -> dict[int, int]:
+    table = _table() or {}
+    return {pid: table[pid] for pid in walk(table, os.getpid(), os.getpgrp())}
+
+
+# An exiting process reparents its children even while it lingers as a zombie, so a changed parent means gone.
+def intact(chain: Mapping[int, int]) -> bool:
+    if not chain:
+        return True
+    table = _table()
+    if table is None:
+        return all(map(_alive, chain))
+    return all(table.get(pid) == parent for pid, parent in chain.items())
 
 
 def _alive(pid: int) -> bool:
@@ -52,15 +66,17 @@ def _alive(pid: int) -> bool:
 
 
 class Live:
-    def __init__(self, label: str, chain: Sequence[int]) -> None:
-        self.label, self.chain = label, tuple(chain)
+    def __init__(self, kind: str, label: str, chain: Mapping[int, int]) -> None:
+        self.kind, self.label, self.chain = kind, label, dict(chain)
 
     def ended(self) -> Refusal:
-        return Refusal(f"the checks run for {self.label} was ended, since its hand stopped or a newer run began")
+        return Refusal(f"the {self.kind} run for {self.label} was ended, since its hand stopped or a newer run began")
 
+    # Once confirmed, the run finishes its writes, so a takeover never splits a record from its void.
     def confirm(self) -> None:
-        if not all(map(_alive, self.chain)):
+        if not intact(self.chain):
             raise self.ended()
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
 
 def _holder(handle: IO[str]) -> int | None:
@@ -70,7 +86,7 @@ def _holder(handle: IO[str]) -> int | None:
 
 
 # Only a held lock names a live run, so a pid is signaled only while its writer still holds it.
-def _take(handle: IO[str], label: str) -> None:
+def _take(handle: IO[str], kind: str, label: str) -> None:
     signaled: int | None = None
     end = time.monotonic() + WAIT
     while True:
@@ -85,31 +101,33 @@ def _take(handle: IO[str], label: str) -> None:
                 os.kill(holder, signal.SIGTERM)
             signaled = holder
         if time.monotonic() > end:
-            raise Refusal(f"an earlier checks run for {label} in process {holder} did not end; stop it and retry")
+            raise Refusal(f"an earlier {kind} run for {label} in process {holder} did not end; stop it and retry")
         time.sleep(0.05)
 
 
 def _watch(live: Live, done: threading.Event) -> None:
     while not done.wait(EVERY):
-        if not all(map(_alive, live.chain)):
+        if not intact(live.chain):
             os.kill(os.getpid(), signal.SIGTERM)
             return
 
 
 # A stopped hand's shell outlives it, so a run watches every process above it and ends when one is gone.
 @contextlib.contextmanager
-def sole(story: str, label: str, state_dir: Path | None = None, chain: Sequence[int] | None = None) -> Iterator[Live]:
+def sole(
+    kind: str, story: str, label: str, state_dir: Path | None = None, chain: Mapping[int, int] | None = None
+) -> Iterator[Live]:
     folder = (state_dir or answers.state_dir()) / FOLDER
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    live = Live(label, lineage() if chain is None else chain)
+    live = Live(kind, label, lineage() if chain is None else chain)
 
     # A second signal while the first unwinds would skip the kill of the command's group.
     def ended(signum: int, frame: object) -> None:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         raise live.ended()
 
-    with (folder / f"{story}.lock").open("a+") as handle:
-        _take(handle, label)
+    with (folder / f"{kind}-{story}.lock").open("a+") as handle:
+        _take(handle, kind, label)
         handle.truncate(0)
         handle.write(f"{os.getpid()}\n")
         handle.flush()

@@ -19,7 +19,7 @@ from pathlib import Path
 from deckhand import commands, running
 running.EVERY = 0.05
 state, folder = Path(sys.argv[1]), Path(sys.argv[2])
-with running.sole("s1", "ACME-1", state):
+with running.sole("checks", "s1", "ACME-1", state):
     commands.run(commands.Command("checks", "echo $$ > sleeper.pid; exec sleep 60", folder))
     (folder / "recorded").write_text("yes")
 """
@@ -66,7 +66,7 @@ def folder(tmp_path: Path) -> Path:
 def test_a_newer_run_ends_the_older_and_its_commands_before_it_starts(tmp_path: Path, folder: Path):
     older = spawn([sys.executable, "-c", CHECKS, str(tmp_path), str(folder)])
     pid = sleeper(folder)
-    with running.sole("s1", "ACME-1", tmp_path, chain=()):
+    with running.sole("checks", "s1", "ACME-1", tmp_path, chain={}):
         assert gone(pid)
         assert older.wait(timeout=10) != 0
     assert not (folder / "recorded").exists()
@@ -78,21 +78,44 @@ def test_a_run_whose_hand_is_stopped_ends_its_commands_and_records_nothing(tmp_p
     hand.send_signal(signal.SIGKILL)
     hand.wait()
     assert until(lambda: gone(pid))
-    with running.sole("s1", "ACME-1", tmp_path, chain=()):
+    with running.sole("checks", "s1", "ACME-1", tmp_path, chain={}):
         assert not (folder / "recorded").exists()
 
 
 def test_a_run_whose_lineage_is_gone_cannot_confirm(tmp_path: Path):
     ended = subprocess.Popen(["true"])
     ended.wait()
-    with running.sole("s1", "ACME-1", tmp_path, chain=(ended.pid,)) as live, pytest.raises(Refusal) as refused:
+    chain = {ended.pid: os.getpid()}
+    with running.sole("checks", "s1", "ACME-1", tmp_path, chain=chain) as live, pytest.raises(Refusal) as refused:
         live.confirm()
-    assert "ACME-1" in refused.value.rule
+    assert refused.value.rule.startswith("the checks run for ACME-1 was ended")
 
 
-def test_a_live_lineage_confirms(tmp_path: Path):
-    with running.sole("s1", "ACME-1", tmp_path) as live:
+# A zombie or a reused pid still answers a signal, so only its parent tells it apart.
+def test_a_run_whose_ancestor_has_a_new_parent_cannot_confirm(tmp_path: Path):
+    chain = {os.getpid(): os.getppid() + 1}
+    with running.sole("checks", "s1", "ACME-1", tmp_path, chain=chain) as live, pytest.raises(Refusal):
         live.confirm()
+
+
+def test_a_healthy_run_outlives_many_polls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(running, "EVERY", 0.02)
+    with running.sole("checks", "s1", "ACME-1", tmp_path) as live:
+        time.sleep(0.5)
+        live.confirm()
+
+
+def test_a_confirmed_run_finishes_its_writes_through_a_takeover_signal(tmp_path: Path):
+    with running.sole("checks", "s1", "ACME-1", tmp_path, chain={}) as live:
+        live.confirm()
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(0.05)
+
+
+def test_runs_of_two_kinds_for_one_story_hold_their_own_locks(tmp_path: Path):
+    with running.sole("checks", "s1", "ACME-1", tmp_path, chain={}):
+        with running.sole("model", "s1", "ACME-1", tmp_path, chain={}) as live:
+            live.confirm()
 
 
 def test_lineage_walks_up_to_the_parent_of_the_group_leader():
