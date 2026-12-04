@@ -68,7 +68,8 @@ from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
 from tests.test_feature_approval import P1, TEAM, approved, decided, ready_with_an_algorithm_story
 from tests.test_implplan import manifest
-from tests.test_mirror import mapped_stub, named
+from tests.test_mirror import COMMIT, mapped_stub, named
+from tests.test_mirror import signed as mirror_signed
 from tests.test_queue import asked, started
 from tests.test_step_after import CHORES
 from tests.test_step_decide import record_answer
@@ -1061,6 +1062,48 @@ def test_a_mirror_result_pokes_no_fleet_read_and_a_failing_one_backs_off(clone: 
     tries = [a for a in rig.worker.submitted if a.name == "mirror:s1"]
     assert 2 <= len(tries) <= 4
     assert notes[-1].endswith("network: Linear is unreachable")
+
+
+def landed(rig: Rig, action: Attach) -> None:
+    rig.state.put(action.key, {"digest": action.digest})
+    rig.worker.finish(action)
+
+
+# A sign-off mirror that failed while Linear was down, then a re-sign at a new head that lands.
+def test_a_failed_mirror_of_a_superseded_head_clears_once_the_new_head_lands(clone: Path):
+    configure(clone, 1)
+    store = named(building())
+    sign = mirror_signed(store)
+    rig = Rig(store)
+    rig.ready()
+    for action in [a for a in rig.worker.submitted if isinstance(a, Attach)]:
+        if action.url == COMMIT:
+            rig.worker.finish(action, f"{action.name}: network: Linear is unreachable")
+        else:
+            landed(rig, action)
+    rig.landed()
+    rig.step()
+    assert rig.engine.note() == "mirror:s1: network: Linear is unreachable"
+    store.put_record("s1", replace(sign, version="c3:digest"))
+    rig.landed()
+    rig.step()
+    [moved] = [a for a in rig.worker.submitted if isinstance(a, Attach) and a.url.endswith("/c3")]
+    landed(rig, moved)
+    rig.landed()
+    rig.step()
+    rig.landed()
+    rig.step()
+    assert rig.engine.note() == ""
+
+
+def test_a_deaf_captain_comes_before_a_held_failure_line(rig: Rig):
+    captain = row("x", "idle", "busy", at=int((T - 600) * 1000)) | {"name": "captain"}
+    rig.sessions(captain)
+    rig.ready()
+    check = SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-orders", None)
+    rig.worker.done.append((check, "merged:ACME-1: gh pr view failed: auth"))
+    rig.wait(35)
+    assert rig.engine.note() == f"{watch.DEAF}; merged:ACME-1: gh pr view failed: auth"
 
 
 def test_a_leave_result_pokes_no_fleet_read(clone: Path):

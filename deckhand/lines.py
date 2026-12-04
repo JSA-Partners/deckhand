@@ -24,7 +24,8 @@ from deckhand.retry import RETRY_AFTER, wait
 START, STOP, REMOVE, FINISHED_STOP = "start", "Stop", "Remove", "Stop:finished"
 SAID = "said"
 LAUNCH = f"{START}:Launch"
-# Only a write that lands clears a failed mirror. A flush backs off per issue inside the store.
+# A failed mirror clears when it lands, or when a good Linear read no longer has it due.
+# A flush backs off per issue inside the store.
 MIRRORS = (Attach.__name__, PutDocument.__name__, MarkApproved.__name__)
 FLUSH = Flush.__name__
 CLOSES = (ClosePull.__name__, Close.__name__)
@@ -50,6 +51,7 @@ class Stories:
     mine: frozenset[str]
     wanted: frozenset[str]
     owing: frozenset[str] = frozenset()
+    mirrors: frozenset[str] | None = None
 
 
 def _key(action: Action) -> tuple[str, str, str]:
@@ -171,6 +173,8 @@ def _settled(kind: str, name: str, stories: Stories, short: str = "") -> bool:
         return ended
     if kind == FINISHED_STOP:
         return name not in stories.finished
-    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, SAID, *CLOSES, *MIRRORS):
+    if kind in MIRRORS:
+        return stories.mirrors is not None and short not in stories.mirrors
+    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, SAID, *CLOSES):
         return False
     return name in stories.finished or name not in stories.wanted

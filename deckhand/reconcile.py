@@ -25,7 +25,7 @@ from deckhand import (
     turns,
     wakes,
 )
-from deckhand.actions import Action, Adopt, Close, Flush, Launch, Leave, Remove, Resume, Stop
+from deckhand.actions import Action, Adopt, Close, Flush, Launch, Leave, Mirror, Remove, Resume, Stop
 from deckhand.features import Feature, Phase, phase
 from deckhand.idle import began
 from deckhand.policy import Policy
@@ -189,12 +189,20 @@ def _unshared(store: Store, feature: Feature, me: str | None) -> tuple[str, Reco
 
 
 # The link reads only the Contracts of open features, so an older feature's approvals are not resent.
-def _mirrors(facts: Facts, reading: Reading) -> list[Action]:
+def _mirrors(facts: Facts, reading: Reading) -> list[Mirror]:
     if reading.me is None:
         return []
     held = [(f, facts.contracts.get(f.project["id"], "")) for f in [*reading.held, *reading.leaving]]
     due = [action for feature, contract in held for action in mirror.due(feature, contract, facts.mirrored, reading.me)]
     return due + [action for feature in reading.held for action in mirror.marks(feature, facts.mirrored, reading.me)]
+
+
+# The keys of the mirrors still due, known only while Linear reads well.
+def mirrors_due(facts: Facts) -> frozenset[str] | None:
+    reading = facts.reading
+    if not facts.readable or reading is None:
+        return None
+    return frozenset(action.key for action in _mirrors(facts, reading))
 
 
 def _holding(facts: Facts) -> set[str]:

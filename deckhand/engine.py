@@ -36,7 +36,7 @@ from deckhand.lines import Lines, Stories
 from deckhand.linker import Linked
 from deckhand.poller import Polled
 from deckhand.reading import Reading
-from deckhand.reconcile import Facts, reconcile
+from deckhand.reconcile import Facts, mirrors_due, reconcile
 from deckhand.records import Record, epoch, iso
 from deckhand.step import Refusal
 from deckhand.store.state import HEARTBEAT, SLEEP_GAP, HandRow, LocalState
@@ -72,7 +72,7 @@ def _stories(facts: Facts) -> Stories | None:
     finished = frozenset(names[s["id"]] for s in live if features.finished(s))
     mine = frozenset(names[s["id"]] for s in live if s["assignee"] in (None, found.me))
     owing = frozenset(names[s["id"]] for feature in found.held for s in startable.owing(feature, found.me))
-    return Stories(finished, mine, frozenset(names.values()) | frozenset(facts.hands), owing)
+    return Stories(finished, mine, frozenset(names.values()) | frozenset(facts.hands), owing, mirrors_due(facts))
 
 
 class Engine:
@@ -307,9 +307,11 @@ class Engine:
         self._fleets.poke()
         self._linear.poke()
 
+    # A deaf captain asks the person nothing, so it comes before any line the engine retries on its own.
     def note(self) -> str:
+        deaf = watch.deaf(self._fleets.latest(), watch.heard(self._state), self._clock(), self._woke)
         restart = upgrade.RESTART.format(new=self._newer, old=__version__) if self._newer else ""
-        return "; ".join(line for line in (restart, self._note(), *self._legacy) if line)
+        return "; ".join(line for line in (watch.DEAF if deaf else "", restart, self._note(), *self._legacy) if line)
 
     def _note(self) -> str:
         newest = self._newest
@@ -320,8 +322,6 @@ class Engine:
             return READING
         if self._lines.newest():
             return self._lines.newest()
-        if watch.deaf(self._fleets.latest(), watch.heard(self._state), self._clock(), self._woke):
-            return watch.DEAF
         if self._reading is not None and self._reading.facts.get("cycle"):
             return status.cycle_line(self._reading.facts["cycle"])
         if newest is not None and newest.error:

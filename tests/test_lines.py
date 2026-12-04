@@ -69,6 +69,16 @@ def test_a_failed_mirror_stays_backed_off_when_its_sibling_on_the_story_lands():
     assert not lines.backing_off(sign, 110.0)
 
 
+def test_a_failed_mirror_no_longer_due_clears_on_a_good_read_and_one_still_due_stays():
+    lines = Lines()
+    old = Attach("mirror:s1", "mirror:s1:https://github.com/c1", "d1", "s1", "https://github.com/c1", "S", "", ())
+    lines.heard(old, "mirror:s1: network: Linear is unreachable", 100.0)
+    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset(), mirrors=frozenset({old.key})))
+    assert lines.newest() == "mirror:s1: network: Linear is unreachable"
+    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset(), mirrors=frozenset()))
+    assert lines.newest() == "" and not lines.backing_off(old, 101.0)
+
+
 def test_a_failed_flush_never_backs_off_here_and_outlives_a_settle():
     lines = Lines()
     lines.heard(Flush(), "Linear did not take the records for ACME-1 yet: network: down", 100.0)
