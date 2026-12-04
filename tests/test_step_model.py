@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 from pathlib import Path
 
 import pytest
 
-from deckhand import config, models, step
+from deckhand import config, models, running, step
 from deckhand.cli import main
 from deckhand.step import Refusal
 from deckhand.steps.model import ModelStep
@@ -283,3 +285,22 @@ def test_context_after_a_failure_names_it(
     ModelStep(store, Shell(), repo, Checker()).context(["ACME-1", *TEAM, "--json"])
     facts = json.loads(capsys.readouterr().out)
     assert (facts["checked"], facts["failed"]) == (False, "invariant A does not fail on its broken copy")
+
+
+class Ended(Checker):
+    def __call__(self, command):
+        self.ran.append(command)
+        os.kill(os.getpid(), signal.SIGTERM)
+        return super().__call__(command)
+
+
+def test_a_model_run_ended_mid_check_writes_no_record(store: FakeStore, repo: Path, model_file: str):
+    with pytest.raises(Refusal, match="the model run for ACME-1 was ended"):
+        apply(store, Shell(), repo, Ended(), "ACME-1", "--file", model_file)
+    assert held(store) == []
+
+
+def test_a_model_run_does_not_end_a_checks_run_of_the_same_story(store: FakeStore, repo: Path, model_file: str):
+    with running.sole("checks", "s1", "ACME-1", chain={}):
+        apply(store, Shell(), repo, Checker(), "ACME-1", "--file", model_file)
+    assert len(held(store)) == 1

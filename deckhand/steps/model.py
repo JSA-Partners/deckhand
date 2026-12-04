@@ -4,7 +4,21 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from deckhand import claims, commands, config, crew, features, git, inputs, launch, models, policy, startable, versions
+from deckhand import (
+    claims,
+    commands,
+    config,
+    crew,
+    features,
+    git,
+    inputs,
+    launch,
+    models,
+    policy,
+    running,
+    startable,
+    versions,
+)
 from deckhand.policy import Policy
 from deckhand.records import Record
 from deckhand.step import Refusal, register, team_key
@@ -131,11 +145,13 @@ class ModelStep(StoryStep):
         if found.model is None:
             raise Refusal(policy.key_gap(models.KEY, found.repository_label))
         tools = found.model
-        with git.detached(clone, policy.ORIGIN, self._runner) as scratch:
-            verdict = models.check(model, tools, scratch, self._checker)
-        written = models.record(story["id"], model, verdict, tools)
-        if models.held(records, story["id"]) != written:
-            self._store_for_run().put_record(story["id"], written)
+        with running.sole(models.KIND, story["id"], ref) as live:
+            with git.detached(clone, policy.ORIGIN, self._runner) as scratch:
+                verdict = models.check(model, tools, scratch, self._checker)
+            written = models.record(story["id"], model, verdict, tools)
+            live.confirm()
+            if models.held(records, story["id"]) != written:
+                self._store_for_run().put_record(story["id"], written)
         if verdict.missing:
             outcome = commands.Outcome(commands.Command(models.KEY, tools.check, clone), verdict.code or 0, "")
             raise Refusal(commands.missing_rule(outcome, found.repository_label))
