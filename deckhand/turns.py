@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from deckhand import asks, chores, claims, features, fleet, queue, spikes, stalls, startable, timebox, wakes
 from deckhand.actions import Action, Launch, Post, Resume, Stop
 from deckhand.features import Feature
-from deckhand.idle import began, over, unstarted
+from deckhand.idle import UNSTARTED, began, over, unstarted
 from deckhand.launch import SPIKE
 from deckhand.records import HAND, Record, epoch
 from deckhand.store import Store
@@ -53,7 +53,7 @@ def never_started(tick: _Tick) -> list[Action]:
     found = []
     for name, short in sorted(hung.items()):
         if name not in tick.acted:
-            found.append(tick.take(Stop(name, short, "unstarted"), slot=False))
+            found.append(tick.take(Stop(name, short, UNSTARTED), slot=False))
     return found
 
 

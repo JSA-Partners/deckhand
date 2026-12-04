@@ -209,9 +209,11 @@ def rig(clone: Path) -> Rig:
     return Rig(building())
 
 
+# A held hand has taken a turn, so a restart continues its conversation.
 def held_hand(rig: Rig, restarts: int = 0) -> None:
     rig.state.want(NAME, "ACME-1", "s1", queue.STORY_HAND, "/w/acme-1")
     rig.state.adopt(NAME, "id-ACME-1", "sid-ACME-1")
+    rig.state.turn_started(NAME)
     for _ in range(restarts):
         rig.state.restarted(NAME)
 

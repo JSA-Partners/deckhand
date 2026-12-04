@@ -717,6 +717,37 @@ def test_a_failure_of_several_lines_reads_as_one(rows: LocalState, db: Path):
     assert line == "ACME-1: claude stop failed: error: one; fatal: two"
 
 
+def unstarted_world(rows: LocalState) -> World:
+    rows.want(NAME, "ACME-1", "s1", queue.STORY_HAND, "/w")
+    rows.launched(NAME, "old1")
+    world = World()
+    world.rows.append({"id": "old1", "name": NAME, "sessionId": "sid-1", "cwd": "/w", "state": "working"})
+    return world
+
+
+def test_an_unstarted_stop_that_takes_spends_nothing(rows: LocalState, db: Path):
+    world = unstarted_world(rows)
+    assert Acts(rows, LocalRecords(db), building, world).run(Stop(NAME, "old1", "unstarted")) is None
+    assert rows.hands()[NAME].restarts == 0
+
+
+# A hand that cannot be stopped can never be started again, so its restart is spent and it reaches the person.
+def test_an_unstarted_stop_that_fails_spends_the_restart(rows: LocalState, db: Path):
+    world = unstarted_world(rows)
+    world.fail.add(("claude", "stop"))
+    line = Acts(rows, LocalRecords(db), building, world).run(Stop(NAME, "old1", "unstarted"))
+    assert line == "ACME-1: claude stop failed: error: one; fatal: two"
+    assert rows.hands()[NAME].restarts == 1
+
+
+def test_an_unstarted_stop_that_leaves_the_session_working_spends_the_restart(rows: LocalState, db: Path):
+    world = unstarted_world(rows)
+    world.ignores_stop = True
+    line = Acts(rows, LocalRecords(db), building, world).run(Stop(NAME, "old1", "unstarted"))
+    assert line == "ACME-1: old1 is still listed working after claude stop"
+    assert rows.hands()[NAME].restarts == 1
+
+
 def launched_settings(shell: Shell) -> tuple[dict, Path]:
     [(argv, cwd)] = shell.launches()
     return json.loads(argv[argv.index("--settings") + 1]), cwd

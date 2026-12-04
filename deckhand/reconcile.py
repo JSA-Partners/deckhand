@@ -313,7 +313,7 @@ def _start(tick: _Tick, store: Store, feature: Feature, works: list[startable.Wo
         if tick.backing_off(name):
             continue
         # A story reshaped since its last hand starts a fresh one, so its old session is never resumed.
-        # A hand that never took its first turn has no conversation to continue, so it starts fresh too.
+        # A hand with no turn since its last launch or resume never ran its prompt there, so it starts fresh too.
         held = row if not chore and not back and restart else None
         if held is not None and held.session and held.kind == launch and tick.listed(held.session) and began(held):
             start = asks.hand_start(story, records, launch)

@@ -149,3 +149,16 @@ def test_a_stopped_prompting_or_unrecorded_session_is_never_unstarted() -> None:
     prompting = row("ACME-1", "working", "busy") | {"waitingFor": "permission prompt"}
     for session in (row("ACME-1", "stopped"), prompting, other, unadopted):
         assert unstarted_of(session, fresh, late) == {}
+
+
+def test_an_unstarted_hand_whose_restart_is_spent_reads_idle_so_the_person_is_asked() -> None:
+    spent = replace(hand(turn_ended=None), restarts=1)
+    assert found(working(), row_=spent, now=T + WORKING_IDLE_AFTER + 1) == {NAME}
+    assert found(working(), row_=hand(turn_ended=None), now=T + WORKING_IDLE_AFTER + 1) == frozenset()
+    assert found(working(), row_=spent, now=T + WORKING_IDLE_AFTER) == frozenset()
+
+
+def test_a_session_with_no_status_after_a_wake_waits_out_the_launch_grace() -> None:
+    silent, fresh = row("ACME-1", "working"), hand(turn_ended=None)
+    assert unstarted_of(silent, fresh, T + 300, woke=T + 300 - fleet.LAUNCH_GRACE + 1) == {}
+    assert unstarted_of(silent, fresh, T + 300, woke=T + 300 - fleet.LAUNCH_GRACE) == {NAME: "id-ACME-1"}

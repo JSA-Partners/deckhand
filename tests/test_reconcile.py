@@ -706,6 +706,15 @@ def test_a_hand_that_never_attached_is_stopped_before_it_is_resumed(clone: Path,
     assert found == [UNSTARTED]
 
 
+def test_mail_for_a_hand_that_never_started_waits_for_its_fresh_launch(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hand = held(turn_started=None)
+    found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(hand,), pending=(mail(),)), store)
+    assert found == [launch(store, clone, restart=True)]
+
+
 def test_a_draft_hand_whose_first_turn_never_starts_is_stopped(clone: Path):
     store = setup()
     store.assign("s1", ME)
@@ -721,6 +730,28 @@ def test_a_draft_hand_whose_first_turn_never_starts_is_stopped(clone: Path):
     assert isinstance(again, Launch) and (again.kind, again.restart) == (queue.DRAFT_HAND, True)
     assert reconcile(facts(store, stopped, hands=(replace(hand, restarts=1),)), store) == []
     assert (stalls.STALLED, "ACME-1") in stalled_items(store, stopped, 1)
+
+
+STUCK = "its hand never started its first turn and is still listed working though the engine stopped it"
+
+
+def stalled_lines(store: FakeStore, session: dict, hand: HandRow, idle: frozenset[str] = frozenset()) -> list[str]:
+    read = fleet.claimed(fleet.sessions(Shell(session)), {hand.name: hand}, "")
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": hand.restarts}, idle=idle)
+    return [line for item in found if item.kind == stalls.STALLED for line in item.lines if line.startswith("its hand")]
+
+
+def test_a_hand_that_never_started_and_could_not_be_stopped_reaches_the_person(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hand = held(turn_started=None, restarts=1)
+    assert stalled_lines(store, row("ACME-1", "working"), hand) == [STUCK]
+    assert stalled_lines(store, row("ACME-1", "working", "busy"), hand, frozenset({"ACME-1"})) == [STUCK]
+    assert stalled_lines(store, row("ACME-1", "stopped"), hand) == [
+        "its hand is stopped, and no record is new since it last started"
+    ]
 
 
 def test_a_second_attaching_session_of_a_hand_is_stopped_and_removed(clone: Path):

@@ -18,6 +18,7 @@ from deckhand import (
     fleet,
     gh,
     git,
+    idle,
     launch,
     merged,
     ops,
@@ -144,7 +145,7 @@ class Acts:
         elif isinstance(action, Post):
             self._post(action)
         elif isinstance(action, Stop):
-            self._claude("stop", action.short)
+            self._stop(action)
             if action.seqs:
                 _heard_not(self._state, action.seqs)
             if action.reassigned:
@@ -282,6 +283,19 @@ class Acts:
         short = self._short(action.name, output)
         if short is not None:
             self._state.launched(action.name, short, since)
+
+    # A hand that cannot be stopped can never start again, so its restart is spent and it reaches the person.
+    def _stop(self, action: Stop) -> None:
+        if action.why != idle.UNSTARTED:
+            self._claude("stop", action.short)
+            return
+        try:
+            self._claude("stop", action.short)
+            if any(s.id == action.short and s.state == fleet.WORKING for s in self._read().sessions):
+                raise Refusal(f"{action.short} is still listed working after claude stop")
+        except (git.GitError, Refusal):
+            self._state.restarted(action.name)
+            raise
 
     # A resumed session keeps the settings, mode and plugin it was launched with.
     def _resume(self, action: Resume) -> None:

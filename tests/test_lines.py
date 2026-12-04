@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from deckhand import fleet
@@ -88,6 +89,17 @@ def test_a_landed_stop_shows_its_line_a_while_and_a_plain_stop_shows_nothing():
     assert lines.newest() == said
     lines.settle(fleet.Fleet([]), stories, now=100.0 + RETRY_AFTER)
     assert lines.newest() == ""
+
+
+def test_a_failed_stop_backs_off_while_its_session_is_still_listed_working():
+    lines, stories = Lines(), Stories(frozenset(), frozenset({NAME}), frozenset({NAME}))
+    stop = Stop(NAME, "abc12345", "unstarted")
+    lines.heard(stop, "ACME-1: claude stop failed: no", 100.0)
+    silent = fleet.Session("abc12345", NAME, "sid", "/w", "", "working", None, None)
+    lines.settle(fleet.Fleet([silent]), stories, now=101.0)
+    assert lines.backing_off(stop, 101.0) and lines.newest() == "ACME-1: claude stop failed: no"
+    lines.settle(fleet.Fleet([replace(silent, state="stopped")]), stories, now=102.0)
+    assert not lines.backing_off(stop, 102.0) and lines.newest() == ""
 
 
 def test_a_landed_fresh_launch_shows_where_the_old_work_is_kept():
