@@ -46,7 +46,7 @@ from deckhand.actions import (
     Resume,
     Stop,
 )
-from deckhand.idle import IDLE_AFTER
+from deckhand.idle import IDLE_AFTER, WORKING_IDLE_AFTER
 from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.reading import Reading
@@ -125,8 +125,9 @@ def hand_row(
     return HandRow(name, ref, issue, kind, cwd, wanted, short, session, *turn)
 
 
+# A held hand has taken a turn, so its restart continues its conversation.
 def held(ref: str = "ACME-1", **changes: object) -> HandRow:
-    return hand_row(ref, **({"short": f"id-{ref}", "session": f"sid-{ref}"} | changes))
+    return hand_row(ref, **({"short": f"id-{ref}", "session": f"sid-{ref}", "turn_started": BEFORE} | changes))
 
 
 def mail(seq: int = 1, written: float = T, delivered: str | None = None, hand: str = "hand-ACME-1") -> Message:
@@ -657,6 +658,102 @@ def test_a_hand_still_with_no_status_past_the_launch_grace_is_stalled(clone: Pat
     assert [(item.kind, item.ref) for item in found] == [(stalls.STALLED, "ACME-1")]
 
 
+UNSTARTED = Stop("hand-ACME-1", "id-ACME-1", "unstarted")
+
+
+def test_a_hand_whose_first_turn_never_starts_is_stopped_launched_again_once_then_asked(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hung, stopped, hand = row("ACME-1", "working", "busy"), row("ACME-1", "stopped"), held(turn_started=None)
+    assert reconcile(facts(store, hung, hands=(hand,), now=T + WORKING_IDLE_AFTER), store) == []
+    assert stalled_items(store, hung, 0) == []
+    assert reconcile(facts(store, hung, hands=(hand,), now=T + WORKING_IDLE_AFTER + 1), store) == [UNSTARTED]
+    assert reconcile(facts(store, stopped, hands=(hand,)), store) == [launch(store, clone, restart=True)]
+    store.put_record("s1", fresh_start(store))
+    hand, again = replace(hand, restarts=1), row("ACME-1", "working", "busy", at=int((T + 700) * 1000))
+    assert reconcile(facts(store, again, hands=(hand,), now=T + 700 + WORKING_IDLE_AFTER), store) == []
+    assert reconcile(facts(store, again, hands=(hand,), now=T + 701 + WORKING_IDLE_AFTER), store) == [UNSTARTED]
+    assert reconcile(facts(store, stopped, hands=(hand,)), store) == []
+    assert stalled_items(store, stopped, hand.restarts) == [(stalls.STALLED, "ACME-1")]
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.RESTART}))
+    assert reconcile(facts(store, stopped, hands=(hand,)), store) == [launch(store, clone, restart=True)]
+
+
+def test_a_leave_answer_keeps_a_hand_stopped_after_it_never_started(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hung, stopped, hand = row("ACME-1", "working", "busy"), row("ACME-1", "stopped"), held(restarts=1)
+    assert reconcile(facts(store, hung, hands=(hand,), now=T + WORKING_IDLE_AFTER + 1), store) == [UNSTARTED]
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.LEAVE}))
+    assert reconcile(facts(store, stopped, hands=(hand,)), store) == []
+    assert stalled_items(store, stopped, hand.restarts) == []
+
+
+# Resuming a session whose process still runs starts a copy, so it is stopped before any resume.
+@pytest.mark.parametrize("restarts", [0, 1])
+def test_a_hand_that_never_attached_is_stopped_before_it_is_resumed(clone: Path, restarts: int):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    silent = row("ACME-1", "working")
+    found = reconcile(facts(store, silent, hands=(held(restarts=restarts),), pending=(mail(),)), store)
+    assert found == [UNSTARTED]
+
+
+def test_mail_for_a_hand_that_never_started_waits_for_its_fresh_launch(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hand = held(turn_started=None)
+    found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(hand,), pending=(mail(),)), store)
+    assert found == [launch(store, clone, restart=True)]
+
+
+def test_a_draft_hand_whose_first_turn_never_starts_is_stopped(clone: Path):
+    store = setup()
+    store.assign("s1", ME)
+    store.assign("s2", "someone-else")
+    started(store, kind=queue.DRAFT_HAND)
+    hung, hand = row("ACME-1", "working", "busy"), held(kind=queue.DRAFT_HAND, turn_started=None)
+    assert reconcile(facts(store, hung, hands=(hand,), now=T + WORKING_IDLE_AFTER), store) == []
+    assert reconcile(facts(store, hung, hands=(hand,), now=T + WORKING_IDLE_AFTER + 1), store) == [UNSTARTED]
+    begun = replace(hand, turn_started=at(T + 5))
+    assert reconcile(facts(store, hung, hands=(begun,), now=T + WORKING_IDLE_AFTER + 1), store) == []
+    stopped = row("ACME-1", "stopped")
+    [again] = reconcile(facts(store, stopped, hands=(hand,)), store)
+    assert isinstance(again, Launch) and (again.kind, again.restart) == (queue.DRAFT_HAND, True)
+    assert reconcile(facts(store, stopped, hands=(replace(hand, restarts=1),)), store) == []
+    assert (stalls.STALLED, "ACME-1") in stalled_items(store, stopped, 1)
+
+
+STUCK = "its hand never started its first turn and is still listed working though the engine stopped it"
+
+
+def stalled_lines(store: FakeStore, session: dict, hand: HandRow, idle: frozenset[str] = frozenset()) -> list[str]:
+    read = fleet.claimed(fleet.sessions(Shell(session)), {hand.name: hand}, "")
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": hand.restarts}, idle=idle)
+    return [line for item in found if item.kind == stalls.STALLED for line in item.lines if line.startswith("its hand")]
+
+
+def test_a_hand_that_never_started_and_could_not_be_stopped_reaches_the_person(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hand = held(turn_started=None, restarts=1)
+    assert stalled_lines(store, row("ACME-1", "working"), hand) == [STUCK]
+    assert stalled_lines(store, row("ACME-1", "working", "busy"), hand, frozenset({"ACME-1"})) == [STUCK]
+    assert stalled_lines(store, row("ACME-1", "stopped"), hand) == [
+        "its hand is stopped, and no record is new since it last started"
+    ]
+
+
 def test_a_second_attaching_session_of_a_hand_is_stopped_and_removed(clone: Path):
     store = alone()
     started(store)
@@ -814,7 +911,7 @@ QUESTION = "Does the queue keep order?"
 def spike_hand(clone: Path, **changes: object) -> HandRow:
     key = spikes.key(P1, QUESTION)
     name = fleet.spike_name(key)
-    found = HandRow(name, key, "", "spike", str(clone / ".worktrees" / name), BEFORE, "id-x", "sid-x", None, 0)
+    found = HandRow(name, key, "", "spike", str(clone / ".worktrees" / name), BEFORE, "id-x", "sid-x", None, 0, BEFORE)
     return replace(found, **changes)
 
 
@@ -835,6 +932,17 @@ def test_a_started_spike_that_died_is_resumed_once(clone: Path):
     assert reconcile(facts(store, stopped, hands=(unadopted,)), store) == [relaunch]
     spike_answered(store)
     assert reconcile(facts(store, stopped, hands=(dead,)), store) == []
+
+
+def test_a_spike_whose_first_turn_never_starts_is_stopped_then_launched_again_once(clone: Path):
+    store, hung = empty_feature(), spike_hand(clone, turn_started=None)
+    busy, stopped = spike_row(hung.ref, "working", "busy"), spike_row(hung.ref, "stopped")
+    assert reconcile(facts(store, busy, hands=(hung,), now=T + WORKING_IDLE_AFTER), store) == []
+    stop = Stop(hung.name, "id-x", "unstarted")
+    assert reconcile(facts(store, busy, hands=(hung,), now=T + WORKING_IDLE_AFTER + 1), store) == [stop]
+    relaunch = Launch(hung.name, hung.ref, "spike", clone, None, ME, restart=True)
+    assert reconcile(facts(store, stopped, hands=(hung,)), store) == [relaunch]
+    assert reconcile(facts(store, stopped, hands=(replace(hung, restarts=1),)), store) == []
 
 
 def test_a_dead_spike_of_another_feature_is_not_restarted(clone: Path):

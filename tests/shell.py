@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from pathlib import Path
 
 from tests import origin
@@ -112,6 +113,7 @@ class World:
         self.fail: set[tuple[str, ...]] = set()
         self.silent = False
         self.titled = False
+        self.ignores_stop = False
         self.reads_before_failing: int | None = None
 
     def __call__(self, argv, cwd=None, stdin=None):
@@ -130,7 +132,7 @@ class World:
         elif argv[:2] == ["claude", "--bg"]:
             out, err = self._background(argv, cwd)
             out = "" if self.silent else out
-        elif argv[:2] == ["claude", "stop"]:
+        elif argv[:2] == ["claude", "stop"] and not self.ignores_stop:
             self._stop(lambda found: found["id"] == argv[2])
         elif argv[:2] == ["claude", "rm"]:
             self.rows = [found for found in self.rows if found["id"] != argv[2]]
@@ -143,7 +145,9 @@ class World:
     def _new(self, name: str, cwd: Path | None, session: str | None = None) -> dict:
         short = f"sh{len(self.calls):02d}"
         found = {"id": short, "name": name, "sessionId": session or f"sid-{short}", "cwd": str(cwd)}
-        self.rows.append(found | {"startedAt": 1795000000000 + len(self.calls), "state": "working", "status": "busy"})
+        # The engine's clock is the wall clock, so a session started now is not read as one that never began.
+        started = int(time.time() * 1000) + len(self.calls)
+        self.rows.append(found | {"startedAt": started, "state": "working", "status": "busy"})
         return found
 
     def _background(self, argv: list[str], cwd: Path | None) -> tuple[str, str]:

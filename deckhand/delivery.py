@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from deckhand import asks, chores, cuts, fleet, queue, reassign, stalls, startable, timebox, wakes
 from deckhand.actions import Action, Resume, Stop
 from deckhand.features import Feature
-from deckhand.idle import WORKING_IDLE_AFTER, over
+from deckhand.idle import WORKING_IDLE_AFTER, began, over
 from deckhand.records import epoch
 from deckhand.store.state import HandRow, Message
 
@@ -51,6 +51,9 @@ def _resume(tick: _Tick, held: list[Feature], name: str, messages: list[Message]
     if session is None or not tick.room(name) or tick.backing_off(name):
         return None
     row = tick.facts.hands.get(name)
+    # A session with no turn since its launch never ran its skill, so it starts fresh and fetches its mail then.
+    if row is not None and not began(row):
+        return None
     last = max((s for s in tick.sessions if s.name == name), key=_started, default=None)
     cwd = row.cwd if row is not None else last.cwd if last is not None else ""
     feature, story = story_of(held, name)

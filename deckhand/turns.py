@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from deckhand import asks, chores, claims, features, fleet, queue, spikes, stalls, startable, timebox, wakes
 from deckhand.actions import Action, Launch, Post, Resume, Stop
 from deckhand.features import Feature
-from deckhand.idle import over
+from deckhand.idle import UNSTARTED, began, over, unstarted
 from deckhand.launch import SPIKE
 from deckhand.records import HAND, Record, epoch
 from deckhand.store import Store
@@ -44,6 +44,16 @@ def answered(tick: _Tick) -> list[Action]:
         session = tick.alive(name)
         if session is not None and name not in tick.acted:
             found.append(tick.take(Stop(name, session.id, "answered"), slot=False))
+    return found
+
+
+# A hand that never starts its first turn is stopped, so it starts again once and then reaches the person.
+def never_started(tick: _Tick) -> list[Action]:
+    hung = unstarted(tick.sessions, tick.facts.hands, tick.facts.now, tick.facts.woke)
+    found = []
+    for name, short in sorted(hung.items()):
+        if name not in tick.acted:
+            found.append(tick.take(Stop(name, short, UNSTARTED), slot=False))
     return found
 
 
@@ -183,7 +193,7 @@ def stalled_spikes(tick: _Tick, store: Store, feature: Feature | None) -> list[A
 
 
 def _restarted_spike(tick: _Tick, row: HandRow) -> list[Launch | Resume]:
-    if row.session and tick.listed(row.session):
+    if row.session and tick.listed(row.session) and began(row):
         return [Resume(row.name, row.session, row.cwd, wakes.nudge_body(), (), None, restart=True)]
     parents = Path(row.cwd).parents
     return [Launch(row.name, row.ref, SPIKE, parents[1], None, tick.me, restart=True)] if len(parents) > 1 else []

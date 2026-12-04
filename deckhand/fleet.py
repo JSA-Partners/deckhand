@@ -36,6 +36,8 @@ class Session:
     starting: bool = False
     # When the engine first saw its current wait or idle, so a wait that comes back reads as new.
     since: str = ""
+    # False once the hand's row shows no turn since this session's launch or resume.
+    turned: bool = True
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,17 @@ def _attaching(session: Session, row: HandRow | None, read_at: float) -> bool:
     return session.status is None and session.state == WORKING and 0 <= read_at - epoch(row.resumed) < LAUNCH_GRACE
 
 
+def launched_at(session: Session, row: HandRow) -> float:
+    return max(epoch(session.started_at), epoch(row.resumed) if row.resumed else 0.0)
+
+
+def turned(session: Session, row: HandRow) -> bool:
+    if not session.started_at:
+        return True
+    stamps = [epoch(stamp) for stamp in (row.turn_started, row.turn_ended) if stamp]
+    return any(stamp >= launched_at(session, row) for stamp in stamps)
+
+
 def qualified(name: str, operator: str) -> str:
     return f"{operator}.{name}" if operator else name
 
@@ -122,7 +135,8 @@ def claimed(read: Fleet, rows: Mapping[str, HandRow], operator: str) -> Fleet:
         if name is None:
             continue
         starting = session.starting or _attaching(session, row, read.read_at)
-        named.append(replace(session, name=name, starting=starting))
+        mine = row is not None and session.id == row.short
+        named.append(replace(session, name=name, starting=starting, turned=not mine or turned(session, row)))
     return replace(read, sessions=named, operator=read.operator if owned else operator)
 
 

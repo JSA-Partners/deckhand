@@ -134,7 +134,8 @@ class Lines:
         if read.note:
             return
         alive = {s.name for s in read.sessions if fleet.alive(s)}
-        running = {s.id for s in read.sessions if fleet.alive(s)}
+        # A session listed working with no status is not alive yet still runs, so a failed stop of it is kept.
+        running = {s.id for s in read.sessions if fleet.alive(s) or s.state == fleet.WORKING}
         listed = {s.id for s in read.sessions}
         for key in list(self._tries.keys() | self._held.keys()):
             kind, name, short = key

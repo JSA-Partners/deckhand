@@ -9,6 +9,27 @@ from deckhand.store.state import HandRow, Message
 IDLE_AFTER = 120.0
 # A turn can start without a prompt hook and so without a stamp, so a working hand gets a longer window.
 WORKING_IDLE_AFTER = 600.0
+UNSTARTED = "unstarted"
+
+
+def began(row: HandRow) -> bool:
+    return bool(row.turn_started or row.turn_ended)
+
+
+# A hand whose first turn never starts runs no hook, so only its launch and the absent turn stamps say so.
+def unstarted(sessions: list[fleet.Session], hands: Mapping[str, HandRow], now: float, woke: float) -> dict[str, str]:
+    found = {}
+    for name, row in hands.items():
+        for session in sessions:
+            if (session.id, session.session_id) != (row.short, row.session) or fleet.turned(session, row):
+                continue
+            if session.state != fleet.WORKING or session.waiting_for or session.starting:
+                continue
+            since = now - max(fleet.launched_at(session, row), woke)
+            # A sleep can outlast the attach grace, so a session read after a wake gets the grace again.
+            if since > WORKING_IDLE_AFTER or (not fleet.alive(session) and now - woke >= fleet.LAUNCH_GRACE):
+                found[name] = session.id
+    return found
 
 
 def ended(row: HandRow) -> bool:
@@ -39,7 +60,9 @@ def idle(
             continue
         if now - max(epoch(row.turn_ended), woke) > (WORKING_IDLE_AFTER if working else IDLE_AFTER):
             found.add(name)
-    return frozenset(found)
+    # A hand that never started and could not be stopped has spent its restart, so it waits on the person.
+    stuck = unstarted(read.sessions, hands, now, woke)
+    return frozenset(found | {name for name in stuck if hands[name].restarts})
 
 
 # A nudge the hand has not heard yet still has its unheard window to run before anyone asks the person.

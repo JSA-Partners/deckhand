@@ -159,6 +159,26 @@ def test_a_launch_reads_the_policy_after_fetching_origin(clone: Path, rows: Loca
     assert read == [FETCH, show]
 
 
+class Hooked(Shell):
+    def __init__(self, rows: LocalState, *found: dict) -> None:
+        super().__init__(*found)
+        self.state = rows
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:2] == ["claude", "--bg"]:
+            self.state.turn_started(NAME)
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_a_first_turn_stamped_while_the_launch_runs_outlives_the_recorded_id(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    rows.want(NAME, "ACME-1", "s1", queue.STORY_HAND, "/w")
+    rows.turn_ended(NAME)
+    assert acts(rows, db, Hooked(rows), store).run(a_launch(store, clone)) is None
+    held = rows.hands()[NAME]
+    assert held.short == "1444880d" and held.turn_started is not None and held.turn_ended is None
+
+
 def test_a_launch_finding_a_live_session_adopts_it_and_starts_nothing(clone: Path, rows: LocalState, db: Path):
     store, shell = building(), Shell(row("ACME-1", "working", "busy"))
     before = list(store.writes)
@@ -317,6 +337,15 @@ def test_a_resume_of_a_stopped_hand_continues_its_session_and_removes_nothing(ro
     found = rows.hands()[NAME]
     assert (found.short, found.session, found.restarts) == ("7c0cf5f1", "sid-ACME-1", 1) and found.resumed
     assert rows.pending()[0].delivered is not None and kinds(db) == [asks.HAND_START]
+
+
+def test_a_turn_stamped_while_the_resume_runs_is_newer_than_the_resume_stamp(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held, short="7c0cf5f1")
+    rows.adopt(NAME, "7c0cf5f1", "sid-ACME-1")
+    shell = Hooked(rows, row("ACME-1", "stopped") | {"id": "7c0cf5f1"})
+    assert acts(rows, db, shell).run(a_resume(held, restart=True)) is None
+    found = rows.hands()[NAME]
+    assert found.resumed is not None and found.turn_started is not None and found.turn_started >= found.resumed
 
 
 def test_a_resume_that_starts_a_new_session_removes_it_and_records_nothing(rows: LocalState, db: Path, held: Path):
@@ -686,6 +715,37 @@ def test_a_failure_of_several_lines_reads_as_one(rows: LocalState, db: Path):
     world.fail.add(("claude", "stop"))
     line = Acts(rows, LocalRecords(db), building, world).run(Stop(NAME, "old1", "finished"))
     assert line == "ACME-1: claude stop failed: error: one; fatal: two"
+
+
+def unstarted_world(rows: LocalState) -> World:
+    rows.want(NAME, "ACME-1", "s1", queue.STORY_HAND, "/w")
+    rows.launched(NAME, "old1")
+    world = World()
+    world.rows.append({"id": "old1", "name": NAME, "sessionId": "sid-1", "cwd": "/w", "state": "working"})
+    return world
+
+
+def test_an_unstarted_stop_that_takes_spends_nothing(rows: LocalState, db: Path):
+    world = unstarted_world(rows)
+    assert Acts(rows, LocalRecords(db), building, world).run(Stop(NAME, "old1", "unstarted")) is None
+    assert rows.hands()[NAME].restarts == 0
+
+
+# A hand that cannot be stopped can never be started again, so its restart is spent and it reaches the person.
+def test_an_unstarted_stop_that_fails_spends_the_restart(rows: LocalState, db: Path):
+    world = unstarted_world(rows)
+    world.fail.add(("claude", "stop"))
+    line = Acts(rows, LocalRecords(db), building, world).run(Stop(NAME, "old1", "unstarted"))
+    assert line == "ACME-1: claude stop failed: error: one; fatal: two"
+    assert rows.hands()[NAME].restarts == 1
+
+
+def test_an_unstarted_stop_that_leaves_the_session_working_spends_the_restart(rows: LocalState, db: Path):
+    world = unstarted_world(rows)
+    world.ignores_stop = True
+    line = Acts(rows, LocalRecords(db), building, world).run(Stop(NAME, "old1", "unstarted"))
+    assert line == "ACME-1: old1 is still listed working after claude stop"
+    assert rows.hands()[NAME].restarts == 1
 
 
 def launched_settings(shell: Shell) -> tuple[dict, Path]:

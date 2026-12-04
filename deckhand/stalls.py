@@ -5,6 +5,7 @@ from deckhand.records import Record
 
 STALLED = "stalled"
 RESTART, LEAVE = "Restart", "Leave it stopped"
+STUCK = "its hand never started its first turn and is still listed working though the engine stopped it"
 
 
 def waiting(story: dict, records: list[Record], second: bool, approved: queue.Approved = None) -> bool:
@@ -70,5 +71,7 @@ def items(
         return []
     state = "idle" if idle else session.state if session is not None else "gone"
     lines = [f"its hand is {state}, and no record is new since it last started"]
+    if session is not None and not session.turned and session.state == fleet.WORKING:
+        lines = [STUCK]
     next = [f"decide context {STALLED} {story['identifier']}"]
     return [queue.story_item(STALLED, rank, story, start.at, lines, next)]

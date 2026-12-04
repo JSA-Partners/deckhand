@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from deckhand import asks, fleet, queue, wakes
 from deckhand import idle as idle_module
-from deckhand.idle import IDLE_AFTER, idle, nudged
+from deckhand.idle import IDLE_AFTER, WORKING_IDLE_AFTER, idle, nudged, unstarted
 from deckhand.records import iso
 from deckhand.store.state import HandRow, Message
 from tests.shell import Shell, row
@@ -108,3 +110,55 @@ def test_a_done_session_with_an_ended_turn_is_idle_after_two_minutes() -> None:
     done = row("ACME-1", "done", "idle")
     assert found(done, now=T + IDLE_AFTER + 1) == {NAME}
     assert found(done, now=T + IDLE_AFTER) == frozenset()
+
+
+def unstarted_of(session: dict, row_: HandRow, now: float, woke: float = 0.0) -> dict[str, str]:
+    return unstarted(fleet.sessions(Shell(session), lambda: now).sessions, {NAME: row_}, now, woke)
+
+
+def test_a_working_hand_with_no_turn_since_its_launch_is_unstarted_after_the_working_window() -> None:
+    fresh = hand(turn_ended=None)
+    assert unstarted_of(working(), fresh, T + WORKING_IDLE_AFTER + 1) == {NAME: "id-ACME-1"}
+    assert unstarted_of(working(), fresh, T + WORKING_IDLE_AFTER) == {}
+    assert unstarted_of(working(), fresh, T + 700, woke=T + 200) == {}
+
+
+def test_only_a_turn_stamp_since_the_launch_says_the_first_turn_started() -> None:
+    assert unstarted_of(working(), hand(turn_ended=None, turn_started=T + 5), T + 86400) == {}
+    assert unstarted_of(working(), hand(turn_ended=T + 5), T + 86400) == {}
+    earlier = hand(turn_ended=T - 60, turn_started=T - 90)
+    assert unstarted_of(working(), earlier, T + WORKING_IDLE_AFTER + 1) == {NAME: "id-ACME-1"}
+
+
+def test_a_resume_restarts_the_first_turn_clock() -> None:
+    resumed = replace(hand(turn_ended=T - 60, turn_started=T - 90), resumed=at(T + 300))
+    assert unstarted_of(working(), resumed, T + 300 + WORKING_IDLE_AFTER) == {}
+    assert unstarted_of(working(), resumed, T + 300 + WORKING_IDLE_AFTER + 1) == {NAME: "id-ACME-1"}
+
+
+def test_a_session_that_never_attached_is_unstarted_once_its_launch_grace_ends() -> None:
+    silent, fresh = row("ACME-1", "working"), hand(turn_ended=None)
+    assert unstarted_of(silent, fresh, T + fleet.LAUNCH_GRACE) == {NAME: "id-ACME-1"}
+    assert unstarted_of(silent, fresh, T + fleet.LAUNCH_GRACE - 1) == {}
+
+
+def test_a_stopped_prompting_or_unrecorded_session_is_never_unstarted() -> None:
+    fresh, late = hand(turn_ended=None), T + 86400
+    other = row("ACME-1", "working", "busy") | {"id": "id-other"}
+    unadopted = row("ACME-1", "working", "busy") | {"sessionId": "sid-other"}
+    prompting = row("ACME-1", "working", "busy") | {"waitingFor": "permission prompt"}
+    for session in (row("ACME-1", "stopped"), prompting, other, unadopted):
+        assert unstarted_of(session, fresh, late) == {}
+
+
+def test_an_unstarted_hand_whose_restart_is_spent_reads_idle_so_the_person_is_asked() -> None:
+    spent = replace(hand(turn_ended=None), restarts=1)
+    assert found(working(), row_=spent, now=T + WORKING_IDLE_AFTER + 1) == {NAME}
+    assert found(working(), row_=hand(turn_ended=None), now=T + WORKING_IDLE_AFTER + 1) == frozenset()
+    assert found(working(), row_=spent, now=T + WORKING_IDLE_AFTER) == frozenset()
+
+
+def test_a_session_with_no_status_after_a_wake_waits_out_the_launch_grace() -> None:
+    silent, fresh = row("ACME-1", "working"), hand(turn_ended=None)
+    assert unstarted_of(silent, fresh, T + 300, woke=T + 300 - fleet.LAUNCH_GRACE + 1) == {}
+    assert unstarted_of(silent, fresh, T + 300, woke=T + 300 - fleet.LAUNCH_GRACE) == {NAME: "id-ACME-1"}

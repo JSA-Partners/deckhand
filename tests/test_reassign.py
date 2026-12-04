@@ -340,6 +340,7 @@ def test_a_landed_fresh_launch_settles_the_old_hands_mail_and_takes_later_mail(c
         assert rows.pending("hand-ACME-1") == []
         rows.post("wake:new", "hand-ACME-1", asks.ANSWER, "new")
         rows.adopt("hand-ACME-1", "1444880d", "sid-new")
+        rows.turn_started("hand-ACME-1")
         pending, hands = tuple(rows.pending()), tuple(rows.hands().values())
     stopped = row("ACME-1", "stopped") | {"id": "1444880d", "sessionId": "sid-new"}
     found = reconcile(facts(store, stopped, hands=hands, pending=pending), store)
