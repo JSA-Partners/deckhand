@@ -179,7 +179,7 @@ def test_a_claude_code_below_the_floor_is_never_an_all_clear_on_any_view():
     found = board.build(status, None, NOW, TODAY, brief.UNICODE)
     assert brief.text(status, NOW, brief.UNICODE).split("\n\n")[0] == f"no hand can start: {floor}"
     assert "nothing needs you" not in shown
-    assert line == found.lead[0] + " " + found.lead[1] == "● Claude Code too old · update Claude Code"
+    assert line == found.lead[0] + " " + found.lead[1] == "● 2 working · update Claude Code"
     assert found.quiet == f"no hand can start: {floor}"
 
 

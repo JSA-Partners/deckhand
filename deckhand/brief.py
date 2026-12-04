@@ -15,8 +15,7 @@ SETUP = "run /deckhand:setup"
 UNKNOWN = f"cannot tell what needs you: the personal Linear key could not be read; {SETUP}"
 UNKNOWN_LINE = "personal key unreadable"
 FLOOR = "no hand can start: {floor}"
-FLOOR_LINE = "Claude Code too old"
-FLOOR_FIX = "update Claude Code"
+FLOOR_LINE = "update Claude Code"
 RED, GREEN, DIM, RESET = "\x1b[31m", "\x1b[32m", "\x1b[2m", "\x1b[0m"
 PAINT = {"needs": RED, "working": GREEN, "stale": DIM}
 MARKERS = "*-+"
@@ -236,7 +235,7 @@ def _line_parts(status: dict, now: float, g: Glyphs, entries: list[standing.Entr
     if not items:
         entries = standing.classify(status, standing.filed(status)) if entries is None else entries
         working = standing.counts(entries)[standing.WORKING]
-        return f"{working} working", "nothing needs you"
+        return f"{working} working", "" if floor(status) else "nothing needs you"
     top = standing.asked(items) or items[0]
     waited = _waited(top, now) if standing.timestamp(standing.text(top, "since")) is not None else ""
     head = f"{len(items)} {'needs' if len(items) == 1 else 'need'} you"
@@ -256,8 +255,6 @@ def segment(
         return g.queued, stale or f"captain stale {age(since) if since is not None else ''}".rstrip(), "stale"
     if unknown(status):
         return g.needs, f"{UNKNOWN_LINE}{g.sep}{SETUP}", "needs"
-    if floor(status):
-        return g.needs, f"{FLOOR_LINE}{g.sep}{FLOOR_FIX}", "needs"
     head, tail = _line_parts(status, now, g, entries)
     items = standing.dicts(status, "items")
     glyph, tone = (g.needs, "needs") if items else (g.working, "working")
@@ -265,8 +262,16 @@ def segment(
         limit = f"limited until {clock(limited)}"
         room = LINE_LIMIT - len(glyph) - 1 - len(head) - 2 * len(g.sep) - len(limit)
         ref = clean(standing.text(standing.asked(items) or items[0], "ref"))[: max(1, room)] if items else ""
-        return glyph, g.sep.join(part for part in (head, ref, limit) if part), tone
-    return glyph, f"{head}{g.sep}{tail}", tone
+        return _floored(status, glyph, g.sep.join(part for part in (head, ref, limit) if part), tone, g)
+    return _floored(status, glyph, g.sep.join(part for part in (head, tail) if part), tone, g)
+
+
+# The floor joins the line only whole, so it never crowds out the count, the top item or a limit.
+def _floored(status: dict, glyph: str, text: str, tone: str, g: Glyphs) -> tuple[str, str, str]:
+    shown = f"{text}{g.sep}{FLOOR_LINE}"
+    if not floor(status) or len(g.needs) + 1 + len(shown) > LINE_LIMIT:
+        return glyph, text, tone
+    return g.needs, shown, "needs"
 
 
 def line(status: dict | None, now: float, g: Glyphs, color: bool = False) -> str:

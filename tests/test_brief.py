@@ -328,3 +328,19 @@ def test_a_merge_linear_lags_on_prints_its_drift_line():
         "ACME-4 merged on GitHub; Linear still shows In Review, which is Linear's to move",
         "ACME-9 merged on GitHub; Linear still shows Backlog, which is Linear's to move",
     ]
+
+
+FLOOR = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+
+
+def test_the_floor_takes_only_the_place_of_nothing_needs_you():
+    quiet = held([], floor=FLOOR)
+    assert brief.line(quiet, NOW, brief.UNICODE).endswith(" working · update Claude Code")
+    assert brief.line(quiet, NOW, brief.UNICODE).startswith("● ")
+    asked = held([item("ACME-2", "question", 3)])
+    assert brief.line(asked | {"floor": FLOOR}, NOW, brief.UNICODE) == brief.line(asked, NOW, brief.UNICODE)
+    until = NOW + 600
+    limited = held([item("ACME-2", "question", 3)], limited_until=iso(int(until * 1000)), floor=FLOOR)
+    assert brief.line(limited, NOW, brief.UNICODE) == f"● 1 needs you · ACME-2 · limited until {clock(until)}"
+    short = held([item("A-2", "spike", None)], floor=FLOOR)
+    assert brief.line(short, NOW, brief.UNICODE) == "● 1 needs you · spike A-2 · update Claude Code"
