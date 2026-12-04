@@ -91,7 +91,8 @@ def read(
         notes = [fleet_read.note] if fleet_read.note else []
     me = _me(person, notes)
     limits = _settings(store, team, notes)
-    found = _open(store, team, me, limits.features_in_progress, notes)
+    unclosed = close.unclosed(store.records(settings.issue_id(team)))
+    found = _open(store, team, me, (limits.features_in_progress, unclosed), notes)
     notes += [line for f in found for line in strays.notes(store, f, me)]
     crewed = crew.ordered(found, me)
     opened = [*crewed, *[f for f in found if f not in crewed]]
@@ -111,7 +112,7 @@ def read(
     facts = _facts(store, held, feature, opened, elsewhere, fleet_read, me, local, notes)
     groups = {"crewed": crewed, "others": others, "assigned": assigned}
     closed = frozenset(store.recorded(cuts.PULL_CLOSED))
-    closing = _closing(store, team, feature, me, list(team_records.values()))
+    closing = _closing(store, (team, unclosed), feature, me, list(team_records.values()))
     closes = {"team_records": team_records, "closed_pulls": closed, "closing": closing}
     closes["answered"] = answered(store, [*crewed, *assigned], fleet_read)
     return Reading(team, feature, me, waiting, facts, notes, elsewhere, settings=limits, **groups, **closes)
@@ -130,18 +131,23 @@ def _closes(team_records: list[Record], me: str | None) -> list[queue.Item]:
 
 
 # Only the owner's engine writes the report, so a feature led by someone else is never loaded for it.
-def _closing(store: Store, team: str, primary: Feature | None, me: str | None, held: list[Record]) -> list[Feature]:
+def _closing(
+    store: Store, asked: tuple[str, list[str]], primary: Feature | None, me: str | None, held: list[Record]
+) -> list[Feature]:
     if me is None:
         return []
     loaded = {primary.project["id"]: primary} if primary is not None else {}
-    projects = [p for p in close.closing(store, features.team_features(store, team), held) if p["lead"] in (None, me)]
+    started = features.started_features(store, *asked)
+    projects = [p for p in close.closing(store, started, held) if p["lead"] in (None, me)]
     found = [loaded.get(p["id"]) or features.load(store, p) for p in projects]
     return [f for f in found if features.owner(f)[0] == me]
 
 
-def _open(store: Store, team: str, me: str | None, limit: int, notes: list[str]) -> list[Feature]:
+# The clocked features not yet closed ride on the same request, so the close check costs nothing more.
+def _open(store: Store, team: str, me: str | None, asked: tuple[int, list[str]], notes: list[str]) -> list[Feature]:
+    limit, unclosed = asked
     try:
-        found, left = features.open_features(store, team, me, limit)
+        found, left = features.open_features(store, team, me, limit, unclosed)
     except Refusal as error:
         notes.append(str(error))
         return []

@@ -388,11 +388,14 @@ def test_a_released_feature_has_no_budget():
 
 
 def test_team_records_cost_no_request(linear: Serve):
+    released = building()
+    for story in ("s1", "s2"):
+        released.set_issue_state(story, "Done")
+    served = linear(released)
+    engine_read()
+    plain = Counter(queries(served))
     store = building()
     served = linear(store)
-    before = Counter(queries(served))
-    engine_read()
-    plain = Counter(queries(served)) - before
     store.set_issue_state("s1", "Done")
     cuts.cut(store, "ACME", features.of_project(store, "ACME", P1), "deadline", "viewer-1", "n1")
     store.put_record("s2", Record(cuts.PULL_CLOSED, "acme-2-orders", "acme-2-orders", "agent:engine", {}))

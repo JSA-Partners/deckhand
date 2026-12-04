@@ -554,6 +554,28 @@ def test_team_projects_read_across_pages(records: LocalRecords) -> None:
     )
 
 
+def test_feature_projects_asks_for_the_named_features_and_keeps_the_settings(records: LocalRecords) -> None:
+    settings = {"id": SETTINGS, "attachments": page([attachment_node("a1")])}
+    client = FakeClient(
+        TeamId={"teams": {"nodes": [{"id": TEAM_ID}]}},
+        FeatureProjects={"team": {"projects": page([PROJECT_NODE]), "settings": page([settings])}},
+    )
+    store = LinearStore(client, records)
+    assert store.feature_projects("ACME", ("proj-9",)) == [PROJECT]
+    assert client.calls[1] == (
+        "FeatureProjects",
+        {
+            "id": TEAM_ID,
+            "finished": FINISHED_NAMES,
+            "settings": SETTINGS,
+            "label": "deckhand",
+            "also": ["proj-9"],
+            "after": None,
+        },
+    )
+    assert store.attachments_of(SETTINGS) == [attachment("a1")]
+
+
 def test_set_project_dates_sends_both_dates_and_null_clears(records: LocalRecords) -> None:
     client = FakeClient(ProjectUpdate={"projectUpdate": {"success": True}})
     store = LinearStore(client, records)

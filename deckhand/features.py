@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from enum import Enum
 
@@ -195,14 +195,19 @@ def team_features(store: Store, team: str) -> list[dict]:
     return [p for p in store.team_projects(team) if is_feature(p)]
 
 
+# The started features still open, and those named in also, are all a read asks Linear for.
+def started_features(store: Store, team: str, also: Iterable[str] = ()) -> list[dict]:
+    return [p for p in store.feature_projects(team, tuple(sorted(set(also)))) if is_feature(p)]
+
+
 def _open(feature: Feature) -> bool:
     return phase(feature) in (Phase.PLANNING, Phase.BUILDING)
 
 
 def open_features(
-    store: Store, team: str, me: str | None = None, limit: int | None = None
+    store: Store, team: str, me: str | None = None, limit: int | None = None, also: Iterable[str] = ()
 ) -> tuple[list[Feature], list[str]]:
-    held = [p for p in team_features(store, team) if p["start_date"] and not p["finished"]]
+    held = [p for p in started_features(store, team, also) if p["start_date"] and not p["finished"]]
     if limit is None or len(held) <= limit:
         return [f for f in (load(store, p) for p in held) if _open(f)], []
     held = sorted(held, key=lambda p: (p["lead"] != me, p["id"]))

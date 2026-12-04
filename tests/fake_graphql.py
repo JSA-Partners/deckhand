@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from deckhand.linear.client import CONFLICT_PREFIX, DuplicateId, LinearError
+from deckhand.linear.queries import TEAM_PROJECT_PAGE
 from deckhand.linear.workspace import GROUP
 from deckhand.ref import Ref
 from deckhand.store.fake import FakeStore
@@ -157,7 +158,20 @@ class FakeGraphQL:
         found = self.store.team_projects(self._key(variables["id"]))
         held = self.store.issue(variables["settings"])
         settings = [{"id": held["id"], "attachments": self._attachments(held["id"])}] if held else []
-        return {"team": {"projects": _page([self._project_node(p) for p in found]), "settings": _page(settings)}}
+        return {"team": {"projects": self._paged(found, variables["after"]), "settings": _page(settings)}}
+
+    def _FeatureProjects(self, variables: dict[str, Any]) -> dict[str, Any]:
+        found = self.store.feature_projects(self._key(variables["id"]), tuple(variables["also"]))
+        held = self.store.issue(variables["settings"])
+        settings = [{"id": held["id"], "attachments": self._attachments(held["id"])}] if held else []
+        return {"team": {"projects": self._paged(found, variables["after"]), "settings": _page(settings)}}
+
+    def _paged(self, projects: list[dict[str, Any]], after: str | None) -> dict[str, Any]:
+        start = int(after or 0)
+        end = start + TEAM_PROJECT_PAGE
+        more = end < len(projects)
+        nodes = [self._project_node(p) for p in projects[start:end]]
+        return {"nodes": nodes, "pageInfo": {"hasNextPage": more, "endCursor": str(end) if more else None}}
 
     def _Project(self, variables: dict[str, Any]) -> dict[str, Any]:
         found = self.store.project(variables["id"])

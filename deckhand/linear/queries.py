@@ -98,6 +98,35 @@ query TeamProjects($id: String!, $after: String, $finished: [String!]!, $setting
 }}
 """
 
+# Only started features that are unfinished or named come back, so a read costs the same on any team history.
+FEATURE_PROJECTS = f"""
+query FeatureProjects(
+  $id: String!, $after: String, $finished: [String!]!, $settings: ID!, $label: String!, $also: [ID!]!
+) {{
+  team(id: $id) {{
+    settings: issues(filter: {{ id: {{ eq: $settings }} }}, includeArchived: true) {{
+      nodes {{ id {ATTACHMENTS} }}
+    }}
+    projects(
+      first: {TEAM_PROJECT_PAGE}
+      after: $after
+      filter: {{
+        labels: {{ some: {{ name: {{ eq: $label }} }} }}
+        startDate: {{ null: false }}
+        or: [
+          {{ issues: {{ some: {{ state: {{ name: {{ nin: $finished }} }} }} }} }}
+          {{ issues: {{ length: {{ eq: 0 }} }} }}
+          {{ id: {{ in: $also }} }}
+        ]
+      }}
+    ) {{
+      nodes {{ {PROJECT_FIELDS} }}
+      {CURSOR}
+    }}
+  }}
+}}
+"""
+
 PROJECT = f"""
 query Project($id: String!, $finished: [String!]!) {{
   project(id: $id) {{ {PROJECT_FIELDS} }}

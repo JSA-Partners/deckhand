@@ -432,3 +432,45 @@ def test_a_teammates_blockers_cost_no_request_of_their_own(linear: Serve):
     assert [row["blocked_by"] for row in rows] == [[], [rows[0]["ref"]], [rows[1]["ref"]]]
     assert "IssueRelations" not in queries(served)
     assert sum(Counter(queries(served)).values()) < BOUND
+
+
+def _history(store: FakeStore, projects: int, parked: int) -> FakeStore:
+    home = settings.issue_id("ACME")
+    for n in range(parked):
+        id = create_id(f"ACME:Parked{n}", "feature")
+        store.create_project(id, "ACME", f"Parked {n}", "", [FEATURE_LABEL])
+        store.put_record(home, Record("clock", id, "1", "person:feature", {"started": "2026-10-01T00:00:00Z"}))
+        if n % 2:
+            store.create_issue(f"parked{n}", "ACME", f"Parked {n}", "", id, ["widgets"])
+    for n in range(projects - len(store.team_projects("ACME"))):
+        id = create_id(f"ACME:Old{n}", "feature")
+        store.create_project(id, "ACME", f"Old {n}", "", [FEATURE_LABEL] if n % 5 else [])
+        store.set_project_dates(id, "2026-09-01", "2026-09-08")
+        store.create_issue(f"old{n}", "ACME", f"Old {n}", "", id, ["widgets"])
+        store.set_issue_state(f"old{n}", "Done" if n % 3 else "Canceled")
+        store.put_record(home, Record("clock", id, "1", "person:feature", {"started": "2026-09-01T00:00:00Z"}))
+        store.put_record(home, Record("closed", id, "1", "agent:engine", {"name": f"Old {n}"}))
+    return store
+
+
+def test_a_steady_read_costs_the_same_on_a_team_of_153_projects_with_parked_features(linear: Serve):
+    counts = []
+    for store in (alpha(2), _history(alpha(2), 153, parked=6)):
+        served = linear(store)
+        found = engine_read()
+        assert found.facts["feature"] == "Alpha"
+        counts.append(Counter(queries(served)))
+    assert len(store.team_projects("ACME")) == 153
+    assert counts[1] == counts[0], counts
+    assert counts[1]["ProjectIssues"] == 1
+    assert sum(counts[1].values()) < BOUND
+
+
+def test_an_older_feature_with_an_open_chore_is_still_read_on_a_team_of_153_projects(linear: Serve):
+    store = _history(alpha(2), 153, parked=6)
+    _with_chore(store, "beta0")
+    served = linear(store)
+    found = engine_read()
+    assert [f.project["name"] for f in found.chores] == ["Beta"]
+    assert queries(served).count("ProjectIssues") == 1
+    assert sum(Counter(queries(served)).values()) < BOUND, Counter(queries(served))

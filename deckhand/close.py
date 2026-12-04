@@ -56,10 +56,16 @@ def due(feature: Feature, loaded: Iterable[Feature | None]) -> bool:
     return not any(features.done(s) for s in feature.live) or not any(chores.open_in(f) for f in held)
 
 
-def closing(store: Store, team_projects: list[dict], team_records: Iterable[Record]) -> list[dict]:
+def unclosed(team_records: Iterable[Record]) -> list[str]:
     held = {(r.kind, r.subject) for r in team_records}
-    unclosed = [p for p in team_projects if (clock.CLOCK, p["id"]) in held and (CLOSED, p["id"]) not in held]
-    return [p for p in unclosed if features.is_feature(p) and features.finished_project(store, p)]
+    return sorted(subject for kind, subject in held if kind == clock.CLOCK and (CLOSED, subject) not in held)
+
+
+# A parked feature is never released, so only a started one is asked whether it finished.
+def closing(store: Store, team_projects: list[dict], team_records: Iterable[Record]) -> list[dict]:
+    held = set(unclosed(team_records))
+    started = [p for p in team_projects if p["id"] in held and p["start_date"] and features.is_feature(p)]
+    return [p for p in started if features.finished_project(store, p)]
 
 
 def _missed(feature: Feature, story: dict) -> str | None:

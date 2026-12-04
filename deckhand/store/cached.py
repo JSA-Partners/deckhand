@@ -20,6 +20,7 @@ READS = frozenset(
         "relations",
         "project",
         "team_projects",
+        "feature_projects",
         "project_issues",
         "last_merges",
         "project_documents",
@@ -165,6 +166,9 @@ class CachedStore(Store):
 
     def team_projects(self, team: str) -> list[dict]:
         return self._read("team_projects", team)
+
+    def feature_projects(self, team: str, also: tuple[str, ...] = ()) -> list[dict]:
+        return self._read("feature_projects", team, also)
 
     def delete_project(self, id: str) -> None:
         self._write("delete_project", id)

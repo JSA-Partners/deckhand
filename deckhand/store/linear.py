@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from deckhand.features import FINISHED
+from deckhand.features import FEATURE_LABEL, FINISHED
 from deckhand.linear import queries
 from deckhand.linear.client import DuplicateId, LinearClient, LinearError
 from deckhand.linear.workspace import GROUP
@@ -319,6 +319,12 @@ class LinearStore(Store):
     def team_projects(self, team: str) -> list[dict]:
         variables = {"finished": list(FINISHED), "settings": create_id(team, "settings")}
         found = self._team_paged(team, queries.TEAM_PROJECTS, variables, "projects", self._kept.keep_settings)
+        return [nodes.project(n) for n in found]
+
+    def feature_projects(self, team: str, also: tuple[str, ...] = ()) -> list[dict]:
+        variables = {"finished": list(FINISHED), "settings": create_id(team, "settings")}
+        variables |= {"label": FEATURE_LABEL, "also": list(also)}
+        found = self._team_paged(team, queries.FEATURE_PROJECTS, variables, "projects", self._kept.keep_settings)
         return [nodes.project(n) for n in found]
 
     def set_project_dates(self, project: str, start: str | None, target: str | None) -> None:

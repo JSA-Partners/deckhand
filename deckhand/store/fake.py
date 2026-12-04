@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from deckhand.features import FINISHED
+from deckhand.features import FEATURE_LABEL, FINISHED
 from deckhand.linear.client import CONFLICT_PREFIX, DuplicateId, LinearError
 from deckhand.linear.workspace import STATES
 from deckhand.ops import create_id
@@ -364,6 +364,10 @@ class FakeStore(Store):
     def team_projects(self, team: str) -> list[dict]:
         held = [p for p in self._projects.values() if p["team"] == team]
         return [self._project(p) for p in sorted(held, key=lambda p: p["id"])]
+
+    def feature_projects(self, team: str, also: tuple[str, ...] = ()) -> list[dict]:
+        held = [p for p in self.team_projects(team) if FEATURE_LABEL in p["labels"] and p["start_date"]]
+        return [p for p in held if not p["finished"] or p["id"] in also]
 
     def set_project_dates(self, project: str, start: str | None, target: str | None) -> None:
         self._projects[project]["start_date"] = start
