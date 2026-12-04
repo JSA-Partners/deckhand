@@ -73,10 +73,18 @@ def test_a_failed_mirror_no_longer_due_clears_on_a_good_read_and_one_still_due_s
     lines = Lines()
     old = Attach("mirror:s1", "mirror:s1:https://github.com/c1", "d1", "s1", "https://github.com/c1", "S", "", ())
     lines.heard(old, "mirror:s1: network: Linear is unreachable", 100.0)
-    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset(), mirrors=frozenset({old.key})))
+    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()), mirrors=frozenset({old.key}))
     assert lines.newest() == "mirror:s1: network: Linear is unreachable"
-    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset(), mirrors=frozenset()))
+    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()), mirrors=frozenset())
     assert lines.newest() == "" and not lines.backing_off(old, 101.0)
+
+
+# The last held feature has left the read, so only a leaving feature's mirrors are known.
+def test_a_failed_mirror_no_longer_due_clears_with_no_held_story():
+    lines = Lines()
+    lines.heard(attach(), "mirror:s1: network: Linear is unreachable", 100.0)
+    lines.settle(fleet.Fleet([]), None, mirrors=frozenset())
+    assert lines.newest() == ""
 
 
 def test_a_failed_flush_never_backs_off_here_and_outlives_a_settle():

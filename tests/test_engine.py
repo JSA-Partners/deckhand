@@ -25,6 +25,7 @@ from deckhand import (
     linker,
     policy,
     queue,
+    signoff,
     spikes,
     stalls,
     status,
@@ -1094,6 +1095,29 @@ def test_a_failed_mirror_of_a_superseded_head_clears_once_the_new_head_lands(clo
     rig.landed()
     rig.step()
     assert rig.engine.note() == ""
+
+
+def test_a_failed_mirror_stays_while_linear_cannot_be_read_even_once_superseded(clone: Path):
+    configure(clone, 1)
+    store = named(building())
+    sign = mirror_signed(store)
+    rig = Rig(store)
+    rig.ready()
+    for action in [a for a in rig.worker.submitted if isinstance(a, Attach)]:
+        if action.url == COMMIT:
+            rig.worker.finish(action, f"{action.name}: network: Linear is unreachable")
+        else:
+            landed(rig, action)
+    rig.landed()
+    rig.step()
+    store.put_record("s1", replace(sign, data=sign.data | {"answer": signoff.NOT_YET, "note": "rename it"}))
+    rig.down.down = True
+    rig.clock.t += 0.5
+    rig.link()
+    for _ in range(3):
+        rig.landed()
+        rig.step()
+    assert rig.engine.note() == "mirror:s1: network: Linear is unreachable"
 
 
 def test_a_deaf_captain_comes_before_a_held_failure_line(rig: Rig):

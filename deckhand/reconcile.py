@@ -197,10 +197,10 @@ def _mirrors(facts: Facts, reading: Reading) -> list[Mirror]:
     return due + [action for feature in reading.held for action in mirror.marks(feature, facts.mirrored, reading.me)]
 
 
-# The keys of the mirrors still due, known only while Linear reads well.
+# The keys of the mirrors still due, known only while Linear reads well and names me.
 def mirrors_due(facts: Facts) -> frozenset[str] | None:
     reading = facts.reading
-    if not facts.readable or reading is None:
+    if not facts.readable or reading is None or reading.me is None:
         return None
     return frozenset(action.key for action in _mirrors(facts, reading))
 

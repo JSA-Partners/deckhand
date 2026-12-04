@@ -51,7 +51,6 @@ class Stories:
     mine: frozenset[str]
     wanted: frozenset[str]
     owing: frozenset[str] = frozenset()
-    mirrors: frozenset[str] | None = None
 
 
 def _key(action: Action) -> tuple[str, str, str]:
@@ -125,7 +124,15 @@ class Lines:
         return bool(tries) and now - last < wait(tries)
 
     # Only a good fleet read, or a good Linear read, that shows the cause gone clears a failure.
-    def settle(self, read: fleet.Fleet, stories: Stories | None, outbox: int = 0, now: float = 0.0) -> None:
+    # mirrors holds the keys of the mirrors still due, and is None while Linear cannot be read.
+    def settle(
+        self,
+        read: fleet.Fleet,
+        stories: Stories | None,
+        outbox: int = 0,
+        now: float = 0.0,
+        mirrors: frozenset[str] | None = None,
+    ) -> None:
         # Once nothing waits, a flush's last line stays a while, so a dropped record is seen before it clears.
         tried = self._tries.get(_key(Flush()))
         if not outbox and tried is not None and now - tried[1] >= RETRY_AFTER:
@@ -147,6 +154,8 @@ class Lines:
                 gone = name in alive
             elif kind.startswith(STOP):
                 gone = short not in running
+            elif kind in MIRRORS:
+                gone = mirrors is not None and short not in mirrors
             else:
                 gone = kind == REMOVE and short not in listed
             if gone or (stories is not None and _settled(kind, name, stories, short)):
@@ -173,8 +182,6 @@ def _settled(kind: str, name: str, stories: Stories, short: str = "") -> bool:
         return ended
     if kind == FINISHED_STOP:
         return name not in stories.finished
-    if kind in MIRRORS:
-        return stories.mirrors is not None and short not in stories.mirrors
-    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, SAID, *CLOSES):
+    if kind.startswith(STOP) or kind in (REMOVE, FLUSH, SAID, *CLOSES, *MIRRORS):
         return False
     return name in stories.finished or name not in stories.wanted

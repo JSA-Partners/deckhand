@@ -51,7 +51,7 @@ from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.reading import Reading
 from deckhand.reassign import IN_PROGRESS
-from deckhand.reconcile import Facts, reconcile, reserved
+from deckhand.reconcile import Facts, mirrors_due, reconcile, reserved
 from deckhand.records import HAND, Record, content_hash, epoch, iso
 from deckhand.steps.after import After
 from deckhand.steps.build import WORKTREE, Build, worktree_branch
@@ -345,6 +345,15 @@ def test_an_older_feature_keeps_its_story_map_and_sign_offs_mirrored(clone: Path
     contracts = {current.project["id"]: CONTRACT}
     assert reconcile(facts(store, cap=0, contracts=contracts), store) == wanted
     assert reconcile(facts(store, cap=0, contracts=contracts, readable=False), store) == []
+
+
+def test_the_mirrors_due_are_known_only_from_a_good_read_that_names_me(clone: Path):
+    store = named(building())
+    signed(store)
+    keys = {a.key for a in mirror.wanted(features.load(store, store.project(P1)), CONTRACT, ME)}
+    assert mirrors_due(facts(store, contracts={P1: CONTRACT})) == keys
+    assert mirrors_due(facts(store, contracts={P1: CONTRACT}, readable=False)) is None
+    assert mirrors_due(facts(store, contracts={P1: CONTRACT}, me=None)) is None
 
 
 def test_a_chore_with_no_clone_here_goes_to_the_person(clone: Path):

@@ -72,7 +72,7 @@ def _stories(facts: Facts) -> Stories | None:
     finished = frozenset(names[s["id"]] for s in live if features.finished(s))
     mine = frozenset(names[s["id"]] for s in live if s["assignee"] in (None, found.me))
     owing = frozenset(names[s["id"]] for feature in found.held for s in startable.owing(feature, found.me))
-    return Stories(finished, mine, frozenset(names.values()) | frozenset(facts.hands), owing, mirrors_due(facts))
+    return Stories(finished, mine, frozenset(names.values()) | frozenset(facts.hands), owing)
 
 
 class Engine:
@@ -289,12 +289,13 @@ class Engine:
         store = good.stores("app")
         try:
             self._reading = upgrade.settle(store, self._reading, self._first)
-            found = reconcile(replace(facts, reading=self._reading), store)
+            facts = replace(facts, reading=self._reading)
+            found = reconcile(facts, store)
         except (LinearError, Refusal) as error:
             self._lines.say("reconcile", f"cannot reconcile: {problem(error)}")
             return
         self._lines.clear("reconcile")
-        self._lines.settle(facts.read, _stories(facts), facts.outbox, facts.now)
+        self._lines.settle(facts.read, _stories(facts), facts.outbox, facts.now, mirrors_due(facts))
         for action in found:
             if self._lines.backing_off(action, facts.now) or (self._newer and isinstance(action, Launch | Resume)):
                 continue
