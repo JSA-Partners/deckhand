@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import signal
 from pathlib import Path
 
 import pytest
@@ -570,3 +572,24 @@ def test_a_model_revised_after_a_pass_is_a_sign_off_gap_until_checks_run_on_it(t
     (worktree / "spec" / "A.cfg").write_text("A revised", encoding="utf-8")
     run(store, repo, Commands(), head="c3")
     assert not [gap for gap in gaps("c3") if "another version" in gap]
+
+
+class Ended(Commands):
+    def __call__(self, command: Command) -> Outcome:
+        self.ran.append(command)
+        os.kill(os.getpid(), signal.SIGTERM)
+        return Outcome(command, 1, "killed")
+
+
+def test_a_run_ended_mid_check_writes_no_record_and_voids_nothing(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_step_signoff import ready, sign, voids
+
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    configured(repo, "make test")
+    before = [r for r in store.records("s1") if r.kind == "checks"]
+    with pytest.raises(Refusal, match="was ended"):
+        run(store, repo, Ended())
+    assert [r for r in store.records("s1") if r.kind == "checks"] == before and voids(store) == []

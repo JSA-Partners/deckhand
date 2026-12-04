@@ -4,8 +4,9 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from deckhand import claims, commands, git, ops, proof, signoff, versions
+from deckhand import claims, commands, git, ops, proof, running, signoff, versions
 from deckhand.checks import KIND, passing
+from deckhand.contracts import Side
 from deckhand.records import Record
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import Located, StoryStep, parse
@@ -68,13 +69,31 @@ class Checks(StoryStep):
         at, path, head = self._worktree(args)
         story, records, policy = at.story, at.records, at.policy
         claims.owned(story, self.viewer())
-        if git.dirty(path, self._runner):
-            raise Refusal(f"{path} has uncommitted changes; commit them first so the pass is pinned to {head}")
         store = self._store_for_run()
         planned = proof.plan(policy, store, at.feature, story, path)
         proof.ready(planned, path)
-        with proof.sides(planned, path, policy.repository_label, self._runner) as sides:
-            ran = proof.run(planned, policy, path, self._checker, self._runner, sides)
+        # An ended run may have left files mid-write, so the tree is read only once the lock is held.
+        with running.sole(story["id"], story["identifier"]) as live:
+            if git.dirty(path, self._runner):
+                raise Refusal(f"{path} has uncommitted changes; commit them first so the pass is pinned to {head}")
+            with proof.sides(planned, path, policy.repository_label, self._runner) as sides:
+                ran = proof.run(planned, policy, path, self._checker, self._runner, sides)
+            live.confirm()
+            failed = self._record(store, story, records, head, ran, sides, planned)
+        if failed:
+            raise Refusal(proof.refusal(failed, policy.repository_label, head, sides))
+        print(f"done: {len(ran) or 'no'} checks passed for {story['identifier']} at {head}")
+
+    def _record(
+        self,
+        store: Store,
+        story: dict,
+        records: list[Record],
+        head: str,
+        ran: list[commands.Outcome],
+        sides: list[Side],
+        planned: proof.Plan,
+    ) -> commands.Outcome | None:
         failed = ran[-1] if ran and not ran[-1].passed else None
         data = {
             "head": head,
@@ -89,8 +108,7 @@ class Checks(StoryStep):
         store.put_record(story["id"], Record(KIND, story["id"], head, "agent:checks", data))
         if failed:
             _void(store, story["id"], records, head, failed.command.run)
-            raise Refusal(proof.refusal(failed, policy.repository_label, head, sides))
-        print(f"done: {len(ran) or 'no'} checks passed for {story['identifier']} at {head}")
+        return failed
 
 
 def _void(store: Store, story: str, records: list[Record], head: str, failed: str) -> None:
