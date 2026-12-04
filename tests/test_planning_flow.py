@@ -308,9 +308,9 @@ def test_the_feature_skill_alone_reaches_building(tmp_path: Path, monkeypatch: p
         entry.update(unknowns=[], new_here=[], tier="data_rule")
     stories[0].update(decisions=[DECISION], tier="multi_step", state_chart="placed -> queued")
     saved = session.skill("stories", "apply", *TEAM, "--file", session.write("map.json", json.dumps(stories)))
-    assert [line for line in saved.splitlines() if line.startswith("story: ")] == [
-        "story: ACME-2 queue",
-        "story: ACME-3 owner",
+    assert [line for line in saved.splitlines() if line.startswith("created: ")] == [
+        "created: ACME-2 queue",
+        "created: ACME-3 owner",
     ]
 
     session.ask("decision-item", ITEM, "Yes", "--story", "ACME-2")
