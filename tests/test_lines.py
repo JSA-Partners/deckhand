@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from deckhand import fleet
 from deckhand.actions import Attach, Close, ClosePull, Flush, Launch, Resume, RetireMerge, SettleMerge, Stop
 from deckhand.features import Feature
@@ -202,17 +204,32 @@ def test_a_rewound_clock_brings_every_mark_back_to_now():
 OLD = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
 
 
-def test_a_floor_refusal_is_named_without_its_hand_until_a_start_passes():
+def spike_launch() -> Launch:
+    return Launch("spike-6378fa555e8d", "6378fa555e8d", "spike", Path("/clone"), None, "viewer-1")
+
+
+def test_a_floor_refusal_is_named_without_its_hand_until_a_start_lands():
     lines = Lines()
     lines.heard(launch(), Floor(f"ACME-1: {OLD}", OLD), 100.0)
     assert lines.floor() == OLD and lines.newest() == f"ACME-1: {OLD}"
     assert lines.backoff() == {NAME: (1, 100.0)}
-    lines.heard(resume(), "ACME-1: cannot resume", 200.0)
-    assert lines.floor() is None
+    lines.heard(resume(), "ACME-1: claude --version failed: timed out after 30 seconds", 200.0)
+    assert lines.floor() == OLD
+    lines.heard(resume(), None, 300.0)
+    assert lines.floor() is None and lines.backoff() == {}
 
 
-def test_a_floor_refusal_clears_with_the_story_that_wanted_the_hand():
-    lines = Lines()
-    lines.heard(launch(), Floor(f"ACME-1: {OLD}", OLD), 100.0)
+def test_a_floor_no_start_wants_clears_once_a_paced_recheck_meets_it():
+    lines, checks = Lines(), []
+    lines.heard(spike_launch(), Floor(f"6378fa555e8d: {OLD}", OLD), 100.0)
     lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()), now=101.0)
-    assert lines.floor() is None
+    lines.recheck(110.0, lambda: checks.append(110.0) or False)
+    lines.recheck(110.0 + RETRY_AFTER - 1, lambda: checks.append(0.0) or True)
+    assert lines.floor() == OLD and checks == [110.0]
+    lines.recheck(110.0 + RETRY_AFTER, lambda: True)
+    assert lines.floor() is None and lines.newest() == ""
+
+
+def test_no_recheck_runs_while_no_floor_is_held():
+    lines = Lines()
+    lines.recheck(100.0, lambda: pytest.fail("checked with no floor held"))

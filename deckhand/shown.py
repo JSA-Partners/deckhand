@@ -49,7 +49,8 @@ class Shown:
         self._quiet: frozenset[str] = frozenset()
         self._idle: frozenset[str] = frozenset()
         self._used: int | None = None
-        self._kept: dict[str, str | None] = {LIMITED: None, FLOOR: None}
+        # None until the first patch, so a restart clears what the last run left.
+        self._kept: dict[str, str | None] | None = None
         self._seen: Seen = {}
 
     def stamp(self, read: fleet.Fleet, idle: frozenset[str]) -> fleet.Fleet:

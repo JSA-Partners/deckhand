@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
@@ -82,6 +83,7 @@ class Lines:
         self._held: dict[tuple[str, str, str], tuple[str, float]] = {}
         self._tries: dict[tuple[str, str, str], tuple[int, float]] = {}
         self._waits: dict[str, float] = {}
+        self._checked = float("-inf")
 
     def say(self, key: str, line: str) -> None:
         self._held.pop((key, "", ""), None)
@@ -93,10 +95,9 @@ class Lines:
     def heard(self, action: Action, line: Heard, now: float) -> None:
         key = _key(action)
         self._waits.pop(action.name, None)
-        # Any start past the version check proves the floor met, so every start it refused may go again.
-        if key[0].startswith(START) and not isinstance(line, Floor):
-            for refused in [k for k, (held, _) in self._held.items() if isinstance(held, Floor)]:
-                self._forget(refused)
+        # A start that landed or waits on its claim proves the floor met; a failure may be the version read itself.
+        if key[0].startswith(START) and (line is None or isinstance(line, Said | Waiting)):
+            self._met()
         if isinstance(line, Waiting):
             self._forget(key)
             self._waits[action.name] = now
@@ -177,6 +178,18 @@ class Lines:
         for name in list(self._waits):
             if name in alive or (stories is not None and _settled(LAUNCH, name, stories)):
                 del self._waits[name]
+
+    # A floor with no start left to prove it met is read again on its own, at the first backoff's pace.
+    def recheck(self, now: float, met: Callable[[], bool]) -> None:
+        if self.floor() is None or now - self._checked < RETRY_AFTER:
+            return
+        self._checked = now
+        if met():
+            self._met()
+
+    def _met(self) -> None:
+        for refused in [key for key, (held, _) in self._held.items() if isinstance(held, Floor)]:
+            self._forget(refused)
 
     def floor(self) -> str | None:
         return next((line.rule for line, _ in self._held.values() if isinstance(line, Floor)), None)

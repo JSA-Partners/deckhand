@@ -1531,17 +1531,51 @@ def test_a_prompt_that_clears_and_comes_back_on_one_session_is_a_new_item(clone:
     assert first != second
 
 
-def test_a_launch_refused_for_the_claude_code_floor_is_named_in_the_snapshot(clone: Path):
+FLOOR_RULE = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+
+
+def floored(clone: Path, shell: Shell) -> tuple[Rig, Launch]:
     rig = Rig(released(CHORES[:1], FakeStore(now=ticking(T + 60))))
+    rig.engine = Engine("ACME", rig.state, rig.fleets, rig.linear, rig.worker, rig.clock, 42, shell)
     rig.ready()
     rig.step()
-    assert rig.shown().get("floor") is None
     [launch] = [a for a in rig.worker.submitted if isinstance(a, Launch)]
-    rule = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
-    rig.worker.finish(launch, Floor(f"ACME-1: {rule}", rule))
+    rig.worker.finish(launch, Floor(f"ACME-1: {FLOOR_RULE}", FLOOR_RULE))
     rig.step()
-    assert rig.shown()["floor"] == rule
-    assert rig.engine.note() == f"ACME-1: {rule}"
+    return rig, launch
+
+
+def test_a_launch_refused_for_the_claude_code_floor_is_named_in_the_snapshot(clone: Path):
+    rig, launch = floored(clone, Shell(version="2.1.1 (Claude Code)"))
+    assert rig.shown()["floor"] == FLOOR_RULE
+    assert rig.engine.note() == f"ACME-1: {FLOOR_RULE}"
     rig.worker.finish(launch, None)
     rig.step()
     assert rig.shown()["floor"] is None
+
+
+def test_the_floor_outlasts_a_linear_read(clone: Path):
+    rig, _ = floored(clone, Shell(version="2.1.1 (Claude Code)"))
+    rig.link()
+    rig.landed()
+    rig.step()
+    assert rig.shown()["floor"] == FLOOR_RULE
+
+
+def test_an_upgrade_clears_the_floor_with_no_start_to_prove_it(clone: Path):
+    shell = Shell(version="2.1.1 (Claude Code)")
+    rig, _ = floored(clone, shell)
+    rig.wait(RETRY_AFTER)
+    assert rig.shown()["floor"] == FLOOR_RULE
+    shell.version = "2.1.333 (Claude Code)"
+    rig.wait(RETRY_AFTER + 5)
+    assert rig.shown()["floor"] is None
+    assert [argv for argv, _ in shell.calls].count(["claude", "--version"]) == 3
+
+
+def test_a_restarted_engine_drops_the_floor_its_last_run_left(clone: Path):
+    rig, _ = floored(clone, Shell(version="2.1.1 (Claude Code)"))
+    rig.engine = Engine("ACME", rig.state, rig.fleets, rig.linear, rig.worker, rig.clock, 42, Shell())
+    rig.linear.value = Linked(stores=None, reading=None, at=rig.clock(), error="network: Linear is unreachable")
+    rig.step()
+    assert rig.shown()["stale_since"] is not None and rig.shown()["floor"] is None
