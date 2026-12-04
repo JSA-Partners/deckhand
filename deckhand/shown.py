@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -23,6 +24,23 @@ def held(facts: Facts, holding: frozenset[str]) -> tuple[frozenset[str], int, fr
     return quiet, used(replace(facts, busy=holding, holds=holding)), resuming
 
 
+Seen = dict[str, tuple[str, str]]
+
+
+# A failed fleet read saw nothing clear, so it keeps every wait it had.
+def stamped(read: fleet.Fleet, idle: frozenset[str], seen: Mapping[str, tuple[str, str]]) -> tuple[fleet.Fleet, Seen]:
+    if read.note:
+        return read, dict(seen)
+    at, kept = iso(int(read.read_at * 1000)), {}
+    for s in read.sessions:
+        wait = s.waiting_for if fleet.alive(s) and s.waiting_for else "idle" if s.name in idle else ""
+        prior = seen.get(s.id)
+        if wait:
+            kept[s.id] = prior if prior is not None and prior[0] == wait else (wait, at)
+    sessions = [replace(s, since=kept[s.id][1]) if s.id in kept else s for s in read.sessions]
+    return replace(read, sessions=sessions), kept
+
+
 class Shown:
     def __init__(self, team: str, state: LocalState, lines: Lines) -> None:
         self._team, self._state, self._lines = team, state, lines
@@ -31,6 +49,11 @@ class Shown:
         self._idle: frozenset[str] = frozenset()
         self._used: int | None = None
         self._limit: str | None = None
+        self._seen: Seen = {}
+
+    def stamp(self, read: fleet.Fleet, idle: frozenset[str]) -> fleet.Fleet:
+        read, self._seen = stamped(read, idle, self._seen)
+        return read
 
     def moved(self, read: fleet.Fleet, quiet: frozenset[str], idle: frozenset[str], slots: int) -> bool:
         return read != self._fleet or quiet != self._quiet or idle != self._idle or slots != self._used

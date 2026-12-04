@@ -150,6 +150,7 @@ class Engine:
         read = fleet.claimed(read, hands, good.local.operator)
         due = now - self._reconciled >= RECONCILE_EVERY
         self._idle = idle.idle(read, hands, self._state.pending(), now, self._woke)
+        read = self._shown.stamp(read, self._idle)
         fresh = self._fresh_records(good) if due else None
         if fresh is not None:
             self._keep_records(fresh)

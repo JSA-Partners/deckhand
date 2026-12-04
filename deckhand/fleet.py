@@ -34,6 +34,8 @@ class Session:
     status: str | None
     waiting_for: str | None
     starting: bool = False
+    # When the engine first saw its current wait or idle, so a wait that comes back reads as new.
+    since: str = ""
 
 
 @dataclass(frozen=True)

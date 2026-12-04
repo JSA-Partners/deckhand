@@ -23,7 +23,7 @@ from deckhand import (
 )
 from deckhand.features import Feature, Phase
 from deckhand.policy import Policy
-from deckhand.records import Record
+from deckhand.records import Record, epoch
 from deckhand.store import Store
 
 DRAFT = "story-draft"
@@ -212,7 +212,8 @@ def _prompt(story: dict, records: list[Record], session: fleet.Session | None, r
     lines = [f"{session.name} waits on {session.waiting_for}"]
     if gap is not None:
         lines.append(f"{gap.data.get('tool')}: {gap.data.get('command')}")
-    at = gap.at if gap is not None else session.started_at
+    seen = [at for at in (gap.at if gap is not None else "", session.since) if at]
+    at = max(seen, key=epoch, default=session.started_at)
     lines.append(f"claude attach {session.id}")
     return [story_item(PROMPT, rank, story, at, lines, [f"decide context {PROMPT} {session.id}"])]
 

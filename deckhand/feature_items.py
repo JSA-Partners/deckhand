@@ -137,22 +137,18 @@ def _spikes(
         return found
     asked = spikes.keys(answers.state_dir(), project)
     for key, session in sorted(fleet.spikes(read.sessions).items()):
-        next = [f"claude attach {session.id}"]
+        next, at = [f"claude attach {session.id}"], session.since or session.started_at
         if key not in asked:
             continue
         if fleet.alive(session) and session.waiting_for:
             lines = [f"{session.name} waits on {session.waiting_for}", *next]
             ask = [f"decide context {queue.PROMPT} {session.id}"]
-            found.append(
-                queue.Item(queue.PROMPT, queue.SPIKE_RANK, key, session.name, session.started_at, 0, lines, ask)
-            )
+            found.append(queue.Item(queue.PROMPT, queue.SPIKE_RANK, key, session.name, at, 0, lines, ask))
         elif key in answered or key in held or key in quiet or restarts.get(key) == 0:
             continue
         elif key in idle and turns.failed_turn(failures.get(key, 0)):
             continue
         elif fleet.failed(session) or key in idle:
             lines = [f"{session.name} is {'idle' if key in idle else session.state} with no answer document"]
-            found.append(
-                queue.Item(stalls.STALLED, queue.SPIKE_RANK, key, session.name, session.started_at, 0, lines, next)
-            )
+            found.append(queue.Item(stalls.STALLED, queue.SPIKE_RANK, key, session.name, at, 0, lines, next))
     return found

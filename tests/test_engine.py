@@ -5,6 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -1430,3 +1431,22 @@ def test_the_engines_fresh_read_judges_a_plan_by_the_approval_it_reads_with_it(c
     assert fresh_plan(rig) is None
     stamped(store, "p2")
     assert fresh_plan(rig) == "p2"
+
+
+def test_a_prompt_that_clears_and_comes_back_on_one_session_is_a_new_item(clone: Path):
+    configure(clone, 1)
+    store = building()
+    store.assign("s1", "viewer-1")
+    started(store, "s1")
+    asking = row("ACME-1", "working", "busy") | {"waitingFor": fleet.PERMISSION}
+    rig = Rig(store, asking)
+    held_hand(rig)
+    rig.ready()
+    keys = []
+    for rows in ([asking], [row("ACME-1", "working", "busy")], [asking]):
+        rig.fleets.value = replace(fleet.sessions(Shell(*rows)), read_at=rig.clock())
+        rig.landed()
+        rig.step(5)
+        keys.append([item["key"] for item in rig.shown()["items"] if item["kind"] == "prompt"])
+    [first], [], [second] = keys
+    assert first != second

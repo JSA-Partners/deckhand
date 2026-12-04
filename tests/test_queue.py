@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -952,3 +953,32 @@ def test_a_cap_reached_again_after_a_rework_is_a_new_item():
         store.put_record("s1", review.round_record("s1", "branch", plan, f"branch-hash{n}", found, f"h{n}"))
     [second] = waiting(store)
     assert second.lines == first.lines and item_key(second) != item_key(first)
+
+
+def test_a_second_prompt_on_one_session_after_a_clear_is_a_new_item():
+    store = alpha()
+    store.put_record("s1", gaps.record("s1", "PermissionRequest", "Bash", "npm test", "not allowed"))
+    blocked = hand("ACME-1", "blocked", "waiting", fleet.PERMISSION, iso(1795000000500))
+    [first] = waiting(store, sessions=(replace(blocked, since=iso(1795000100000)),))
+    [second] = waiting(store, sessions=(replace(blocked, since=iso(1795000200000)),))
+    assert first.lines == second.lines and item_key(first) != item_key(second)
+    assert second.at == iso(1795000200000)
+
+
+def POLICY(story: dict) -> Policy:
+    return Policy("widgets")
+
+
+def test_a_spike_that_waits_or_idles_again_is_a_new_item(state: Path):
+    store, project, key = spiked(state)
+    name = fleet.spike_name(key)
+    blocked = Session("id-s", name, "sid", "/w", iso(1795000000000), "blocked", "waiting", fleet.PERMISSION)
+    idle = Session("id-s", name, "sid", "/w", iso(1795000000000), "blocked", "idle", None)
+    for session, idled in ((blocked, frozenset()), (idle, frozenset({key}))):
+        found, feature = [], features.open_feature(store, "ACME")
+        for at in (1795000100000, 1795000200000):
+            read = Fleet([replace(session, since=iso(at))])
+            items = queue.items(store, "ACME", feature, OTHER, read, POLICY, restarts={key: 1}, idle=idled)
+            found += [i for i in items if i.kind in ("prompt", "stalled")]
+        first, second = found
+        assert first.lines == second.lines and item_key(first) != item_key(second)
