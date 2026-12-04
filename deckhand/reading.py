@@ -97,7 +97,7 @@ def read(
     crewed = crew.ordered(found, me)
     opened = [*crewed, *[f for f in found if f not in crewed]]
     others = [f for f in found if not any(f is held for held in crewed)]
-    feature = _primary(store, (team, unclosed), crewed, found, me, notes)
+    feature = _primary(store, (team, unclosed, me), crewed, found, notes)
     crewed = crewed or ([feature] if feature is not None and not found else [])
     live = frozenset(ref for ref, s in fleet.hands(fleet_read.sessions).items() if fleet.alive(s))
     assigned = [f for f in others if me is not None and crew.holds(f, me, live)]
@@ -159,18 +159,17 @@ def _open(store: Store, team: str, me: str | None, asked: tuple[int, list[str]],
 # With no person to read, the first open feature is shown, though nothing is crewed or started.
 def _primary(
     store: Store,
-    asked: tuple[str, list[str]],
+    asked: tuple[str, list[str], str | None],
     crewed: list[Feature],
     found: list[Feature],
-    me: str | None,
     notes: list[str],
 ) -> Feature | None:
     if not found:
         return _released(store, asked, notes)
-    return crewed[0] if crewed else found[0] if me is None else None
+    return crewed[0] if crewed else found[0] if asked[2] is None else None
 
 
-def _released(store: Store, asked: tuple[str, list[str]], notes: list[str]) -> Feature | None:
+def _released(store: Store, asked: tuple[str, list[str], str | None], notes: list[str]) -> Feature | None:
     try:
         return features.released(store, *asked)
     except Refusal as error:

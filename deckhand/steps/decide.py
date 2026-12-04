@@ -36,6 +36,7 @@ from deckhand.answers import Answer
 from deckhand.linear.client import LinearError
 from deckhand.questions import as_tool_input
 from deckhand.records import Record, iso
+from deckhand.ref import Ref
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import Located, StoryStep
 from deckhand.steps.signoff import Signoff
@@ -250,6 +251,15 @@ class Decide(StoryStep):
         print(f"done: answered {found.answer if found else ''}, no {pending.kind} recorded")
 
 
+# A story finding names its story by REF, which is never a project id, so it asks Linear nothing.
+def _a_ref(subject: str) -> bool:
+    try:
+        Ref.parse(subject)
+    except ValueError:
+        return False
+    return True
+
+
 def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> features.Feature | None:
     pins.check_arguments(kind, parsed["stories"])
     if kind in (*PROJECT_KINDS, close.KIND):
@@ -258,7 +268,7 @@ def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> 
         return features.of_project(store, team, close.newest(store.records(settings.issue_id(team)), subject))
     if kind in shared.FEATURE_KINDS or (kind == review.CAP_DECISION and parsed.get("stage") == "feature"):
         return features.of_project(store, team, subject)
-    if kind == "finding" and features.started_features(store, team, [subject]):
+    if kind == "finding" and not _a_ref(subject) and features.started_features(store, team, [subject]):
         return features.of_project(store, team, subject)
     if kind in pins.STORY_ARGUMENT:
         return features.owning(store, team, parsed["stories"][0])

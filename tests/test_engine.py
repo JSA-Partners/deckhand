@@ -52,9 +52,11 @@ from deckhand.actions import (
     Stop,
 )
 from deckhand.engine import Engine
+from deckhand.features import FEATURE_LABEL
 from deckhand.linear.client import LinearError, Unauthorized
 from deckhand.lines import Floor
 from deckhand.linker import Linked
+from deckhand.ops import create_id
 from deckhand.records import Record, iso
 from deckhand.retry import RETRY_AFTER
 from deckhand.step import Refusal
@@ -69,6 +71,7 @@ from deckhand.worker import Worker
 from tests.origin import commit, publish
 from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
+from tests.test_clock import started as clocked
 from tests.test_feature_approval import P1, TEAM, approved, decided, ready_with_an_algorithm_story
 from tests.test_implplan import manifest
 from tests.test_mirror import COMMIT, mapped_stub, named
@@ -140,7 +143,16 @@ class FakeWorker:
         return False
 
 
-LOCAL = ("records", "put_record", "recorded", "waiting", "archived_issues", "project_records", "project_queued")
+LOCAL = (
+    "records",
+    "put_record",
+    "recorded",
+    "waiting",
+    "archived_issues",
+    "project_records",
+    "project_queued",
+    "attachments_of",
+)
 
 
 class Down:
@@ -1221,6 +1233,29 @@ def test_a_released_feature_mirrors_with_no_linear_read_between_links(clone: Pat
         rig.landed()
         rig.step()
     assert rig.down.calls == calls
+    assert [a.name for a in rig.worker.submitted if isinstance(a, Attach)] == ["mirror:s1", "mirror:s2"]
+
+
+def test_a_teammates_newer_release_leaves_the_owners_release_mirrored(clone: Path):
+    configure(clone, 1)
+    store = named(building())
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    omega = create_id("ACME:Omega", "feature")
+    store.create_project(omega, "ACME", "Omega", "", [FEATURE_LABEL])
+    store.set_project_dates(omega, "2026-11-23", "2026-11-30")
+    clocked(store, "2026-11-23T00:00:00Z", omega)
+    store.set_project_lead(omega, "viewer-9")
+    store.create_issue("omega0", "ACME", "Omega", "Outcome.", omega, [])
+    store.set_issue_state("omega0", "Done")
+    rig = Rig(store)
+    rig.link()
+    rig.clock.t += 0.5
+    rig.landed()
+    rig.engine.tick()
+    for _ in range(5):
+        rig.landed()
+        rig.step()
     assert [a.name for a in rig.worker.submitted if isinstance(a, Attach)] == ["mirror:s1", "mirror:s2"]
 
 

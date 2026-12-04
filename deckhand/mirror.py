@@ -107,8 +107,17 @@ def _owns(feature: features.Feature, me: str) -> bool:
     return owner is None or owner == me
 
 
-def needs_contract(feature: features.Feature, me: str) -> bool:
-    return bool(feature.live) and _approval(feature) is not None and _owns(feature, me)
+# A story already carrying the approval it would get needs no Contract read, so a settled release costs nothing.
+def needs_contract(feature: features.Feature, me: str, attached: Callable[[str], list[dict]]) -> bool:
+    record = _approval(feature)
+    if not feature.live or record is None or not _owns(feature, me):
+        return False
+    return not all(_carries(attached(s["id"]), record) for s in feature.live)
+
+
+def _carries(attachments: list[dict], record: Record) -> bool:
+    wanted = {"version": record.version, "approvedBy": str(record.data["name"])}
+    return any(all((a.get("metadata") or {}).get(k) == v for k, v in wanted.items()) for a in attachments)
 
 
 # The Contract URL comes from the last link, so an approval named since then waits for the next one.

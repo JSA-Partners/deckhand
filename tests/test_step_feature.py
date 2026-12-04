@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import git, launch, planning, settings
+from deckhand import clock, git, launch, planning, settings
 from deckhand.features import FEATURE_LABEL
 from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
@@ -17,6 +17,9 @@ from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.feature import Feature
 from deckhand.store.fake import FakeStore
+from deckhand.store.linear import LinearStore
+from deckhand.store.local import LocalRecords
+from tests.fake_graphql import FakeGraphQL
 from tests.test_clock import started as clocked
 from tests.test_feature_approval import approve_everything, load
 from tests.test_feature_approval import setup as approved_setup
@@ -546,3 +549,19 @@ def test_feature_context_names_each_unread_spike_answer(capsys: pytest.CaptureFi
     assert json.loads(capsys.readouterr().out)["open"][0]["unread_spikes"] == [
         {"key": key, "title": spikes.TITLE + question}
     ]
+
+
+def test_new_counts_a_teammates_start_the_cache_has_not_seen(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    configured()
+    fake = FakeStore(viewer="viewer-2")
+    teammate = LinearStore(FakeGraphQL(fake), LocalRecords(tmp_path / "teammate.db"))
+    settings.ensure(teammate, "ACME")
+    settings.put(teammate, "ACME", settings.Settings(1, False))
+    mine = LinearStore(FakeGraphQL(fake), LocalRecords(tmp_path / "mine.db"))
+    assert settings.read(mine, "ACME") == (settings.Settings(1, False), None)
+    teammate.create_project(P2, "ACME", "Beta", "", [FEATURE_LABEL])
+    clock.start(teammate, "ACME", teammate.project(P2) or {}, NOW)
+    step(mine).context([*TEAM, "--json"])
+    assert [f["id"] for f in json.loads(capsys.readouterr().out)["open"]] == [P2]
+    with pytest.raises(Refusal, match="1 features are open against the team's limit of 1"):
+        step(mine).apply(["new", *TEAM, "--name", "Gamma"])

@@ -153,6 +153,21 @@ def test_current_never_refuses_on_more_than_one_open_feature():
     assert named(current(store, "ACME", lambda: "viewer-3")) == named(current(store, "ACME")) == first["name"]
 
 
+def test_of_two_releases_waiting_on_their_close_the_one_merged_last_is_current():
+    store = FakeStore()
+    for name in ("Alpha", "Beta"):
+        id = create_id(f"ACME:{name}", "feature")
+        store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
+        store.set_project_dates(id, "2026-11-02", "2026-11-09")
+        started(store, "2026-11-02T00:00:00Z", id)
+        store.create_issue(f"s-{name}", "ACME", name, "", id, [])
+        store.set_issue_state(f"s-{name}", "Done")
+    assert named(current(store, "ACME")) == "Beta"
+    store.set_issue_state("s-Alpha", "Canceled")
+    store.set_issue_state("s-Alpha", "Done")
+    assert named(current(store, "ACME")) == "Alpha"
+
+
 def test_current_is_the_open_feature_else_the_release_waiting_on_its_close_else_the_last_closed():
     store = FakeStore()
     assert current(store, "ACME") is None

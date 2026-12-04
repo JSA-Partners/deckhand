@@ -108,8 +108,11 @@ def link(
         labels = {name: kept.labels[name] for name in teams}
         policies = {clone: settings.policy(policy, found.settings) for clone, policy in policies.items()}
         # Reads each Contract here, so the engine's mirrors never make a Linear read of their own.
-        owned = {f.project["id"]: f for f in shown if found.me is not None and mirror.needs_contract(f, found.me)}
-        documents = {project: planning.document(held("app"), f, "Contract") for project, f in owned.items()}
+        app, me = held("app"), found.me
+        owned = {
+            f.project["id"]: f for f in shown if me is not None and mirror.needs_contract(f, me, app.attachments_of)
+        }
+        documents = {project: planning.document(app, f, "Contract") for project, f in owned.items()}
     except (LinearError, Refusal) as error:
         return Linked(
             None,

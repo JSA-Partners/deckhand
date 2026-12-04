@@ -200,10 +200,13 @@ def started_features(store: Store, team: str, ids: Iterable[str]) -> list[dict]:
 
 
 # Every start writes a clock record and every finished feature a closed one, so the open set is named there.
-def unclosed(store: Store, team: str) -> list[str]:
+def unclosed(store: Store, team: str, fresh: bool = False) -> list[str]:
     from deckhand import close, settings
 
-    settings.read(store, team)
+    if fresh:
+        store.feature_projects(team, ())
+    else:
+        settings.read(store, team)
     return close.unclosed(store.records(settings.issue_id(team)))
 
 
@@ -278,17 +281,18 @@ def current(store: Store, team: str, me: Callable[[], str | None] = lambda: None
         return found[0]
     if found:
         return (crew.ordered(found, me()) or found)[0]
-    return released(store, team, ids)
+    return released(store, team, ids, me())
 
 
-# A release still waiting on its close is the newest; with none, the feature closed last is.
-def released(store: Store, team: str, ids: Iterable[str]) -> Feature | None:
+# Only a release the operator owns, or one nobody owns, is picked; a teammate's never holds the line.
+def released(store: Store, team: str, ids: Iterable[str], me: str | None) -> Feature | None:
     from deckhand import close, settings
 
-    waiting = [load(store, p) for p in started_features(store, team, ids) if finished_project(store, p)]
+    held = [p for p in started_features(store, team, ids) if p["lead"] in (None, me) and finished_project(store, p)]
+    waiting = [f for f in (load(store, p) for p in held) if owner(f)[0] in (None, me)]
     if waiting:
         return max(waiting, key=lambda f: (_last_merge(f), f.project["id"]))
-    last = close.last_closed(store.records(settings.issue_id(team)))
+    last = close.last_closed(store.records(settings.issue_id(team)), me)
     project = store.project(last) if last is not None else None
     return load(store, project) if project is not None and is_feature(project) else None
 

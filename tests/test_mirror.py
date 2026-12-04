@@ -190,14 +190,27 @@ def test_only_the_owners_engine_mirrors_the_approval_and_the_story_map():
     owned = mirror.wanted(feature, CONTRACT, "viewer-2")
     assert len([a for a in owned if isinstance(a, Attach)]) == 2
     assert mirror.due(feature, CONTRACT, {}, ME) == []
-    assert mirror.needs_contract(feature, ME) is False
-    assert mirror.needs_contract(feature, "viewer-2") is True
+    assert mirror.needs_contract(feature, ME, lambda id: []) is False
+    assert mirror.needs_contract(feature, "viewer-2", lambda id: []) is True
+
+
+def test_a_feature_whose_stories_carry_the_approval_needs_no_contract():
+    store = named(building())
+    feature = load(store)
+    assert feature.approval is not None
+    held = {"version": feature.approval.version, "approvedBy": "Ada"}
+    store.attach("s1", CONTRACT, "Plan approved by Ada", "", held)
+    assert mirror.needs_contract(feature, ME, store.attachments_of) is True
+    store.attach("s2", CONTRACT, "Plan approved by Ada", "", held)
+    assert mirror.needs_contract(feature, ME, store.attachments_of) is False
+    renamed = load(named(store, "Bea"))
+    assert mirror.needs_contract(renamed, ME, store.attachments_of) is True
 
 
 def test_a_feature_with_no_owner_is_mirrored_by_every_operator():
     feature = load(named(building()))
     assert features.owner(feature) == (None, None)
-    assert mirror.needs_contract(feature, "anyone") is True
+    assert mirror.needs_contract(feature, "anyone", lambda id: []) is True
     assert len(mirror.wanted(feature, CONTRACT, "anyone")) == 2
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, implplan, reading, settings, signoff
+from deckhand import answers, features, implplan, linker, reading, settings, signoff
 from deckhand.config import LocalConfig
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
@@ -33,6 +33,7 @@ from tests.shell import Shell
 from tests.test_clock import started
 from tests.test_feature_approval import P1, load, mapped, reapprove, reviewed, setup
 from tests.test_implplan import BASE, Git, manifest, repo
+from tests.test_mirror import named
 from tests.test_step_after import chored
 from tests.test_step_build import Shell as BuildShell
 from tests.test_step_hand import TEAM, clone
@@ -194,6 +195,49 @@ def test_build_context_with_four_stories_stays_under_ten_requests(
     assert json.loads(capsys.readouterr().out)["story"] == "ACME-1"
     assert len(queries(served)) < BOUND
     assert "IssueRelations" not in queries(served)
+
+
+def _teammates_release(store: FakeStore, n: int) -> None:
+    id = create_id(f"ACME:Mate{n}", "feature")
+    store.create_project(id, "ACME", f"Mate {n}", "", [FEATURE_LABEL])
+    store.set_project_dates(id, "2026-11-23", "2026-11-30")
+    started(store, "2026-11-23T00:00:00Z", id)
+    store.set_project_lead(id, "viewer-9")
+    store.create_issue(f"mate{n}", "ACME", f"Mate {n}", "Outcome.", id, ["widgets"])
+    store.set_issue_state(f"mate{n}", "Done")
+
+
+def _mirrored(store: FakeStore) -> FakeStore:
+    feature = features.of_project(store, "ACME", P1)
+    assert feature.approval is not None
+    held = {"version": feature.approval.version, "approvedBy": str(feature.approval.data["name"])}
+    for story in feature.live:
+        store.attach(story["id"], "https://linear.app/contract", "Plan approved", "", held)
+    return store
+
+
+@pytest.mark.parametrize("waiting", [0, 1, 4, 8])
+def test_an_idle_link_loads_only_the_owners_release_whatever_teammates_wait_on(linear: Serve, waiting: int):
+    store = _mirrored(named(_idle(_history(alpha(2), 153, parked=6))))
+    for n in range(waiting):
+        _teammates_release(store, n)
+    served = linear(store)
+    found = linker.link("ACME", Fleet, lambda: 0.0)
+    assert found.reading is not None and found.reading.facts["feature"] == "Alpha"
+    counts = Counter(name for name in queries(served) if name != "TeamId")
+    assert counts["ProjectIssues"] == 1
+    assert sum(counts.values()) <= 4, counts
+
+
+def test_an_idle_link_after_every_close_reads_the_last_closed_release_once(linear: Serve):
+    store = _mirrored(named(_closed(_history(alpha(2), 153, parked=6))))
+    for n in range(4):
+        _teammates_release(store, n)
+    served = linear(store)
+    found = linker.link("ACME", Fleet, lambda: 0.0)
+    assert found.reading is not None and found.reading.facts["feature"] == "Alpha"
+    counts = Counter(name for name in queries(served) if name != "TeamId")
+    assert counts == Counter({"Viewer": 1, "FeatureProjects": 1, "Project": 1, "ProjectIssues": 1, "TeamLabels": 1})
 
 
 def _with_chore(store: FakeStore, story: str) -> None:
@@ -433,7 +477,7 @@ def _idle(store: FakeStore) -> FakeStore:
 
 
 def _closed(store: FakeStore) -> FakeStore:
-    data = {"at": "2026-11-30T00:00:00Z", "name": "Alpha"}
+    data = {"at": "2026-11-30T00:00:00Z", "name": "Alpha", "owner": store.viewer()["id"]}
     store.put_record(settings.issue_id("ACME"), Record("closed", P1, "1", "agent:engine", data))
     return _idle(store)
 
