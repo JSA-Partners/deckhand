@@ -8,7 +8,22 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, checks, claims, clock, close, crew, deadline, features, queue, review, signoff, versions
+from deckhand import (
+    asks,
+    checks,
+    claims,
+    clock,
+    close,
+    crew,
+    deadline,
+    features,
+    invariants,
+    learning,
+    queue,
+    review,
+    signoff,
+    versions,
+)
 from deckhand.records import Record, iso
 from deckhand.store import shared
 from deckhand.store.cache import SharedCache
@@ -236,3 +251,39 @@ def test_a_crew_join_takes_the_feature_its_subject_names(tmp_path: Path):
         (features.APPROVAL, "feature-1"),
         (crew.JOIN, "feature-2"),
     ]
+
+
+def timed(nonce: str, kind: str, subject: str, label: str, recorded: bool = True) -> Record:
+    data = {"kind": kind, "subject": subject, "project": FEATURE, "answer": label, "recorded": recorded, "by": WRITER}
+    return Record(learning.QUEUE_TIME, nonce, "a0", "person:first", data)
+
+
+def reapproved(path: Path, *extra: tuple[int, Record]) -> Path:
+    start = Record(asks.HAND_START, ISSUE, "v1", "agent:hand", {"kind": queue.STORY_HAND})
+    later = Record(features.APPROVAL, FEATURE, "a1", "person:sess", {"answer": "Approve", "nonce": "n2", "by": WRITER})
+    return put(path, *extra, (3, start), (5, later), (6, timed("n2", features.APPROVAL, FEATURE, "Approve")))
+
+
+def test_an_approval_a_later_one_replaced_is_rebuilt_from_its_queue_record(tmp_path: Path):
+    path = reapproved(tmp_path / "state.db", (2, timed("n1", features.APPROVAL, FEATURE, "Approve")))
+    rows = exported(path)
+    found = [(row["at"], row["author"], row["data"]) for row in rows if row["kind"] == features.APPROVAL]
+    held = {"answer": "Approve", "by": "person-1", "nonce": True}
+    assert found == [(at(2), "person:", held), (at(5), "person:", held)]
+    assert invariants.approved_before_build(invariants.load(path.with_suffix(".jsonl").read_text())) == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        (2, timed("n1", features.APPROVAL, FEATURE, learning.OWN_WORDS, recorded=False)),
+        (2, timed("n1", features.APPROVAL, OTHER, "Approve")),
+        (7, timed("n3", features.APPROVAL, FEATURE, "Approve")),
+        (2, Record(**{**vars(timed("n1", features.APPROVAL, FEATURE, "Approve")), "author": "agent:hand"})),
+    ],
+    ids=["not-recorded", "no-held-approval", "after-the-held-one", "not-a-person"],
+)
+def test_a_queue_record_that_is_no_replaced_approval_rebuilds_nothing(tmp_path: Path, extra: tuple[int, Record]):
+    rows = exported(reapproved(tmp_path / "with.db", extra))
+    assert rows == exported(reapproved(tmp_path / "without.db"))
+    assert invariants.approved_before_build(invariants.load((tmp_path / "with.jsonl").read_text()))

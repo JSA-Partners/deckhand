@@ -25,6 +25,7 @@ from deckhand import (
     dialogs,
     features,
     invariants,
+    learning,
     queue,
     review,
     signoff,
@@ -90,7 +91,28 @@ def _rows(db: sqlite3.Connection) -> tuple[list[Row], set[str]]:
         for record in shared.merged(held.get(issue, []), local.get(issue, []))
     ]
     built = {issue for issue, records in local.items() if any(r.kind in BUILT for r in records)}
-    return sorted(found, key=lambda row: epoch(row[1].at)), built
+    return sorted([*found, *_replaced(found)], key=lambda row: epoch(row[1].at)), built
+
+
+# A re-approval replaces the approval record, so each earlier approval comes back from its answer's queue record.
+def _replaced(rows: list[Row]) -> list[Row]:
+    held: dict[str, list[Record]] = {}
+    for _, record in rows:
+        if record.kind == features.APPROVAL:
+            held.setdefault(record.subject, []).append(record)
+    found = []
+    for issue, timed in rows:
+        data = timed.data
+        if timed.kind != learning.QUEUE_TIME or data.get("kind") != features.APPROVAL:
+            continue
+        later = held.get(data.get("subject"), [])
+        if data.get("recorded") is not True or not timed.author.startswith(review.PERSON) or not later:
+            continue
+        if all(epoch(timed.at) < epoch(r.at) for r in later):
+            kept = {key: data[key] for key in ("answer", "by") if key in data} | {"nonce": timed.subject}
+            approval = Record(features.APPROVAL, data["subject"], timed.version, timed.author, kept, timed.at)
+            found.append((issue, approval))
+    return found
 
 
 def read(path: Path) -> tuple[list[Row], set[str]]:
