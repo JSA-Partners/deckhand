@@ -44,6 +44,7 @@ from deckhand.worker import Works, problem
 
 FLEET_EVERY, LINEAR_EVERY, RECONCILE_EVERY, HEARTBEAT_EVERY = 5.0, 60.0, 1.0, 5.0
 LOCK = "engine.lock"
+STDERR = "engine.stderr"
 READING = "reading Linear"
 HOLDS = Launch | Resume | Stop
 SESSIONS = Launch | Resume | Stop | Remove

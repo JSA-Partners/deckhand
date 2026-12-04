@@ -156,6 +156,14 @@ def run(
         raise GitError(command, -1, f"{argv[0]} could not run: {error.strerror or error}") from None
 
 
+def point(fd: int, path: str | Path, flags: int = os.O_WRONLY) -> None:
+    target = os.open(path, flags, 0o600)
+    try:
+        os.dup2(target, fd)
+    finally:
+        os.close(target)
+
+
 # For a process that owns a terminal: Ctrl-C there never reaches the child, and the child never reads its keys.
 def alone(argv: list[str], cwd: Path | None = None, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
     return run(argv, cwd, "" if stdin is None else stdin, alone=True)

@@ -6,19 +6,22 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, config, engine, linker, process, status, tui
+from deckhand import answers, config, engine, linker, ops, process, status, tui
 from deckhand.linear.client import LinearError, Unauthorized
 from deckhand.linker import Linked
 from deckhand.poller import Poller
 from deckhand.step import Refusal
 from deckhand.steps.engine import Engine, command, invocation
-from deckhand.store.local import default_path
+from deckhand.store.linear import LinearStore
+from deckhand.store.local import LocalRecords, default_path
 from deckhand.store.state import LocalState
 from tests.shell import Shell
+from tests.test_shared import STORY, Flaky, item, team
 
 NOW = 1795000000.0
 
@@ -317,3 +320,30 @@ def test_context_json_prints_the_same_facts(capsys):
         rows.beat(4242, NOW - 31)
     Engine(Shell(), clock=lambda: NOW).context(["--json"])
     assert json.loads(capsys.readouterr().out) == {"running": False, "pid": None, "start": command()}
+
+
+def test_nothing_the_engine_writes_to_stderr_reaches_the_board(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], tmp_path: Path
+):
+    client = Flaky(team())
+    client.fail = [LinearError("network", "Linear is unreachable")]
+    store = LinearStore(client, LocalRecords(tmp_path / "records.db"))
+    monkeypatch.setattr(sys, "stderr", sys.__stderr__)
+    monkeypatch.setattr(threading, "excepthook", threading.__excepthook__)
+
+    def broken() -> None:
+        raise RuntimeError("a thread broke")
+
+    def watch(*args):
+        ops.ensure_record(store, STORY, item())
+        thread = threading.Thread(target=broken)
+        thread.start()
+        thread.join()
+        return []
+
+    run(monkeypatch, watch)
+    print("after the board", file=sys.stderr, flush=True)
+    assert capfd.readouterr().err == "after the board\n"
+    kept = (answers.state_dir() / engine.STDERR).read_text()
+    assert "Linear did not take the decision-item record for ACME-1 yet; the engine sends it" in kept
+    assert "RuntimeError: a thread broke" in kept

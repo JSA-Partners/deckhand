@@ -6,7 +6,8 @@ import shlex
 import shutil
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from deckhand import answers, brief, config, engine, fleet, git, hosts, linker, process, status
@@ -70,6 +71,20 @@ def _holder(state_dir: Path) -> str:
     return f" (pid {found})" if found.isdigit() else ""
 
 
+# The board owns the terminal, so what any thread writes to stderr while it runs is kept in the state folder.
+@contextmanager
+def _aside(path: Path) -> Iterator[None]:
+    sys.stderr.flush()
+    saved = os.dup(2)
+    process.point(2, path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_APPEND)
+    try:
+        yield
+    finally:
+        sys.stderr.flush()
+        os.dup2(saved, 2)
+        os.close(saved)
+
+
 @register("engine")
 class Engine:
     def __init__(self, runner: git.Runner = git.alone, clock: Callable[[], float] = time.time) -> None:
@@ -131,20 +146,21 @@ class Engine:
         # A snapshot from an earlier engine is frozen; the captain must not ask from it.
         rows.drop(status.SNAPSHOT)
         running = engine.Engine(team, rows, fleets, linear, worker, clock, runner=runner)
-        try:
-            fleets.start()
-            worker.start()
-            linear.start()
-            g = brief.glyphs(getattr(sys.stdout, "encoding", None))
-            said = tui.watch(lambda: status.read(state_dir), fleets, clock, brief.colored(os.environ), g, running)
-        finally:
-            if running.finishing():
-                print(tui.FINISHING.strip(), flush=True)
+        with _aside(state_dir / engine.STDERR):
             try:
-                running.close()
-            except KeyboardInterrupt:
-                pass
+                fleets.start()
+                worker.start()
+                linear.start()
+                g = brief.glyphs(getattr(sys.stdout, "encoding", None))
+                said = tui.watch(lambda: status.read(state_dir), fleets, clock, brief.colored(os.environ), g, running)
             finally:
-                held.close()
+                if running.finishing():
+                    print(tui.FINISHING.strip(), flush=True)
+                try:
+                    running.close()
+                except KeyboardInterrupt:
+                    pass
+                finally:
+                    held.close()
         for line in said:
             print(brief.clean(line))

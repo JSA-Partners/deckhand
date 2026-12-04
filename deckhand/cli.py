@@ -5,7 +5,7 @@ import os
 import pkgutil
 import sys
 
-from deckhand import config, crew, steps
+from deckhand import config, crew, process, steps
 from deckhand.git import GitError
 from deckhand.linear.client import LinearError
 from deckhand.step import REGISTRY, VERBS, Refusal, hand_may_apply, hand_role
@@ -31,13 +31,10 @@ def _sandboxed() -> bool:
 
 
 def _silence_stdout() -> None:
-    devnull = os.open(os.devnull, os.O_WRONLY)
     try:
-        os.dup2(devnull, sys.stdout.fileno())
+        process.point(sys.stdout.fileno(), os.devnull)
     except (OSError, ValueError):
         pass
-    finally:
-        os.close(devnull)
 
 
 def main(argv: list[str]) -> int:
