@@ -619,3 +619,11 @@ def test_a_new_owner_not_yet_at_the_same_head_voids_the_old_owners_sign_off(tmp_
     store.assign("s1", "bob")
     sign_at(tmp_path, store, "c1", "bob", "Not yet, rename the file")
     assert voids(store) == [(f"s1:{first.data['nonce']}", "c1", signoff.REPLACED)]
+
+
+def test_an_answer_that_replaces_a_not_yet_voids_nothing(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    sign_at(tmp_path, store, "c1", "ann", "Not yet, rename the file")
+    sign_at(tmp_path, store, "c2", "ann")
+    assert voids(store) == []
