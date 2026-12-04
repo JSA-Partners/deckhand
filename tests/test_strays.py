@@ -18,6 +18,7 @@ from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
 from tests.fake_graphql import FakeGraphQL
 from tests.shell import Shell
+from tests.test_clock import started
 from tests.test_crew import joined
 from tests.test_feature_approval import P1
 from tests.test_reconcile import BEA, seen_by
@@ -121,6 +122,7 @@ def test_a_story_moved_in_brings_no_feature_record(clone: Path):
     store = building()
     store.create_project("p2", "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates("p2", "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", "p2")
     for id, title in (("t1", "Invoices"), ("t2", "Receipts")):
         store.create_issue(id, "ACME", title, "Outcome: paid.", "p2", ["widgets"])
     beta = Record(features.APPROVAL, "p2", "bv1", "person:s", {"answer": "Approve", "by": ME})
@@ -278,6 +280,7 @@ def test_a_feature_over_the_team_limit_heals_nothing(clone: Path):
     store.set_project_lead(P1, ME)
     store.create_project("p3", "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates("p3", "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", "p3")
     for id in ("t1", "t2"):
         store.create_issue(id, "ACME", f"Beta {id}", "Outcome: paid.", "p3", ["widgets"])
     store.put_record("t1", Record(features.APPROVAL, "p3", "bv1", "person:s", {"answer": "Approve", "by": ME}))

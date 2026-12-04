@@ -11,6 +11,7 @@ from deckhand.records import Record, content_hash
 from deckhand.step import Refusal
 from deckhand.steps import stories
 from deckhand.store.fake import FakeStore
+from tests.test_clock import started
 from tests.test_models import PASS, TOOLS, model
 
 P1 = create_id("ACME:Alpha", "feature")
@@ -20,6 +21,7 @@ def setup() -> FakeStore:
     store = FakeStore()
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", P1)
     store.create_issue("s1", "ACME", "Orders", "Outcome: an order is placed.", P1, [])
     return store
 

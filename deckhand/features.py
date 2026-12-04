@@ -114,7 +114,7 @@ def owning(store: Store, team: str, ref: str) -> Feature:
 
 
 def of_project(store: Store, team: str, project: str) -> Feature:
-    held = next((p for p in team_features(store, team) if p["id"] == project), None)
+    held = next(iter(started_features(store, team, [project])), None)
     if held is None:
         raise Refusal(f"{project} is not a feature of {team}")
     return load(store, held)
@@ -195,9 +195,16 @@ def team_features(store: Store, team: str) -> list[dict]:
     return [p for p in store.team_projects(team) if is_feature(p)]
 
 
-# The started features still open, and those named in also, are all a read asks Linear for.
-def started_features(store: Store, team: str, also: Iterable[str] = ()) -> list[dict]:
-    return [p for p in store.feature_projects(team, tuple(sorted(set(also)))) if is_feature(p)]
+def started_features(store: Store, team: str, ids: Iterable[str]) -> list[dict]:
+    return [p for p in store.feature_projects(team, tuple(sorted(set(ids)))) if is_feature(p)]
+
+
+# Every start writes a clock record and every finished feature a closed one, so the open set is named there.
+def unclosed(store: Store, team: str) -> list[str]:
+    from deckhand import close, settings
+
+    settings.read(store, team)
+    return close.unclosed(store.records(settings.issue_id(team)))
 
 
 def _open(feature: Feature) -> bool:
@@ -205,9 +212,10 @@ def _open(feature: Feature) -> bool:
 
 
 def open_features(
-    store: Store, team: str, me: str | None = None, limit: int | None = None, also: Iterable[str] = ()
+    store: Store, team: str, me: str | None = None, limit: int | None = None, ids: Iterable[str] | None = None
 ) -> tuple[list[Feature], list[str]]:
-    held = [p for p in started_features(store, team, also) if p["start_date"] and not p["finished"]]
+    named = unclosed(store, team) if ids is None else ids
+    held = [p for p in started_features(store, team, named) if not p["finished"]]
     if limit is None or len(held) <= limit:
         return [f for f in (load(store, p) for p in held) if _open(f)], []
     held = sorted(held, key=lambda p: (p["lead"] != me, p["id"]))
@@ -264,28 +272,29 @@ def anchor(store: Store, feature: Feature) -> dict:
 def current(store: Store, team: str, me: Callable[[], str | None] = lambda: None) -> Feature | None:
     from deckhand import crew
 
-    found, _ = open_features(store, team)
+    ids = unclosed(store, team)
+    found, _ = open_features(store, team, ids=ids)
     if len(found) == 1:
         return found[0]
     if found:
         return (crew.ordered(found, me()) or found)[0]
-    return released(store, team)
+    return released(store, team, ids)
 
 
-def released(store: Store, team: str) -> Feature | None:
-    from deckhand import merged
+# A release still waiting on its close is the newest; with none, the feature closed last is.
+def released(store: Store, team: str, ids: Iterable[str]) -> Feature | None:
+    from deckhand import close, settings
 
-    held = [p for p in team_features(store, team) if p["start_date"] and finished_project(store, p)]
-    latest = max((_dates(p) for p in held), default=None)
-    # Features released on the same dates are told apart by their last merge, so only those are loaded.
-    tied = [p for p in held if _dates(p) == latest]
-    merges = merged.last_merges(store, tied) if len(tied) > 1 else {}
-    winner = max(tied, key=lambda p: (merges.get(p["id"], ""), p["id"]), default=None)
-    return load(store, winner) if winner is not None else None
+    waiting = [load(store, p) for p in started_features(store, team, ids) if finished_project(store, p)]
+    if waiting:
+        return max(waiting, key=lambda f: (_last_merge(f), f.project["id"]))
+    last = close.last_closed(store.records(settings.issue_id(team)))
+    project = store.project(last) if last is not None else None
+    return load(store, project) if project is not None and is_feature(project) else None
 
 
-def _dates(project: dict) -> tuple[str, str]:
-    return project["target_date"] or "", project["start_date"]
+def _last_merge(feature: Feature) -> str:
+    return max((s.get("completed_at") or "" for s in feature.live), default="")
 
 
 def parked(store: Store, team: str) -> list[dict]:

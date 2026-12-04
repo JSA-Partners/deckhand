@@ -98,10 +98,10 @@ query TeamProjects($id: String!, $after: String, $finished: [String!]!, $setting
 }}
 """
 
-# Only started features that are unfinished or named come back, so a read costs the same on any team history.
+# Only the named started features come back, so a read costs the same on any team history.
 FEATURE_PROJECTS = f"""
 query FeatureProjects(
-  $id: String!, $after: String, $finished: [String!]!, $settings: ID!, $label: String!, $also: [ID!]!
+  $id: String!, $after: String, $finished: [String!]!, $settings: ID!, $label: String!, $ids: [ID!]!
 ) {{
   team(id: $id) {{
     settings: issues(filter: {{ id: {{ eq: $settings }} }}, includeArchived: true) {{
@@ -110,15 +110,7 @@ query FeatureProjects(
     projects(
       first: {TEAM_PROJECT_PAGE}
       after: $after
-      filter: {{
-        labels: {{ some: {{ name: {{ eq: $label }} }} }}
-        startDate: {{ null: false }}
-        or: [
-          {{ issues: {{ some: {{ state: {{ name: {{ nin: $finished }} }} }} }} }}
-          {{ issues: {{ length: {{ eq: 0 }} }} }}
-          {{ id: {{ in: $also }} }}
-        ]
-      }}
+      filter: {{ id: {{ in: $ids }}, labels: {{ some: {{ name: {{ eq: $label }} }} }}, startDate: {{ null: false }} }}
     ) {{
       nodes {{ {PROJECT_FIELDS} }}
       {CURSOR}
@@ -132,16 +124,6 @@ query Project($id: String!, $finished: [String!]!) {{
   project(id: $id) {{ {PROJECT_FIELDS} }}
 }}
 """
-
-
-def last_merges(count: int) -> str:
-    variables = ", ".join(f"$p{n}: String!" for n in range(count))
-    fields = " ".join(
-        f"p{n}: project(id: $p{n}) {{ issues(first: {ISSUE_PAGE}, filter: {{ completedAt: {{ null: false }} }}) "
-        f"{{ nodes {{ completedAt }} {MORE} }} }}"
-        for n in range(count)
-    )
-    return f"query LastMerges({variables}) {{ {fields} }}"
 
 
 PROJECT_LABEL_IDS = """

@@ -140,6 +140,7 @@ def test_approval_gaps_name_each_unsaved_section_first():
     store = FakeStore()
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", P1)
     store.create_issue("s1", "ACME", "Orders", "Outcome.", P1, [])
     planning.save_section(store, load(store), "Shape", sample("Shape"), False)
     planning.save_section(store, load(store), "Contract", "The contract.", False)

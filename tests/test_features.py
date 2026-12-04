@@ -29,7 +29,7 @@ from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from tests.conftest import CountingStore
 from tests.test_chores import released
-from tests.test_clock import SETTINGS, budgeted
+from tests.test_clock import SETTINGS, budgeted, started
 from tests.test_feature_approval import P1, approve_everything, setup
 from tests.test_shared import legacy, opened, two_stories
 from tests.test_step_after import CHORES
@@ -100,6 +100,7 @@ def opened_feature(store: FakeStore, name: str) -> str:
     id = create_id(f"ACME:{name}", "feature")
     store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
     store.set_project_dates(id, "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", id)
     return id
 
 
@@ -152,42 +153,27 @@ def test_current_never_refuses_on_more_than_one_open_feature():
     assert named(current(store, "ACME", lambda: "viewer-3")) == named(current(store, "ACME")) == first["name"]
 
 
-def test_current_is_the_open_feature_else_the_newest_released():
+def test_current_is_the_open_feature_else_the_release_waiting_on_its_close_else_the_last_closed():
     store = FakeStore()
     assert current(store, "ACME") is None
-    for n, (name, start) in enumerate((("Alpha", "2026-11-02"), ("Beta", "2026-11-09"), ("Gamma", None))):
+    for n, name in enumerate(("Alpha", "Beta")):
         id = create_id(f"ACME:{name}", "feature")
         store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
-        store.set_project_dates(id, start, None)
+        store.set_project_dates(id, "2026-11-02", None)
+        started(store, "2026-11-02T00:00:00Z", id)
         store.create_issue(f"s{n}", "ACME", name, "", id, [])
-        if start:
-            store.set_issue_state(f"s{n}", "Done")
-    found = current(store, "ACME")
-    assert found is not None and found.project["name"] == "Beta"
-    store.set_project_dates(create_id("ACME:Gamma", "feature"), "2026-11-16", None)
+        store.set_issue_state(f"s{n}", "Done")
+    alpha, beta = (create_id(f"ACME:{name}", "feature") for name in ("Alpha", "Beta"))
+    store.put_record(SETTINGS, Record("closed", alpha, "1", "agent:engine", {"at": "2026-11-20T00:00:00Z"}))
+    assert named(current(store, "ACME")) == "Beta"
+    store.put_record(SETTINGS, Record("closed", beta, "1", "agent:engine", {"at": "2026-11-10T00:00:00Z"}))
+    assert named(current(store, "ACME")) == "Alpha"
+    gamma = create_id("ACME:Gamma", "feature")
+    store.create_project(gamma, "ACME", "Gamma", "", [FEATURE_LABEL])
+    store.set_project_dates(gamma, "2026-11-16", None)
+    started(store, "2026-11-16T00:00:00Z", gamma)
     found = current(store, "ACME")
     assert found is not None and (found.project["name"], phase(found)) == ("Gamma", Phase.PLANNING)
-
-
-def test_current_is_the_released_feature_with_the_latest_target_date_then_the_last_merge():
-    store = FakeStore()
-    dates = {
-        "Later": ("2026-11-02", "2026-11-20"),
-        "Same": ("2026-11-02", "2026-11-20"),
-        "Undated": ("2026-11-30", None),
-    }
-    for name, (start, target) in dates.items():
-        id = create_id(f"ACME:{name}", "feature")
-        store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
-        store.set_project_dates(id, start, target)
-        store.create_issue(f"s-{name}", "ACME", name, "", id, [])
-        store.set_issue_state(f"s-{name}", "Done")
-    found = current(store, "ACME")
-    assert found is not None and found.project["name"] == "Same"
-    store.set_issue_state("s-Later", "Canceled")
-    store.set_issue_state("s-Later", "Done")
-    found = current(store, "ACME")
-    assert found is not None and found.project["name"] == "Later"
 
 
 def test_renamed_project_stays_a_feature():
@@ -224,6 +210,7 @@ def started_feature(store: FakeStore, name: str, states: list[str]) -> None:
     id = create_id(f"ACME:{name}", "feature")
     store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
     store.set_project_dates(id, "2026-11-16", None)
+    started(store, "2026-11-16T00:00:00Z", id)
     for n, state in enumerate(states):
         store.create_issue(f"{name}_{n}", "ACME", name, "", id, [])
         store.set_issue_state(f"{name}_{n}", state)
@@ -253,32 +240,6 @@ def test_current_with_three_released_and_one_open_feature_reads_each_project_onc
     assert found is not None and found.project["name"] == "Delta"
     assert counting.calls["project_issues"] == 1
     assert counting.calls["project_documents"] == 1
-
-
-def test_current_with_no_open_feature_loads_only_the_released_ones_on_the_latest_dates(
-    counting_store: Callable[[FakeStore], CountingStore],
-):
-    fake = FakeStore()
-    for name in ("Alpha", "Beta", "Gamma"):
-        started_feature(fake, name, ["Done"])
-    fake.set_project_dates(create_id("ACME:Alpha", "feature"), "2026-11-09", None)
-    counting = counting_store(fake)
-    found = current(CachedStore(counting), "ACME")
-    assert found is not None and found.project["name"] == "Gamma"
-    assert counting.calls["project_issues"] == 1
-
-
-def test_one_released_feature_on_the_latest_dates_reads_no_last_merge(
-    counting_store: Callable[[FakeStore], CountingStore],
-):
-    fake = FakeStore()
-    for name in ("Alpha", "Beta"):
-        started_feature(fake, name, ["Done"])
-    fake.set_project_dates(create_id("ACME:Alpha", "feature"), "2026-11-09", None)
-    counting = counting_store(fake)
-    found = current(CachedStore(counting), "ACME")
-    assert found is not None and found.project["name"] == "Beta"
-    assert counting.calls.get("last_merges", 0) == 0
 
 
 def test_open_feature_loads_no_released_project(counting_store: Callable[[FakeStore], CountingStore]):
@@ -397,7 +358,7 @@ def test_a_migrated_approval_on_a_canceled_lowest_story_reads_building_with_no_r
 
 
 def test_a_reapproval_on_a_moved_anchor_wins_though_its_clock_is_behind():
-    times = iter(["2026-11-20T10:00:00.000Z", "2026-11-20T09:00:00.000Z"])
+    times = iter(["2026-11-20T08:00:00.000Z", "2026-11-20T10:00:00.000Z", "2026-11-20T09:00:00.000Z"])
     store = FakeStore(now=lambda: next(times))
     id = alpha(store, "s1", "s2")
     first = Record(KIND, id, "v1", "person:s", {"by": "viewer-1"})
@@ -443,6 +404,7 @@ def test_parked_features_follow_linears_order() -> None:
         store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
         store.set_project_sort_order(id, order)
     store.set_project_dates("d", "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", "d")
     assert [p["name"] for p in features.parked(store, "ACME")] == ["Zulu", "Alpha", "Mike"]
 
 
@@ -483,22 +445,3 @@ def test_two_models_one_skeleton_cannot_write_together_are_a_gap(extra: dict, ru
     assert f"ACME-1: the models of ACME-1 and ACME-2 cannot be written together: {rule}" in found
     with_model(feature, "b", models.parse(json.dumps(moved)))
     assert not [gap for gap in approval.plain_gaps(store, "ACME", feature) if "written together" in gap]
-
-
-def test_a_released_tie_breaks_on_a_merge_linear_lags_on():
-    from deckhand import merged
-    from deckhand.records import Record
-
-    store = FakeStore()
-    for name in ("Alpha", "Beta"):
-        id = create_id(f"ACME:{name}", "feature")
-        store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
-        store.set_project_dates(id, "2026-11-02", "2026-11-20")
-        store.create_issue(f"s-{name}", "ACME", name, "", id, [])
-    store.set_issue_state("s-Beta", "Done")
-    store.assign("s-Alpha", "viewer-1")
-    store.put_record("s-Alpha", Record("sign-off", "s-Alpha", "c2:v", "person:s", {"answer": "Sign off"}))
-    [alpha] = store.issues(["s-Alpha"])
-    merged.settle(store, alpha, {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "headRefOid": "c2"})
-    found = current(store, "ACME")
-    assert found is not None and found.project["name"] == "Alpha"

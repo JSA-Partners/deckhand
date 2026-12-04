@@ -90,14 +90,14 @@ def read(
     if notes is None:
         notes = [fleet_read.note] if fleet_read.note else []
     me = _me(person, notes)
+    unclosed = features.unclosed(store, team)
     limits = _settings(store, team, notes)
-    unclosed = close.unclosed(store.records(settings.issue_id(team)))
     found = _open(store, team, me, (limits.features_in_progress, unclosed), notes)
     notes += [line for f in found for line in strays.notes(store, f, me)]
     crewed = crew.ordered(found, me)
     opened = [*crewed, *[f for f in found if f not in crewed]]
     others = [f for f in found if not any(f is held for held in crewed)]
-    feature = _primary(store, team, crewed, found, me, notes)
+    feature = _primary(store, (team, unclosed), crewed, found, me, notes)
     crewed = crewed or ([feature] if feature is not None and not found else [])
     live = frozenset(ref for ref, s in fleet.hands(fleet_read.sessions).items() if fleet.alive(s))
     assigned = [f for f in others if me is not None and crew.holds(f, me, live)]
@@ -143,7 +143,7 @@ def _closing(
     return [f for f in found if features.owner(f)[0] == me]
 
 
-# The clocked features not yet closed ride on the same request, so the close check costs nothing more.
+# The close check asks for the same features, so it costs no request of its own.
 def _open(store: Store, team: str, me: str | None, asked: tuple[int, list[str]], notes: list[str]) -> list[Feature]:
     limit, unclosed = asked
     try:
@@ -158,16 +158,21 @@ def _open(store: Store, team: str, me: str | None, asked: tuple[int, list[str]],
 
 # With no person to read, the first open feature is shown, though nothing is crewed or started.
 def _primary(
-    store: Store, team: str, crewed: list[Feature], found: list[Feature], me: str | None, notes: list[str]
+    store: Store,
+    asked: tuple[str, list[str]],
+    crewed: list[Feature],
+    found: list[Feature],
+    me: str | None,
+    notes: list[str],
 ) -> Feature | None:
     if not found:
-        return _released(store, team, notes)
+        return _released(store, asked, notes)
     return crewed[0] if crewed else found[0] if me is None else None
 
 
-def _released(store: Store, team: str, notes: list[str]) -> Feature | None:
+def _released(store: Store, asked: tuple[str, list[str]], notes: list[str]) -> Feature | None:
     try:
-        return features.released(store, team)
+        return features.released(store, *asked)
     except Refusal as error:
         notes.append(str(error))
     return None

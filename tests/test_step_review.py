@@ -20,6 +20,7 @@ from deckhand.store.fake import FakeStore
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 from tests import origin
+from tests.test_clock import started
 from tests.test_feature_approval import (
     P1,
     approve_everything,
@@ -624,9 +625,11 @@ def test_feature_resolve_without_live_stories_refuses():
     store = FakeStore()
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", P1)
+    before = list(store.writes)
     with pytest.raises(Refusal, match="no stories"):
         FeatureReview(store).apply(["resolve", *TEAM, "--accept", "000000000000"])
-    assert store.writes[-1][0] == "set_project_dates"
+    assert store.writes == before
 
 
 def test_branch_round_without_a_head_reviews_the_whole_diff(

@@ -11,7 +11,7 @@ from deckhand.ops import create_id
 from deckhand.records import Clock, Record
 from deckhand.ref import Ref
 from deckhand.step import Refusal
-from deckhand.store import Store, merges, nodes, require_flat, shared
+from deckhand.store import Store, nodes, require_flat, shared
 from deckhand.store.attachments import Keep, Kept, parse
 from deckhand.store.cache import SharedCache
 from deckhand.store.canceled import CanceledStates
@@ -321,9 +321,9 @@ class LinearStore(Store):
         found = self._team_paged(team, queries.TEAM_PROJECTS, variables, "projects", self._kept.keep_settings)
         return [nodes.project(n) for n in found]
 
-    def feature_projects(self, team: str, also: tuple[str, ...] = ()) -> list[dict]:
+    def feature_projects(self, team: str, ids: tuple[str, ...]) -> list[dict]:
         variables = {"finished": list(FINISHED), "settings": create_id(team, "settings")}
-        variables |= {"label": FEATURE_LABEL, "also": list(also)}
+        variables |= {"label": FEATURE_LABEL, "ids": list(ids)}
         found = self._team_paged(team, queries.FEATURE_PROJECTS, variables, "projects", self._kept.keep_settings)
         return [nodes.project(n) for n in found]
 
@@ -349,9 +349,6 @@ class LinearStore(Store):
 
     def archived_issues(self, project: str) -> list[str]:
         return list(self._archived.get(project, []))
-
-    def last_merges(self, projects: tuple[str, ...]) -> dict[str, str]:
-        return merges.last_merges(self._client, projects, self.project_issues)
 
     def project_documents(self, project: str) -> list[dict]:
         try:

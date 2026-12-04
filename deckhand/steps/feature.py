@@ -199,7 +199,8 @@ class Feature:
         store = self._store_for_run()
         team = team_key(parsed)
         wanted = parsed.get("project", "")
-        project = next((p for p in features.team_features(store, team) if p["id"] == wanted), None)
+        held = [*features.parked(store, team), *features.started_features(store, team, [wanted])]
+        project = next((p for p in held if p["id"] == wanted), None)
         if project is None:
             raise Refusal(f"{wanted!r} is not a feature of team {team}")
         feature = features.load(store, project)

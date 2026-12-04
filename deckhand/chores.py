@@ -90,6 +90,8 @@ def elsewhere(store: Store, team: str, seen: set[str], alive: frozenset[str] = f
     by_project: dict[str, list[dict]] = {}
     for issue in live:
         by_project.setdefault(issue["project"], []).append(issue)
+    if not by_project:
+        return []
     held = features.started_features(store, team, by_project)
     projects = sorted((p for p in held if p["id"] in by_project), key=lambda p: p["id"])
     return [_held(store, p, by_project[p["id"]]) for p in projects]

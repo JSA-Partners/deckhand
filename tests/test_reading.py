@@ -23,19 +23,17 @@ from deckhand import (
     status,
 )
 from deckhand.config import LocalConfig
-from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet, Session
 from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.records import Record
 from deckhand.step import Refusal
-from deckhand.steps.after import After
 from deckhand.store.fake import FakeStore
 from tests.origin import publish
 from tests.test_chores import opened_next, released
 from tests.test_crew import joined
-from tests.test_feature_approval import P1, TEAM, approve_everything, setup
+from tests.test_feature_approval import P1, approve_everything, setup
 from tests.test_implplan import manifest
 from tests.test_queue import ME, Clock, alpha, hand, started
 from tests.test_read_budget import Serve, engine_read, linear, queries
@@ -160,25 +158,6 @@ def test_more_open_features_than_the_limit_are_named_in_a_note_and_left_unloaded
     [note] = found.notes
     assert note.startswith("more features are open than the team's limit of 1: ")
     assert sorted([note.rsplit(": ", 1)[1], found.facts["feature"]]) == ["Alpha", "Beta"]
-
-
-@pytest.mark.parametrize("name", ["Older", "Zeta"])
-def test_the_feature_merged_last_stays_current_over_one_released_on_the_same_dates(name: str, state: Path):
-    clock = Clock()
-    store = released(store=FakeStore(now=clock))
-    merged, clock.ms = clock.ms, clock.ms - 3_600_000
-    older = create_id(f"ACME:{name}", "feature")
-    store.create_project(older, "ACME", name, "", [FEATURE_LABEL])
-    store.set_project_dates(older, "2026-11-16", "2026-11-23")
-    store.create_issue("s9", "ACME", "Nine", "Outcome.", older, [])
-    store.set_issue_state("s9", "Done")
-    clock.ms = merged
-    found = read(store)
-    assert found.facts["feature"] == "Alpha" and "release" not in found.facts
-    assert [row["ref"] for row in found.facts["order"]] == ["ACME-1", "ACME-2"]
-    for n in ("1", "2"):
-        After(store).apply(["ACME-1", "done", n, "--note", "ran it", *TEAM])
-    assert read(store).facts["feature"] == "Alpha"
 
 
 def test_a_story_row_carries_its_draft_until_it_is_taken():

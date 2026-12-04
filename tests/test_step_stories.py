@@ -21,6 +21,7 @@ from deckhand.steps.stories import Stories
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
+from tests.test_clock import started
 
 P1 = create_id("ACME:Alpha", "feature")
 
@@ -50,6 +51,7 @@ def setup() -> FakeStore:
     store.add_repository_label("ACME", "widgets")
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", P1)
     return store
 
 
@@ -189,6 +191,7 @@ def linear_setup() -> LinearRelations:
     store.add_repository_label("ACME", "widgets")
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", P1)
     return store
 
 
@@ -258,11 +261,12 @@ def test_map_refuses_unknown_repository(tmp_path: Path):
 
 def test_map_refuses_a_repeated_key_and_an_unknown_dependency(tmp_path: Path):
     store = setup()
+    before = list(store.writes)
     with pytest.raises(Refusal, match="more than once"):
         run(store, tmp_path, [entry("a"), entry("a")])
     with pytest.raises(Refusal, match="nowhere"):
         run(store, tmp_path, [entry("a", depends_on=["nowhere"])])
-    assert [w for w in store.writes if w[0] != "create_project" and w[0] != "set_project_dates"] == []
+    assert store.writes == before
 
 
 @pytest.mark.parametrize(
@@ -369,6 +373,7 @@ def test_a_reshaped_feature_map_adopts_its_moved_stories(tmp_path: Path):
     assert feature is not None
     into, _ = cuts.reshape(store, "ACME", feature, "viewer-1", "n1")
     store.set_project_dates(into, "2026-12-01", "2026-12-08")
+    started(store, "2026-12-01T00:00:00Z", into)
     store.writes.clear()
     run(store, tmp_path, [entry("a"), entry("b", depends_on=["a"])])
     assert [w for w in store.writes if w[0] == "create_issue"] == []
@@ -595,6 +600,7 @@ P2 = create_id("ACME:Beta", "feature")
 def second_feature(store: FakeStore) -> None:
     store.create_project(P2, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(P2, "2026-11-30", "2026-12-07")
+    started(store, "2026-11-30T00:00:00Z", P2)
     store.set_project_lead(P2, "viewer-1")
 
 

@@ -17,6 +17,7 @@ from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.feature import Feature
 from deckhand.store.fake import FakeStore
+from tests.test_clock import started as clocked
 from tests.test_feature_approval import approve_everything, load
 from tests.test_feature_approval import setup as approved_setup
 from tests.test_step_decide import Connected, roles_connected
@@ -88,6 +89,7 @@ def test_pick_refuses_while_another_feature_is_open():
     parked(store, "Alpha")
     parked(store, "Beta")
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    clocked(store, "2026-11-16T00:00:00Z", P1)
     store.writes.clear()
     with pytest.raises(Refusal, match="1 features are open against the team's limit of 1"):
         step(store).apply(["pick", *TEAM, "--project", P2])
@@ -126,6 +128,7 @@ def test_new_park_while_a_feature_is_open(capsys):
     store = FakeStore()
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    clocked(store, "2026-11-16T00:00:00Z", P1)
     store.writes.clear()
     step(store, Git()).apply(["new", *TEAM, "--name", "Beta", "--park", "--reference", "https://example.com/a"])
     assert store.writes == [("create_project", create_id("ACME:Beta", "feature"))]
@@ -146,6 +149,7 @@ def test_new_park_refuses_the_name_of_a_feature_already_picked(started: bool):
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     if started:
         store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+        clocked(store, "2026-11-16T00:00:00Z", P1)
     store.writes.clear()
     if not started:
         step(store, Git()).apply(["new", *TEAM, "--name", "Alpha", "--park"])
@@ -294,39 +298,18 @@ def test_a_feature_name_cannot_forge_a_heading_in_feature_context(capsys: pytest
     assert not [line for line in shown if line.startswith("##")]
 
 
-def test_context_reads_budget_from_dates_not_description(capsys: pytest.CaptureFixture[str]):
-    store = FakeStore()
-    store.create_project(P1, "ACME", "Alpha", "Budget: 9 weeks.", [FEATURE_LABEL])
-    store.set_project_dates(P1, "2026-11-16", "2026-11-30")
-    step(store).context([*TEAM, "--json"])
-    assert json.loads(capsys.readouterr().out)["open"][0]["budget"]["budget_days"] == 14
-
-
 def test_context_with_two_open_features_reports_both(capsys: pytest.CaptureFixture[str]):
     store = FakeStore()
     for id, name in ((P1, "Alpha"), (P2, "Beta")):
         store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
         store.set_project_dates(id, "2026-11-16", "2026-11-23")
+        clocked(store, "2026-11-16T00:00:00Z", id)
     step(store).context([*TEAM, "--json"])
     facts = json.loads(capsys.readouterr().out)
     assert [f["id"] for f in facts["open"]] == sorted([P1, P2])
     assert "more than one feature is open" in facts["anomaly"]
     step(store).context(TEAM)
     assert "more than one feature is open" in capsys.readouterr().out
-
-
-def test_odd_dates_read_as_one_week_and_still_count_against_the_limit(capsys: pytest.CaptureFixture[str]):
-    store = FakeStore()
-    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
-    store.set_project_dates(P1, "2026-11-16", "2026-11-26")
-    step(store).context([*TEAM, "--json"])
-    budget = json.loads(capsys.readouterr().out)["open"][0]["budget"]
-    assert (budget["days_used"], budget["budget_days"], budget["recorded"]) == (4, 7, False)
-    store.create_project(P2, "ACME", "Beta", "", [FEATURE_LABEL])
-    store.writes.clear()
-    with pytest.raises(Refusal, match="1 features are open against the team.s limit of 1"):
-        step(store).apply(["pick", *TEAM, "--project", P2])
-    assert store.writes == []
 
 
 def test_a_hand_made_project_with_dates_is_not_a_feature(capsys: pytest.CaptureFixture[str]):
@@ -406,6 +389,7 @@ def test_a_refused_new_fetches_nothing():
     runner, store = Git(), FakeStore()
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    clocked(store, "2026-11-16T00:00:00Z", P1)
     with pytest.raises(Refusal):
         step(store, runner).apply(["new", *TEAM, "--name", "Beta"])
     assert runner.calls == []
@@ -545,14 +529,6 @@ def test_context_says_the_budget_is_not_set_and_past_its_deadline(capsys: pytest
     out = capsys.readouterr().out.splitlines()
     assert "budget: 8 of 7 days used" in out and "past its deadline" in out
     assert "budget not set: one week until the person sets it" in out
-
-
-def test_context_notes_a_budget_read_from_linears_dates(capsys: pytest.CaptureFixture[str]):
-    store = FakeStore()
-    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
-    store.set_project_dates(P1, "2026-11-16", "2026-11-26")
-    step(store).context(TEAM)
-    assert "the budget of Alpha is not recorded; read from Linear's dates" in capsys.readouterr().out.splitlines()
 
 
 def test_feature_context_names_each_unread_spike_answer(capsys: pytest.CaptureFixture[str]):

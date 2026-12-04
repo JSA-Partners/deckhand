@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from deckhand.features import FEATURE_LABEL
 from deckhand.linear.client import CONFLICT_PREFIX, DuplicateId, LinearError
 from deckhand.linear.queries import TEAM_PROJECT_PAGE
 from deckhand.linear.workspace import GROUP
@@ -161,10 +162,11 @@ class FakeGraphQL:
         return {"team": {"projects": self._paged(found, variables["after"]), "settings": _page(settings)}}
 
     def _FeatureProjects(self, variables: dict[str, Any]) -> dict[str, Any]:
-        found = self.store.feature_projects(self._key(variables["id"]), tuple(variables["also"]))
-        held = self.store.issue(variables["settings"])
-        settings = [{"id": held["id"], "attachments": self._attachments(held["id"])}] if held else []
-        return {"team": {"projects": self._paged(found, variables["after"]), "settings": _page(settings)}}
+        held = [p for p in self.store.team_projects(self._key(variables["id"])) if p["start_date"]]
+        found = [p for p in held if FEATURE_LABEL in p["labels"] and p["id"] in variables["ids"]]
+        settings = self.store.issue(variables["settings"])
+        kept = [{"id": settings["id"], "attachments": self._attachments(settings["id"])}] if settings else []
+        return {"team": {"projects": self._paged(found, variables["after"]), "settings": _page(kept)}}
 
     def _paged(self, projects: list[dict[str, Any]], after: str | None) -> dict[str, Any]:
         start = int(after or 0)
@@ -192,12 +194,6 @@ class FakeGraphQL:
             for i in held
         ]
         return {"project": {"issues": _page(nodes)}}
-
-    def _LastMerges(self, variables: dict[str, Any]) -> dict[str, Any]:
-        found = self.store.last_merges(tuple(variables.values()))
-        return {
-            name: {"issues": _page([{"completedAt": found[id]}] if found[id] else [])} for name, id in variables.items()
-        }
 
     def _ProjectDocuments(self, variables: dict[str, Any]) -> dict[str, Any]:
         found = self.store.project_documents(variables["id"])

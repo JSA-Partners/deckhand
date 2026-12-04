@@ -49,6 +49,7 @@ from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 from tests.test_chores import released as chores_released
 from tests.test_clock import budgeted
+from tests.test_clock import started as clocked
 from tests.test_feature_approval import approve_everything, mapped, reviewed, setup, taken
 from tests.test_implplan import manifest
 from tests.test_queue import alpha, started
@@ -71,6 +72,7 @@ def feature_store() -> FakeStore:
     store = FakeStore()
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    clocked(store, "2026-11-16T00:00:00Z", P1)
     store.create_issue("s1", "ACME", "One", "Outcome.", P1, [])
     store.create_issue("s2", "ACME", "Two", "Outcome.", P1, [])
     store.create_issue("x1", "ACME", "Elsewhere", "", None, [])
@@ -86,6 +88,7 @@ def released(store: FakeStore) -> FakeStore:
     beta = create_id("ACME:Beta", "feature")
     store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    clocked(store, "2026-11-23T00:00:00Z", beta)
     store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
     return store
 
@@ -798,6 +801,7 @@ def test_a_feature_decision_acts_on_the_feature_its_subject_names(state: Path, c
     beta = create_id("ACME:Beta", "feature")
     store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    clocked(store, "2026-11-23T00:00:00Z", beta)
     budgeted(store, beta)
     store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
     beta_feature = features.of_project(store, "ACME", beta)
@@ -849,6 +853,7 @@ def beta_beside_owned_alpha(lead: str | None) -> FakeStore:
     beta = create_id("ACME:Beta", "feature")
     store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    clocked(store, "2026-11-23T00:00:00Z", beta)
     store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
     if lead is not None:
         store.set_project_lead(beta, lead)
@@ -1303,6 +1308,7 @@ def test_a_prompt_answer_is_still_timed_when_two_features_are_open(state: Path, 
     beta = create_id("ACME:Beta", "feature")
     store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    clocked(store, "2026-11-23T00:00:00Z", beta)
     store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
     with pytest.raises(Refusal, match="more than one feature is open"):
         features.open_feature(store, "ACME")

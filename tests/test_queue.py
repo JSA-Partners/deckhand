@@ -38,6 +38,7 @@ from deckhand.store.fake import FakeStore
 from deckhand.store.state import HandRow
 from deckhand.summary import ChangeSummary, ToCheck
 from tests.test_chores import opened_next, released
+from tests.test_clock import started as clocked
 from tests.test_feature_approval import P1, approve_everything, approved_while_drafting, reapprove, setup
 from tests.test_implplan import manifest
 from tests.test_step_after import CHORES
@@ -400,6 +401,7 @@ def spiked(state: Path) -> tuple[FakeStore, str, str]:
     project = create_id("ACME:Beta", "feature")
     store.create_project(project, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(project, "2026-11-16", "2026-11-23")
+    clocked(store, "2026-11-16T00:00:00Z", project)
     key = spikes.key(project, QUESTION)
     asked_spike(state, key)
     return store, project, key

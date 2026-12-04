@@ -10,6 +10,7 @@ from deckhand.step import Refusal
 from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from tests.conftest import CountingStore
+from tests.test_clock import started
 
 P1 = create_id("ACME:Alpha", "feature")
 
@@ -17,6 +18,7 @@ P1 = create_id("ACME:Alpha", "feature")
 def open_feature(store: FakeStore) -> features.Feature:
     store.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", P1)
     found = features.open_feature(store, "ACME")
     assert found is not None
     return found

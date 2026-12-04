@@ -6,6 +6,7 @@ from deckhand import features, ops, spikes
 from deckhand.features import FEATURE_LABEL
 from deckhand.records import content_hash
 from deckhand.store.fake import FakeStore
+from tests.test_clock import started
 
 PROJECT = ops.create_id("ACME:Alpha", "feature")
 
@@ -14,6 +15,7 @@ def alpha() -> tuple[FakeStore, features.Feature]:
     store = FakeStore()
     store.create_project(PROJECT, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(PROJECT, "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", PROJECT)
     return store, features.load(store, store.project(PROJECT))
 
 

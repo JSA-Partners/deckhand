@@ -258,7 +258,7 @@ def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> 
         return features.of_project(store, team, close.newest(store.records(settings.issue_id(team)), subject))
     if kind in shared.FEATURE_KINDS or (kind == review.CAP_DECISION and parsed.get("stage") == "feature"):
         return features.of_project(store, team, subject)
-    if kind == "finding" and subject in {p["id"] for p in features.team_features(store, team)}:
+    if kind == "finding" and features.started_features(store, team, [subject]):
         return features.of_project(store, team, subject)
     if kind in pins.STORY_ARGUMENT:
         return features.owning(store, team, parsed["stories"][0])

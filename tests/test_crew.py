@@ -10,6 +10,7 @@ from deckhand.ops import create_id
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
+from tests.test_clock import started
 from tests.test_feature_approval import P1, approve_everything, load, reapprove, setup
 from tests.test_queue import ME, Clock
 
@@ -148,6 +149,7 @@ def test_a_map_goes_to_the_one_open_feature_the_person_plans():
     mine = create_id("ACME:Beta", "feature")
     store.create_project(mine, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(mine, "2026-11-30", "2026-12-07")
+    started(store, "2026-11-30T00:00:00Z", mine)
     assert crew.planned(store, "ACME", ME).project["id"] == mine
     store.set_project_lead(mine, CY)
     with pytest.raises(Refusal, match=f"^you plan none of the open features: Beta \\({mine}\\), Alpha \\({P1}\\)$"):

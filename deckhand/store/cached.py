@@ -22,7 +22,6 @@ READS = frozenset(
         "team_projects",
         "feature_projects",
         "project_issues",
-        "last_merges",
         "project_documents",
         "viewer",
     }
@@ -167,8 +166,8 @@ class CachedStore(Store):
     def team_projects(self, team: str) -> list[dict]:
         return self._read("team_projects", team)
 
-    def feature_projects(self, team: str, also: tuple[str, ...] = ()) -> list[dict]:
-        return self._read("feature_projects", team, also)
+    def feature_projects(self, team: str, ids: tuple[str, ...]) -> list[dict]:
+        return self._read("feature_projects", team, ids)
 
     def delete_project(self, id: str) -> None:
         self._write("delete_project", id)
@@ -178,9 +177,6 @@ class CachedStore(Store):
 
     def project_issues(self, project: str) -> list[dict]:
         return self._read("project_issues", project)
-
-    def last_merges(self, projects: tuple[str, ...]) -> dict[str, str]:
-        return self._read("last_merges", projects)
 
     def project_documents(self, project: str) -> list[dict]:
         return self._read("project_documents", project)

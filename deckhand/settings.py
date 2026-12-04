@@ -57,7 +57,7 @@ def read(store: Store, team: str) -> tuple[Settings, str | None]:
     found = of(store, team)
     if found[1] != MISSING:
         return found
-    store.team_projects(team)
+    store.feature_projects(team, ())
     return of(store, team)
 
 
@@ -74,7 +74,7 @@ def ensure(store: Store, team: str) -> None:
     [found] = store.issues([id])
     if found["state"] not in DROPPED:
         store.cancel_issue(id)
-    store.team_projects(team)
+    store.feature_projects(team, ())
     if _record(store, team) is None:
         put(store, team, Settings())
 

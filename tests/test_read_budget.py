@@ -30,6 +30,7 @@ from deckhand.store.local import LocalRecords
 from tests.conftest import CountingStore
 from tests.fake_graphql import FakeGraphQL
 from tests.shell import Shell
+from tests.test_clock import started
 from tests.test_feature_approval import P1, load, mapped, reapprove, reviewed, setup
 from tests.test_implplan import BASE, Git, manifest, repo
 from tests.test_step_after import chored
@@ -195,41 +196,6 @@ def test_build_context_with_four_stories_stays_under_ten_requests(
     assert "IssueRelations" not in queries(served)
 
 
-def test_engine_read_with_no_open_feature_loads_one_feature(linear: Serve):
-    store = FakeStore()
-    for n in range(6):
-        released(store, f"F{n}", f"2026-10-{10 + n:02d}", f"2026-10-{20 + n:02d}" if n % 2 else None)
-    served = linear(store)
-    found = engine_read()
-    assert found.facts["feature"] == "F5"
-    assert queries(served).count("ProjectIssues") == 1
-    assert len(queries(served)) < BOUND
-
-
-def test_engine_read_with_no_open_feature_stays_under_ten_requests_for_31_tied_releases(linear: Serve):
-    store = FakeStore()
-    for n in range(31):
-        released(store, f"F{n:02d}", "2026-10-05", "2026-10-19")
-    store.set_issue_state("f070", "Done")
-    served = linear(store)
-    found = engine_read()
-    assert found.facts["feature"] == "F07"
-    assert queries(served).count("ProjectIssues") == 1
-    assert len(queries(served)) < BOUND
-
-
-def test_tied_releases_beyond_one_chunk_cost_one_request_per_chunk(linear: Serve):
-    store = FakeStore()
-    for n in range(60):
-        released(store, f"F{n:02d}", "2026-10-05", "2026-10-19")
-    store.set_issue_state("f420", "Done")
-    served = linear(store)
-    found = engine_read()
-    assert found.facts["feature"] == "F42"
-    assert queries(served).count("LastMerges") == 3
-    assert queries(served).count("ProjectIssues") == 1
-
-
 def _with_chore(store: FakeStore, story: str) -> None:
     plan = manifest(after_merge=["rotate the webhook secret"])
     store.put_record(story, Record(implplan.PURPOSE, story, "p1", "agent:implplan", plan))
@@ -304,6 +270,7 @@ def test_each_open_feature_adds_a_project_issues_and_a_project_documents_request
     omega = create_id("ACME:Omega", "feature")
     store.create_project(omega, "ACME", "Omega", "", [FEATURE_LABEL])
     store.set_project_dates(omega, "2026-11-23", "2026-11-30")
+    started(store, "2026-11-23T00:00:00Z", omega)
     store.create_issue("omega0", "ACME", "Open", "Outcome.", omega, ["widgets"])
     served = linear(store)
     engine_read()
@@ -404,6 +371,7 @@ def test_stories_apply_reads_a_fixed_six_plus_three_per_new_story_and_the_writer
     path = tmp_path / "map.json"
     path.write_text(json.dumps([entry(key, depends_on=deps) for key, deps in keys]))
     store = unmapped()
+    settings.put(store, "ACME", settings.Settings())
     served = linear(store)
     Stories(None).apply([*TEAM, "--file", str(path)])
     assert queries(served).count("Viewer") == 1
@@ -421,6 +389,7 @@ def test_a_teammates_blockers_cost_no_request_of_their_own(linear: Serve):
     omega = create_id("ACME:Omega", "feature")
     store.create_project(omega, "ACME", "Omega", "", [FEATURE_LABEL])
     store.set_project_dates(omega, "2026-11-23", "2026-11-30")
+    started(store, "2026-11-23T00:00:00Z", omega)
     for n in range(3):
         store.create_issue(f"omega{n}", "ACME", f"Omega {n}", "Outcome.", omega, ["widgets"])
     store.relate("omega0", "omega1")
@@ -434,12 +403,15 @@ def test_a_teammates_blockers_cost_no_request_of_their_own(linear: Serve):
     assert sum(Counter(queries(served)).values()) < BOUND
 
 
+STEADY = 5
+
+
 def _history(store: FakeStore, projects: int, parked: int) -> FakeStore:
     home = settings.issue_id("ACME")
     for n in range(parked):
         id = create_id(f"ACME:Parked{n}", "feature")
         store.create_project(id, "ACME", f"Parked {n}", "", [FEATURE_LABEL])
-        store.put_record(home, Record("clock", id, "1", "person:feature", {"started": "2026-10-01T00:00:00Z"}))
+        store.put_record(home, Record("clock", id, "stopped", "person:feature", {"started": ""}))
         if n % 2:
             store.create_issue(f"parked{n}", "ACME", f"Parked {n}", "", id, ["widgets"])
     for n in range(projects - len(store.team_projects("ACME"))):
@@ -448,22 +420,38 @@ def _history(store: FakeStore, projects: int, parked: int) -> FakeStore:
         store.set_project_dates(id, "2026-09-01", "2026-09-08")
         store.create_issue(f"old{n}", "ACME", f"Old {n}", "", id, ["widgets"])
         store.set_issue_state(f"old{n}", "Done" if n % 3 else "Canceled")
-        store.put_record(home, Record("clock", id, "1", "person:feature", {"started": "2026-09-01T00:00:00Z"}))
-        store.put_record(home, Record("closed", id, "1", "agent:engine", {"name": f"Old {n}"}))
+        if n % 4:
+            store.put_record(home, Record("clock", id, "1", "person:feature", {"started": "2026-09-01T00:00:00Z"}))
+            store.put_record(home, Record("closed", id, "1", "agent:engine", {"name": f"Old {n}"}))
     return store
 
 
-def test_a_steady_read_costs_the_same_on_a_team_of_153_projects_with_parked_features(linear: Serve):
+def _idle(store: FakeStore) -> FakeStore:
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    return store
+
+
+def _closed(store: FakeStore) -> FakeStore:
+    data = {"at": "2026-11-30T00:00:00Z", "name": "Alpha"}
+    store.put_record(settings.issue_id("ACME"), Record("closed", P1, "1", "agent:engine", data))
+    return _idle(store)
+
+
+SHAPES = {"one feature open": lambda store: store, "nothing open": _idle, "nothing open and all closed": _closed}
+
+
+@pytest.mark.parametrize("shape", SHAPES.values(), ids=SHAPES.keys())
+def test_a_steady_read_costs_the_same_on_a_team_of_153_projects(linear: Serve, shape: Callable[[FakeStore], FakeStore]):
     counts = []
-    for store in (alpha(2), _history(alpha(2), 153, parked=6)):
+    for store in (shape(alpha(2)), shape(_history(alpha(2), 153, parked=6))):
         served = linear(store)
-        found = engine_read()
-        assert found.facts["feature"] == "Alpha"
-        counts.append(Counter(queries(served)))
+        engine_read()
+        counts.append(Counter(name for name in queries(served) if name != "TeamId"))
     assert len(store.team_projects("ACME")) == 153
     assert counts[1] == counts[0], counts
     assert counts[1]["ProjectIssues"] == 1
-    assert sum(counts[1].values()) < BOUND
+    assert sum(counts[1].values()) <= STEADY, counts[1]
 
 
 def test_an_older_feature_with_an_open_chore_is_still_read_on_a_team_of_153_projects(linear: Serve):

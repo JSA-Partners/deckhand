@@ -238,6 +238,11 @@ def _closed(team_records: Iterable[Record]) -> list[Record]:
     return sorted((r for r in team_records if r.kind == CLOSED), key=lambda r: (str(r.data.get("at", "")), r.subject))
 
 
+def last_closed(team_records: Iterable[Record]) -> str | None:
+    found = _closed(team_records)
+    return found[-1].subject if found else None
+
+
 def _held(team_records: Iterable[Record]) -> dict[tuple[str, str], Record]:
     return {(r.kind, r.subject): r for r in team_records}
 

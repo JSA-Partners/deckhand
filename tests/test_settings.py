@@ -94,4 +94,4 @@ def test_a_step_that_never_read_the_team_reads_the_settings_once(tmp_path: Path)
     reader = LinearStore(client, LocalRecords(tmp_path / "reader.db"))
     assert settings.read(reader, "ACME") == (settings.Settings(2, True), None)
     assert settings.read(reader, "ACME") == (settings.Settings(2, True), None)
-    assert client.names.count("TeamProjects") == 1
+    assert client.names.count("FeatureProjects") == 1

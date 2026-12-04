@@ -569,7 +569,7 @@ def test_feature_projects_asks_for_the_named_features_and_keeps_the_settings(rec
             "finished": FINISHED_NAMES,
             "settings": SETTINGS,
             "label": "deckhand",
-            "also": ["proj-9"],
+            "ids": ["proj-9"],
             "after": None,
         },
     )

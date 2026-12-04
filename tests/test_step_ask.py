@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks
+from deckhand import asks, settings
 from deckhand.step import Refusal
 from deckhand.steps.ask import Ask
 from deckhand.steps.decide import Decide
@@ -26,7 +26,7 @@ def filed(tmp_path: Path, body: object, name: str = "in.json") -> str:
 
 
 def puts(store: FakeStore) -> list:
-    return [w for w in store.writes if w[0] == "put_record"]
+    return [w for w in store.writes if w[0] == "put_record" and w[1] != settings.issue_id("ACME")]
 
 
 def decided(state: Path, store: FakeStore, capsys: pytest.CaptureFixture[str], args: list[str], answer: str) -> dict:

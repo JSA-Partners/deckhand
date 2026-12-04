@@ -314,9 +314,6 @@ class FakeStore(Store):
     def archived_issues(self, project: str) -> list[str]:
         return [i["id"] for i in self._project_issues(project) if i["archived"]]
 
-    def last_merges(self, projects: tuple[str, ...]) -> dict[str, str]:
-        return {p: max((i["completed_at"] or "" for i in self.project_issues(p)), default="") for p in projects}
-
     def viewer(self) -> dict:
         return {"id": self._viewer, "name": self._name}
 
@@ -365,9 +362,9 @@ class FakeStore(Store):
         held = [p for p in self._projects.values() if p["team"] == team]
         return [self._project(p) for p in sorted(held, key=lambda p: p["id"])]
 
-    def feature_projects(self, team: str, also: tuple[str, ...] = ()) -> list[dict]:
+    def feature_projects(self, team: str, ids: tuple[str, ...]) -> list[dict]:
         held = [p for p in self.team_projects(team) if FEATURE_LABEL in p["labels"] and p["start_date"]]
-        return [p for p in held if not p["finished"] or p["id"] in also]
+        return [p for p in held if p["id"] in ids]
 
     def set_project_dates(self, project: str, start: str | None, target: str | None) -> None:
         self._projects[project]["start_date"] = start

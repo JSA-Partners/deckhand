@@ -53,14 +53,6 @@ def view(story: dict, records: list[Record]) -> dict:
     return story | {features.MERGED: held.data["number"], "completed_at": story.get("completed_at") or held.at}
 
 
-# Linear dates its own merges in one read; a feature whose merge it lags on is dated from the stories deckhand reads.
-def last_merges(store: Store, tied: list[dict]) -> dict[str, str]:
-    done = tuple(p["id"] for p in tied if p["finished"])
-    lagging = [p["id"] for p in tied if not p["finished"]]
-    dated = {id: max((s.get("completed_at") or "" for s in features.viewed(store, id)), default="") for id in lagging}
-    return (store.last_merges(done) if done else {}) | dated
-
-
 def drift(story: dict) -> str | None:
     return standing.DRIFT.format(story["identifier"], story["state"]) if features.MERGED in story else None
 

@@ -67,8 +67,6 @@ def test_a_feature_whose_last_merge_linear_lags_on_closes_and_keeps_its_label():
     store.set_issue_state("s2", "Canceled")
     pr = {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "headRefOid": "c1"}
     merged.settle(store, store.issues(["s1"])[0], pr)
-    released = features.released(store, "ACME")
-    assert released is not None and released.project["id"] == P1
     found = reading.read(store, lambda: store, "ACME", Fleet(), LocalConfig(), NOW)
     assert [f.project["id"] for f in found.closing] == [P1]
     close.write(store, "ACME", alpha(store), NOW)

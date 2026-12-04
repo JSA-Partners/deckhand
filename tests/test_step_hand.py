@@ -19,6 +19,7 @@ from deckhand.store.local import default_path
 from deckhand.store.state import HandRow, LocalState
 from tests.origin import publish
 from tests.shell import Shell, row
+from tests.test_clock import started as clocked
 from tests.test_feature_approval import P1, approve_everything, expect, setup
 from tests.test_feature_approval import decided as answered
 from tests.test_queue import started
@@ -317,6 +318,7 @@ def two_features() -> CountingStore:
         project = create_id(f"ACME:{name}", "feature")
         store.create_project(project, "ACME", name, "", [FEATURE_LABEL])
         store.set_project_dates(project, "2026-11-16", "2026-11-23")
+        clocked(store, "2026-11-16T00:00:00Z", project)
         store.set_project_lead(project, lead)
     return store
 

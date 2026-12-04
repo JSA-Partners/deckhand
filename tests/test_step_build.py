@@ -23,6 +23,7 @@ from deckhand.steps.stories import map_records
 from deckhand.store.fake import FakeStore
 from tests import origin
 from tests.shell import REMOTE
+from tests.test_clock import started
 from tests.test_feature_approval import approve_everything, decided, mapped, reapprove, setup
 from tests.test_implplan import BASE, Git, manifest
 from tests.test_step_review import (
@@ -967,6 +968,7 @@ def test_a_story_resolves_its_own_feature_while_another_is_open(tmp_path: Path, 
     beta = create_id("ACME:Beta", "feature")
     store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    started(store, "2026-11-23T00:00:00Z", beta)
     Build(store, Shell(), repo).apply(["s1", "worktree", *TEAM])
     assert [r.data["branch"] for r in store.records("s1") if r.kind == "worktree"] == [BRANCH]
 

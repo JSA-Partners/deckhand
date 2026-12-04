@@ -13,6 +13,7 @@ from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
 from deckhand.records import Record
 from deckhand.store.fake import FakeStore
+from tests.test_clock import started
 
 P1 = create_id("ACME:Alpha", "feature")
 ME = "viewer-1"
@@ -26,6 +27,7 @@ def alpha() -> FakeStore:
     store = FakeStore()
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", P1)
     store.create_issue("s1", "ACME", "One", "Outcome.", P1, ["widgets"])
     store.create_issue("s2", "ACME", "Two", "Outcome.", P1, ["widgets"])
     store.relate("s1", "s2")
@@ -156,6 +158,7 @@ def test_a_link_that_fails_leaves_the_merge_due_so_the_next_check_links_it():
     down = AttachDown()
     down.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     down.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    started(down, "2026-11-16T00:00:00Z", P1)
     down.create_issue("s1", "ACME", "One", "Outcome.", P1, ["widgets"])
     down.assign("s1", ME)
     signed(down)
