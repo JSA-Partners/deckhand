@@ -37,6 +37,8 @@ def test_a_path_dir_named_in_another_case_refuses_on_macos(
     tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sys, "platform", "darwin")
+    # The entry must exist, and on a case-sensitive file system this spelling is a folder of its own.
+    (home / ".LOCAL" / "BIN").mkdir(parents=True, exist_ok=True)
     with pytest.raises(Refusal, match="a PATH directory a hand could plant a command in$"):
         check(tmp_path, reach, [], ("~/.LOCAL/BIN",))
 
@@ -259,6 +261,8 @@ def test_a_sandbox_write_entry_in_a_system_temp_folder_refuses(
     tmp_path: Path, home: Path, reach: dict, monkeypatch: pytest.MonkeyPatch, entry: str
 ) -> None:
     (tmp_path / "cache").mkdir()
+    if entry.startswith("/tmp") and tmp_path.resolve().is_relative_to(Path("/tmp").resolve()):
+        pytest.skip("the test's protected folders sit inside /tmp, so the never-write rule refuses first")
     monkeypatch.setattr(sandbox, "TEMP", SYSTEM_TEMP)
     local = LocalConfig(sandbox_write=[entry.format(tmp=tmp_path)])
     with pytest.raises(Refusal, match="^sandbox_write entry .* is or sits inside .*, where a hand could plant a link$"):
