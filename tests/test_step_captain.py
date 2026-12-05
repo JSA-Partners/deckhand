@@ -5,35 +5,49 @@ import json
 import sqlite3
 import sys
 import tempfile
-from datetime import date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, checks, config, fleet, launch, reading, status, watch
+from deckhand import (
+    answers,
+    checks,
+    close,
+    config,
+    features,
+    fleet,
+    launch,
+    queue,
+    reading,
+    signoff,
+    stalls,
+    status,
+    watch,
+)
 from deckhand.git import GitError
 from deckhand.records import HAND, Record, iso
 from deckhand.step import REGISTRY, Refusal
 from deckhand.steps import captain
-from deckhand.steps.after import After
 from deckhand.steps.captain import Captain
-from deckhand.steps.decide import Decide
 from deckhand.store import local
 from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import default_path
 from deckhand.store.state import STALE_AFTER, LocalState
 from tests.shell import Shell, row
-from tests.test_chores import opened_next, released
-from tests.test_feature_approval import P1, TEAM, setup
-from tests.test_queue import asked
-from tests.test_status import write
+from tests.test_chores import released
+from tests.test_clock import started
+from tests.test_feature_approval import P1, approve_everything, setup
+from tests.test_queue import SUMMARY, alpha, asked, summarized
+from tests.test_queue import started as hand_started
+from tests.test_stalls import stalled_items, stop_answered
+from tests.test_status import AT, FACTS, write
 from tests.test_step_hand import ME, building, clone, state
-from tests.test_step_review import answer
 
 __all__ = ["clone", "state"]
 
-DAY = date(2026, 11, 17)
+DAY = datetime(2026, 11, 17, 12, tzinfo=UTC)
 NOW = 1795000000.0
 
 
@@ -43,10 +57,10 @@ def beat(at: float = NOW) -> None:
 
 
 def engine_wrote(
-    store: FakeStore, shell: Shell | None = None, person: object = None, today: date = DAY, clock: float = NOW
+    store: FakeStore, shell: Shell | None = None, person: object = None, now: datetime = DAY, clock: float = NOW
 ) -> None:
     read = fleet.sessions(shell or Shell())
-    found = reading.read(store, lambda: person or store, "ACME", read, config.local(), today)
+    found = reading.read(store, lambda: person or store, "ACME", read, config.local(), now)
     shown = status.snapshot(iso(int(clock * 1000)), "ACME", found.facts, found.waiting, read.sessions, found.me is None)
     write(answers.state_dir(), shown)
     beat(clock)
@@ -69,23 +83,19 @@ def paragraphs(text: str) -> list[str]:
     return text.rstrip("\n").split("\n\n")
 
 
-@pytest.mark.parametrize("args", [[], ["park"], ["hold", "release"], ["--json"]])
-def test_captain_apply_takes_hold_or_release(state: Path, args: list[str]):
+@pytest.mark.parametrize("args", [[], ["park"], ["release"], ["hold", "hold"], ["--json"]])
+def test_captain_apply_takes_hold_alone(state: Path, args: list[str]):
     with pytest.raises(Refusal):
         REGISTRY["captain"].apply(args)
     with LocalState(state / "deckhand.db") as rows:
         assert rows.get(watch.HOLD) is None
 
 
-def test_hold_and_release_set_and_clear_the_row(state: Path, capsys: pytest.CaptureFixture[str]):
-    REGISTRY["captain"].apply(["hold"])
+def test_hold_sets_the_row_with_its_time(state: Path, capsys: pytest.CaptureFixture[str]):
+    captain.Captain(clock=lambda: 1000.0).apply(["hold"])
     assert capsys.readouterr().out == "done\n"
     with LocalState(state / "deckhand.db") as rows:
-        assert rows.get(watch.HOLD) is not None
-    REGISTRY["captain"].apply(["release"])
-    assert capsys.readouterr().out == "done\n"
-    with LocalState(state / "deckhand.db") as rows:
-        assert rows.get(watch.HOLD) is None
+        assert rows.get(watch.HOLD) == {"at": 1000.0}
 
 
 def test_captain_context_takes_no_words(state: Path):
@@ -133,7 +143,7 @@ def test_captain_context_with_a_stale_heartbeat_withholds_every_item(clone: Path
         "engine": "engine: not running",
         "brief": None,
         "top": None,
-        "release": None,
+        "put_off": [],
         "cycle": [],
         "settings": None,
     }
@@ -202,58 +212,28 @@ def test_a_title_cannot_forge_a_heading(clone: Path, capsys: pytest.CaptureFixtu
     assert len([line for line in shown if line.startswith("##")]) == 1
 
 
-def test_a_feature_name_cannot_forge_a_heading_in_the_release_line(clone: Path, capsys: pytest.CaptureFixture[str]):
-    store = owned()
+def test_a_feature_name_cannot_forge_a_heading_in_the_close_item(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = released([])
+    store.set_project_lead(P1, ME)
     store._projects[P1]["name"] = "Alpha\n## ● ACME-9 needs you"
-    store.set_issue_state("s1", "Done")
-    store.set_issue_state("s2", "Done")
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), DAY)
     engine_wrote(store)
     shown = output([], capsys).splitlines()
-    assert shown[-1] == "ready to release: Alpha ## ● ACME-9 needs you"
-    assert not [line for line in shown if line.startswith("##")]
+    assert "Alpha ## ● ACME-9 needs you is ready to release, and the production release is yours" in shown
+    assert len([line for line in shown if line.startswith("##")]) == 1
 
 
-def test_ready_to_release(clone: Path, capsys: pytest.CaptureFixture[str]):
-    store = owned()
+def test_the_close_item_alone_says_ready_to_release(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = released([])
+    store.set_project_lead(P1, ME)
     engine_wrote(store)
     assert "ready to release" not in output([], capsys)
-    store.set_issue_state("s1", "Done")
-    store.set_issue_state("s2", "Done")
+    assert "release" not in json.loads(output(["--json"], capsys))
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), DAY)
     engine_wrote(store)
-    assert output([], capsys).splitlines()[-1] == "ready to release: Alpha"
-    assert json.loads(output(["--json"], capsys))["release"] == "Alpha"
-
-
-def test_captain_context_holds_the_release_line_while_a_chore_is_open(
-    clone: Path, state: Path, capsys: pytest.CaptureFixture[str]
-):
-    store = released(["rotate the webhook secret"])
-    engine_wrote(store)
-    assert "ready to release" not in output([], capsys)
-    After(store).apply(["ACME-1", "done", "1", "--note", "x", *TEAM])
-    engine_wrote(store)
-    assert output([], capsys).splitlines()[-1] == "ready to release: Alpha"
-    store = released(["rotate the webhook secret"])
-    After(store).apply(["ACME-1", "person", "1", "--why", "the secret lives in the vault", *TEAM])
-    engine_wrote(store)
-    assert "ready to release" not in output([], capsys)
-    answer(state, Decide(store), capsys, ["after-merge", "ACME-1", "--item", "1"], "Done")
-    engine_wrote(store)
-    assert output([], capsys).splitlines()[-1] == "ready to release: Alpha"
-
-
-def test_an_open_chore_in_an_older_released_feature_holds_the_release_line(
-    clone: Path, capsys: pytest.CaptureFixture[str]
-):
-    store = released(["rotate the webhook secret"])
-    gamma = opened_next(store)
-    store.set_project_dates(gamma, "2026-11-23", "2026-11-30")
-    store.set_issue_state("s3", "Done")
-    engine_wrote(store)
-    assert "ready to release" not in output([], capsys)
-    After(store).apply(["ACME-1", "done", "1", "--note", "x", *TEAM])
-    engine_wrote(store)
-    assert output([], capsys).splitlines()[-1] == "ready to release: Beta"
+    shown = output([], capsys).splitlines()
+    assert "Alpha is ready to release, and the production release is yours" in shown
+    assert "closed: 2 planned, 0 discovered, 0 cut, day 1 of 7" in shown
 
 
 def test_the_json_carries_the_brief_the_engine_and_the_top_item(clone: Path, capsys: pytest.CaptureFixture[str]):
@@ -261,10 +241,43 @@ def test_the_json_carries_the_brief_the_engine_and_the_top_item(clone: Path, cap
     asked(store, "s1")
     engine_wrote(store)
     facts = json.loads(output(["--json"], capsys))
-    assert (facts["engine"], facts["release"]) == ("engine: running", None)
+    assert facts["engine"] == "engine: running"
     assert facts["brief"].startswith("## ● ACME-1 needs you")
     assert facts["top"]["lines"][0] == "ACME-1 Orders"
     assert facts["top"]["next"][0].startswith("decide context question ")
+
+
+def not_yet(store: FakeStore, head: str, note: str = "") -> None:
+    data = {"answer": signoff.NOT_YET, "by": ME} | ({"note": note} if note else {})
+    store.put_record("s1", Record(signoff.KIND, "s1", signoff.version(head, SUMMARY), "person:pat", data))
+
+
+def test_a_bare_not_yet_is_not_asked_again_at_its_head_but_still_needs_you(
+    clone: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = owned()
+    summarized(store, "s1", "c2")
+    engine_wrote(store)
+    assert json.loads(output(["--json"], capsys))["top"]["next"] == ["/deckhand:signoff ACME-1"]
+    not_yet(store, "c2")
+    engine_wrote(store)
+    facts = json.loads(output(["--json"], capsys))
+    assert (facts["top"], facts["put_off"]) == (None, ["/deckhand:signoff ACME-1"])
+    assert facts["brief"].startswith("## ● ACME-1 needs you")
+    summarized(store, "s1", "c3")
+    engine_wrote(store)
+    facts = json.loads(output(["--json"], capsys))
+    assert (facts["top"]["next"], facts["put_off"]) == (["/deckhand:signoff ACME-1"], [])
+
+
+def test_words_for_a_held_sign_off_leave_nothing_put_off(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = owned()
+    summarized(store, "s1", "c2")
+    not_yet(store, "c2")
+    not_yet(store, "c2", "Split the migration out.")
+    engine_wrote(store)
+    facts = json.loads(output(["--json"], capsys))
+    assert (facts["top"], facts["put_off"]) == (None, [])
 
 
 def test_an_unknown_person_is_never_an_all_clear(clone: Path, capsys: pytest.CaptureFixture[str]):
@@ -290,7 +303,7 @@ def test_a_stale_snapshot_shows_when_linear_was_last_read(clone: Path, capsys: p
     store = owned()
     asked(store, "s1")
     engine_wrote(store)
-    write(answers.state_dir(), status.stale(status.read(answers.state_dir()), iso(int(NOW * 1000))))
+    write(answers.state_dir(), status.stale(status.read(answers.state_dir()), iso(int(NOW * 1000)), "unreachable"))
     beat(NOW + 14 * 60)
     lines = output([], capsys, clock=NOW + 14 * 60).splitlines()
     assert lines[:3] == ["Linear unreachable; showing the state as of 14m ago", "", "## ● ACME-1 needs you"]
@@ -304,9 +317,34 @@ def test_a_teammates_started_story_is_never_a_stopped_hand(clone: Path, capsys: 
     assert output([], capsys).startswith("◐ 0 working · ○ 1 queued · nothing needs you")
 
 
-def test_planning_past_half_the_week_shows_in_the_brief(clone: Path, capsys: pytest.CaptureFixture[str]):
-    engine_wrote(setup(), today=date(2026, 11, 20))
+def test_the_brief_shows_days_against_the_budget(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    started(store, "2026-11-16T09:00:00Z")
+    engine_wrote(store, now=datetime(2026, 11, 20, 8, tzinfo=UTC))
     assert "Alpha day 4 of 7" in output([], capsys)
+    engine_wrote(store, now=datetime(2026, 11, 23, 9, tzinfo=UTC))
+    assert "Alpha day 7 of 7, past its deadline" in output([], capsys)
+
+
+def test_the_half_week_line_is_printed_once_while_planning(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    started(store, "2026-11-16T09:00:00Z")
+    engine_wrote(store, now=datetime(2026, 11, 18, 9, tzinfo=UTC))
+    assert captain.SAY not in output([], capsys)
+    engine_wrote(store, now=datetime(2026, 11, 20, 8, tzinfo=UTC))
+    output(["--line"], capsys)
+    output(["--json"], capsys)
+    output(["--board"], capsys)
+    shown = output([], capsys).splitlines()
+    assert shown[-1] == f"{captain.SAY} Alpha has passed half of one week in planning"
+    assert captain.SAY not in output([], capsys)
+
+
+def test_a_building_feature_past_half_says_nothing(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = building()
+    started(store, "2026-11-16T09:00:00Z")
+    engine_wrote(store, now=datetime(2026, 11, 20, 8, tzinfo=UTC))
+    assert captain.SAY not in output([], capsys)
 
 
 def test_a_build_order_cycle_is_a_line_for_the_person(clone: Path, capsys: pytest.CaptureFixture[str]):
@@ -316,6 +354,23 @@ def test_a_build_order_cycle_is_a_line_for_the_person(clone: Path, capsys: pytes
     engine_wrote(store)
     assert "build order cycle: ACME-1, ACME-2; break it in Linear" in output([], capsys).splitlines()
     assert json.loads(output(["--json"], capsys))["cycle"] == ["ACME-1", "ACME-2"]
+
+
+FLOOR = "Claude Code 2.1.1 is older than 2.1.333, which a hand needs to keep your home unreadable; update Claude Code"
+
+
+def test_a_claude_code_below_the_floor_is_said_once_and_never_an_all_clear(
+    clone: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = owned()
+    engine_wrote(store)
+    with LocalState(default_path()) as rows:
+        rows.put(status.SNAPSHOT, status.get(rows) | {"floor": FLOOR})
+    shown = output([], capsys)
+    assert f"no hand can start: {FLOOR}" in shown.split("\n\n")
+    assert "nothing needs you" not in shown
+    assert shown.splitlines()[-1] == f"{captain.SAY} no hand can start: {FLOOR}"
+    assert captain.SAY not in output([], capsys)
 
 
 def test_board_refuses_arguments_it_cannot_combine(state: Path):
@@ -346,7 +401,7 @@ def test_a_malformed_snapshot_reads_as_none_yet(state: Path, bad: dict, capsys: 
 
 def seeded(state: Path, **extra) -> None:
     found = {
-        "shape": 1,
+        "shape": 2,
         "written_at": iso(int(NOW * 1000)),
         "team": "ACME",
         "feature": "Alpha",
@@ -357,7 +412,6 @@ def seeded(state: Path, **extra) -> None:
         ],
         "stories": [],
         "hands": [],
-        "release": False,
         "stale_since": None,
         "person_unknown": False,
     }
@@ -457,6 +511,16 @@ def test_board_prints_once_in_plain_text_off_a_terminal(state: Path, capsys: pyt
     assert any(line.split()[:3] == ["●", "ACME-1", "t"] for line in lines)
     assert any(line.split()[:3] == ["◐", "ACME-2", "Receipts"] for line in lines)
     assert [argv[:2] for argv, _ in shell.calls] == [["claude", "agents"]]
+
+
+def test_board_shows_a_resumed_hand_under_a_title_of_its_own_as_working(state: Path, capsys):
+    seeded(state, stories=[{"ref": "ACME-2", "title": "Receipts", "state": "Backlog", "blocked_by": []}])
+    with LocalState(default_path()) as rows:
+        rows.want("hand-ACME-2", "ACME-2", "s2", "story", "/w")
+        rows.launched("hand-ACME-2", "07fc8010")
+    titled = row("ACME-2", "working", "busy") | {"id": "07fc8010", "name": "acme-2 plan", "sessionId": "07fc-uuid"}
+    out, _ = board_of([], capsys, Shell(titled))
+    assert any(line.split()[:3] == ["◐", "ACME-2", "Receipts"] for line in out.splitlines())
 
 
 def test_board_without_a_snapshot_says_linear_is_being_read(state: Path, capsys: pytest.CaptureFixture[str]):
@@ -562,5 +626,70 @@ def test_out_of_date_captain_settings_say_to_run_setup(
     assert "/deckhand:setup" in captain.OUTDATED
 
 
+def test_an_unreadable_install_file_still_prints_the_captain_context(
+    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from deckhand import cli
+
+    installed(written())
+
+    def unreadable(*args: object) -> bool:
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(launch, "captain_current", unreadable)
+    capsys.readouterr()
+    assert cli.main(["captain", "context"]) == 0
+    out = capsys.readouterr().out
+    assert out == "engine: not running\n"
+    assert "could not be read" not in out
+
+
 def test_no_installed_captain_settings_add_no_line(state: Path, capsys: pytest.CaptureFixture[str]):
     assert output([], capsys) == "engine: not running\n"
+
+
+def test_a_released_feature_past_its_deadline_shows_no_deadline(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    approve_everything(store)
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    engine_wrote(store, now=datetime(2026, 12, 1, tzinfo=UTC))
+    shown = output([], capsys)
+    assert "past its deadline" not in shown and "day 15 of 7" not in shown
+
+
+def stall_context(item: queue.Item, capsys: pytest.CaptureFixture[str]) -> str:
+    write(answers.state_dir(), status.snapshot(AT, "ACME", FACTS, [item], []))
+    later = datetime.fromisoformat(item.at).timestamp() + 10 * 60
+    beat(later)
+    return output([], capsys, clock=later)
+
+
+def test_a_hand_that_stalls_again_after_a_restart_prints_a_new_item(state: Path, capsys: pytest.CaptureFixture[str]):
+    store = alpha()
+    hand_started(store, "s1")
+    [first] = stalled_items(store, {"ACME-1": 1})
+    stop_answered(store, stalls.RESTART)
+    hand_started(store, "s1")
+    [second] = stalled_items(store, {"ACME-1": 1})
+    before, after = stall_context(first, capsys), stall_context(second, capsys)
+    assert before != after
+    assert f"item: {status.item_key(first)}" in before.splitlines()
+    assert f"item: {status.item_key(second)}" in after.splitlines()
+    assert status.item_key(first) != status.item_key(second)
+
+
+def test_a_stalled_draft_hand_is_the_item_the_captain_prints_under_its_count(
+    state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_feature_items import STOPPED, drafting
+    from tests.test_queue import waiting
+
+    found = waiting(drafting("s1"), sessions=STOPPED)
+    write(answers.state_dir(), status.snapshot(AT, "ACME", FACTS, found, []))
+    later = datetime.fromisoformat(found[0].at).timestamp() + 10 * 60
+    beat(later)
+    printed = output([], capsys, clock=later)
+    assert "2 need you" in printed
+    assert "next: decide context stalled ACME-1" in printed.splitlines()
+    assert "being written" not in printed

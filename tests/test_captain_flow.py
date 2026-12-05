@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -28,7 +27,6 @@ from tests.test_step_stories import setup as empty_feature
 
 __all__ = ["clone", "state"]
 
-DAY = date(2026, 11, 17)
 NAME = "hand-ACME-1"
 
 
@@ -59,13 +57,13 @@ class Flow:
         self.state = LocalState(default_path(), now=lambda: iso(int(self.clock() * 1000)))
         self.fleets, self.linear = FakePoller(), FakePoller()
         acts = Acts(self.state, store, lambda: store, self.world)
-        self.engine = Engine("ACME", self.state, self.fleets, self.linear, Now(acts), self.clock, lambda: DAY, 42)
+        self.engine = Engine("ACME", self.state, self.fleets, self.linear, Now(acts), self.clock, 42)
 
     def turn(self) -> None:
         self.clock.t += 1
         stores = Stores(app=self.store, person=self.store)
         self.fleets.value = fleet.sessions(self.world)
-        self.linear.value = linker.link("ACME", self.fleets.latest, self.clock, lambda: stores, lambda: DAY)
+        self.linear.value = linker.link("ACME", self.fleets.latest, self.clock, lambda: stores)
         self.fleets.at = self.clock()
         self.engine.tick()
 
@@ -182,9 +180,10 @@ def test_an_idle_hand_is_nudged_then_resumed_then_brought_to_the_person(
 
     [resumed] = [row for row in flow.world.rows if "status" in row]
     answer(state, Decide(store), capsys, ["stalled", "ACME-1"], "Restart")
-    resumes = sum("--resume" in call for call in flow.world.calls)
+    calls = list(flow.world.calls)
     for _ in range(5):
         flow.turn()
-    assert ["claude", "stop", resumed["id"]] in flow.world.calls
-    assert sum("--resume" in call for call in flow.world.calls) == resumes + 1
+    assert not [call for call in flow.world.calls[len(calls) :] if call[:2] == ["claude", "stop"] or "--resume" in call]
+    assert [m.kind for m in flow.state.pending(NAME) if m.delivered is None] == [wakes.NUDGE]
+    assert flow.state.hands()[NAME].restarts == 1
     assert "stalled" not in [item["kind"] for item in status.read(answers.state_dir())["items"]]

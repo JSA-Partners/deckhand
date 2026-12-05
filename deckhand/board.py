@@ -47,6 +47,7 @@ class Board:
     fleet_failed: bool = False
     quiet: str = ""
     captain: str = ""
+    features: tuple[str, ...] = ()
 
     def keys(self) -> list[str]:
         return [row.key for section in self.sections for row in section.rows]
@@ -122,14 +123,18 @@ def _queued(entry: Entry, full: bool) -> Row:
 def _team(entry: Entry, now: float, g: Glyphs) -> Row:
     story, ref = entry.story, brief.clean(entry.ref)
     label, since = _stage(story)
-    state = g.sep.join(part for part in (_clean(story, "owner") or "a teammate", label) if part)
+    blockers = [brief.clean(b) for b in standing.strings(story, "blocked_by")]
+    blocked = f"blocked by {', '.join(blockers)}" if blockers else ""
+    state = g.sep.join(part for part in (_clean(story, "owner") or "a teammate", label, blocked) if part)
     return Row(f"story:{ref}", "team", ref, _clean(story, "title"), state, _ago(since, now))
 
 
 def _done(entry: Entry, now: float) -> Row:
     at, ref = standing.text(entry.story, "completed_at"), brief.clean(entry.ref)
     stamp = standing.timestamp(at) or 0.0
+    drift = standing.drift(entry.story)
     detail = (("merged at", datetime.fromtimestamp(stamp).strftime("%H:%M"), ""),)
+    detail += (("", brief.clean(drift), ""),) if drift else ()
     return Row(f"story:{ref}", "done", ref, _clean(entry.story, "title"), "merged", _ago(at, now), detail)
 
 
@@ -148,20 +153,20 @@ def _slots(status: dict) -> tuple[int, int]:
     return _number(slots, "used") or 0, _number(slots, "cap") or 0
 
 
-def _facts(status: dict) -> tuple[str, ...]:
-    budget = status.get("budget")
-    used, days = _number(budget, "days_used"), _number(budget, "budget_days")
-    day = f"day {used} of {days}" if used is not None and days is not None else ""
+# Feature lines get rows of their own, so a second feature's day count is never cut from the header.
+def _facts(status: dict, named: tuple[str, ...]) -> tuple[str, ...]:
     chores = _number(status, "chores")
     held = chores_line(chores) if chores else ""
-    return tuple(part for part in (_clean(status, "feature"), day, held) if part)
+    lone = () if named else (_clean(status, "feature"), brief.day(status.get("budget")))
+    return tuple(part for part in (*lone, held) if part)
 
 
 def _stale(status: dict, since: float | None) -> str:
     if not status.get("stale_since"):
         return ""
     age = brief.age(since) if since is not None else "an unknown time"
-    return f"stale: Linear is unreachable, this is the state from {age} ago"
+    why = "refused the key" if status.get("stale_why") == brief.REJECTED else "is unreachable"
+    return f"stale: Linear {why}, this is the state from {age} ago"
 
 
 def _captain(read: fleet.Fleet | None) -> str:
@@ -199,6 +204,8 @@ def build(status: dict | None, read: fleet.Fleet | None, now: float, today: floa
     working = len(rows[standing.WORKING])
     updated = "" if old else _updated(since)
     failed = read is not None and bool(read.note)
-    quiet = brief.UNKNOWN if brief.unknown(status) else brief.nothing(since, old)
+    quiet = brief.UNKNOWN if brief.unknown(status) else brief.floor(status) or brief.nothing(since, old)
     slots = (str(used), str(cap))
-    return Board(True, lead, _facts(status), slots, updated, stale, sections, working, failed, quiet, _captain(read))
+    named = tuple(brief.feature_lines(status, g, current=True))
+    facts = _facts(status, named)
+    return Board(True, lead, facts, slots, updated, stale, sections, working, failed, quiet, _captain(read), named)

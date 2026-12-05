@@ -14,7 +14,8 @@ import pytest
 
 from deckhand import __version__
 from deckhand.credentials import APP_FILE
-from deckhand.linear.client import DuplicateId, KeepAliveTransport, LinearClient, LinearError
+from deckhand.linear.client import DuplicateId, DuplicateUrl, KeepAliveTransport, LinearClient, LinearError
+from deckhand.linear.client import Unauthorized as Rejected
 from deckhand.linear.meter import Meter, clock
 from deckhand.linear.oauth import fetch_app_token
 from deckhand.step import Refusal
@@ -98,6 +99,14 @@ def test_duplicate_id_raises_duplicate() -> None:
 def test_duplicate_id_in_a_400_body() -> None:
     with pytest.raises(DuplicateId):
         client(Transport(http_error(400, DUPLICATE))).query("q", {})
+
+
+def test_duplicate_url_is_its_own_error() -> None:
+    body = {"errors": [{"message": "Duplicate URL for attachment", "extensions": {"code": "INPUT_ERROR"}}]}
+    with pytest.raises(DuplicateUrl) as raised:
+        client(Transport(json.dumps(body).encode())).query("q", {})
+    assert not isinstance(raised.value, DuplicateId)
+    assert raised.value.code == "INPUT_ERROR"
 
 
 def test_other_400_is_linear_error() -> None:
@@ -403,6 +412,23 @@ def test_revive_clears_the_latch_and_keeps_the_connection() -> None:
     assert len(connections.made) == 2 and not connections.made[1].closed
 
 
+def test_a_down_latch_older_than_thirty_seconds_is_retried() -> None:
+    now = [100.0]
+    connections = Connections([ConnectionRefusedError()], [Response(200, ok({"n": 0}))])
+    transport = KeepAliveTransport(connections, clock=lambda: now[0])
+    with pytest.raises(LinearError):
+        client(transport).query("q", {})
+    now[0] += 29.0
+    transport.revive(older_than=30.0)
+    with pytest.raises(LinearError):
+        client(transport).query("q", {})
+    assert len(connections.made) == 1
+    now[0] += 1.0
+    transport.revive(older_than=30.0)
+    assert client(transport).query("q", {}) == {"n": 0}
+    assert len(connections.made) == 2
+
+
 def test_two_threads_never_share_the_connection_mid_request() -> None:
     events: list[str] = []
 
@@ -536,3 +562,10 @@ def test_a_plain_transport_is_metered_without_headers() -> None:
     meter = Meter(lambda: 5.0)
     LinearClient(lambda: BEARER, Unauthorized(), Transport(ok({})), meter=meter).query("query Viewer { v }", {})
     assert meter.taken() == {"budget": {"at": 5.0, "until": None}, "costs": {}}
+
+
+def test_a_second_401_and_a_refused_app_token_raise_the_typed_rejection() -> None:
+    with pytest.raises(Rejected):
+        client(Transport(http_error(401), http_error(401))).query("q", {})
+    with pytest.raises(Rejected):
+        fetch_app_token("id1", "sec1", Transport(http_error(401, {"error": "invalid_client"})))

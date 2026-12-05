@@ -13,8 +13,9 @@ from deckhand import answers
 from deckhand.records import Clock, Record
 from deckhand.ref import Ref
 from deckhand.step import Refusal
+from deckhand.store.shared import is_shared
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 6
 BUSY_SECONDS = 5
 
 _PROBLEMS = {
@@ -34,6 +35,7 @@ _TABLES = (
         subject TEXT NOT NULL,
         body TEXT NOT NULL,
         written TEXT NOT NULL,
+        outbox TEXT,
         PRIMARY KEY (issue, kind, subject)
     )
     """,
@@ -60,7 +62,10 @@ _TABLES = (
         short TEXT,
         session TEXT,
         turn_ended TEXT,
-        restarts INTEGER NOT NULL DEFAULT 0
+        restarts INTEGER NOT NULL DEFAULT 0,
+        turn_started TEXT,
+        turn_failures INTEGER NOT NULL DEFAULT 0,
+        resumed TEXT
     )
     """,
     """
@@ -70,7 +75,54 @@ _TABLES = (
         written TEXT NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS shared (
+        attachment TEXT PRIMARY KEY,
+        issue TEXT NOT NULL,
+        writer TEXT NOT NULL,
+        at TEXT NOT NULL,
+        body TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS outbox (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        issue TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        body TEXT NOT NULL,
+        token TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS deletes (
+        attachment TEXT PRIMARY KEY,
+        writer TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS unread (
+        token TEXT NOT NULL,
+        issue TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        version INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS backoff (
+        key TEXT PRIMARY KEY,
+        tries INTEGER NOT NULL,
+        at REAL NOT NULL,
+        ref TEXT NOT NULL,
+        problem TEXT NOT NULL
+    )
+    """,
 )
+
+_HAND_COLUMNS = {"turn_started": "TEXT", "turn_failures": "INTEGER NOT NULL DEFAULT 0", "resumed": "TEXT"}
+_RECORD_COLUMNS = {"outbox": "TEXT"}
 
 _UPSERT = """
 INSERT INTO records (issue, kind, subject, body, written) VALUES (?, ?, ?, ?, ?)
@@ -88,25 +140,27 @@ class LocalRecords:
         self._now = now or Clock()
         connect(path).close()
 
-    @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        db = connect(self._path)
-        try:
-            with guard(self._path):
-                yield db
-        finally:
-            db.close()
+    @property
+    def path(self) -> Path:
+        return self._path
 
-    def put_record(self, issue: str, record: Record) -> None:
+    def put_record(self, issue: str, record: Record) -> int:
         require_id(issue)
-        with self._connection() as db:
+        if is_shared(record.kind):
+            raise ValueError(f"a {record.kind} record is shared and goes through the store")
+        with opened(self._path) as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(_UPSERT, (issue, record.kind, record.subject, record.to_json(), self._now()))
             db.execute("COMMIT")
+        return 0
+
+    def drop(self, issue: str, kind: str, subject: str) -> None:
+        with opened(self._path) as db:
+            db.execute("DELETE FROM records WHERE issue = ? AND kind = ? AND subject = ?", (issue, kind, subject))
 
     def records(self, issue: str) -> list[Record]:
         require_id(issue)
-        with self._connection() as db:
+        with opened(self._path) as db:
             rows = db.execute(
                 "SELECT body, written FROM records WHERE issue = ? ORDER BY kind || '/' || subject",
                 (issue,),
@@ -114,9 +168,19 @@ class LocalRecords:
         return [replace(Record.from_json(body), at=written) for body, written in rows]
 
     def recorded(self, kind: str) -> list[str]:
-        with self._connection() as db:
+        with opened(self._path) as db:
             rows = db.execute("SELECT DISTINCT issue FROM records WHERE kind = ? ORDER BY issue", (kind,)).fetchall()
         return [issue for (issue,) in rows]
+
+
+@contextmanager
+def opened(path: Path) -> Iterator[sqlite3.Connection]:
+    db = connect(path)
+    try:
+        with guard(path):
+            yield db
+    finally:
+        db.close()
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -185,6 +249,11 @@ def _create(db: sqlite3.Connection) -> None:
     if db.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
         for table in _TABLES:
             db.execute(table)
+        for table, columns in (("hands", _HAND_COLUMNS), ("records", _RECORD_COLUMNS)):
+            held = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+            for column, kind in columns.items():
+                if column not in held:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     db.execute("COMMIT")
 

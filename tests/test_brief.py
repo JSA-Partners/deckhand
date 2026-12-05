@@ -5,6 +5,7 @@ import pytest
 from deckhand import brief
 from deckhand.linear.meter import clock
 from deckhand.records import iso
+from tests.test_reading import teammate_feature
 
 
 @pytest.mark.parametrize(
@@ -47,12 +48,17 @@ def story(ref: str, state: str = "In Progress", name: str = "planning") -> dict:
     return {"ref": ref, "title": "t", "state": state, "owner": "Pat", "blocked_by": [], "stage": STAGE | {"name": name}}
 
 
+def budget(**changes) -> dict:
+    found = {"feature": "Alpha", "project": "p1", "days_used": 4, "budget_days": 7, "half": True, "over": False}
+    return found | {"recorded": True} | changes
+
+
 def held(items: list[dict], **extra) -> dict:
     stories = [story("ACME-1", name="plan review"), story("ACME-2"), story("ACME-3"), story("ACME-4", "Done")]
     base = {
         "written_at": at(0),
         "feature": "Alpha",
-        "budget": {"feature": "Alpha", "days_used": 4, "budget_days": 7, "planning_note": False},
+        "budget": budget(),
         "slots": {"used": 1, "cap": 2},
         "items": items,
         "stories": stories,
@@ -89,6 +95,11 @@ def test_two_waiting_name_the_count_and_the_oldest():
     assert found[0] == "## ● 2 need you · oldest ACME-2 sign-off 14m"
     assert found[1] == "**question** ACME-1 at plan review 2 · waiting 3m"
     assert found[2] == "◐ 0 working · ○ 1 queued · slots 1/2 · Alpha day 4 of 7"
+
+
+def test_a_put_off_item_alone_asks_for_words():
+    found = lines(brief.text(held([item("ACME-2", "sign-off", 14) | {"put_off": True}]), NOW, brief.UNICODE))
+    assert found[:2] == ["## ● ACME-2 needs you", "sign-off ACME-2 put off; give words"]
 
 
 def test_nothing_waiting_is_only_the_quiet_line():
@@ -152,8 +163,8 @@ def hand(state: str, ref: str = "ACME-1") -> dict:
 
 
 def test_line_when_two_wait():
-    waiting = [item("SBX-14", "sign-off", 14), item("ACME-2", "finding", 30)]
-    assert brief.line(held(waiting), NOW, brief.UNICODE) == "● 2 need you · sign-off SBX-14 14m"
+    waiting = [item("ACME-14", "sign-off", 14), item("ACME-2", "finding", 30)]
+    assert brief.line(held(waiting), NOW, brief.UNICODE) == "● 2 need you · sign-off ACME-14 14m"
 
 
 def test_line_when_one_waits_with_no_time():
@@ -240,3 +251,96 @@ def test_color_flag_is_dropped_for_no_color_and_a_dumb_terminal():
     assert brief.colored({"NO_COLOR": "1"}) is False
     assert brief.colored({"NO_COLOR": ""}) is True
     assert brief.colored({"TERM": "dumb"}) is False
+
+
+def test_a_rejected_key_reads_as_unauthorized_not_unreachable():
+    stale = held([], written_at=at(14), stale_since=at(10), stale_why="unauthorized")
+    assert brief.text(stale, NOW, brief.UNICODE).splitlines()[0] == "Linear refused the key; run setup"
+    other = held([], written_at=at(14), stale_since=at(10), stale_why="unreachable")
+    assert brief.text(other, NOW, brief.UNICODE).splitlines()[0].startswith("Linear unreachable")
+
+
+def feature(name: str, owner: str | None, waiting_on: str | None = None) -> dict:
+    return {"name": name, "owner": owner, "phase": "building", "mine": waiting_on is None, "waiting_on": waiting_on}
+
+
+def test_brief_names_each_open_feature_with_its_owner():
+    found = lines(brief.text(held([], features=[feature("Alpha", "Pat"), feature("Beta", "Sam")]), NOW, brief.UNICODE))
+    assert found[-2:] == ["Alpha, owned by Pat", "Beta, owned by Sam"]
+
+
+def test_a_feature_level_item_for_another_operator_reads_waiting_on_name():
+    waiting = [feature("Alpha", "Pat"), feature("Beta", "Sam", waiting_on="Sam")]
+    found = lines(brief.text(held([], features=waiting), NOW, brief.UNICODE))
+    assert found[-2:] == ["Alpha, owned by Pat", "Beta, owned by Sam · waiting on Sam"]
+
+
+def test_a_lone_unowned_feature_adds_no_line():
+    found = brief.text(held([], features=[feature("Alpha", None)]), NOW, brief.UNICODE)
+    assert "Alpha, " not in found and lines(found) == lines(brief.text(held([]), NOW, brief.UNICODE))
+
+
+def test_a_feature_past_its_deadline_says_so():
+    found = lines(brief.text(held([], budget=budget(days_used=9, over=True)), NOW, brief.UNICODE))
+    assert found[-1].endswith(" · slots 1/2 · Alpha day 9 of 7, past its deadline")
+
+
+def test_every_open_feature_shows_its_own_day_count():
+    other = feature("Beta", "Sam") | {"budget": budget(feature="Beta", project="p2", days_used=8, over=True)}
+    mine = feature("Alpha", "Pat") | {"budget": budget()}
+    found = lines(brief.text(held([], features=[mine, other]), NOW, brief.UNICODE))
+    assert found[-3].endswith(" · Alpha day 4 of 7")
+    assert found[-2:] == ["Alpha, owned by Pat", "Beta, owned by Sam · day 8 of 7, past its deadline"]
+
+
+def test_a_second_feature_shows_its_day_count_with_no_owner():
+    other = feature("Beta", None) | {"budget": budget(feature="Beta", project="p2", days_used=2)}
+    found = lines(brief.text(held([], features=[feature("Alpha", None), other]), NOW, brief.UNICODE))
+    assert found[-2:] == ["Alpha", "Beta · day 2 of 7"]
+
+
+def test_a_second_features_budget_read_from_linears_dates_is_noted():
+    other = feature("Beta", "Sam") | {"budget": budget(feature="Beta", project="p2", recorded=False)}
+    found = lines(brief.text(held([], features=[feature("Alpha", "Pat"), other]), NOW, brief.UNICODE))
+    assert "the budget of Beta is not recorded; read from Linear's dates" in found
+
+
+def test_a_budget_read_from_linears_dates_is_noted():
+    found = lines(brief.text(held([], budget=budget(recorded=False)), NOW, brief.UNICODE))
+    assert found[-1] == "the budget of Alpha is not recorded; read from Linear's dates"
+
+
+def test_the_brief_lists_a_teammates_stories_with_owner_blockers_and_stage():
+    _, snapshot = teammate_feature()
+    text = brief.text(snapshot, 1795000000.0, brief.ASCII)
+    assert text.splitlines()[-2:] == [
+        "ACME-3 Three | viewer-2 | building",
+        "ACME-4 Refunds by email | viewer-2 | blocked by ACME-3",
+    ]
+    assert "Beta, owned by viewer-2" in text
+
+
+def test_a_merge_linear_lags_on_prints_its_drift_line():
+    lagging = story("ACME-4", "Done") | {"linear_state": "In Review"}
+    status = held([], stories=[lagging], team_stories=[story("ACME-9", "Done") | {"linear_state": "Backlog"}])
+    found = lines(brief.text(status, NOW, brief.UNICODE))
+    assert found[-2:] == [
+        "ACME-4 merged on GitHub; Linear still shows In Review, which is Linear's to move",
+        "ACME-9 merged on GitHub; Linear still shows Backlog, which is Linear's to move",
+    ]
+
+
+FLOOR = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+
+
+def test_the_floor_takes_only_the_place_of_nothing_needs_you():
+    quiet = held([], floor=FLOOR)
+    assert brief.line(quiet, NOW, brief.UNICODE).endswith(" working · update Claude Code")
+    assert brief.line(quiet, NOW, brief.UNICODE).startswith("● ")
+    asked = held([item("ACME-2", "question", 3)])
+    assert brief.line(asked | {"floor": FLOOR}, NOW, brief.UNICODE) == brief.line(asked, NOW, brief.UNICODE)
+    until = NOW + 600
+    limited = held([item("ACME-2", "question", 3)], limited_until=iso(int(until * 1000)), floor=FLOOR)
+    assert brief.line(limited, NOW, brief.UNICODE) == f"● 1 needs you · ACME-2 · limited until {clock(until)}"
+    short = held([item("A-2", "spike", None)], floor=FLOOR)
+    assert brief.line(short, NOW, brief.UNICODE) == "● 1 needs you · spike A-2 · update Claude Code"

@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from deckhand.records import Record
-
 
 @dataclass(frozen=True)
 class Tier:
@@ -33,10 +31,12 @@ def from_record(data: dict) -> Tier | None:
 
 
 LEAN = 4
+LEAN_ANSWER = "Prove it in Lean"
+NOT_NEEDED = "Not needed"
 
 
-def tools(tier_tools: dict[int, list[str]], level: int, records: list[Record], story: str) -> list[str]:
+def tools(tier_tools: dict[int, list[str]], level: int, lean: bool) -> list[str]:
     found = list(tier_tools.get(level, []))
-    if any(r.kind == "lean" and r.subject == story for r in records):
+    if lean:
         found += [tool for tool in tier_tools.get(LEAN, []) if tool not in found]
     return found

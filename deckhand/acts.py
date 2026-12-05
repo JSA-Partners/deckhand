@@ -2,19 +2,64 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
-from deckhand import answers, asks, claims, config, fleet, git, launch, ops, queue
-from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Remove, Resume, Stop
+from deckhand import (
+    answers,
+    asks,
+    chores,
+    claiming,
+    close,
+    config,
+    cuts,
+    features,
+    fleet,
+    gh,
+    git,
+    idle,
+    launch,
+    merged,
+    ops,
+    planning,
+    reassign,
+    strays,
+    wakes,
+)
+from deckhand.actions import (
+    Action,
+    Adopt,
+    Attach,
+    CheckFloor,
+    Close,
+    ClosePull,
+    Flush,
+    Launch,
+    Leave,
+    MarkApproved,
+    Post,
+    PutDocument,
+    Remove,
+    Resume,
+    RetireMerge,
+    SettleMerge,
+    Stop,
+    Withdraw,
+)
 from deckhand.linear.client import LinearError
+from deckhand.lines import Floor, Heard, Said, Waiting
 from deckhand.policy import Policy
+from deckhand.records import Record
 from deckhand.step import Refusal
-from deckhand.steps.build import DEFAULT_BASE, fetch_origin, make_worktree, worktree_branch
+from deckhand.steps.build import DEFAULT_BASE, fetch_origin, worktree_branch
 from deckhand.store import Store
 from deckhand.store.local import LocalRecords
 from deckhand.store.state import LocalState
 
 UNHEARD = "unheard"
+SETTLE = "merge-checked:"
+SETTLE_EVERY = timedelta(minutes=1)
 
 
 def unheard(state: LocalState) -> frozenset[int]:
@@ -22,12 +67,25 @@ def unheard(state: LocalState) -> frozenset[int]:
     return frozenset(body["seqs"]) if body is not None else frozenset()
 
 
-def argv(name: str, ref: str, clone: Path, worktree: Path, kind: str) -> list[str]:
-    protected = launch.protected(config.config_dir(), answers.state_dir())
-    settings = launch.hand_settings(ref, clone, worktree, Policy.load(clone), config.local(), protected, kind=kind)
+def _protected() -> launch.Protected:
+    return launch.protected(config.config_dir(), answers.state_dir())
+
+
+def argv(name: str, ref: str, clone: Path, worktree: Path, kind: str, runner: git.Runner) -> list[str]:
     plugin = os.environ.get("DECKHAND_PLUGIN_DIR")
     prompt = launch.PROMPTS[kind].format(ref)
-    return launch.hand_argv(name, settings, prompt, Path(plugin) if plugin else None)
+    policy, local = Policy.load(clone, runner), config.local()
+    hand = launch.hand_settings(ref, clone, worktree, policy, local, _protected(), kind=kind)
+    launch.make_hand_input(ref, kind, fresh=True)
+    return launch.hand_argv(fleet.qualified(name, local.operator), hand, prompt, Path(plugin) if plugin else None)
+
+
+def _clone_of(worktree: Path) -> Path:
+    clones = config.local().clones.values()
+    found = next((clone for clone in clones if worktree.is_relative_to(git.worktree_path(clone, ""))), None)
+    if found is None:
+        raise Refusal(f"{worktree} is in no clone of {config.config_dir() / config.FILE}; it cannot resume")
+    return found
 
 
 def _one_line(text: str) -> str:
@@ -47,16 +105,29 @@ class Acts:
         person: Callable[[], Store],
         runner: git.Runner = git.run,
         app: Callable[[], Store] | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        fresh: Callable[[], None] = lambda: None,
     ) -> None:
         self._state = state
         self._records = records
         self._person = person
         self._runner = runner
         self._app = app or person
+        self._now = now
+        self._fresh = fresh
+        self._claude_checked = False
+        self._claims = claiming.Claiming(state, records, person, runner)
 
-    def run(self, action: Action) -> str | None:
+    def run(self, action: Action) -> Heard:
+        self._fresh()
         try:
-            self._run(action)
+            if isinstance(action, Flush):
+                return self._flush(action)
+            said = self._run(action)
+        except claiming.Queued:
+            return Waiting.CLAIM
+        except launch.BelowFloor as refusal:
+            return Floor(f"{fleet.ref_of(action.name)}: {_one_line(refusal.rule)}", refusal.rule)
         except Refusal as refusal:
             problem = refusal.rule
         except git.GitError as error:
@@ -66,10 +137,10 @@ class Acts:
         except Exception as error:
             problem = type(error).__name__
         else:
-            return None
+            return said
         return f"{fleet.ref_of(action.name)}: {_one_line(problem)}"
 
-    def _run(self, action: Action) -> None:
+    def _run(self, action: Action) -> Said | None:
         if isinstance(action, Launch):
             self._launch(action)
         elif isinstance(action, Resume):
@@ -77,33 +148,100 @@ class Acts:
         elif isinstance(action, Post):
             self._post(action)
         elif isinstance(action, Stop):
-            self._claude("stop", action.short)
+            self._stop(action)
             if action.seqs:
                 _heard_not(self._state, action.seqs)
+            if action.reassigned:
+                self._records.put_record(action.reassigned, reassign.marker(action.reassigned))
         elif isinstance(action, Remove):
             if action.stop:
                 self._claude("stop", action.short)
             self._claude("rm", action.short)
+        elif isinstance(action, Withdraw):
+            self._claims.withdraw(action)
         elif isinstance(action, Adopt):
             self._state.adopt(action.name, action.short, action.session)
         elif isinstance(action, Leave):
             for record in action.records:
-                ops.ensure_record(self._records, action.issue, record)
+                ops.ensure_record(self._app(), action.issue, record)
         elif isinstance(action, Attach):
             self._app().attach(action.issue, action.url, action.title, action.subtitle, dict(action.metadata))
             self._state.put(action.key, {"digest": action.digest})
         elif isinstance(action, PutDocument):
-            self._app().put_document(action.id, action.parent, action.title, action.body)
+            self._app().put_document(action.id, action.parent, action.title, action.body, project=True)
             self._state.put(action.key, {"digest": action.digest})
+        elif isinstance(action, MarkApproved):
+            planning.mark_project(self._app(), action.project, action.approver, dict(action.sections))
+            self._state.put(action.key, {"digest": action.digest})
+        elif isinstance(action, ClosePull):
+            return self._close_pull(action)
+        elif isinstance(action, SettleMerge):
+            return self._settle(action)
+        elif isinstance(action, RetireMerge):
+            story = next(iter(self._app().issues([action.story])), None)
+            if story is not None:
+                merged.retire(self._app(), story)
+        elif isinstance(action, Close):
+            close.write(self._app(), action.team, action.feature, self._now())
+        elif isinstance(action, CheckFloor):
+            self._claude_checked = False
+            self._require_claude()
+        return None
+
+    # GitHub is asked at most once a minute per story, since a signed story may wait on its checks for long.
+    def _settle(self, action: SettleMerge) -> Said | None:
+        key, now = f"{SETTLE}{action.story}", self._now()
+        last = (self._state.get(key) or {}).get("at", "")
+        if last and timedelta(0) <= now - datetime.fromisoformat(last) < SETTLE_EVERY:
+            return None
+        self._state.put(key, {"at": now.isoformat()})
+        store = self._app()
+        story, records = next(iter(store.issues([action.story])), None), store.records(action.story)
+        if story is None:
+            return None
+        named = merged.repo_of(story, records) or action.clone is None
+        repo = "" if named or action.clone is None else gh.repo_name(action.clone, self._runner)
+        found = merged.find(store, story, records, action.branch, self._runner, repo)
+        if found is None:
+            return None
+        merged.settle(store, story, found)
+        return Said(merged.drift(merged.view(story, store.records(action.story))) or f"{action.ref} merged on GitHub")
+
+    def _close_pull(self, action: ClosePull) -> Said | None:
+        found = gh.close_pr(action.branch, gh.repo_name(action.clone, self._runner), self._runner)
+        closed = Record(cuts.PULL_CLOSED, action.branch, action.branch, chores.ENGINE, {})
+        ops.ensure_record(self._records, action.story, closed)
+        if found is None or found.get("isDraft"):
+            return None
+        ready = f"pull request #{found['number']} is not a draft and stays open for you to close or merge"
+        return Said(f"{action.ref} was cut from {action.feature}; {ready}")
+
+    # The lead goes first, since a landed flush deletes the legacy approvals it is read from.
+    def _flush(self, action: Flush) -> str | None:
+        store = self._person()
+        lines = store.lead_missing(action.projects)
+        for issue, record in action.shares:
+            ops.ensure_record(store, issue, record)
+        lines += store.flush(lambda project: features.home(store, project))
+        lines += [line for heal in action.heals if (line := strays.heal(store, heal)) is not None]
+        return "; ".join(lines) or None
+
+    def _require_claude(self) -> None:
+        if not self._claude_checked:
+            launch.require_claude(git.call(["claude", "--version"], None, self._runner))
+            self._claude_checked = True
 
     def _claude(self, verb: str, short: str) -> str:
         return git.call(["claude", verb, short], None, self._runner)
 
-    def _alive(self, name: str) -> fleet.Session | None:
-        read = fleet.sessions(self._runner)
+    def _read(self) -> fleet.Fleet:
+        read = fleet.read_with(self._runner, self._state.hands())
         if read.note:
             raise Refusal(read.note)
-        found = [s for s in read.sessions if s.name == name and fleet.alive(s)]
+        return read
+
+    def _alive(self, name: str, read: fleet.Fleet | None = None) -> fleet.Session | None:
+        found = [s for s in (read or self._read()).sessions if s.name == name and fleet.alive(s)]
         return max(found, key=lambda s: s.started_at, default=None)
 
     def _short(self, name: str, output: str) -> str | None:
@@ -113,29 +251,36 @@ class Acts:
             short = session.id if session is not None else None
         return short
 
-    # A first hand-start lands before the claim, so a failed claim never reads as held elsewhere.
+    # A first hand-start lands before the claim, so a claim that lands later never reads as held elsewhere.
     def _launch(self, action: Launch) -> None:
+        self._require_claude()
         story = action.story
-        records = self._records.records(story["id"]) if story is not None else []
+        records = self._app().records(story["id"]) if story is not None else []
         branch = action.name if story is None else worktree_branch(story, records)
         worktree = git.worktree_path(action.clone, branch)
+        session = self._alive(action.name)
+        # A live hand is adopted as it runs; only a new start must pass the sandbox checks.
+        if session is None:
+            launch.check_hand(action.clone, worktree, config.local(), _protected())
+        kept = action.name in self._state.hands()
         self._state.want(action.name, action.ref, story["id"] if story else "", action.kind, str(worktree))
         row = self._state.hands().get(action.name)
-        session = self._alive(action.name)
         if session is not None:
             self._state.adopt(action.name, session.id, session.session_id)
             return
-        command = argv(action.name, action.ref, action.clone, worktree, action.kind)
-        start = asks.hand_start(story, records, action.kind) if story is not None else None
+        start = None
         if story is None:
             fetch_origin(action.clone, self._runner)
+            command = argv(action.name, action.ref, action.clone, worktree, action.kind, self._runner)
             git.worktree_detached(action.clone, action.name, DEFAULT_BASE, self._runner)
         else:
-            claims.owned(story, action.me)
-            make_worktree(self._records, story, action.clone, branch, self._runner)
-            if queue.last_start(records) is None:
-                ops.ensure_record(self._records, story["id"], start)
-            claims.claim(self._person(), story, action.me)
+            start = asks.hand_start(story, records, action.kind)
+            built = partial(argv, action.name, action.ref, action.clone, worktree, action.kind, self._runner)
+            command = self._claims.claim(action, story, records, branch, start, kept, built)
+            # The old row lasts until the claim lands, so a retried start names the same kept ref.
+            if action.backup:
+                self._claims.fresh(action, story["id"], worktree)
+        since = self._state.stamp()
         output = git.call(command, worktree, self._runner)
         if start is not None:
             ops.ensure_record(self._records, start.subject, start)
@@ -143,29 +288,68 @@ class Acts:
             self._state.restarted(action.name)
         short = self._short(action.name, output)
         if short is not None:
-            self._state.launched(action.name, short)
+            self._state.launched(action.name, short, since)
 
+    # A hand that cannot be stopped can never start again, so its restart is spent and it reaches the person.
+    def _stop(self, action: Stop) -> None:
+        if action.why != idle.UNSTARTED:
+            self._claude("stop", action.short)
+            return
+        try:
+            self._claude("stop", action.short)
+            if any(s.id == action.short and s.state == fleet.WORKING for s in self._read().sessions):
+                raise Refusal(f"{action.short} is still listed working after claude stop")
+        except (git.GitError, Refusal):
+            self._state.restarted(action.name)
+            raise
+
+    # A resumed session keeps the settings, mode and plugin it was launched with.
     def _resume(self, action: Resume) -> None:
+        self._require_claude()
         if self._alive(action.name) is not None:
             return
+        row = self._state.hands().get(action.name)
+        if row is None:
+            raise Refusal(f"{action.name} has no hand row, so it cannot be resumed")
+        worktree = Path(row.cwd)
+        launch.check_hand(_clone_of(worktree), worktree, config.local(), _protected())
+        launch.make_hand_input(row.ref, row.kind)
         cwd = Path(action.cwd) if action.cwd else None
-        output = git.call(launch.resume_argv(action.session, action.text), cwd, self._runner)
-        copy = launch.backgrounded(output)[1]
-        if copy is not None:
-            self._claude("stop", copy)
-            self._claude("rm", copy)
-            raise Refusal(f"the session was already running; its copy {copy} is removed")
+        since = self._state.stamp()
+        output, note = git.streams(launch.resume_argv(action.session, action.text), cwd, self._runner)
+        short = launch.backgrounded(output)[0]
+        try:
+            self._refuse_new(row.short, short, launch.backgrounded(note)[1] or launch.backgrounded(output)[1])
+        except Refusal:
+            # A restart is spent once per stop, so a hand that only ever resumes into a copy reaches the person.
+            if action.restart:
+                self._state.restarted(action.name)
+            raise
         self._state.delivered(action.seqs)
         if action.record is not None:
             ops.ensure_record(self._records, action.record.subject, action.record)
         if action.restart:
             self._state.restarted(action.name)
-        short = self._short(action.name, output)
+        self._state.resumed(action.name, since)
         if short is not None:
-            self._state.launched(action.name, short)
+            self._state.launched(action.name, short, since)
+
+    # The short a resume prints decides; the copy note decides only when either short is missing.
+    def _refuse_new(self, held: str | None, short: str | None, noted: str | None) -> None:
+        new = (short if short != held else None) if held and short else noted
+        if new is None:
+            return
+        self._claude("stop", new)
+        self._claude("rm", new)
+        continued = held or "the hand's session"
+        raise Refusal(f"the resume started session {new} instead of continuing {continued}, so {new} is removed")
 
     def _post(self, action: Post) -> None:
         if self._state.post(action.key, action.name, action.kind, action.body) and action.restart:
             self._state.restarted(action.name)
+        answered = f"{wakes.PROMPTED}{action.name}"
+        held = self._state.get(answered) if action.key.startswith(wakes.PROMPTED) else None
+        if held is not None and action.key == f"{answered}:{held.get('at')}":
+            self._state.drop(answered)
         if action.record is not None:
             ops.ensure_record(self._records, action.issue, action.record)

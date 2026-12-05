@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+from deckhand import asks, crew, feature_items, features, queue, stalls
+from deckhand.fleet import Fleet
+from deckhand.store.fake import FakeStore
+from tests.test_clock import started
+from tests.test_crew import BEA, CY, joined, owned
+from tests.test_feature_approval import expect, load, mapped, reviewed, setup
+from tests.test_queue import ME, Clock, asked, hand, kinds, waiting
+
+UNDECIDED = "ACME-2: decision item Send receipts by email is not decided"
+WRITING = "ACME-1: its draft is being written"
+STOPPED = (hand("ACME-1", "failed", None),)
+WORKING = (hand("ACME-1", "working", "busy"),)
+
+
+def lines(store: FakeStore, me: str) -> list[list[str]]:
+    feature = load(store)
+    found = feature_items.items(
+        store, "ACME", feature, Fleet([], ""), ({}, {}), frozenset(), frozenset(), crew.role(feature, me)
+    )
+    return [item.lines for item in found]
+
+
+def test_an_open_decision_item_reaches_every_crew_member():
+    store = owned()
+    joined(store, BEA)
+    expect(store, "s2", "receipts", "Send receipts by email")
+    assert features.replanning(load(store))
+    assert [lines(store, who) for who in (ME, BEA, CY)] == [[[UNDECIDED]], [[UNDECIDED]], []]
+
+
+def test_the_approval_item_reaches_every_crew_member():
+    store = owned()
+    joined(store, BEA)
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed(store)
+    assert [lines(store, who) for who in (ME, BEA, CY)] == [[[queue.REAPPROVE]], [[queue.REAPPROVE]], []]
+
+
+def test_a_feature_with_no_owner_gives_everyone_its_approval_item():
+    store = owned(lead=None)
+    store.set_issue_text("s2", "Receipts by email", "Outcome: a receipt is sent.")
+    reviewed(store)
+    assert lines(store, CY) == lines(store, ME) == [[queue.REAPPROVE]]
+
+
+def test_the_planning_item_ages_from_the_clock():
+    store = setup()
+    started(store, "2026-11-30T09:15:00Z")
+    feature = load(store)
+    found = feature_items.items(store, "ACME", feature, Fleet([], ""), ({}, {}), frozenset(), frozenset(), crew.PLANS)
+    [planning] = [i for i in found if i.kind == "planning"]
+    assert planning.at == "2026-11-30T09:15:00Z"
+
+
+def drafting(*refs: str, unsaved: tuple[str, ...] = ()) -> FakeStore:
+    store = setup(FakeStore(now=Clock()), unsaved)
+    reviewed(store)
+    for story in ("s1", "s2"):
+        mapped(store, story)
+        store.assign(story, ME)
+    for story in refs:
+        held = features.story(store, load(store), f"ACME-{story[1:]}")
+        store.put_record(story, asks.hand_start(held, store.records(story), queue.DRAFT_HAND))
+    return store
+
+
+def planning_lines(found: list[queue.Item]) -> list[str]:
+    return [line for i in found if i.kind == "planning" for line in i.lines]
+
+
+def test_a_planning_item_that_only_waits_on_a_draft_hand_tops_the_queue_while_the_hand_works():
+    found = waiting(drafting("s1"), sessions=WORKING)
+    assert kinds(found) == [("planning", 3, "Alpha")]
+    assert planning_lines(found) == [WRITING]
+
+
+def test_a_stalled_draft_hand_tops_the_planning_item_that_waits_on_it():
+    found = waiting(drafting("s1"), sessions=STOPPED)
+    assert [i.kind for i in found] == [stalls.STALLED, "planning"]
+    assert found[0].next == ["decide context stalled ACME-1"]
+    assert planning_lines(found) == ["ACME-1: its draft waits on its stalled item"]
+
+
+def test_a_draft_hands_question_tops_the_planning_item_that_waits_on_it():
+    store = drafting("s1")
+    asked(store, "s1")
+    found = waiting(store, sessions=WORKING)
+    assert [i.kind for i in found] == [asks.ANSWER, "planning"]
+    assert planning_lines(found) == ["ACME-1: its draft waits on its question item"]
+
+
+def test_a_stalled_draft_hand_behind_another_drafting_story_still_tops_the_planning_item():
+    found = waiting(drafting("s1", "s2"), sessions=(*STOPPED, hand("ACME-2", "working", "busy")))
+    assert [i.kind for i in found] == [stalls.STALLED, "planning"]
+    assert "ACME-1: its draft waits on its stalled item" in planning_lines(found)
+
+
+def test_a_planning_gap_the_person_can_act_on_still_ranks_above_a_stalled_draft_hand():
+    found = waiting(drafting("s1", unsaved=("Invariants",)), sessions=STOPPED)
+    assert [i.kind for i in found] == ["planning", stalls.STALLED]
+    assert planning_lines(found) == ["the Invariants section is not saved"]

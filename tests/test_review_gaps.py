@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import json
+
 from deckhand import asks, review, review_gaps
 from deckhand.records import Record
 from deckhand.review import RoundPlan
 from tests.test_review import done, findings, id_of, proceed_at, raw
+
+
+def feature_gaps(records: list[Record], at: str) -> list[review_gaps.Gap]:
+    return review_gaps.outcome_gaps(review_gaps.outcome("p1", records), at, "p1")
 
 
 def test_a_delivery_finding_without_a_person_decision_is_undecided():
@@ -47,9 +53,9 @@ def test_feature_gaps_need_the_current_target_at_any_count():
     def feature(n: int, target: str) -> Record:
         return review.round_record("p1", "feature", RoundPlan(n, n > 1, ""), target, [])
 
-    assert review_gaps.feature_gaps("p1", [feature(1, "h1")], "h1", "p1") == []
+    assert feature_gaps([feature(1, "h1")], "h1") == []
     capped = [feature(n, f"h{n}") for n in (1, 2, 3)]
-    [gap] = review_gaps.feature_gaps("p1", capped, "h4", "p1")
+    [gap] = feature_gaps(capped, "h4")
     assert gap.hand == "the feature review has not reviewed the current contract and stories; run a feature round"
 
 
@@ -80,26 +86,26 @@ def test_a_feature_p2_that_changes_delivery_blocks_approval_until_decided():
     delivery = raw(changes_delivery=True)
     finding = id_of(delivery, "feature")
     records = [feature_round(1, "h1", delivery)]
-    [gap] = review_gaps.feature_gaps("p1", records, "h1", "p1")
+    [gap] = feature_gaps(records, "h1")
     assert gap.id == finding
     assert "feature-review apply resolve --propose-accept" in gap.hand
     proposal = asks.proposal_record(finding, records[0].version, "out of scope")
-    [waiting] = review_gaps.feature_gaps("p1", [*records, proposal], "h1", "p1")
+    [waiting] = feature_gaps([*records, proposal], "h1")
     assert waiting.person == f"finding {finding} changes what the feature delivers; decide it"
     assert waiting.hand == f"{finding} waits for the person: decide context finding p1 --finding {finding}"
     decline = Record(review.DECISION, finding, "h1", "person:pat", {"answer": review.DECLINE})
-    assert review_gaps.feature_gaps("p1", [*records, proposal, decline], "h1", "p1") == []
+    assert feature_gaps([*records, proposal, decline], "h1") == []
 
 
 def test_a_feature_p1_proceeded_at_the_cap_no_longer_blocks():
     p1 = raw(severity="P1")
     rounds = [feature_round(n, f"h{n}", p1) for n in (1, 2, 3)]
-    [capped] = review_gaps.feature_gaps("p1", rounds, "h3", "p1")
+    [capped] = feature_gaps(rounds, "h3")
     assert capped.id == id_of(p1, "feature")
     assert capped.hand.endswith("decide context review-cap p1 --stage feature")
     assert capped.person == f"the feature review holds an open P1 {capped.id}: {p1['summary']}"
     records = [*rounds, proceed_at(rounds[-1])]
-    assert review_gaps.feature_gaps("p1", records, "h3", "p1") == []
+    assert feature_gaps(records, "h3") == []
     prefix = "p1:feature"
     held, _ = review.counted(records, prefix)
     since = review.proceeded(records, prefix)
@@ -110,13 +116,13 @@ def test_a_feature_p1_proceeded_at_the_cap_no_longer_blocks():
 def test_an_open_feature_p1_tells_the_captain_to_fix_or_propose():
     p1 = raw(severity="P1")
     records = [feature_round(1, "h1", p1)]
-    [gap] = review_gaps.feature_gaps("p1", records, "h1", "p1")
+    [gap] = feature_gaps(records, "h1")
     assert gap.hand.endswith(f"feature-review apply resolve --propose-decline {gap.id} --reason TEXT")
     proposal = asks.proposal_record(gap.id, records[0].version, "out of scope")
-    [waiting] = review_gaps.feature_gaps("p1", [*records, proposal], "h1", "p1")
+    [waiting] = feature_gaps([*records, proposal], "h1")
     assert waiting.hand.endswith(f"decide context finding p1 --finding {gap.id}")
     decline = Record(review.DECISION, gap.id, "h1", "person:pat", {"answer": review.DECLINE})
-    assert review_gaps.feature_gaps("p1", [*records, proposal, decline], "h1", "p1") == []
+    assert feature_gaps([*records, proposal, decline], "h1") == []
 
 
 def test_a_feature_p1_the_person_kept_is_only_fixed():
@@ -125,12 +131,28 @@ def test_a_feature_p1_the_person_kept_is_only_fixed():
     finding = id_of(p1, "feature")
     proposal = asks.proposal_record(finding, records[0].version, "out of scope")
     kept = Record(review.DECISION, finding, "h1", "person:pat", {"answer": review.ACCEPT})
-    [gap] = review_gaps.feature_gaps("p1", [*records, proposal, kept], "h1", "p1")
+    [gap] = feature_gaps([*records, proposal, kept], "h1")
     assert gap.hand == f"{gap.person}; fix it and review again"
 
 
 def test_feature_gap_person_text_names_no_action_for_the_person():
     old = review.round_record("p1", "feature", RoundPlan(1, False, ""), "h0", [])
-    [gap] = review_gaps.feature_gaps("p1", [old], "h1", "p1")
+    [gap] = feature_gaps([old], "h1")
     assert gap.person == "the feature review has not reviewed the current contract and stories; a feature review is due"
     assert gap.hand.endswith("run a feature round")
+
+
+def test_an_outcome_reads_back_from_its_data_and_a_mistyped_one_reads_as_nothing():
+    p1 = raw(severity="P1", changes_delivery=True)
+    records = [
+        review.round_record(
+            "p1", "feature", RoundPlan(1, False, ""), "h1", review.parse_findings(f"[{json.dumps(p1)}]")
+        )
+    ]
+    found = review_gaps.outcome("p1", records)
+    assert review_gaps.Outcome.read(found.data()) == found
+    assert [gap.person for gap in review_gaps.outcome_gaps(found, "h1", "p1")] == [
+        f"{review_gaps.OPEN_P1} {found.p1[0].id}: {p1['summary']}"
+    ]
+    assert review_gaps.Outcome.read(found.data() | {"capped": "yes"}) is None
+    assert review_gaps.Outcome.read({"reviewed": "h1"}) is None

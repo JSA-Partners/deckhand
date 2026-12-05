@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from deckhand import launch, planning, versions
+from deckhand import launch, planning, review, sections, versions
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.store import Store
@@ -54,7 +54,7 @@ def plain(text: str) -> str:
 def _answered(records: list[Record]) -> list[dict]:
     latest: dict[str, Record] = {}
     for record in records:
-        if record.kind == "decision-item":
+        if record.kind == "decision-item" and record.author.startswith(review.PERSON):
             latest[record.subject] = record
     return [
         {
@@ -91,7 +91,7 @@ def text(spec: Spec) -> str:
     after_merge = "\n".join(f"- {item}" for item in spec.after_merge) or "none"
     return _blocks(
         [
-            ("After merge", after_merge),
+            ("After merge, in the development environment", after_merge),
             ("Contract", spec.contract),
             ("Decisions", decisions),
             ("Examples", spec.examples),
@@ -103,7 +103,8 @@ def text(spec: Spec) -> str:
 
 
 def planning_text(store: Store, feature: Feature, names: tuple[str, ...]) -> str:
-    return _blocks([(name, planning.section(store, feature, name)) for name in names])
+    shown = [(name, planning.section(store, feature, name)) for name in names]
+    return _blocks([(name, None if body is None else sections.markdown(body)) for name, body in shown])
 
 
 def pointer(ref: str) -> str:

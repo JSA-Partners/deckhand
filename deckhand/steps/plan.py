@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 
-from deckhand import approval, features, inputs, planning, spec, spikes
+from deckhand import answers, approval, claims, crew, features, inputs, planning, sections, spec, spikes, timebox
 from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
 from deckhand.store.open import Stores
 
 USAGE = (
-    "plan takes [--team-key KEY] on both verbs, --json on context only; context [SECTION],"
+    "plan takes [--team-key KEY] [--project ID] on both verbs, --json on context only; context [SECTION],"
     " spike KEY, approval, apply SECTION --file PATH [--drafted]"
 )
 
@@ -19,7 +19,7 @@ def _parse(args: list[str]) -> dict:
     for arg in rest:
         if arg in ("--json", "--drafted"):
             found[arg[2:]] = True
-        elif arg in ("--team-key", "--file"):
+        elif arg in ("--team-key", "--project", "--file"):
             found[arg[2:].replace("-", "_")] = next(rest, "")
         elif arg.startswith("--"):
             raise Refusal(f"unknown argument {arg}; {USAGE}")
@@ -31,16 +31,16 @@ def _parse(args: list[str]) -> dict:
 @register("plan")
 class Plan:
     def __init__(self, store: Store | None = None) -> None:
-        self._stores = Stores(app=store)
+        self._stores = Stores(app=store, person=store)
 
     def _store_for_run(self) -> Store:
         return self._stores("app")
 
     def _feature(self, store: Store, parsed: dict) -> features.Feature:
-        feature = features.open_feature(store, team_key(parsed))
-        if feature is None:
-            raise Refusal("no feature is open")
-        return feature
+        me = claims.here(self._stores.person)
+        if parsed["words"][:1] == ["spike"] and len(parsed["words"]) == 2 and not parsed.get("project"):
+            return spikes.feature_of(store, team_key(parsed), me, parsed["words"][1])
+        return crew.planned(store, team_key(parsed), me, parsed.get("project", ""))
 
     def context(self, args: list[str]) -> None:
         parsed = _parse(args)
@@ -63,14 +63,20 @@ class Plan:
         if words:
             name = words[0]
             text = planning.section(store, feature, name)
+            shape = sections.SHAPES.get(name)
             if parsed["json"]:
-                print(json.dumps({"section": name, "text": text}, indent=2))
-            else:
-                print(text if text is not None else f"the {name} section is empty")
+                print(json.dumps({"section": name, "text": text} | ({"shape": shape} if shape else {}), indent=2))
+                return
+            print(text if text is not None else f"the {name} section is empty")
+            if shape:
+                print(f"{name}: a JSON object with these fields")
+                for field, meaning in shape.items():
+                    print(f"  {field}: {meaning}")
             return
         saved = {name: planning.section(store, feature, name) is not None for name in planning.SECTIONS}
         following = planning.next_section(store, feature)
-        titles = {key: d["title"] for key, d in answered_spikes.items()}
+        unread = sections.unread(store, feature)
+        titles = {key: d["title"] + (", unread" if key in unread else "") for key, d in answered_spikes.items()}
         if parsed["json"]:
             print(json.dumps({"sections": saved, "next": following, "spikes": titles}, indent=2))
             return
@@ -89,5 +95,13 @@ class Plan:
         name = parsed["words"][0]
         body = inputs.read(parsed["file"], "--file", USAGE)
         store = self._store_for_run()
-        planning.save_section(store, self._feature(store, parsed), name, body, parsed["drafted"])
+        feature = self._feature(store, parsed)
+        if name in sections.STRUCTURED:
+            project = feature.project["id"]
+            answered = {k for d in spikes.answered(store, feature) if (k := spikes.key_of(project, d))}
+            waiting = spikes.keys(answers.state_dir(), project) - answered
+            running = waiting - timebox.stopped(timebox.held())
+            held = sections.parse(name, body, waiting | answered, running)
+            body = sections.render(name, sections.stamped(store, feature, held) if name == "Facts" else held)
+        planning.save_section(store, feature, name, body, parsed["drafted"])
         print(f"done: saved {name}")

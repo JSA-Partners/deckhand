@@ -5,14 +5,15 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import date
 from pathlib import Path
-from typing import IO, Protocol
+from typing import IO
 
 from deckhand import (
+    __version__,
     acts,
     answers,
     budget,
+    claiming,
     config,
     features,
     fleet,
@@ -22,24 +23,31 @@ from deckhand import (
     reading,
     shown,
     spikes,
+    startable,
     status,
+    timebox,
+    upgrade,
+    wakes,
     watch,
 )
-from deckhand.actions import Action, Adopt, Attach, Launch, Leave, Post, PutDocument, Resume, Stop
+from deckhand.actions import CheckFloor, Launch, Remove, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines, Stories
 from deckhand.linker import Linked
+from deckhand.poller import Polled
 from deckhand.reading import Reading
-from deckhand.reconcile import Facts, reconcile
+from deckhand.reconcile import Facts, mirrors_due, reconcile
 from deckhand.records import Record, epoch, iso
 from deckhand.step import Refusal
 from deckhand.store.state import HEARTBEAT, SLEEP_GAP, HandRow, LocalState
-from deckhand.worker import problem
+from deckhand.worker import Works, problem
 
 FLEET_EVERY, LINEAR_EVERY, RECONCILE_EVERY, HEARTBEAT_EVERY = 5.0, 60.0, 1.0, 5.0
 LOCK = "engine.lock"
+STDERR = "engine.stderr"
 READING = "reading Linear"
 HOLDS = Launch | Resume | Stop
+SESSIONS = Launch | Resume | Stop | Remove
 
 
 def lock(state_dir: Path) -> IO[str] | None:
@@ -56,37 +64,16 @@ def lock(state_dir: Path) -> IO[str] | None:
     return handle
 
 
-class Polled[T](Protocol):
-    def latest(self) -> T | None: ...
-
-    def began(self) -> float | None: ...
-
-    def poke(self) -> None: ...
-
-    def stop(self) -> None: ...
-
-
-class Works(Protocol):
-    def submit(self, action: Action) -> None: ...
-
-    def busy(self) -> frozenset[str]: ...
-
-    def results(self) -> list[tuple[Action, str | None]]: ...
-
-    def stop(self) -> None: ...
-
-    def working(self) -> bool: ...
-
-
 def _stories(facts: Facts) -> Stories | None:
     found = facts.reading
-    if found is None or found.feature is None or found.me is None:
+    if found is None or not found.held or found.me is None:
         return None
-    live = found.feature.live
+    live = [s for feature in found.held for s in feature.live]
     names = {s["id"]: fleet.hand_name(s["identifier"]) for s in live}
-    finished = frozenset(names[s["id"]] for s in live if s["state"] in features.FINISHED)
+    finished = frozenset(names[s["id"]] for s in live if features.finished(s))
     mine = frozenset(names[s["id"]] for s in live if s["assignee"] in (None, found.me))
-    return Stories(finished, mine, frozenset(names.values()) | frozenset(facts.hands))
+    owing = frozenset(names[s["id"]] for feature in found.held for s in startable.owing(feature, found.me))
+    return Stories(finished, mine, frozenset(names.values()) | frozenset(facts.hands), owing)
 
 
 class Engine:
@@ -98,22 +85,23 @@ class Engine:
         linear: Polled[Linked],
         worker: Works,
         clock: Callable[[], float] = time.time,
-        today: Callable[[], date] = date.today,
         pid: int | None = None,
         runner: git.Runner = git.run,
     ) -> None:
         self._state, self._fleets, self._linear, self._worker = state, fleets, linear, worker
         self._clock, self._pid = clock, pid if pid is not None else os.getpid()
         self._runner = runner
+        self._first, self._legacy = upgrade.start(state, self._iso(clock()), runner)
         self._woke = clock()
         self._slept: float | None = None
         self._ticked: float | None = None
         self._beat = self._reconciled = float("-inf")
         self._newest: Linked | None = None
+        self._newer: str | None = None
         self._good: Linked | None = None
         self._reading: reading.Reading | None = None
         self._lines = Lines()
-        self._shown = shown.Shown(team, state, self._lines, today)
+        self._shown = shown.Shown(team, state, self._lines)
         self._settling: dict[str, tuple[float, bool]] = {}
         self._holding: set[str] = set()
         self._poked_for = 0.0
@@ -124,8 +112,10 @@ class Engine:
 
     def tick(self) -> None:
         now = self._clock()
-        woke, self._ticked = self._ticked is not None and now - self._ticked > SLEEP_GAP, now
-        if woke:
+        gap, self._ticked = (now - self._ticked if self._ticked is not None else 0.0), now
+        if gap < -SLEEP_GAP:
+            self._rewind(now)
+        if abs(gap) > SLEEP_GAP:
             self._woke = self._slept = now
             self.refresh()
             self._heartbeat(now)
@@ -139,34 +129,45 @@ class Engine:
         else:
             self._lines.clear("state")
 
+    # A clock stepped back leaves each mark in the future, holding its gate shut until the clock catches up.
+    def _rewind(self, now: float) -> None:
+        self._beat = self._reconciled = self._turn_poked = float("-inf")
+        self._settling = {name: (now, holds) for name, (_, holds) in self._settling.items()}
+        self._lines.rewind(now)
+
     def _step(self, now: float) -> None:
         changed = self._state.changed()
-        self._budget = budget.kept(self._state)
+        self._budget = budget.held(self._state, now)
         hands = self._state.hands()
-        self._shown.limit(self._limit(now))
         # Any link landing after a wake counts, a budget-gated one included; read first so it matches the link taken.
         answered = self._linear.began()
         linked = self._take_link(now)
         self._poke_on_turn_end(hands, now)
         busy = self._collect(now)
+        if self._lines.recheck(now) and CheckFloor().name not in busy:
+            self._worker.submit(CheckFloor())
+        self._shown.engine(self._limit(now))
         read, good = self._fleets.latest(), self._good
         if read is None or good is None or good.stores is None:
             return
+        read = fleet.claimed(read, hands, good.local.operator)
         due = now - self._reconciled >= RECONCILE_EVERY
         self._idle = idle.idle(read, hands, self._state.pending(), now, self._woke)
+        read = self._shown.stamp(read, self._idle)
         fresh = self._fresh_records(good) if due else None
         if fresh is not None:
             self._keep_records(fresh)
         now_facts = self._facts(now, read, hands, busy)
         # Reconcile before the snapshot, so a stop decided this tick already holds its story's stalled item.
         began = self._fleets.began()
-        linked_since = self._slept is None or (answered is not None and answered > self._slept)
-        if due and began is not None and began > self._woke and linked_since and self._reading is not None:
+        # A read that began past now did so before the clock stepped back, so it is no read since the wake.
+        linked_since = self._slept is None or (answered is not None and self._slept < answered <= now)
+        if due and began is not None and self._woke < began <= now and linked_since and self._reading is not None:
             self._reconciled = now
             self._reconcile(good, now_facts)
         quiet, slots, resuming = shown.held(now_facts, frozenset(self._holding | self._settled()))
         if changed or linked or fresh is not None or self._shown.moved(read, quiet, self._idle, slots):
-            stale = self._iso(now) if self._newest is not None and self._newest.error else None
+            stale = (self._iso(now), self._newest.code) if self._newest is not None and self._newest.error else None
             found = self._shown.read(good, read, hands, self._idle, quiet, (slots, resuming), self._limit(now), stale)
             if found is not None:
                 self._reading = self._held(found, good)
@@ -184,11 +185,11 @@ class Engine:
         newest = self._linear.latest()
         if newest is None or newest is self._newest:
             return False
-        self._newest = newest
+        self._newest, self._newer = newest, upgrade.newer(upgrade.ROOT, __version__)
         if not newest.error:
             self._good, self._reading = newest, self._held(newest.reading, newest)
             return True
-        self._shown.stale(self._iso(now))
+        self._shown.stale(self._iso(now), newest.code)
         return False
 
     def _limit(self, now: float) -> str | None:
@@ -209,7 +210,7 @@ class Engine:
             if isinstance(action, HOLDS):
                 self._holding.discard(action.name)
             self._lines.heard(action, line, now)
-            if not isinstance(action, Post | Adopt | Leave | Attach | PutDocument):
+            if isinstance(action, SESSIONS):
                 self._settling[action.name] = (now, isinstance(action, HOLDS))
                 self._fleets.poke()
         began = self._fleets.began()
@@ -232,18 +233,22 @@ class Engine:
             cap=local.slot_cap,
             busy=busy,
             holds=frozenset(self._holding | self._settled()),
-            failed=self._lines.failed(),
+            backoff=self._lines.backoff(),
             clones=local.clones,
             policies=good.policies if good is not None else {},
             unheard=acts.unheard(self._state),
             labels=good.labels if good is not None else {},
-            contract=good.contract if good is not None else "",
+            contracts=good.contracts if good is not None else {},
             configured=good is not None and good.configured,
             idle=self._idle,
             readable=self._newest is not None and not self._newest.error and not self._budget.limited(now),
-            posted=self._state.posted(),
+            posted=self._state.posted(hands),
             mirrored=self._mirrored(),
             asked=_asked(self._reading),
+            prompted=self._state.keyed(wakes.PROMPTED),
+            boxes=timebox.read(self._state),
+            launching=claiming.launching(self._state),
+            outbox=good.stores("app").waiting() if good is not None and good.stores is not None else 0,
         )
 
     def _mirrored(self) -> dict[str, str]:
@@ -251,13 +256,15 @@ class Engine:
 
     def _held(self, found: Reading | None, good: Linked) -> Reading | None:
         before = self._reading
-        if found is None or before is None or good.stores is None:
+        if found is None or before is None or good.stores is None or found.me is None:
             return found
         try:
-            kept = mirror.leaving(before.held, found.held, good.stores("app").records, self._mirrored())
+            kept = mirror.leaving(
+                [*before.held, *before.leaving], found.held, good.stores("app").records, self._mirrored(), found.me
+            )
         except Refusal:
             return found
-        return replace(found, chores=[*found.chores, *kept]) if kept else found
+        return replace(found, leaving=kept) if kept else found
 
     def _fresh_records(self, good: Linked) -> dict[str, list[Record]] | None:
         held = self._reading.held if self._reading is not None else []
@@ -265,7 +272,9 @@ class Engine:
         if not stories or good.stores is None:
             return None
         try:
-            fresh = {s["id"]: good.stores("app").records(s["id"]) for s in stories}
+            app = good.stores("app")
+            read = [features.refreshed(f, {s["id"]: app.records(s["id"]) for s in f.stories}) for f in held]
+            fresh = {id: found for f in read for id, found in f.records.items()}
         except Refusal:
             return None
         kept = {s["id"]: feature.records.get(s["id"], []) for feature in held for s in feature.stories}
@@ -276,21 +285,22 @@ class Engine:
         held = self._reading
         if held is None:
             return
-        feature = replace(held.feature, records=fresh) if held.feature is not None else None
-        self._reading = replace(held, feature=feature, chores=[replace(f, records=fresh) for f in held.chores])
+        self._reading = held.mapped(lambda feature: features.refreshed(feature, fresh))
 
     def _reconcile(self, good: Linked, facts: Facts) -> None:
         assert good.stores is not None
         store = good.stores("app")
         try:
+            self._reading = upgrade.settle(store, self._reading, self._first)
+            facts = replace(facts, reading=self._reading)
             found = reconcile(facts, store)
         except (LinearError, Refusal) as error:
             self._lines.say("reconcile", f"cannot reconcile: {problem(error)}")
             return
         self._lines.clear("reconcile")
-        self._lines.settle(facts.read, _stories(facts))
+        self._lines.settle(facts.read, _stories(facts), facts.outbox, facts.now, mirrors_due(facts))
         for action in found:
-            if self._lines.backing_off(action, facts.now):
+            if self._lines.backing_off(action, facts.now) or (self._newer and isinstance(action, Launch | Resume)):
                 continue
             if isinstance(action, HOLDS):
                 self._holding.add(action.name)
@@ -301,7 +311,13 @@ class Engine:
         self._fleets.poke()
         self._linear.poke()
 
+    # A deaf captain asks the person nothing, so it comes before any line the engine retries on its own.
     def note(self) -> str:
+        deaf = watch.deaf(self._fleets.latest(), watch.heard(self._state), self._clock(), self._woke)
+        restart = upgrade.RESTART.format(new=self._newer, old=__version__) if self._newer else ""
+        return "; ".join(line for line in (watch.DEAF if deaf else "", restart, self._note(), *self._legacy) if line)
+
+    def _note(self) -> str:
         newest = self._newest
         paused = budget.phrase(self._budget, self._clock())
         if paused:
@@ -310,8 +326,6 @@ class Engine:
             return READING
         if self._lines.newest():
             return self._lines.newest()
-        if watch.deaf(self._fleets.latest(), watch.heard(self._state), self._clock(), self._woke):
-            return watch.DEAF
         if self._reading is not None and self._reading.facts.get("cycle"):
             return status.cycle_line(self._reading.facts["cycle"])
         if newest is not None and newest.error:
@@ -330,7 +344,7 @@ class Engine:
         said: list[str] = []
         try:
             self._worker.stop()
-            read = fleet.sessions(runner)
+            read = fleet.read_with(runner, self._state.hands())
             if read.note:
                 said = [f"cannot stop the hands: {read.note}"]
             else:

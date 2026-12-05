@@ -5,7 +5,7 @@ import os
 import pkgutil
 import sys
 
-from deckhand import config, steps
+from deckhand import config, crew, process, steps
 from deckhand.git import GitError
 from deckhand.linear.client import LinearError
 from deckhand.step import REGISTRY, VERBS, Refusal, hand_may_apply, hand_role
@@ -30,9 +30,21 @@ def _sandboxed() -> bool:
     return False
 
 
+def _silence_stdout() -> None:
+    try:
+        process.point(sys.stdout.fileno(), os.devnull)
+    except (OSError, ValueError):
+        pass
+
+
 def main(argv: list[str]) -> int:
     try:
         return _main(argv)
+    except KeyboardInterrupt:
+        return 130
+    except BrokenPipeError:
+        _silence_stdout()
+        return 0
     finally:
         store_open.flush()
 
@@ -62,12 +74,19 @@ def _main(argv: list[str]) -> int:
     if verb == "context":
         try:
             getattr(command, verb)(args)
+        except crew.Unpicked as unpicked:
+            print(f"deckhand: {argv[0]} context: {crew.MANY}")
+            for name, id in unpicked.open:
+                print(f"open: {name} {id}")
+            print(crew.PASS_PROJECT)
         except Refusal as refusal:
             print(f"deckhand: {argv[0]} context: {refusal.rule}")
         except GitError as error:
             print(f"deckhand: {argv[0]} context: {error.command} failed (exit {error.code}): {error.stderr_tail}")
         except LinearError as error:
             print(f"deckhand: {argv[0]} context could not be read: {error.code}: {error.message}")
+        except BrokenPipeError:
+            raise
         except Exception as problem:
             print(f"deckhand: {argv[0]} context could not be read: {type(problem).__name__}")
         return 0
@@ -82,6 +101,8 @@ def _main(argv: list[str]) -> int:
     except GitError as error:
         print(f"deckhand: {argv[0]} failed (exit {error.code}): {error.stderr_tail}", file=sys.stderr)
         return 1
+    except BrokenPipeError:
+        raise
     except Exception as problem:
         print(f"deckhand: {argv[0]} apply failed: {type(problem).__name__}", file=sys.stderr)
         return 1

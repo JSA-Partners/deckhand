@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply session"
+            "command": "[ -n \"$DECKHAND_ROLE\" ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply session"
           }
         ]
       }
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply permission"
+            "command": "[ -n \"$DECKHAND_ROLE\" ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply permission"
           }
         ]
       }
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply permission"
+            "command": "[ -n \"$DECKHAND_ROLE\" ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply permission"
           }
         ]
       }
@@ -60,6 +60,29 @@
           {
             "type": "command",
             "command": "[ \"$DECKHAND_ROLE\" = captain ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply bash || exit 2"
+          },
+          {
+            "type": "command",
+            "command": "[ \"$DECKHAND_ROLE\" = hand ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply bash || exit 0"
+          }
+        ]
+      },
+      {
+        "matcher": "WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$DECKHAND_ROLE\" = hand ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply fetch || exit 2"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$DECKHAND_ROLE\" = hand ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply start >/dev/null 2>&1; exit 0"
           }
         ]
       }
@@ -69,7 +92,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop"
+            "command": "[ -n \"$DECKHAND_ROLE\" ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop >/dev/null 2>&1; exit 0"
           }
         ]
       }
@@ -79,7 +102,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop"
+            "command": "[ -n \"$DECKHAND_ROLE\" ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop >/dev/null 2>&1; exit 0"
           }
         ]
       }

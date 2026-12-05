@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from deckhand import asks, features, implplan, ops, order, review, signoff, versions
+from deckhand import asks, features, implplan, ops, review, signoff, versions
 from deckhand.records import HAND, Record, content_hash
 from deckhand.store import Store
 
@@ -66,8 +66,9 @@ def _unsettled(records: list[Record], story: str) -> int:
     return sum(not settled(after_status(records, story, n, text)[0]) for n, text in items)
 
 
+# A chore is due only once its story merged, so an unmerged story's planned items count for nothing yet.
 def unsettled(feature: features.Feature) -> int:
-    return sum(_unsettled(feature.records.get(s["id"], []), s["id"]) for s in feature.live)
+    return sum(_unsettled(feature.records.get(s["id"], []), s["id"]) for s in feature.live if features.done(s))
 
 
 def open_in(feature: features.Feature) -> bool:
@@ -86,9 +87,19 @@ def elsewhere(store: Store, team: str, seen: set[str], alive: frozenset[str] = f
     if not candidates:
         return []
     live = [i for i in store.issues(candidates) if i["team"] == team and i["state"] not in features.DROPPED]
-    owning = {issue["project"] for issue in live}
-    held = sorted((p for p in features.team_features(store, team) if p["id"] in owning), key=lambda p: p["id"])
-    return [features.load(store, p) for p in held]
+    by_project: dict[str, list[dict]] = {}
+    for issue in live:
+        by_project.setdefault(issue["project"], []).append(issue)
+    if not by_project:
+        return []
+    held = features.started_features(store, team, by_project)
+    projects = sorted((p for p in held if p["id"] in by_project), key=lambda p: p["id"])
+    return [_held(store, p, by_project[p["id"]]) for p in projects]
+
+
+def _held(store: Store, project: dict, stories: list[dict]) -> features.Feature:
+    stories, held = features.read_stories(store, stories)
+    return features.Feature(project, stories, held, shared=features.feature_records(list(held.values())))
 
 
 def after_merge_queue(held: list[features.Feature], me: str) -> list[tuple[dict, int, str, str, str]]:
@@ -106,7 +117,7 @@ def finished(story: dict, records: list[Record], start: Record) -> bool:
 
     if start.data.get("kind") == queue.DRAFT_HAND and any(r.kind == queue.DRAFT and r.at >= start.at for r in records):
         return True
-    if story["state"] != order.DONE:
+    if not features.done(story):
         return False
     chores = after_items(records, story["id"])
     statuses = [after_status(records, story["id"], n, text)[0] for n, text in enumerate(chores, start=1)]
@@ -134,6 +145,12 @@ def story_name(text: str) -> str:
     room = NAME_CAP - len("...")
     head, space, _ = name[: room + 1].rpartition(" ")
     return (head if space and len(head) > len("Chore:") else name[:room]) + "..."
+
+
+def unmake_story(store: Store, team: str, story: dict, n: int) -> None:
+    id = ops.create_id(f"{team}:chore:{story['id']}:{n}", features.PURPOSE)
+    if store.project(id) is not None and not store.project_issues(id):
+        store.delete_project(id)
 
 
 def make_story(store: Store, team: str, story: dict, n: int, text: str, why: str) -> str:

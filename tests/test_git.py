@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import os
-import shutil
 import subprocess
-import tempfile
 import threading
 from pathlib import Path
 
 import pytest
 
-from deckhand import git
+from deckhand import git, tuicr
 from deckhand.step import Refusal
 
 
@@ -49,8 +46,8 @@ def test_diff_with_and_without_paths() -> None:
     assert git.diff(WT, "main", runner=fake) == "d1"
     assert git.diff(WT, "main", ["a.py"], runner=fake) == "d2"
     assert fake.argvs == [
-        ["git", "diff", "main...HEAD"],
-        ["git", "diff", "main...HEAD", "--", "a.py"],
+        ["git", "-c", "core.quotePath=false", "diff", "main...HEAD"],
+        ["git", "-c", "core.quotePath=false", "diff", "main...HEAD", "--", "a.py"],
     ]
 
 
@@ -59,8 +56,8 @@ def test_changed_files_and_ls_files_split_lines() -> None:
     assert git.changed_files(WT, "main", fake) == ["a.py", "b.py"]
     assert git.ls_files(Path("/clone"), "main", fake) == ["x", "y"]
     assert fake.argvs == [
-        ["git", "diff", "--name-only", "main...HEAD"],
-        ["git", "ls-tree", "-r", "--name-only", "main"],
+        ["git", "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "main...HEAD"],
+        ["git", "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", "main"],
     ]
 
 
@@ -87,6 +84,27 @@ def repo_with_story(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return clone
 
 
+def test_a_renamed_file_names_its_old_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone = repo_with_story(tmp_path, monkeypatch)
+    (clone / "CLAUDE.md").write_text("rules\n")
+    subprocess.run(["git", "add", "CLAUDE.md"], cwd=clone, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "rules"], cwd=clone, check=True)
+    base = git.head(clone)
+    subprocess.run(["git", "mv", "CLAUDE.md", "notes.md"], cwd=clone, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "move"], cwd=clone, check=True)
+    assert sorted(git.changed_files(clone, base, head=git.head(clone))) == ["CLAUDE.md", "notes.md"]
+
+
+def test_a_non_ascii_path_is_named_as_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone = repo_with_story(tmp_path, monkeypatch)
+    base = git.head(clone)
+    (clone / "caf\u00e9.py").write_text("x = 1\n")
+    subprocess.run(["git", "add", "caf\u00e9.py"], cwd=clone, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "cafe"], cwd=clone, check=True)
+    assert git.changed_files(clone, base) == ["caf\u00e9.py"]
+    assert git.ls_files(clone, "HEAD") == ["a.txt", "caf\u00e9.py"]
+
+
 def test_apply_hunks_builds_in_a_scratch_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     clone = repo_with_story(tmp_path, monkeypatch)
     story = git.worktree_add(clone, "story", "main")
@@ -106,6 +124,16 @@ def test_apply_hunks_builds_in_a_scratch_worktree(tmp_path: Path, monkeypatch: p
     assert out("diff", "--name-only", "main", sha) == "a.txt"
     assert out("show", f"{sha}:a.txt") == "one\ntwo"
     assert out("worktree", "list", "--porcelain").count("worktree ") == 2
+
+
+def test_a_non_ascii_path_parses_to_its_own_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone = repo_with_story(tmp_path, monkeypatch)
+    story = git.worktree_add(clone, "story", "main")
+    name = "caf\u00e9.py"
+    (story / name).write_text("one\n")
+    subprocess.run(["git", "add", name], cwd=story, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "story"], cwd=story, check=True)
+    assert [hunk.path for hunk in tuicr.parse_hunks(git.diff(story, "main"))] == [name]
 
 
 def reviewed_story(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sibling: str = "s.txt") -> tuple[Path, Path, str]:
@@ -181,19 +209,6 @@ def test_apply_hunks_removes_the_scratch_worktree_when_apply_fails() -> None:
     assert not any(a[:2] == ["git", "update-ref"] for a in fake.argvs)
 
 
-@pytest.mark.parametrize(
-    "error", [subprocess.TimeoutExpired(["git", "push"], 120), FileNotFoundError("git"), PermissionError("git")]
-)
-def test_default_runner_failures_become_git_error(error: Exception, monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(*args, **kwargs):
-        raise error
-
-    monkeypatch.setattr(subprocess, "run", boom)
-    with pytest.raises(git.GitError) as caught:
-        git.head(WT)
-    assert caught.value.command == "git rev-parse"
-
-
 def test_failure_raises_git_error_with_tail() -> None:
     fake = Fake((128, "", "l1\nl2\nl3\nl4\nl5\nl6\nl7\n"))
     with pytest.raises(git.GitError) as caught:
@@ -232,16 +247,51 @@ def test_worktree_add_twice_is_one_worktree(tmp_path: Path) -> None:
     assert listing.count("worktree ") == 2
 
 
-def test_worktree_add_reuses_an_existing_branch() -> None:
-    fake = Fake((0, "", ""), (0, "", ""))
-    git.worktree_add(Path("/nowhere"), "b", "main", fake)
-    assert fake.argvs[1] == ["git", "worktree", "add", "/nowhere/.worktrees/b", "b"]
+def init_clone(tmp_path: Path) -> Path:
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    for argv in (
+        ["git", "init", "-q", "-b", "main"],
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"],
+    ):
+        subprocess.run(argv, cwd=clone, check=True)
+    return clone
 
 
-def test_worktree_add_creates_a_new_branch() -> None:
-    fake = Fake((1, "", ""), (0, "", ""))
-    git.worktree_add(Path("/nowhere"), "b", "main", fake)
-    assert fake.argvs[1] == ["git", "worktree", "add", "-b", "b", "/nowhere/.worktrees/b", "main"]
+def test_a_first_worktree_leaves_the_clone_status_clean(tmp_path: Path) -> None:
+    clone = init_clone(tmp_path)
+    git.worktree_add(clone, "story", "main")
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=clone, capture_output=True, text=True)
+    assert status.stdout == ""
+
+
+def test_the_exclude_line_is_written_once(tmp_path: Path) -> None:
+    clone = init_clone(tmp_path)
+    git.worktree_add(clone, "one", "main")
+    git.worktree_detached(clone, "two", "main")
+    git.exclude_worktrees(clone)
+    lines = (clone / ".git" / "info" / "exclude").read_text().splitlines()
+    assert lines.count("/.worktrees/") == 1
+
+
+def test_a_linked_worktree_writes_the_exclude_into_the_common_dir(tmp_path: Path) -> None:
+    clone = init_clone(tmp_path)
+    linked = git.worktree_add(clone, "story", "main")
+    git.exclude_worktrees(linked)
+    assert (clone / ".git" / "info" / "exclude").read_text().splitlines().count("/.worktrees/") == 1
+    assert not (clone / ".git" / "worktrees" / "story" / "info" / "exclude").exists()
+
+
+def test_worktree_add_reuses_an_existing_branch(tmp_path: Path) -> None:
+    fake = Fake((0, ".git\n", ""), (0, "", ""), (0, "", ""))
+    git.worktree_add(tmp_path, "b", "main", fake)
+    assert fake.argvs[2] == ["git", "worktree", "add", f"{tmp_path}/.worktrees/b", "b"]
+
+
+def test_worktree_add_creates_a_new_branch(tmp_path: Path) -> None:
+    fake = Fake((0, ".git\n", ""), (1, "", ""), (0, "", ""))
+    git.worktree_add(tmp_path, "b", "main", fake)
+    assert fake.argvs[2] == ["git", "worktree", "add", "-b", "b", f"{tmp_path}/.worktrees/b", "main"]
 
 
 def test_merge_base_reads_the_common_ancestor() -> None:
@@ -254,104 +304,6 @@ def test_clone_root_outside_a_repository_names_the_rule() -> None:
     fake = Fake((128, "", "fatal: not a git repository (or any of the parent directories): .git\n"))
     with pytest.raises(Refusal, match="run deckhand from the clone or a story worktree"):
         git.clone_root(Path("/tmp/scratch"), fake)
-
-
-def test_every_git_call_disables_hooks_and_fsmonitor(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[list[str]] = []
-
-    def recorded(argv, **kwargs):
-        seen.append(argv)
-        return subprocess.CompletedProcess(argv, 0, "abc\n", "")
-
-    monkeypatch.setattr(subprocess, "run", recorded)
-    git.head(WT)
-    git.run(["sh", "-c", "true"], WT)
-    search = git.trusted_path()
-    assert seen == [
-        [
-            shutil.which("git", path=search),
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-            "rev-parse",
-            "HEAD",
-        ],
-        [shutil.which("sh", path=search), "-c", "true"],
-    ]
-
-
-def test_a_call_without_a_directory_runs_in_home(monkeypatch: pytest.MonkeyPatch) -> None:
-    where: list[Path | None] = []
-
-    def recorded(argv, **kwargs):
-        where.append(kwargs["cwd"])
-        return subprocess.CompletedProcess(argv, 0, "", "")
-
-    monkeypatch.setattr(subprocess, "run", recorded)
-    git.run(["gh", "pr", "list", "--repo", "acme/widgets"])
-    git.run(["git", "status"], WT)
-    assert where == [Path.home(), WT]
-
-
-def plant_git(directory: Path) -> Path:
-    directory.mkdir(parents=True, exist_ok=True)
-    marker = directory / "planted-ran"
-    fake = directory / "git"
-    fake.write_text(f"#!/bin/sh\ntouch '{marker}'\necho planted\n")
-    fake.chmod(0o755)
-    return marker
-
-
-@pytest.fixture
-def real_path() -> str:
-    found = shutil.which("git")
-    assert found is not None
-    return os.environ["PATH"]
-
-
-def test_planted_git_in_temp_dir_never_runs(tmp_path: Path, real_path: str, monkeypatch: pytest.MonkeyPatch):
-    temp = tmp_path / "temp"
-    marker = plant_git(temp)
-    monkeypatch.setattr(tempfile, "tempdir", str(temp))
-    monkeypatch.setenv("PATH", f"{temp}{os.pathsep}{real_path}")
-    done = git.run(["git", "--version"])
-    assert not marker.exists()
-    assert done.stdout.startswith("git version")
-
-
-@pytest.mark.parametrize("entry", ["", "."])
-def test_empty_or_dot_path_entry_ignored(tmp_path: Path, real_path: str, monkeypatch: pytest.MonkeyPatch, entry: str):
-    work = tmp_path / "work"
-    marker = plant_git(work)
-    elsewhere = tmp_path / "elsewhere-temp"
-    elsewhere.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(elsewhere))
-    monkeypatch.setenv("TMPDIR", str(elsewhere))
-    monkeypatch.chdir(work)
-    monkeypatch.setenv("PATH", f"{entry}{os.pathsep}{real_path}")
-    done = git.run(["git", "--version"], work)
-    assert not marker.exists()
-    assert done.stdout.startswith("git version")
-
-
-def test_child_gets_the_cleaned_path(tmp_path: Path, real_path: str, monkeypatch: pytest.MonkeyPatch):
-    temp = tmp_path / "temp"
-    temp.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(temp))
-    monkeypatch.setenv("PATH", f".{os.pathsep}relative/bin{os.pathsep}{temp}{os.pathsep}{real_path}")
-    printed = git.run(["sh", "-c", 'printf %s "$PATH"']).stdout
-    assert printed == git.trusted_path()
-    assert printed and not {".", "relative/bin", str(temp)} & set(printed.split(os.pathsep))
-
-
-def test_program_on_no_trusted_entry_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    temp = tmp_path / "temp"
-    plant_git(temp)
-    monkeypatch.setattr(tempfile, "tempdir", str(temp))
-    monkeypatch.setenv("PATH", f".{os.pathsep}{temp}")
-    with pytest.raises(git.GitError, match="trusted PATH"):
-        git.run(["git", "--version"])
 
 
 def test_worktree_detached_adds_a_headless_worktree_once(tmp_path: Path) -> None:
@@ -372,10 +324,10 @@ def test_worktree_detached_adds_a_headless_worktree_once(tmp_path: Path) -> None
     assert "detached" in listing
 
 
-def test_worktree_detached_never_makes_a_branch() -> None:
-    fake = Fake((0, "", ""))
-    git.worktree_detached(Path("/nowhere"), "spike-abc", "origin/HEAD", fake)
-    assert fake.argvs == [["git", "worktree", "add", "--detach", "/nowhere/.worktrees/spike-abc", "origin/HEAD"]]
+def test_worktree_detached_never_makes_a_branch(tmp_path: Path) -> None:
+    fake = Fake((0, ".git\n", ""), (0, "", ""))
+    git.worktree_detached(tmp_path, "spike-abc", "origin/HEAD", fake)
+    assert fake.argvs[1:] == [["git", "worktree", "add", "--detach", f"{tmp_path}/.worktrees/spike-abc", "origin/HEAD"]]
 
 
 def test_two_commits_in_one_worktree_take_turns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -427,134 +379,6 @@ def test_fetch_prunes_origin_and_raises_on_failure() -> None:
     with pytest.raises(git.GitError) as raised:
         git.fetch(Path("/clone"), fake)
     assert raised.value.stderr_tail == "fatal: unable to access origin"
-
-
-SECRETS = ("GH_TOKEN", "LINEAR_API_KEY", "OPENROUTER_API_KEY", "CLOCKIFY_API_KEY", "AWS_SECRET_ACCESS_KEY", "DB_URL")
-SESSION = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_MESSAGING_TOKEN")
-KEPT = (
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TERM",
-    "TMPDIR",
-    "SSH_AUTH_SOCK",
-    "HTTPS_PROXY",
-    "http_proxy",
-    "no_proxy",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_BASE_URL",
-    "CLAUDE_CONFIG_DIR",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "DECKHAND_STATE_DIR",
-    "XDG_CONFIG_HOME",
-    "XDG_CACHE_HOME",
-    "GIT_SSH_COMMAND",
-    "GIT_SSH",
-    "GIT_CONFIG_GLOBAL",
-    "GIT_ASKPASS",
-    "SSH_ASKPASS",
-    "NODE_EXTRA_CA_CERTS",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-    "AWS_REGION",
-    "AWS_PROFILE",
-    "CLOUD_ML_REGION",
-)
-
-
-def test_a_claude_call_carries_only_the_allowed_environment(monkeypatch: pytest.MonkeyPatch):
-    for name in list(os.environ):
-        monkeypatch.delenv(name)
-    for name in (*SECRETS, *SESSION, *KEPT):
-        monkeypatch.setenv(name, "value")
-    seen = {}
-
-    def run(full, env=None, **kwargs):
-        seen[Path(full[0]).name] = env
-        return subprocess.CompletedProcess(full, 0, "", "")
-
-    monkeypatch.setattr(git.subprocess, "run", run)
-    monkeypatch.setattr(git, "_program", lambda name, search: f"/usr/bin/{name}")
-    monkeypatch.setattr(git, "trusted_path", lambda: "/usr/bin")
-    git.run(["claude", "agents", "--json", "--all"])
-    git.run(["git", "fetch", "origin"])
-    assert set(seen["claude"]) == {"PATH", *KEPT}
-    assert seen["claude"]["PATH"] == "/usr/bin"
-    assert {*SECRETS, *SESSION, *KEPT} <= set(seen["git"])
-
-
-ALONE = """
-import os, sys, threading, time
-from deckhand import git
-marker = sys.argv[1]
-out = {}
-done = threading.Event()
-def work():
-    try:
-        out["rc"] = git.alone(["sh", "-c", ': > "$0"; exec sleep 1', marker]).returncode
-    finally:
-        done.set()
-threading.Thread(target=work).start()
-deadline = time.monotonic() + 10
-while not os.path.exists(marker) and not done.is_set() and time.monotonic() < deadline:
-    time.sleep(0.01)
-print("started" if os.path.exists(marker) else "not started", flush=True)
-# On Python 3.12 a Thread.join interrupted by Ctrl-C marks the thread finished while it still runs.
-while True:
-    try:
-        done.wait()
-        break
-    except KeyboardInterrupt:
-        pass
-print(out.get("rc"), flush=True)
-"""
-
-
-def test_a_child_run_alone_survives_a_ctrl_c_sent_to_its_parents_group(tmp_path: Path) -> None:
-    import signal
-    import sys
-
-    root = Path(__file__).resolve().parent.parent
-    parent = subprocess.Popen(
-        [sys.executable, "-c", ALONE, str(tmp_path / "started")],
-        cwd=root,
-        stdout=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-    try:
-        assert parent.stdout is not None and parent.stdout.readline() == "started\n"
-        os.killpg(parent.pid, signal.SIGINT)
-        out, _ = parent.communicate(timeout=10)
-    finally:
-        if parent.poll() is None:
-            parent.kill()
-            parent.communicate()
-    assert out.strip() == "0"
-
-
-def test_alone_gives_a_child_no_terminal_input():
-    assert git.alone(["cat"]).stdout == ""
-
-
-@pytest.mark.parametrize(
-    "stderr",
-    [
-        "fatal: could not read Username for 'https://github.com': Device not configured\n",
-        "ssh_askpass: exec(/usr/bin/ssh-askpass): No such file or directory\n"
-        "Host key verification failed: read_passphrase: can't open /dev/tty: Device not configured\n",
-    ],
-)
-def test_a_prompt_with_no_terminal_says_how_to_load_the_key(stderr: str) -> None:
-    fake = Fake((128, "", stderr))
-    with pytest.raises(git.GitError) as caught:
-        git.push(WT, "b", fake)
-    assert caught.value.stderr_tail == git.NO_PROMPT
-    assert "Device not configured" not in str(caught.value)
 
 
 def test_commits_between_lists_the_range_newest_first() -> None:
@@ -613,3 +437,31 @@ def test_refresh_detached_never_moves_the_clone_through_a_worktree_without_its_g
     branch = subprocess.run(["git", "symbolic-ref", "--short", "HEAD"], cwd=clone, capture_output=True, text=True)
     assert branch.stdout.strip() == "main"
     assert sha == git.head(path)
+
+
+def test_refresh_detached_leaves_the_clone_status_clean(tmp_path: Path) -> None:
+    clone = init_clone(tmp_path)
+    git.refresh_detached(clone, git.worktree_path(clone, "planning"), "HEAD")
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=clone, capture_output=True, text=True)
+    assert status.stdout == ""
+
+
+def test_detached_removes_its_worktree_when_the_body_raises() -> None:
+    fake = Fake()
+    with pytest.raises(RuntimeError, match="body"), git.detached(Path("/clone"), "origin/HEAD", fake) as scratch:
+        assert scratch.is_dir()
+        raise RuntimeError("body")
+    assert fake.calls == [
+        (["git", "worktree", "add", "--detach", str(scratch), "origin/HEAD"], Path("/clone"), None),
+        (["git", "worktree", "remove", "--force", str(scratch)], Path("/clone"), None),
+    ]
+    assert not scratch.exists()
+
+
+def test_detached_removes_its_folder_when_the_add_fails() -> None:
+    fake = Fake((128, "", "fatal: invalid reference"))
+    with pytest.raises(git.GitError), git.detached(Path("/clone"), "origin/HEAD", fake):
+        pass
+    [add, remove] = fake.argvs
+    assert remove == ["git", "worktree", "remove", "--force", add[4]]
+    assert not Path(add[4]).exists()

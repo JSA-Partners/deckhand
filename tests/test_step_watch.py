@@ -1,15 +1,21 @@
 from __future__ import annotations
 
+import json
+import os
+import shutil
+import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from deckhand import status, watch
+from deckhand.queue import Item
 from deckhand.step import Refusal, hand_may_apply
-from deckhand.steps.watch import POLL, Watch
+from deckhand.steps.watch import POLL, USAGE, Watch
 from deckhand.store.state import LocalState
-from tests.test_status import AT, ROW, question, snapshot, write
+from tests.test_status import AT, ROW, put_off, question, snapshot, write
 
 
 @pytest.fixture
@@ -65,6 +71,66 @@ def test_the_captain_watcher_rings_for_a_new_top_item(db: Path, capsys):
     assert capsys.readouterr().out == watch.QUEUE + "\n"
 
 
+@pytest.mark.parametrize(("ended", "rung"), [(True, watch.QUEUE + "\n"), (False, "")])
+def test_an_item_withheld_by_the_hold_rings_once_the_captains_turn_ends(db: Path, capsys, monkeypatch, ended, rung):
+    from deckhand.steps.hook import Hook
+
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    write(db.parent, snapshot([question("q1")]))
+    with LocalState(db) as rows:
+        rows.put(watch.HOLD, {"at": time.time()})
+
+    def newer() -> None:
+        write(db.parent, snapshot([question("q2")]))
+
+    def stop() -> None:
+        if ended:
+            Hook().apply(["stop"])
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: newer, 4: stop}, 6)).apply(["captain"])
+    assert capsys.readouterr().out == rung
+
+
+def test_an_item_rings_through_a_hold_older_than_ten_minutes(db: Path, capsys):
+    write(db.parent, snapshot([question("q1")]))
+    with LocalState(db) as rows:
+        rows.put(watch.HOLD, {"at": time.time() - watch.HOLD_FOR - 1})
+
+    def newer() -> None:
+        write(db.parent, snapshot([question("q2")]))
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: newer}, 4)).apply(["captain"])
+    assert capsys.readouterr().out == watch.QUEUE + "\n"
+
+
+def planning_item(line: str) -> Item:
+    return Item("planning", 3, "Alpha", "Alpha", "2026-11-20T09:30:00.000Z", 0, [line], ["/deckhand:feature"])
+
+
+def test_the_captain_watcher_rings_once_when_the_top_item_changes_its_state(db: Path, capsys):
+    write(db.parent, snapshot([planning_item("ACME-1: its draft is being written")]))
+
+    def taken() -> None:
+        write(db.parent, snapshot([planning_item("ACME-1: its draft is not taken")]))
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: taken, 4: taken}, 6)).apply(["captain"])
+    assert capsys.readouterr().out == watch.QUEUE + "\n"
+
+
+def test_the_captain_watcher_stays_silent_for_a_put_off_item(db: Path, capsys):
+    write(db.parent, snapshot([question("q1")]))
+
+    def held() -> None:
+        write(db.parent, snapshot([put_off(), question("q1")]))
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: held}, 4)).apply(["captain"])
+    assert capsys.readouterr().out == ""
+
+
 def test_the_captain_watcher_keeps_its_top_across_a_failed_snapshot_read(db: Path, capsys):
     write(db.parent, snapshot([question("q1")]))
 
@@ -84,7 +150,7 @@ def test_the_captain_watcher_keeps_its_top_across_a_failed_snapshot_read(db: Pat
 
 
 def test_the_captain_watcher_rings_the_same_item_when_linear_reads_clean_again(db: Path, capsys):
-    write(db.parent, status.stale(snapshot([question("q1")]), "2026-11-24T09:00:00.000Z"))
+    write(db.parent, status.stale(snapshot([question("q1")]), "2026-11-24T09:00:00.000Z", "unreachable"))
 
     def recovered() -> None:
         write(db.parent, snapshot([question("q1")]))
@@ -178,7 +244,7 @@ def test_a_held_captain_watcher_rings_for_a_spike_answer_and_not_a_question(db: 
     answer = Item(SPIKE, 3, "0123456789ab", "Spike: does it merge?", "2026-11-20T09:40:00.000Z", 0, [], ["https://x"])
     write(db.parent, snapshot([question("q1")]))
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def newer() -> None:
         write(db.parent, snapshot([question("q2")]))
@@ -202,7 +268,7 @@ def test_a_held_captain_watcher_rings_for_a_spike_prompt_with_its_attach_line(db
     story = Item("prompt", 4, "ACME-1", "hand-ACME-1", spike.started_at, 0, [], ["claude attach id-y"])
     write(db.parent, snapshot([question("q1")], [spike]))
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def stuck() -> None:
         write(db.parent, snapshot([question("q1"), story, prompt], [spike]))
@@ -218,7 +284,7 @@ def test_a_restarted_held_watcher_does_not_ring_for_a_spike_already_answered(db:
     answer = Item(SPIKE, 3, "0123456789ab", "Spike: does it merge?", "2026-11-20T09:40:00.000Z", 0, [], ["https://x"])
     write(db.parent, snapshot([question("q1"), answer]))
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def again() -> None:
         write(db.parent, snapshot([question("q1"), answer]))
@@ -237,7 +303,7 @@ def drafting(draft: str | None, name: str = "planning") -> dict:
 def test_a_held_captain_watcher_rings_once_when_a_draft_is_saved(db: Path, capsys):
     write(db.parent, drafting(None, "drafting"))
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def saved() -> None:
         write(db.parent, drafting("2026-11-20T09:50:00.000Z"))
@@ -256,7 +322,7 @@ def test_a_held_captain_watcher_rings_for_a_draft_hand_waiting_on_the_person(db:
     prompt = Item("prompt", 4, "ACME-2", "hand-ACME-2", AT, 0, [], ["claude attach id-y"])
     write(db.parent, drafting(None, "drafting"))
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def stuck() -> None:
         write(db.parent, drafting(None, "drafting") | {"items": snapshot([question("q1"), prompt])["items"]})
@@ -281,7 +347,7 @@ def test_a_draft_saved_in_the_store_rings_a_held_watcher_through_the_snapshot(db
 
     written()
     with LocalState(db) as rows:
-        rows.put(watch.HOLD, {})
+        rows.put(watch.HOLD, {"at": time.time()})
 
     def saved() -> None:
         store.put_record("s1", Record(queue.DRAFT, "s1", "d1", "agent:draft", {}))
@@ -290,3 +356,78 @@ def test_a_draft_saved_in_the_store_rings_a_held_watcher_through_the_snapshot(db
     with pytest.raises(StopIteration):
         Watch(sleep=passes({2: saved, 4: written}, 6)).apply(["captain"])
     assert capsys.readouterr().out == watch.DRAFT + "\n"
+
+
+def test_watch_context_json_prints_the_same_facts(capsys):
+    Watch().context([])
+    text = capsys.readouterr().out
+    Watch().context(["--json"])
+    assert json.loads(capsys.readouterr().out) == {"usage": USAGE} and text == f"{USAGE}\n"
+
+
+MONITOR = Path(__file__).parent.parent / "monitors" / "watch.sh"
+
+
+def monitor(tmp_path: Path, role: str | None) -> tuple[subprocess.Popen, Path]:
+    (tmp_path / "monitors").mkdir()
+    (tmp_path / "bin").mkdir()
+    shutil.copy(MONITOR, tmp_path / "monitors" / "watch.sh")
+    marker = tmp_path / "ran"
+    stub = tmp_path / "bin" / "deckhand"
+    stub.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
+    stub.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "DECKHAND_ROLE"}
+    if role:
+        env["DECKHAND_ROLE"] = role
+    return subprocess.Popen(["/bin/sh", str(tmp_path / "monitors" / "watch.sh")], env=env), marker
+
+
+def test_the_watch_monitor_parks_in_a_plain_session(tmp_path: Path) -> None:
+    process, marker = monitor(tmp_path, None)
+    try:
+        time.sleep(1)
+        assert process.poll() is None and not marker.exists()
+    finally:
+        process.kill()
+        process.wait()
+
+
+def test_the_watch_monitor_runs_watch_for_a_hand(tmp_path: Path) -> None:
+    process, marker = monitor(tmp_path, "hand")
+    try:
+        deadline = time.monotonic() + 5
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert marker.exists() and process.poll() is None
+    finally:
+        process.kill()
+        process.wait()
+
+
+def planning(phase: str = "planning", half: bool = True, mine: bool = True) -> dict:
+    budget = {"feature": "Alpha", "project": "p1", "days_used": 4, "budget_days": 7}
+    budget |= {"half": half, "over": False, "recorded": True}
+    row = {"name": "Alpha", "owner": None, "phase": phase, "mine": mine, "waiting_on": None, "budget": budget}
+    return snapshot([question("q1")]) | {"features": [row]}
+
+
+def test_the_half_week_note_rings_once_across_watcher_restarts(db: Path, capsys):
+    write(db.parent, planning())
+    for _ in range(2):
+        with pytest.raises(StopIteration):
+            Watch(sleep=passes({}, 3)).apply(["captain"])
+    assert capsys.readouterr().out == watch.HALF.format(feature="Alpha") + "\n"
+
+
+def test_no_note_once_the_feature_is_building(db: Path, capsys):
+    write(db.parent, planning("building"))
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({}, 3)).apply(["captain"])
+    assert capsys.readouterr().out == ""
+
+
+def test_no_note_for_a_feature_the_person_does_not_crew(db: Path, capsys):
+    write(db.parent, planning(mine=False))
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({}, 3)).apply(["captain"])
+    assert capsys.readouterr().out == ""

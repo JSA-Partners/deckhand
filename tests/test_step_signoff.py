@@ -8,8 +8,22 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, features, implplan, mirror, review, signoff, versions, wakes
+from deckhand import (
+    answers,
+    asks,
+    claims,
+    decisions,
+    features,
+    implplan,
+    mirror,
+    review,
+    settings,
+    signoff,
+    versions,
+    wakes,
+)
 from deckhand.actions import Attach
+from deckhand.policy import ORIGIN
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.checks import Checks
@@ -19,14 +33,17 @@ from deckhand.steps.review import Review
 from deckhand.steps.signoff import SCREENS, Signoff
 from deckhand.store.fake import FakeStore
 from deckhand.summary import SHAPE, digest
+from tests import origin
 from tests.test_feature_approval import reapprove
 from tests.test_implplan import BASE, Git
 from tests.test_step_build import BRANCH, Shell, labeled, repo, state
 from tests.test_step_review import PLAN, TEAM, answer, checked, raw, record_round
 from tests.test_step_review import submit as submit_plan
+from tests.times import without_times
 
 __all__ = ["repo", "state"]
 
+QUOTED = ("git", "-c", "core.quotePath=false")
 SOURCE = "".join(f"line {n}\n" for n in range(1, 31))
 QUEUE_HUNK = "diff --git a/src/queue.py b/src/queue.py\n--- a/src/queue.py\n+++ b/src/queue.py\n@@ -10,3 +10,4 @@\n"
 QUEUE_HUNK += " line 10\n line 11\n+line 12\n line 13\n"
@@ -46,10 +63,14 @@ class Gh(Shell):
         moved: bool = False,
         behind: bool = False,
         draft: bool = True,
+        mergeable: list[str] | None = None,
+        refused: str = "",
     ) -> None:
         super().__init__()
         self.pr_head, self.moved, self.behind, self.draft = pr_head, moved, behind, draft
         self.buckets = buckets if buckets is not None else [["pass"]]
+        self.mergeable = mergeable if mergeable is not None else ["MERGEABLE"]
+        self.refused = refused
 
     def __call__(self, argv, cwd=None, stdin=None):
         if argv[:3] == ["git", "merge-base", "--is-ancestor"]:
@@ -57,10 +78,9 @@ class Gh(Shell):
             return subprocess.CompletedProcess(argv, 0 if self.behind else 1, "", "")
         if argv[:3] == ["gh", "pr", "list"]:
             self.argvs.append(argv)
-            found = [
-                {"number": 7, "url": "https://example.test/pull/7", "isDraft": self.draft, "headRefOid": self.pr_head}
-            ]
-            return subprocess.CompletedProcess(argv, 0, json.dumps(found), "")
+            state = self.mergeable.pop(0) if len(self.mergeable) > 1 else self.mergeable[0]
+            pr = {"number": 7, "url": "https://example.test/pull/7", "isDraft": self.draft, "headRefOid": self.pr_head}
+            return subprocess.CompletedProcess(argv, 0, json.dumps([pr | {"mergeable": state}]), "")
         if argv[:3] == ["gh", "pr", "checks"]:
             self.argvs.append(argv)
             now = self.buckets.pop(0) if len(self.buckets) > 1 else self.buckets[0]
@@ -69,6 +89,9 @@ class Gh(Shell):
         if argv[:3] == ["gh", "pr", "merge"] and self.moved:
             self.argvs.append(argv)
             return subprocess.CompletedProcess(argv, 1, "", "Head branch was modified. Review and try the merge again.")
+        if argv[:3] == ["gh", "pr", "merge"] and self.refused:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 1, "", self.refused)
         return super().__call__(argv, cwd, stdin)
 
 
@@ -157,7 +180,7 @@ def overview(store: FakeStore, repo: Path, capsys: pytest.CaptureFixture[str]) -
 
 class Showing(Shell):
     def __call__(self, argv, cwd=None, stdin=None):
-        if argv[:2] == ["git", "show"]:
+        if argv[:2] == ["git", "show"] and origin.answer(argv, cwd) is None:
             self.argvs.append(argv)
             return subprocess.CompletedProcess(argv, 0, SOURCE, "")
         return super().__call__(argv, cwd, stdin)
@@ -215,7 +238,69 @@ def test_screen_four_shows_each_line_to_check_with_its_code(
         "> 12 line 12",
         "  13 line 13",
     ]
-    assert shell.ran("git", "show") == [["git", "show", "c2:src/queue.py"]]
+    assert shell.ran("git", "show", "c2:src/queue.py") == [["git", "show", "c2:src/queue.py"]]
+
+
+class Changed(Showing):
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:5] == [*QUOTED, "diff", "--name-only"]:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "src/queue.py\nCLAUDE.md\n.claude/rules/x.md\n", "")
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_what_to_check_names_each_changed_instruction_file(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    shell = Changed()
+    capsys.readouterr()
+    Signoff(store, shell, repo).context(["s1", *TEAM, "--screen", "4"])
+    assert capsys.readouterr().out.splitlines()[:4] == [
+        "4 what to check for ACME-1 at c2",
+        "instruction file changed: CLAUDE.md",
+        "instruction file changed: .claude/rules/x.md",
+        "src/queue.py:12: a retry reuses the key",
+    ]
+    assert shell.ran(*QUOTED, "diff", "--name-only") == [
+        [*QUOTED, "diff", "--name-only", "--no-renames", f"{ORIGIN}...c2"]
+    ]
+
+
+def test_an_instruction_file_shows_when_nothing_else_is_to_check(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = signable(tmp_path, repo)
+    summarize(store, tmp_path, repo, summary() | {"to_check": []}, DELETION)
+    capsys.readouterr()
+    Signoff(store, Changed(), repo).context(["s1", *TEAM, "--screen", "4"])
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "instruction file changed: CLAUDE.md",
+        "instruction file changed: .claude/rules/x.md",
+        "nothing in the diff shows a new line to check",
+    ]
+
+
+class PolicyChanged(Showing):
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:5] == [*QUOTED, "diff", "--name-only"]:
+            self.argvs.append(argv)
+            out = "CLAUDE.md\n.claude/deckhand.toml\n.claude/deckhand/lenses/perf.md\n"
+            return subprocess.CompletedProcess(argv, 0, out, "")
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_what_to_check_names_each_changed_policy_file(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
+    store = signable(tmp_path, repo)
+    summarize(store, tmp_path, repo, summary() | {"to_check": []}, DELETION)
+    capsys.readouterr()
+    Signoff(store, PolicyChanged(), repo).context(["s1", *TEAM, "--screen", "4"])
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "instruction file changed: CLAUDE.md",
+        "policy file changed: .claude/deckhand.toml",
+        "policy file changed: .claude/deckhand/lenses/perf.md",
+        "nothing in the diff shows a new line to check",
+    ]
 
 
 def test_overview_without_a_worktree_lists_it_as_missing(
@@ -260,6 +345,8 @@ def test_an_early_not_yet_wakes_the_hand(tmp_path: Path, repo: Path, state: Path
     save_summary(store, tmp_path, repo)
     assert asks.wake_due(store.records("s1"), "s1") is None
     sign(store, repo, state, capsys, signoff.NOT_YET)
+    assert asks.wake_due(store.records("s1"), "s1") is None
+    sign(store, repo, state, capsys, "Split the migration out.")
     woken = asks.wake_due(store.records("s1"), "s1")
     assert woken is not None and woken.kind == signoff.KIND
 
@@ -275,7 +362,7 @@ def test_a_sign_off_in_the_persons_own_words_is_not_yet_and_reaches_the_hand(
     assert not signoff.current(store.records("s1"), "s1", "c2")
     woken = asks.wake_due(store.records("s1"), "s1")
     assert woken == held
-    assert "Reason: Tax first, then ship it." in wakes.body(store.issue("s1"), woken, store.records("s1"))
+    assert "Reason: Tax first, then ship it." in wakes.body(store.issue("s1"), [woken], store.records("s1"))
 
 
 @pytest.mark.parametrize("words", ["Sign off, Not yet", ""])
@@ -308,7 +395,7 @@ def test_back_on_the_sign_off_question_records_nothing(
     save_summary(store, tmp_path, repo)
     store.writes.clear()
     sign(store, repo, state, capsys, signoff.BACK)
-    assert store.writes == []
+    assert without_times(store.writes) == []
     assert "no sign-off recorded" in capsys.readouterr().out
 
 
@@ -320,6 +407,18 @@ def test_a_ready_sign_off_keeps_its_options(
     Decide(store, runner=Shell(), repo=repo).context(["sign-off", "ACME-1", *TEAM, "--json"])
     asked = json.loads(capsys.readouterr().out)
     assert [o["label"] for o in asked["tool_input"]["questions"][0]["options"]] == [signoff.SIGN, signoff.NOT_YET]
+
+
+def test_a_summary_is_refused_while_an_accepted_p1_is_open(tmp_path: Path, repo: Path):
+    store = signable(tmp_path, repo)
+    p1 = raw(severity="P1", path="src/queue.py")
+    branch_round(store, p1)
+    finding = review.finding_id(review.parse_findings(json.dumps([p1]))[0], "branch")
+    store.put_record("s1", Record(review.DECISION, finding, "v1", "person:pat", {"answer": review.ACCEPT}))
+    before = store.records("s1")
+    with pytest.raises(Refusal, match=f"accepted P1 {finding} is open"):
+        save_summary(store, tmp_path, repo)
+    assert store.records("s1") == before
 
 
 def test_sign_off_lists_everything_missing(tmp_path: Path, repo: Path):
@@ -392,7 +491,7 @@ def test_findings_screen_folds_doubtful_and_shows_declines(
         Decide(store),
         capsys,
         ["finding", "ACME-1", "--finding", _id(raw(severity="P1", summary="Declined."))],
-        "Decline",
+        "Decline, not plannable",
     )
     branch_round(store, doubtful, sure, n=2, head="c1")
     capsys.readouterr()
@@ -446,8 +545,8 @@ class Diffing(Shell):
         self.sessions, self.comments, self.diff = sessions or [], comments or [], diff
         self.broken = ""
 
-    def __call__(self, argv, cwd=None, stdin=None):
-        if argv[:2] == ["git", "diff"]:
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
+        if argv[3:4] == ["diff"]:
             self.argvs.append(argv)
             return subprocess.CompletedProcess(argv, 0, self.diff, "")
         if argv[:3] == ["git", "branch", "--show-current"]:
@@ -482,7 +581,7 @@ def test_sign_off_waits_for_the_person_on_a_delivery_finding(
     assert "decide" not in gap.hand
     store.put_record("s1", asks.proposal_record(_id(delivery), "v", "out of scope"))
     assert f"{_id(delivery)} waits for the person's decision" in gaps_at_head(store, repo)
-    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", _id(delivery)], "Decline")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", _id(delivery)], "Decline, not plannable")
     sign(store, repo, state, capsys)
     assert signoff.current(store.records("s1"), "s1", "c2")
 
@@ -503,7 +602,9 @@ def test_sign_off_needs_the_review_commit_at_the_head(
 ):
     store = ready(tmp_path, repo, state, capsys, tuicr=False)
     assert "no tuicr review is built at c2" in gaps_at_head(store, repo)
-    Signoff(store, Diffing(), repo).apply(["s1", "review", *TEAM])
+    shell = Diffing()
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+    in_tuicr(store, shell, repo, state, capsys, "Done")
     sign(store, repo, state, capsys)
     assert signoff.current(store.records("s1"), "s1", "c2")
 
@@ -568,6 +669,26 @@ def screen(store: FakeStore, repo: Path, capsys: pytest.CaptureFixture[str], n: 
     capsys.readouterr()
     Signoff(store, Shell(), repo).context(["s1", *TEAM, "--screen", str(n)])
     return capsys.readouterr().out.splitlines()
+
+
+def test_screen_one_shows_each_intent_and_the_new_here_lines(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = signable(tmp_path, repo)
+    intents = [
+        {"title": "Charge once", "lines": ["retries reuse the key", "no double charge"]},
+        {"title": "Log the retry", "lines": ["one line per attempt"]},
+    ]
+    save_summary(store, tmp_path, repo, summary(1) | {"intents": intents})
+    assert screen(store, repo, capsys, 1) == [
+        "1 what changed for ACME-1 at c2",
+        "Charge once",
+        "  retries reuse the key",
+        "  no double charge",
+        "Log the retry",
+        "  one line per attempt",
+        "new here: new thing 0 (src/queue.py)",
+    ]
 
 
 def plan_round(store: FakeStore, target: str, *items: dict) -> list[review.Finding]:
@@ -662,8 +783,8 @@ def test_every_hand_write_refuses_a_story_another_holds(tmp_path: Path, repo: Pa
     assert store.writes == []
 
 
-def two_signers(repo: Path) -> None:
-    (repo / ".claude" / "deckhand.toml").write_text('repository_label = "widgets"\nsecond_signoff = true\n')
+def two_signers(store: FakeStore) -> None:
+    settings.put(store, "ACME", settings.Settings(1, True))
 
 
 def second(store: FakeStore, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], by: str, choice: str):
@@ -674,8 +795,8 @@ def second(store: FakeStore, repo: Path, state: Path, capsys: pytest.CaptureFixt
 def test_second_signoff_needs_another_person(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
-    two_signers(repo)
     store = ready(tmp_path, repo, state, capsys)
+    two_signers(store)
     sign(store, repo, state, capsys)
     owner = store.viewer()["id"]
     assert signoff.current(store.records("s1"), "s1", "c2")
@@ -699,8 +820,8 @@ def test_second_signoff_needs_another_person(
 def test_a_second_sign_off_in_the_persons_own_words_is_not_yet_with_its_reason(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
-    two_signers(repo)
     store = ready(tmp_path, repo, state, capsys)
+    two_signers(store)
     sign(store, repo, state, capsys)
     second(store, repo, state, capsys, "teammate-2", "The refund path needs a test.")
     [held] = [r for r in store.records("s1") if r.kind == signoff.SECOND]
@@ -757,9 +878,9 @@ def test_every_open_finding_the_hand_left_blocks_sign_off_until_it_is_decided(
         "the person has not signed off",
     ]
     assert not_ready_options(store, repo, capsys) == [signoff.NOT_YET, signoff.BACK]
-    for id in (plan_left, ids[1]):
-        answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", id], "Decline")
-    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[2]], "Accept")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", plan_left], "Decline")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[1]], "Decline, not plannable")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[2]], "Accept, not plannable")
     assert overview(store, repo, capsys)["missing"] == ["the person has not signed off"]
 
 
@@ -1005,7 +1126,7 @@ def test_a_sign_off_record_carries_the_repository_and_the_signers_name(
     store = ready(tmp_path, repo, state, capsys)
     store.writes.clear()
     sign(store, repo, state, capsys)
-    assert store.writes == [("put_record", "s1", signoff.KIND, "s1")]
+    assert without_times(store.writes) == [("put_record", "s1", signoff.KIND, "s1")]
     [held] = [r for r in store.records("s1") if r.kind == signoff.KIND]
     assert (held.data["repo"], held.data["name"], held.data["by"]) == ("acme/widgets", "viewer-1", "viewer-1")
 
@@ -1026,7 +1147,7 @@ def test_a_sign_off_gh_cannot_name_still_records_and_is_not_mirrored(
     assert held.data["answer"] == signoff.SIGN and "repo" not in held.data
     feature = features.current(store, "ACME")
     assert feature is not None
-    assert not [a for a in mirror.wanted(feature, "") if isinstance(a, Attach) and "github.com" in a.url]
+    assert not [a for a in mirror.wanted(feature, "", "viewer-1") if isinstance(a, Attach) and "github.com" in a.url]
 
 
 WAITING = "waiting for the person to say Done in tuicr"
@@ -1115,3 +1236,157 @@ def test_a_revised_summary_at_the_same_head_waits_for_done_again(
     shown = screen_five(store, shell, repo, capsys)
     assert shown["comments"] == [] and shown["lines"][-1] == WAITING
     assert shell.ran("tuicr", "review", "comments") == []
+
+
+def test_sign_off_offers_only_not_yet_and_back_until_done_in_tuicr(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    sha = tuicr_held(store).data["sha"]
+    assert not_ready_options(store, repo, capsys) == [signoff.NOT_YET, signoff.BACK]
+    [gap] = [g for g in signoff.gaps(store.records("s1"), "s1", "c2", "ACME-1") if g.id == "tuicr"]
+    assert gap.person == f"the person has not said Done in tuicr on review commit {sha[:12]}"
+    assert gap.hand == f"{gap.person}; it waits for the person"
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert not_ready_options(store, repo, capsys) == [signoff.SIGN, signoff.NOT_YET]
+
+
+def test_no_selected_hunk_needs_no_done_in_tuicr(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    assert tuicr_held(store).data["sha"] is None
+    assert [g for g in signoff.gaps(store.records("s1"), "s1", "c2", "ACME-1") if g.id == "tuicr"] == []
+
+
+def asked_text(store: FakeStore, shell: Shell, repo: Path, capsys: pytest.CaptureFixture[str], kind: str) -> str:
+    capsys.readouterr()
+    Decide(store, runner=shell, repo=repo).context([kind, "ACME-1", *TEAM, "--json"])
+    return json.loads(capsys.readouterr().out)["tool_input"]["questions"][0]["question"]
+
+
+def test_the_tuicr_question_carries_screens_one_to_four_and_the_tuicr_command(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    data = tuicr_held(store).data
+    text = asked_text(store, shell, repo, capsys, "tuicr")
+    assert all(name in text for name in SCREENS[:4])
+    worktree = shlex.quote(str(repo / ".worktrees" / BRANCH))
+    assert f"cd {worktree} && tuicr -r {data['base']}..{data['sha']}" in text
+
+
+def test_a_sign_off_with_no_hunk_to_review_carries_the_four_screens(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    text = asked_text(store, Shell(), repo, capsys, "sign-off")
+    assert all(name in text for name in SCREENS[:4])
+    assert "tuicr -r" not in text
+
+
+def test_a_sign_off_after_tuicr_leaves_the_screens_to_the_tuicr_question(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert SCREENS[0] not in asked_text(store, shell, repo, capsys, "sign-off")
+
+
+def test_the_tuicr_question_before_the_review_commit_is_built_refuses_and_writes_nothing(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys, tuicr=False)
+    before = list(store.writes)
+    with pytest.raises(Refusal, match="no tuicr review is built at c2"):
+        Decide(store, runner=Diffing(), repo=repo).context(["tuicr", "ACME-1", *TEAM, "--json"])
+    assert store.writes == before
+    assert not (answers.state_dir() / decisions.PENDING).exists()
+
+
+def test_a_long_screen_is_folded_in_the_tuicr_question(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    branch_round(store, *(raw(severity="P3", summary=f"Finding {n}.", line=n) for n in range(1, 21)), n=2)
+    text = asked_text(store, shell, repo, capsys, "tuicr")
+    shown = [line for line in text.splitlines() if line.strip().startswith("- P3")]
+    assert len(shown) == 6
+    assert "and 14 more" in text
+
+
+THREE_HUNK = "diff --git a/src/queue.py b/src/queue.py\n--- a/src/queue.py\n+++ b/src/queue.py\n"
+THREE_HUNK += "@@ -10,3 +10,6 @@\n line 10\n line 11\n+line 12\n+line 13\n+line 14\n line 13\n"
+BLANK_SOURCE = "".join(f"line {n}\n" if n != 11 else "\n" for n in range(1, 31))
+
+
+class Blank(Diffing):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
+        if argv[:2] == ["git", "show"] and origin.answer(argv, cwd) is None:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, BLANK_SOURCE, "")
+        return super().__call__(argv, cwd, stdin)
+
+
+def copy_safe(text: str) -> bool:
+    return all(line == line.rstrip() and line.isprintable() for line in text.splitlines())
+
+
+def test_a_p1_and_every_line_to_check_are_never_folded(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys, tuicr=False)
+    entries = [{"where": f"src/queue.py:{n}", "why": f"reason {n}"} for n in (12, 13, 14)]
+    summarize(store, tmp_path, repo, summary() | {"to_check": entries}, THREE_HUNK)
+    shell = Blank()
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+    p3s = (raw(severity="P3", summary=f"Minor {n}.", line=n) for n in range(1, 8))
+    branch_round(store, *p3s, raw(severity="P1", summary="Orders vanish.", line=9), n=2)
+    text = asked_text(store, shell, repo, capsys, "tuicr")
+    assert "Orders vanish." in text
+    assert all(f"src/queue.py:{n}: reason {n}" in text for n in (12, 13, 14))
+
+
+def test_a_to_check_entry_beside_a_blank_line_is_copy_safe_and_round_trips(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys, tuicr=False)
+    shell = Blank()
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+    assert copy_safe(asked_text(store, shell, repo, capsys, "tuicr"))
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert signoff.done_in_tuicr(store.records("s1"), "s1", tuicr_held(store).data["sha"])
+
+
+def test_a_failed_check_tail_is_copy_safe_and_the_sign_off_round_trips(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    tail = "FAILED test_orders\r\n\x1b[31mAssertionError\x1b[0m:\tboom  \n\n"
+    failed = {"head": "c2", "passed": False, "command": "uv run pytest", "tail": tail}
+    store.put_record("s1", Record("checks", "s1", "c2", "agent:checks", failed))
+    text = asked_text(store, Shell(), repo, capsys, "sign-off")
+    assert copy_safe(text) and "AssertionError" in text
+    sign(store, repo, state, capsys, signoff.NOT_YET)
+    assert [r for r in store.records("s1") if r.kind == signoff.KIND]
+
+
+def test_a_sign_off_carries_the_tenure_of_the_claim(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    me = store.viewer()["id"]
+    claims.claim(store, store.issue("s1"), me, me, "acme-1-orders", "story", 3)
+    sign(store, repo, state, capsys)
+    [held] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    assert held.data[claims.TENURE] == 3
+    assert signoff.current(signoff.by_owner(store.records("s1"), me), "s1", "c2")
+
+
+def test_a_change_summary_carries_the_tenure_of_the_claim(tmp_path: Path, repo: Path):
+    store = signable(tmp_path, repo)
+    me = store.viewer()["id"]
+    claims.claim(store, store.issue("s1"), me, me, "acme-1-orders", "story", 5)
+    save_summary(store, tmp_path, repo)
+    [held] = [r for r in store.records("s1") if r.kind == signoff.SUMMARY]
+    assert held.data[claims.TENURE] == 5

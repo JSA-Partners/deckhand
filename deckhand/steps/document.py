@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 from deckhand import git, inputs
 from deckhand.step import Refusal, register
 
-USAGE = "document context [DIR] audits the docs, docs/claude by default; the editor writes them"
+USAGE = "document context [DIR] [--json] audits the docs, docs/claude by default; the editor writes them"
 DEFAULT_DIR = "docs/claude"
 BASE = "origin/HEAD"
 # A backticked token with an extension; whether it names a path is decided by _references.
@@ -83,31 +84,47 @@ class Audit:
     def changed(self) -> set[Path]:
         try:
             base = git.merge_base(self.root, "HEAD", BASE, self.runner)
-            names = git.call(["git", "diff", "--name-only", "--relative", f"{base}..HEAD"], self.root, self.runner)
+            names = git.call(
+                ["git", "-c", "core.quotePath=false", "diff", "--name-only", "--relative", f"{base}..HEAD"],
+                self.root,
+                self.runner,
+            )
         except git.GitError:
             return set()
         return {(self.root / name).resolve() for name in names.splitlines() if name}
 
-    def branch_lines(self, docs: list[Path]) -> list[str]:
+    def branch_refs(self, docs: list[Path]) -> dict[str, list[str]]:
         changed = self.changed()
-        lines = []
+        found = {}
         for doc in docs if changed else []:
             refs = [r for r, t in self.references(doc, self.text(doc)) if t and t.resolve() in changed]
             if refs:
-                lines.append(f"  {self.name(doc)}: {', '.join(f'`{r}`' for r in refs)}")
-        return lines
+                found[self.name(doc)] = refs
+        return found
+
+
+def facts(root: Path, directory: str, runner: git.Runner = git.run) -> dict:
+    where = root / directory
+    if not where.is_dir():
+        return {"directory": directory, "exists": False, "findings": {}, "branch": {}}
+    audit = Audit(root, runner)
+    found = audit.findings(where)
+    return {
+        "directory": directory,
+        "exists": True,
+        "findings": {audit.name(f): items for f, items in found.items() if items},
+        "branch": audit.branch_refs(list(found)),
+    }
 
 
 def report(root: Path, directory: str, runner: git.Runner = git.run) -> str:
-    where = root / directory
-    if not where.is_dir():
+    found = facts(root, directory, runner)
+    if not found["exists"]:
         return f"No docs directory at {directory}.\n"
-    audit = Audit(root, runner)
-    found = audit.findings(where)
-    lines = [] if any(found.values()) else ["Nothing stale."]
-    for f, items in found.items():
-        lines += [f"{audit.name(f)}:", *(f"  {item}" for item in items)] if items else []
-    branch = audit.branch_lines(list(found))
+    lines = [] if found["findings"] else ["Nothing stale."]
+    for name, items in found["findings"].items():
+        lines += [f"{name}:", *(f"  {item}" for item in items)]
+    branch = [f"  {name}: {', '.join(f'`{r}`' for r in refs)}" for name, refs in found["branch"].items()]
     lines += ["", BRANCH_HEADING, *branch] if branch else []
     return "\n".join(lines) + "\n"
 
@@ -119,12 +136,14 @@ class Document:
         self._cwd = cwd
 
     def context(self, args: list[str]) -> None:
-        if len(args) > 1:
+        words = [arg for arg in args if arg != "--json"]
+        if len(words) > 1:
             raise Refusal(f"document context takes at most one directory; {USAGE}")
-        print(
-            report(self._cwd or git.working_directory(self._runner), args[0] if args else DEFAULT_DIR, self._runner),
-            end="",
-        )
+        root, directory = self._cwd or git.working_directory(self._runner), words[0] if words else DEFAULT_DIR
+        if "--json" in args:
+            print(json.dumps(facts(root, directory, self._runner), indent=2))
+            return
+        print(report(root, directory, self._runner), end="")
 
     def apply(self, args: list[str]) -> None:
         raise Refusal(f"document has no apply; {USAGE}")

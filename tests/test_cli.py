@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -73,6 +74,38 @@ def test_refusal_prints_rule_and_exits_1(registry, capsys):
     captured = capsys.readouterr()
     assert captured.err == "deckhand: no plan\n"
     assert captured.out == ""
+
+
+def test_ctrl_c_exits_130_without_a_traceback(registry, capsys):
+    @register("probe")
+    class Probe:
+        def context(self, args):
+            raise KeyboardInterrupt
+
+        def apply(self, args):
+            raise KeyboardInterrupt
+
+    for verb in ("context", "apply"):
+        assert main(["probe", verb]) == 130
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_a_closed_pipe_exits_quietly(registry, capsys, monkeypatch, tmp_path):
+    @register("probe")
+    class Probe:
+        def context(self, args):
+            raise BrokenPipeError
+
+        def apply(self, args):
+            raise BrokenPipeError
+
+    with (tmp_path / "out").open("w") as stdout:
+        monkeypatch.setattr(sys, "stdout", stdout)
+        for verb in ("context", "apply"):
+            assert main(["probe", verb]) == 0
+        os.write(stdout.fileno(), b"after the pipe closed")
+    assert (tmp_path / "out").read_text() == ""
+    assert capsys.readouterr().err == ""
 
 
 def test_context_never_raises(registry, capsys):
@@ -143,6 +176,8 @@ def test_registering_a_name_twice_raises(registry):
         @register("probe")
         class Second:
             pass
+
+    assert type(REGISTRY["probe"]) is First
 
 
 def test_broken_step_module_does_not_stop_other_commands(tmp_path, monkeypatch, capsys, registry):
@@ -339,7 +374,7 @@ def refused(argv: list[str], capsys) -> bool:
     "argv",
     [
         ["setup", "apply", "--team-key", "ACME"],
-        ["feature", "apply", "new", "--name", "N", "--weeks", "1"],
+        ["feature", "apply", "new", "--name", "N"],
         ["stories", "apply", "--file", "map.json"],
         ["hand", "apply", "start", "ACME-1"],
         ["nonesuch", "apply", "ACME-1"],
@@ -520,4 +555,32 @@ def test_what_a_command_heard_from_linear_is_kept_even_when_it_refuses(registry,
 
     assert main(["probe", "apply"]) == 1
     with LocalState(tmp_path / "deckhand.db") as rows:
-        assert budget.kept(rows).remaining == 3
+        assert budget.kept(rows, "app").remaining == 3
+
+
+def test_every_module_stays_under_400_lines() -> None:
+    package = Path(__file__).parent.parent / "deckhand"
+    over = {p.name: n for p in package.rglob("*.py") if (n := len(p.read_text().splitlines())) > 400}
+    assert over == {}
+
+
+@pytest.mark.parametrize("name", ["stories", "plan", "feature-review"])
+def test_a_context_with_two_features_open_lists_them_and_exits_0(registry, capsys, tmp_path, name):
+    from deckhand.steps.plan import Plan
+    from deckhand.steps.review import FeatureReview
+    from deckhand.steps.stories import Stories
+    from tests.test_step_stories import P1, P2, two_open
+
+    store = two_open(tmp_path)
+    step = {"stories": Stories, "plan": Plan, "feature-review": FeatureReview}[name]
+    REGISTRY[name] = step(store)
+    capsys.readouterr()
+    assert main([name, "context", "--team-key", "ACME"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"deckhand: {name} context: more than one feature you plan is open",
+        f"open: Beta {P2}",
+        f"open: Alpha {P1}",
+        "pass --project ID",
+    ]
+    assert main([name, "apply", "--team-key", "ACME"]) == 1
+    assert store.writes == []

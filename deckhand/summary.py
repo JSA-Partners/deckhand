@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
+from pathlib import PurePosixPath
 
+from deckhand.lenses import PROJECT
+from deckhand.policy import FILE
 from deckhand.records import content_hash
 from deckhand.step import Refusal
 
@@ -13,6 +17,8 @@ SHAPE = {
     "state_diagram": "a path, or null",
     "to_check": 'a list of {"where": "path:line", "why"}, the riskiest lines of the diff and why each matters',
 }
+INSTRUCTION_NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
+INSTRUCTION_FOLDERS = frozenset({"rules", "output-styles"})
 
 
 @dataclass(frozen=True)
@@ -132,3 +138,17 @@ def _checked(entry: dict, index: int) -> ToCheck:
 
 def digest(summary: ChangeSummary) -> str:
     return content_hash(json.dumps(asdict(summary), sort_keys=True))
+
+
+def _instruction(path: str) -> bool:
+    parts = PurePosixPath(path).parts
+    folders = [parts[n + 1] for n, part in enumerate(parts[:-2]) if part == ".claude"]
+    return parts[-1] in INSTRUCTION_NAMES or bool(INSTRUCTION_FOLDERS & set(folders)) or "skills" in parts[:-1]
+
+
+def instruction_files(paths: Iterable[str]) -> list[str]:
+    return list(dict.fromkeys(path for path in paths if path and _instruction(path)))
+
+
+def policy_files(paths: Iterable[str]) -> list[str]:
+    return list(dict.fromkeys(path for path in paths if path == FILE or path.startswith(f"{PROJECT}/")))

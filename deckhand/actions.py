@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from deckhand.features import Feature
 from deckhand.records import Record
 
 
@@ -15,6 +16,8 @@ class Launch:
     story: dict | None
     me: str
     restart: bool = False
+    backup: str = ""
+    say: str | None = None
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,8 @@ class Stop:
     short: str
     why: str
     seqs: tuple[int, ...] = ()
+    say: str | None = None
+    reassigned: str = ""
 
 
 @dataclass(frozen=True)
@@ -66,6 +71,13 @@ class Leave:
     name: str
     issue: str
     records: tuple[Record, ...]
+
+
+@dataclass(frozen=True)
+class Withdraw:
+    name: str
+    issue: str
+    mark: bool
 
 
 @dataclass(frozen=True)
@@ -91,5 +103,95 @@ class PutDocument:
     body: str
 
 
-Mirror = Attach | PutDocument
-Action = Launch | Resume | Post | Stop | Remove | Adopt | Leave | Attach | PutDocument
+@dataclass(frozen=True)
+class MarkApproved:
+    name: str
+    key: str
+    digest: str
+    project: str
+    approver: str
+    sections: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class ClosePull:
+    name: str
+    story: str
+    ref: str
+    feature: str
+    clone: Path
+    branch: str
+
+
+@dataclass(frozen=True)
+class SettleMerge:
+    name: str
+    story: str
+    ref: str
+    branch: str
+    clone: Path | None
+
+
+@dataclass(frozen=True)
+class RetireMerge:
+    name: str
+    story: str
+    ref: str
+
+
+@dataclass(frozen=True)
+class Heal:
+    project: str
+    feature: str
+    left: str
+    left_ref: str
+    anchor: str
+    anchor_ref: str
+    record: Record
+
+
+@dataclass(frozen=True)
+class Close:
+    project: str
+    team: str
+    feature: Feature = field(compare=False, repr=False)
+
+    @property
+    def name(self) -> str:
+        return f"close:{self.project}"
+
+
+@dataclass(frozen=True)
+class Flush:
+    name: str = "outbox"
+    projects: tuple[tuple[str, str], ...] = ()
+    shares: tuple[tuple[str, Record], ...] = ()
+    heals: tuple[Heal, ...] = ()
+
+
+# Reads the Claude Code version on the worker, so a hung CLI never holds the engine's tick.
+@dataclass(frozen=True)
+class CheckFloor:
+    name: str = "floor"
+
+
+Mirror = Attach | PutDocument | MarkApproved
+Action = (
+    Launch
+    | Resume
+    | Post
+    | Stop
+    | Remove
+    | Adopt
+    | Leave
+    | Withdraw
+    | Attach
+    | PutDocument
+    | MarkApproved
+    | ClosePull
+    | SettleMerge
+    | RetireMerge
+    | Close
+    | Flush
+    | CheckFloor
+)

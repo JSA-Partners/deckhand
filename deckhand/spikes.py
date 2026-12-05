@@ -66,3 +66,17 @@ def keys(state: Path, project_id: str) -> set[str]:
         if key(project_id, question) == path.stem:
             found.add(path.stem)
     return found
+
+
+# A key is a one-way hash, so its feature is the one holding its answer, or the question asked on this machine.
+def feature_of(store: Store, team: str, me: str, key: str) -> Feature:
+    from deckhand import answers, crew
+
+    state = answers.state_dir()
+
+    def holds(feature: Feature) -> bool:
+        project = feature.project["id"]
+        return store.document(answer_id(project, key)) is not None or key in keys(state, project)
+
+    outside = f"no spike {key} was asked in an open feature you plan"
+    return crew.planned(store, team, me, holds=holds, outside=outside)

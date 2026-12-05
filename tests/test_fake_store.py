@@ -13,8 +13,8 @@ from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore, WriteFailed
 
 
-def make_issue(store: FakeStore, id: str = "i1", title: str = "Title") -> str:
-    return store.create_issue(id, "ACME", title, "body", None, ["deckhand"])
+def make_issue(store: FakeStore, id: str = "i1", title: str = "Title", project: str | None = None) -> str:
+    return store.create_issue(id, "ACME", title, "body", project, ["deckhand"])
 
 
 def approval(version: str) -> Record:
@@ -174,8 +174,11 @@ def test_project_round_trip() -> None:
         "id": "p1",
         "name": "Feature",
         "description": "about",
+        "lead": None,
+        "lead_name": None,
         "start_date": None,
         "target_date": None,
+        "sort_order": 0.0,
         "labels": [],
         "finished": False,
     }
@@ -215,8 +218,11 @@ def test_project_issues_lists_members_with_state() -> None:
     store.create_issue("i3", "ACME", "Three", "", None, [])
     store.set_issue_state("i2", "Done")
     members = store.project_issues("p1")
-    assert [(m["id"], m["state"]) for m in members] == [("i1", "Backlog"), ("i2", "Done")]
-    read_only = ("state", "completed_at")
+    assert [(m["id"], m["state"], m["state_type"]) for m in members] == [
+        ("i1", "Backlog", "backlog"),
+        ("i2", "Done", "completed"),
+    ]
+    read_only = ("state", "state_type", "completed_at")
     assert {k: v for k, v in members[1].items() if k not in read_only} == store.issue("i2")
     assert not set(read_only) & set(store.issue("i2"))
     assert store.project_issues("none") == []
@@ -395,7 +401,7 @@ def test_issues_reads_each_known_id_with_its_state_in_the_order_asked() -> None:
         ("i2", "Done", True),
         ("i1", "Backlog", False),
     ]
-    assert {k: v for k, v in found[1].items() if k not in ("state", "completed_at")} == store.issue("i1")
+    assert {k: v for k, v in found[1].items() if k not in ("state", "state_type", "completed_at")} == store.issue("i1")
 
 
 def test_attach_refuses_an_identifier() -> None:
@@ -403,3 +409,116 @@ def test_attach_refuses_an_identifier() -> None:
     with pytest.raises(Refusal, match="keyed by the issue id"):
         store.attach("ACME-1", "https://linear.app/x", "T", "S", {})
     assert store.writes == []
+
+
+def test_delete_project_removes_it_and_records_the_write() -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "about")
+    store.delete_project("p1")
+    assert store.project("p1") is None
+    assert [w[0] for w in store.writes] == ["create_project", "delete_project"]
+
+
+def test_a_snapshot_without_a_key_names_it(tmp_path: Path) -> None:
+    path = tmp_path / "snapshot.json"
+    snapshot = FakeStore().snapshot()
+    del snapshot["relations"]
+    path.write_text(json.dumps(snapshot))
+    with pytest.raises(ValueError, match="snapshot lacks relations"):
+        FakeStore.from_snapshot(path)
+
+
+def test_attach_returns_the_attachment_with_the_viewer_as_creator() -> None:
+    store = FakeStore(viewer="user-9")
+    make_issue(store)
+    made = store.attach("i1", "https://linear.app/x", "T", "S", {"v": 1})
+    assert made["url"] == "https://linear.app/x"
+    assert made["creator"] == "user-9"
+    assert made["metadata"] == {"v": 1}
+    assert made["id"] and made["created_at"]
+    assert store.attachments_of("i1") == [made]
+
+
+def test_attachments_of_serves_every_attachment_of_an_issue() -> None:
+    store = FakeStore()
+    make_issue(store)
+    store.attach("i1", "https://linear.app/a", "T", "S", {})
+    store.attach("i1", "https://linear.app/b", "T", "S", {})
+    assert [a["url"] for a in store.attachments_of("i1")] == ["https://linear.app/a", "https://linear.app/b"]
+    assert store.attachments_of("none") == []
+
+
+def test_delete_attachment_removes_it_and_records_the_write() -> None:
+    store = FakeStore()
+    make_issue(store)
+    made = store.attach("i1", "https://linear.app/a", "T", "S", {})
+    store.delete_attachment(made["id"])
+    assert store.attachments_of("i1") == []
+    assert store.writes[-1] == ("delete_attachment", made["id"])
+
+
+def test_assign_returns_the_assignee_and_assignee_reads_it() -> None:
+    store = FakeStore()
+    make_issue(store)
+    assert store.assignee("i1") is None
+    assert store.assign("i1", "user-2") == "user-2"
+    assert store.assignee("i1") == "user-2"
+
+
+def test_set_project_lead_shows_on_the_project() -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "about")
+    assert store.project("p1")["lead"] is None
+    store.set_project_lead("p1", "user-2")
+    found = store.project("p1")
+    assert (found["lead"], found["lead_name"]) == ("user-2", "user-2")
+    assert store.writes[-1] == ("set_project_lead", "p1", "user-2")
+
+
+def test_cancel_issue_marks_it_canceled() -> None:
+    store = FakeStore()
+    make_issue(store)
+    store.cancel_issue("i1")
+    assert store.issues(["i1"])[0]["state"] == "Canceled"
+    assert store.writes[-1] == ("cancel_issue", "i1")
+
+
+def test_set_issue_project_moves_the_issue_and_records_the_write() -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "about")
+    make_issue(store, "i1", project="p1")
+    store.set_issue_project("i1", None)
+    assert store.project_issues("p1") == []
+    assert store.writes[-1] == ("set_issue_project", "i1", None)
+
+
+def test_an_archived_issue_leaves_project_issues_and_is_listed_apart() -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "about")
+    make_issue(store, "i1", project="p1")
+    make_issue(store, "i2", project="p1")
+    store.archive_issue("i2")
+    assert [i["id"] for i in store.project_issues("p1")] == ["i1"]
+    assert store.archived_issues("p1") == ["i2"]
+    assert store.issue("i2")["archived"] is True
+
+
+def test_an_operator_view_shares_shared_kinds_and_not_machine_kinds() -> None:
+    store = FakeStore(viewer="user-a")
+    make_issue(store, project=None)
+    other = store.operator("user-b", "Bea")
+    store.put_record("i1", Record("decision-item", "i1:q1", "v1", "person", {"answer": "Yes"}))
+    store.put_record("i1", Record("hand-start", "i1", "", "agent:hand", {}))
+    other.put_record("i1", Record("wake", "i1", "n1", "agent:engine", {}))
+    assert [r.kind for r in other.records("i1")] == ["decision-item", "wake"]
+    assert [r.kind for r in store.records("i1")] == ["decision-item", "hand-start"]
+    assert other.issue("i1") == store.issue("i1")
+    assert other.viewer() == {"id": "user-b", "name": "Bea"}
+    assert other.attach("i1", "https://x.invalid/a", "t", "", {})["creator"] == "user-b"
+    assert [a["creator"] for a in store.attachments_of("i1")] == ["user-b"]
+    assert store.writes == [
+        ("create_issue", "i1"),
+        ("put_record", "i1", "decision-item", "i1:q1"),
+        ("put_record", "i1", "hand-start", "i1"),
+    ]
+    assert store.flush(lambda _: None) == [] and other.flush(lambda _: None) == []

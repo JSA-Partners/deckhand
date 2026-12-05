@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import chores, claims, features, git, ops
-from deckhand.order import DONE
+from deckhand import chores, claims, features, git, merged, ops
 from deckhand.records import Record
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import StoryStep, branch_of, parse, require_base, sync
@@ -50,7 +49,7 @@ class After(StoryStep):
         if len(parsed["words"]) != 1:
             raise Refusal(f"context takes one story REF; {USAGE}")
         story, records = self._find(parsed)
-        sid, done = story["id"], story["state"] == DONE
+        sid, done = story["id"], features.done(story)
         items = []
         for n, text in enumerate(chores.after_items(records, sid), start=1):
             status, held = chores.after_status(records, sid, n, text)
@@ -63,6 +62,8 @@ class After(StoryStep):
             return
         ref = story["identifier"]
         print(f"after-merge for {ref}" + ("" if done else f": {ref} is not Done"))
+        if merged.drift(story):
+            print(merged.drift(story))
         if not items:
             print("no after-merge items")
         for item in items:
@@ -95,7 +96,7 @@ class After(StoryStep):
     def _merged(self, parsed: dict) -> tuple[dict, list[Record]]:
         story, records = self._find(parsed)
         claims.owned(story, self.viewer())
-        if story["state"] != DONE:
+        if not features.done(story):
             raise Refusal(f"{story['identifier']} is not Done; its after-merge items open once it merges")
         return story, records
 

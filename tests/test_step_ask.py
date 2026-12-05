@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks
+from deckhand import asks, settings
 from deckhand.step import Refusal
 from deckhand.steps.ask import Ask
 from deckhand.steps.decide import Decide
@@ -26,7 +26,7 @@ def filed(tmp_path: Path, body: object, name: str = "in.json") -> str:
 
 
 def puts(store: FakeStore) -> list:
-    return [w for w in store.writes if w[0] == "put_record"]
+    return [w for w in store.writes if w[0] == "put_record" and w[1] != settings.issue_id("ACME")]
 
 
 def decided(state: Path, store: FakeStore, capsys: pytest.CaptureFixture[str], args: list[str], answer: str) -> dict:
@@ -94,6 +94,12 @@ def test_person_answer_reaches_ask_context(tmp_path: Path, state: Path, capsys: 
     assert f"{QID} Which queue? SQS" in capsys.readouterr().out
 
 
+def test_ask_context_names_the_hands_input_folder(hand_in, capsys: pytest.CaptureFixture[str]):
+    line = hand_in("ACME-1", "story")
+    Ask(feature_store()).context(["ACME-1", *TEAM])
+    assert capsys.readouterr().out.splitlines()[0] == line
+
+
 def test_free_text_answer_kept(tmp_path: Path, state: Path, capsys: pytest.CaptureFixture[str]):
     store = feature_store()
     Ask(store).apply(["ACME-1", "--file", filed(tmp_path, QUESTION), *TEAM])
@@ -115,7 +121,7 @@ def test_config_edit_request_awaits_person(tmp_path: Path, state: Path, capsys: 
     assert ".claude/settings.json" in asked["question"]
     [settled] = listing(store, capsys)["edits"]
     assert (settled["id"], settled["answer"], settled["path"]) == (item, "Done", EDIT["path"])
-    assert len(store.records("s1")) == 2
+    assert len(store.records("s1")) == 3
     Ask(store).context(["ACME-1", *TEAM])
     assert f"{item} {EDIT['path']} Done" in capsys.readouterr().out
 

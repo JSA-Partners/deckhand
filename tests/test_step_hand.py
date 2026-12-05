@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, asks, config, features, fleet, launch, spikes, startable
+from deckhand import answers, asks, config, features, fleet, launch, policy, spikes, startable
+from deckhand.features import FEATURE_LABEL
+from deckhand.ops import create_id
 from deckhand.planning import save_section
 from deckhand.policy import Policy
 from deckhand.records import HAND, Record
@@ -13,7 +17,9 @@ from deckhand.steps.hand import Hand
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import default_path
 from deckhand.store.state import HandRow, LocalState
+from tests.origin import publish
 from tests.shell import Shell, row
+from tests.test_clock import started as clocked
 from tests.test_feature_approval import P1, approve_everything, expect, setup
 from tests.test_feature_approval import decided as answered
 from tests.test_queue import started
@@ -21,6 +27,7 @@ from tests.test_step_stories import setup as empty_feature
 
 ME = "viewer-1"
 TEAM = ["--team-key", "ACME"]
+WIDGETS = 'repository_label = "widgets"\n'
 
 
 @pytest.fixture(autouse=True)
@@ -32,8 +39,8 @@ def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def clone(tmp_path: Path) -> Path:
     path = tmp_path / "widgets"
-    (path / ".claude").mkdir(parents=True)
-    (path / ".claude" / "deckhand.toml").write_text('repository_label = "widgets"\n')
+    publish(path, {policy.FILE: WIDGETS})
+    (path / policy.FILE).write_text(WIDGETS)
     configure(path, 1)
     return path
 
@@ -83,9 +90,11 @@ def test_an_idle_hand_on_its_own_prompt_is_never_due(clone: Path):
     hands = fleet.hands(fleet.sessions(shell).sessions)
     clones = config.local().clones
     [work] = [w for w in startable.startable(store, feature, ME, clones) if w.story["identifier"] == "ACME-1"]
-    assert not startable.due(work, feature, hands, lambda _: Policy.load(clone), 0)
+    assert not startable.due(store, work, feature, hands, lambda _: Policy.load(clone), 0)
     shell.rows = [row("ACME-1", "failed")]
-    assert startable.due(work, feature, fleet.hands(fleet.sessions(shell).sessions), lambda _: Policy.load(clone), 0)
+    assert startable.due(
+        store, work, feature, fleet.hands(fleet.sessions(shell).sessions), lambda _: Policy.load(clone), 0
+    )
 
 
 def test_context_shows_live_hands(clone: Path, capsys: pytest.CaptureFixture[str]):
@@ -94,6 +103,24 @@ def test_context_shows_live_hands(clone: Path, capsys: pytest.CaptureFixture[str
     assert capsys.readouterr().out.splitlines() == ["live: hand-ACME-1 working"]
     hand(store, Shell(fleet_fails=True)).context(TEAM)
     assert "the fleet read failed" in capsys.readouterr().out
+
+
+def test_context_shows_a_resumed_hand_under_a_title_of_its_own(clone: Path, capsys: pytest.CaptureFixture[str]):
+    with LocalState(default_path()) as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", "story", "/w")
+        rows.launched("hand-ACME-1", "07fc8010")
+    titled = row("ACME-1", "working", "busy") | {"id": "07fc8010", "name": "acme-1 plan", "sessionId": "07fc-uuid"}
+    hand(building(), Shell(titled)).context(TEAM)
+    assert capsys.readouterr().out.splitlines() == ["live: hand-ACME-1 working"]
+
+
+def test_context_says_the_hand_rows_could_not_be_read(clone: Path, capsys: pytest.CaptureFixture[str]):
+    default_path().mkdir(parents=True)
+    hand(building(), Shell(row("ACME-1", "working", "busy"))).context(TEAM)
+    [note, *_] = capsys.readouterr().out.splitlines()
+    assert note == f"the hand rows could not be read: {default_path().name} in the state folder " + (
+        f"{default_path().parent} cannot be opened"
+    )
 
 
 QUESTION = "Does the queue keep order?"
@@ -129,7 +156,7 @@ def test_spike_writes_a_wanted_row_and_launches_nothing(clone: Path, tmp_path: P
     assert (row_.name, row_.ref, row_.issue, row_.kind, row_.cwd) == (name, key, "", launch.SPIKE, worktree)
     assert shell.launches() == []
     assert [a for a, _ in shell.calls if a[:2] == ["git", "worktree"]] == []
-    assert capsys.readouterr().out.strip() == "asked: the engine starts it"
+    assert capsys.readouterr().out.strip() == f"asked spike {key}: the engine starts it"
 
 
 @pytest.mark.parametrize("args", [["fill"], ["start", "ACME-1"], ["wake", "ACME-1"]])
@@ -181,6 +208,18 @@ def test_spike_already_live_starts_nothing(clone: Path, tmp_path: Path, capsys: 
     assert shell.launches() == []
     assert wanted() == {}
     assert capsys.readouterr().out.strip() == f"spike-{key} is already live"
+
+
+def test_spike_refused_once_it_has_answered(clone: Path, tmp_path: Path):
+    store = empty_feature()
+    key = spikes.key(P1, QUESTION)
+    store.put_document(spikes.answer_id(P1, key), P1, spikes.TITLE + QUESTION, "Yes.")
+    for shell in (Shell(), Shell(spike_row(key, "working", "busy"))):
+        with pytest.raises(Refusal, match=f"spike {key} has answered; read it with deckhand plan context spike {key}"):
+            hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+        assert shell.launches() == []
+        assert wanted() == {}
+        assert not spikes.question_path(answers.state_dir(), key).exists()
 
 
 def test_spike_takes_a_question_file_with_one_trailing_newline(clone: Path, tmp_path: Path):
@@ -260,3 +299,104 @@ def test_a_draft_hand_waits_until_each_decision_item_of_its_story_is_answered(cl
     assert feature is not None
     found = startable.startable(store, feature, ME, clones)
     assert [(w.story["identifier"], w.kind) for w in found] == [("ACME-1", "draft"), ("ACME-2", "draft")]
+
+
+class CountingStore(FakeStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.viewers = 0
+
+    def viewer(self) -> dict:
+        self.viewers += 1
+        return super().viewer()
+
+
+def two_features() -> CountingStore:
+    store = CountingStore()
+    store.add_repository_label("ACME", "widgets")
+    for name, lead in (("Alpha", "viewer-2"), ("Beta", ME)):
+        project = create_id(f"ACME:{name}", "feature")
+        store.create_project(project, "ACME", name, "", [FEATURE_LABEL])
+        store.set_project_dates(project, "2026-11-16", "2026-11-23")
+        clocked(store, "2026-11-16T00:00:00Z", project)
+        store.set_project_lead(project, lead)
+    return store
+
+
+def test_spike_picks_the_feature_i_own_before_the_engine_has_a_snapshot(clone: Path, tmp_path: Path):
+    store, shell = two_features(), Shell()
+    Hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+    key = spikes.key(create_id("ACME:Beta", "feature"), QUESTION)
+    assert [row_.name for row_ in wanted().values()] == [f"spike-{key}"]
+    assert shell.launches() == []
+    assert store.viewers == 1
+
+
+def test_context_names_the_feature_i_own_before_the_engine_has_a_snapshot(capsys: pytest.CaptureFixture[str]):
+    store = two_features()
+    Hand(store, Shell()).context([*TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["feature"] == "Beta"
+    assert store.viewers == 1
+
+
+def test_a_spike_records_its_box(clone: Path, tmp_path: Path):
+    store, shell = empty_feature(), Shell()
+    asked = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM]
+    moment = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    Hand(store, shell, now=lambda: moment).apply([*asked, "--box", "45"])
+    key = spikes.key(P1, QUESTION)
+    with LocalState(default_path()) as rows:
+        assert rows.get(f"spike-box:{key}") == {
+            "minutes": 45,
+            "asked_at": "2026-12-01T09:00:00Z",
+            "boxes": 1,
+            "stopped": False,
+        }
+
+
+def test_a_spike_without_a_box_gets_the_default(clone: Path, tmp_path: Path):
+    store, shell = empty_feature(), Shell()
+    asked = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM]
+    Hand(store, shell, now=lambda: datetime(2026, 12, 1, 9, 0, tzinfo=UTC)).apply(asked)
+    with LocalState(default_path()) as rows:
+        assert rows.get(f"spike-box:{spikes.key(P1, QUESTION)}")["minutes"] == 120
+
+
+@pytest.mark.parametrize("minutes", ["14", "481", "0", "-5", "ten"])
+def test_a_box_outside_the_limits_refuses(clone: Path, tmp_path: Path, minutes: str):
+    store, shell = empty_feature(), Shell()
+    asked = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM, "--box", minutes]
+    with pytest.raises(Refusal, match="^--box takes 15 to 480 minutes$"):
+        Hand(store, shell).apply(asked)
+    assert wanted() == {}
+    with LocalState(default_path()) as rows:
+        assert rows.keyed("spike-box:") == {}
+
+
+def test_a_spike_with_two_features_open_takes_the_project(clone: Path, tmp_path: Path):
+    from tests.test_step_stories import P2, second_feature
+
+    store, shell = empty_feature(), Shell()
+    second_feature(store)
+    with pytest.raises(Refusal, match=f"Beta \\({P2}\\), Alpha \\({P1}\\); pass --project ID$"):
+        hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+    assert wanted() == {}
+    args = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), "--project", P1, *TEAM]
+    hand(store, shell).apply(args)
+    assert [r.ref for r in wanted().values()] == [spikes.key(P1, QUESTION)]
+
+
+def test_only_the_owner_asks_a_spike(clone: Path, tmp_path: Path):
+    from tests.test_step_stories import P2, second_feature
+
+    store, shell = empty_feature(), Shell()
+    store.set_project_lead(P1, "viewer-2")
+    ask = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM]
+    with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
+        hand(store, shell).apply(ask)
+    second_feature(store)
+    with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
+        hand(store, shell).apply([*ask, "--project", P1])
+    assert wanted() == {}
+    hand(store, shell).apply(ask)
+    assert [r.ref for r in wanted().values()] == [spikes.key(P2, QUESTION)]

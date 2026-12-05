@@ -163,11 +163,13 @@ def _fixed(rounds: list[Record], id: str) -> bool:
 def _unfixed(records: list[Record], prefix: str) -> list[dict]:
     answers = decided(records)
     rounds = rounds_of(records, prefix)
+    settled = waived(records, prefix)
     found: dict[str, dict] = {}
     for round in rounds:
         for item in round.data["findings"]:
-            if answers.get(item["id"]) == ACCEPT and item["id"] not in found and not _fixed(rounds, item["id"]):
-                found[item["id"]] = item
+            id = item["id"]
+            if answers.get(id) == ACCEPT and id not in found and id not in settled and not _fixed(rounds, id):
+                found[id] = item
     return list(found.values())
 
 
@@ -228,11 +230,11 @@ def next_round(
     latest = last(rounds)
     if latest is None:
         return RoundPlan(1, scoped=False, base_hash="")
+    if at_cap(rounds, excused, since):
+        return Stop("cap")
     moved = bool(head and latest.data.get("head") and latest.data["head"] != head)
     if latest.data["target_hash"] == target_hash and not moved:
         return Stop("unchanged") if open_p1(latest, excused) else Stop("clean")
-    if at_cap(rounds, excused, since):
-        return Stop("cap")
     if latest.data["target_hash"] == target_hash:
         return RoundPlan(len(rounds) + 1, scoped=True, base_hash=target_hash, carry=True)
     return RoundPlan(len(rounds) + 1, scoped=True, base_hash=latest.data["target_hash"])

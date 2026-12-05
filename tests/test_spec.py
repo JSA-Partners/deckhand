@@ -31,9 +31,9 @@ def test_gather_reads_the_three_sections_and_the_answered_items():
     item(store, "s1", "Ids are UUIDs", {"answer": "Keep", "item": "Ids are UUIDs", "question": "Q?"})
     item(store, "s1", "Refunds wait", {"answer": "Change", "item": "Refunds wait", "question": "Q?"})
     found = spec.gather(store, *loaded(store))
-    assert found.contract == f"{planning.WRITTEN}\n\nPOST /orders."
-    assert found.examples == f"{planning.WRITTEN}\n\nAn order of two."
-    assert found.invariants == f"{planning.DRAFTED}\n\nTotals never go negative."
+    assert found.contract == "POST /orders."
+    assert found.examples == "An order of two."
+    assert found.invariants == "Totals never go negative."
     assert found.scope == "One\n\nOutcome."
     answered = [
         {"item": "Ids are UUIDs", "answer": "Keep", "note": None},
@@ -50,6 +50,16 @@ def test_an_unanswered_decision_item_is_left_out():
     assert spec.gather(store, *loaded(store)).decisions == [{"item": "Refunds wait", "answer": "Discuss", "note": None}]
 
 
+def test_a_decision_item_no_person_answered_is_left_out():
+    store = feature_store()
+    subject = versions.item_subject("Ids are UUIDs")
+    said = {"answer": "Keep", "item": "Ids are UUIDs"}
+    store.put_record("s1", Record("decision-item", subject, content_hash(subject), "agent:hand", said))
+    assert spec.gather(store, *loaded(store)).decisions == []
+    item(store, "s1", "Ids are UUIDs", {"answer": "Change", "item": "Ids are UUIDs"})
+    assert spec.gather(store, *loaded(store)).decisions == [{"item": "Ids are UUIDs", "answer": "Change", "note": None}]
+
+
 def test_each_story_reads_only_its_own_answers():
     store = feature_store()
     item(store, "s1", "Greeting wording", {"answer": "Bonjour", "item": "Greeting wording"})
@@ -60,19 +70,27 @@ def test_each_story_reads_only_its_own_answers():
         assert found.decisions == [{"item": "Greeting wording", "answer": said, "note": None}]
 
 
+def by_heading(text: str) -> list[tuple[str, str]]:
+    found = []
+    for block in text.strip().split("\n\n# "):
+        heading, _, body = block.removeprefix("# ").partition("\n\n")
+        found.append((heading.split(",")[0], body))
+    return found
+
+
 def test_a_missing_section_is_none_and_prints_as_not_written():
     store = feature_store()
     found = spec.gather(store, *loaded(store))
     assert (found.examples, found.invariants, found.decisions) == (None, None, [])
-    assert spec.text(found) == (
-        "# After merge\n\nnone\n\n"
-        "# Contract\n\nWritten by the person.\n\nPOST /orders.\n\n"
-        "# Decisions\n\nnot written\n\n"
-        "# Examples\n\nnot written\n\n"
-        "# Invariants\n\nnot written\n\n"
-        "# Scope\n\nOne\n\nOutcome.\n\n"
-        "# State chart\n\nnone\n"
-    )
+    assert by_heading(spec.text(found)) == [
+        ("After merge", "none"),
+        ("Contract", "POST /orders."),
+        ("Decisions", "not written"),
+        ("Examples", "not written"),
+        ("Invariants", "not written"),
+        ("Scope", "One\n\nOutcome."),
+        ("State chart", "none"),
+    ]
 
 
 def test_decisions_print_as_a_list():
@@ -99,7 +117,7 @@ def test_planning_text_prints_each_named_section_or_not_written():
     store = feature_store()
     feature, _ = loaded(store)
     assert spec.planning_text(store, feature, ("Frame", "Contract")) == (
-        "# Frame\n\nnot written\n\n# Contract\n\nWritten by the person.\n\nPOST /orders.\n"
+        "# Frame\n\nnot written\n\n# Contract\n\nPOST /orders.\n"
     )
 
 
@@ -176,9 +194,9 @@ def test_gather_returns_plain_fields_and_the_saved_section_stays_raw():
     planning.save_section(store, feature, "Examples", raw, False)
     item(store, "s1", "Ids", {"answer": "tests/\\*", "item": "Ids", "question": "Q?"})
     found = spec.gather(store, *loaded(store))
-    assert found.examples == f"{planning.WRITTEN}\n\nSee x.io, a_b."
+    assert found.examples == "See x.io, a_b."
     assert found.decisions[0]["answer"] == "tests/*"
-    assert planning.section(store, feature, "Examples") == f"{planning.WRITTEN}\n\n{raw}"
+    assert planning.section(store, feature, "Examples") == raw
 
 
 def test_the_spec_shows_after_merge_items():
@@ -187,7 +205,7 @@ def test_the_spec_shows_after_merge_items():
     store.put_record("s1", Record("stub", "one", "1", "agent:stories", stub))
     found = spec.gather(store, *loaded(store))
     assert found.after_merge == ["rotate the key", "drop the old queue"]
-    assert spec.text(found).startswith("# After merge\n\n- rotate the key\n- drop the old queue\n\n# Contract")
+    assert by_heading(spec.text(found))[0] == ("After merge", "- rotate the key\n- drop the old queue")
 
 
 @pytest.mark.parametrize(

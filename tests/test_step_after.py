@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import chores, implplan
+from deckhand import chores, implplan, merged
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.after import After
@@ -138,7 +138,7 @@ SYNCED = [
     ["git", "rev-parse", "--verify", "--quiet", "origin/HEAD"],
     ["git", "status", "--porcelain", "--ignore-submodules=all"],
     ["git", "fetch", "--no-recurse-submodules", "origin"],
-    ["git", "merge", "--no-edit", "origin/HEAD"],
+    ["git", "merge", "--no-edit", "--ff", "origin/HEAD"],
     ["git", "rev-parse", "HEAD"],
 ]
 
@@ -193,5 +193,28 @@ def test_an_after_merge_sync_conflict_leaves_the_item_to_the_person(tmp_path: Pa
     with pytest.raises(Refusal, match=r"conflicts in a\.txt") as refused:
         After(store, shell, repo).apply(["ACME-1", "sync", *TEAM])
     assert refused.value.rule.endswith(LEAVE)
-    assert shell.ran("git", "merge") == [["git", "merge", "--no-edit", "origin/HEAD"], ["git", "merge", "--abort"]]
+    merged = ["git", "merge", "--no-edit", "--ff", "origin/HEAD"]
+    assert shell.ran("git", "merge") == [merged, ["git", "merge", "--abort"]]
     assert "build apply" not in refused.value.rule
+
+
+def test_a_story_merged_on_github_opens_its_after_merge_work_while_linear_lags(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = labeled(tmp_path, repo)
+    store.put_record("s1", Record("sign-off", "s1", "c2:v", "person:s", {"answer": "Sign off", "by": "viewer-1"}))
+    [issue] = store.issues(["s1"])
+    merged.settle(store, issue, {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "headRefOid": "c2"})
+    assert issue["state"] != "Done"
+    shell = Shell()
+    capsys.readouterr()
+    After(store, shell, repo).apply(["ACME-1", "sync", *TEAM])
+    assert shell.argvs == SYNCED
+    After(store, shell, repo).context(["ACME-1", *TEAM])
+    lines = capsys.readouterr().out.splitlines()
+    state = issue["state"]
+    assert lines[:3] == [
+        "done: merged origin/HEAD into ACME-1 at c2",
+        "after-merge for ACME-1",
+        f"ACME-1 merged on GitHub; Linear still shows {state}, which is Linear's to move",
+    ]

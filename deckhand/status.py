@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from deckhand import fleet, standing
-from deckhand.queue import Item
 from deckhand.records import content_hash
 from deckhand.step import Refusal
 from deckhand.store.state import LocalState
 
+if TYPE_CHECKING:
+    from deckhand.queue import Item
+
 SNAPSHOT = "snapshot"
-SHAPE = 1
+SHAPE = 2
 
 
 def item_key(item: Item) -> str:
@@ -19,7 +22,8 @@ def item_key(item: Item) -> str:
 
 def _item(item: Item) -> dict:
     keys = {"key": item_key(item), "kind": item.kind, "ref": item.ref, "title": item.title}
-    return keys | {"since": item.at or None, "next": item.next, "head": item.head or None, "lines": item.lines}
+    found = keys | {"since": item.at or None, "next": item.next, "head": item.head or None, "lines": item.lines}
+    return found | {"put_off": item.put_off}
 
 
 def _hands(sessions: list[fleet.Session], idle: frozenset[str], resuming: frozenset[str]) -> list[dict]:
@@ -55,16 +59,18 @@ def snapshot(
         "written_at": written_at,
         "team": team,
         "feature": facts["feature"],
+        "features": facts.get("features", []),
         "budget": facts["budget"],
         "slots": facts["slots"] if used is None else {**facts["slots"], "used": used},
         "items": [_item(item) for item in waiting],
         "stories": facts["order"],
+        "team_stories": facts.get("team_stories", []),
         "cycle": facts.get("cycle", []),
         "hands": _hands(sessions, idle, resuming),
-        "release": facts["release"],
         "chores": facts.get("chores", 0),
         "stale_since": None,
         "person_unknown": person_unknown,
+        "me": facts.get("me"),
     }
 
 
@@ -96,7 +102,8 @@ def _item_ok(found: object) -> bool:
     if not isinstance(found, dict) or not all(isinstance(found.get(key), str) for key in ("key", "kind", "ref")):
         return False
     timed = found.get("since") is None or _when(found["since"])
-    return timed and _maybe(found.get("head"), str) and _strings(found.get("lines", []))
+    held = isinstance(found.get("put_off", False), bool)
+    return timed and held and _maybe(found.get("head"), str) and _strings(found.get("lines", []))
 
 
 def _stage_ok(found: object) -> bool:
@@ -114,8 +121,22 @@ def _story_ok(found: object) -> bool:
 def _budget_ok(found: object) -> bool:
     if found is None:
         return True
-    shaped = isinstance(found, dict) and isinstance(found.get("feature"), str) and "planning_note" in found
-    return shaped and _count(found.get("days_used")) and _count(found.get("budget_days"))
+    if not isinstance(found, dict) or not all(isinstance(found.get(key), str) for key in ("feature", "project")):
+        return False
+    flags = all(isinstance(found.get(key), bool) for key in ("half", "over", "recorded"))
+    return flags and _count(found.get("days_used")) and _count(found.get("budget_days"))
+
+
+def _feature_ok(found: object) -> bool:
+    if not isinstance(found, dict) or not all(isinstance(found.get(key), str) for key in ("name", "phase")):
+        return False
+    return (
+        _maybe(found.get("owner"), str)
+        and _maybe(found.get("waiting_on"), str)
+        and isinstance(found.get("mine"), bool)
+        and "budget" in found
+        and _budget_ok(found["budget"])
+    )
 
 
 def _valid(found: dict) -> bool:
@@ -130,13 +151,18 @@ def _valid(found: dict) -> bool:
         and _maybe(found["feature"], str)
         and "budget" in found
         and _budget_ok(found["budget"])
-        and isinstance(found.get("release"), bool)
+        and _maybe(found.get("me"), str)
+        and _maybe(found.get("floor"), str)
         and _count(found.get("chores", 0))
         and isinstance(items, list)
         and all(_item_ok(entry) for entry in items)
         and _strings(found.get("cycle", []))
+        and isinstance(found.get("features", []), list)
+        and all(_feature_ok(entry) for entry in found.get("features", []))
         and isinstance(stories, list)
         and all(_story_ok(entry) for entry in stories)
+        and isinstance(found.get("team_stories", []), list)
+        and all(_story_ok(entry) for entry in found.get("team_stories", []))
     )
 
 
@@ -164,5 +190,5 @@ def chores_line(count: int) -> str:
     return f"chores open in other features: {count}"
 
 
-def stale(previous: dict, at: str) -> dict:
-    return previous | {"stale_since": previous.get("stale_since") or at}
+def stale(previous: dict, at: str, why: str) -> dict:
+    return previous | {"stale_since": previous.get("stale_since") or at, "stale_why": why}

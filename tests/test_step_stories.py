@@ -4,20 +4,37 @@ import json
 import re
 import subprocess
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, decisions, features, ops, planning, spikes, tiers, versions
+from deckhand import (
+    answers,
+    cuts,
+    decisions,
+    dialogs,
+    features,
+    ops,
+    planning,
+    settings,
+    spikes,
+    tiers,
+    versions,
+)
 from deckhand.features import FEATURE_LABEL
+from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
 from deckhand.records import Record
 from deckhand.step import Refusal
+from deckhand.steps.draft import Draft
 from deckhand.steps.feature import Feature
 from deckhand.steps.plan import Plan
 from deckhand.steps.stories import Stories
-from deckhand.store.fake import FakeStore
+from deckhand.store.fake import FakeStore, WriteFailed
+from deckhand.store.local import default_path
+from deckhand.store.state import LocalState
+from tests.test_clock import started
 
 P1 = create_id("ACME:Alpha", "feature")
 
@@ -47,13 +64,14 @@ def setup() -> FakeStore:
     store.add_repository_label("ACME", "widgets")
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", P1)
     return store
 
 
-def run(store: FakeStore, tmp_path: Path, entries: object) -> None:
+def run(store: FakeStore, tmp_path: Path, entries: object, *more: str) -> None:
     path = tmp_path / "map.json"
     path.write_text(json.dumps(entries))
-    Stories(store).apply([*TEAM, "--file", str(path)])
+    Stories(store).apply([*TEAM, *more, "--file", str(path)])
 
 
 def test_map_creates_stubs_with_labels_and_blockers(tmp_path: Path):
@@ -98,6 +116,22 @@ def test_map_keeps_expected_decisions_in_the_stub_and_reruns_write_nothing(tmp_p
     assert store.writes == []
 
 
+@pytest.mark.parametrize("bad", [1, "true", None])
+def test_algorithm_must_be_a_bool(tmp_path: Path, bad: object):
+    store = setup()
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^entry 1 field algorithm must be true or false$"):
+        run(store, tmp_path, [entry("api"), entry("ui", algorithm=bad)])
+    assert store.writes == []
+
+
+def test_an_algorithm_story_is_mapped_with_the_fact(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("api", algorithm=True)])
+    [tier] = [r for r in store.records(story_id("api")) if r.kind == "tier"]
+    assert tier.data["algorithm"] is True
+
+
 @pytest.mark.parametrize(
     "bad",
     [
@@ -117,6 +151,29 @@ def test_map_refuses_a_malformed_decisions_field(tmp_path: Path, bad: object):
     assert store.writes == []
 
 
+def test_a_customer_data_item_with_a_draft_refuses(tmp_path: Path):
+    store = setup()
+    store.writes.clear()
+    both = [{"item": "Keep email addresses", "draft": "Yes", "customer_data": True}]
+    with pytest.raises(Refusal, match="entry 1 decision 0 .*customer_data"):
+        run(store, tmp_path, [entry("api"), entry("ui", decisions=both)])
+    assert store.writes == []
+    bare = [{"item": "Keep email addresses", "customer_data": False}]
+    with pytest.raises(Refusal, match="entry 1 decision 0 .*customer_data"):
+        run(store, tmp_path, [entry("api"), entry("ui", decisions=bare)])
+    assert store.writes == []
+
+
+def test_a_customer_data_item_is_kept_in_the_stub_without_a_draft(tmp_path: Path):
+    store = setup()
+    held = [{"item": "Keep email addresses", "customer_data": True}, {"item": "Greeting", "draft": "Hello"}]
+    run(store, tmp_path, [entry("api", decisions=held)])
+    [stub] = [r for r in store.records(story_id("api")) if r.kind == "stub"]
+    assert stub.data["decisions"] == held
+    assert versions.customer_items(store.records(story_id("api"))) == {"Keep email addresses"}
+    assert versions.drafts(store.records(story_id("api"))) == {"Keep email addresses": "", "Greeting": "Hello"}
+
+
 def test_map_refuses_a_decision_item_named_twice(tmp_path: Path):
     store = setup()
     store.writes.clear()
@@ -133,6 +190,42 @@ def test_map_twice_writes_once(tmp_path: Path):
     store.writes.clear()
     run(store, tmp_path, entries)
     assert store.writes == []
+
+
+class LinearRelations(FakeStore):
+    def relate(self, blocker: str, blocked: str) -> None:
+        if self.issue(blocker) is None or self.issue(blocked) is None:
+            raise LinearError("INPUT_ERROR", "Entity not found: Issue")
+        super().relate(blocker, blocked)
+
+
+def linear_setup() -> LinearRelations:
+    store = LinearRelations()
+    store.add_repository_label("ACME", "widgets")
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    started(store, "2026-11-16T00:00:00Z", P1)
+    return store
+
+
+def test_a_map_listing_a_story_before_its_blocker_links_them(tmp_path: Path):
+    store = linear_setup()
+    run(store, tmp_path, [entry("ui", depends_on=["api"]), entry("api")])
+    assert store.relations(story_id("api")) == [(story_id("api"), story_id("ui"))]
+    assert {r.kind for r in store.records(story_id("ui"))} >= {"stub", "tier", "state-chart"}
+
+
+def test_a_rerun_finishes_what_a_failed_map_left(tmp_path: Path):
+    store = linear_setup()
+    entries = [entry("ui", depends_on=["api"]), entry("api")]
+    store.fail_after_write(len(store.writes) + 1)
+    with pytest.raises(WriteFailed, match="create_issue"):
+        run(store, tmp_path, entries)
+    store.fail_after_write(0)
+    run(store, tmp_path, entries)
+    assert store.relations(story_id("api")) == [(story_id("api"), story_id("ui"))]
+    for key in ("api", "ui"):
+        assert {r.kind for r in store.records(story_id(key))} >= {"stub", "tier", "state-chart"}
 
 
 def test_map_rerun_keeps_a_label_a_person_added_and_swaps_only_the_repository(tmp_path: Path):
@@ -163,6 +256,74 @@ def test_map_changed_outcome_updates_the_description(tmp_path: Path):
     ]
 
 
+DRAFTED = "## Outcome\n\nOrders ship.\n\n## Examples\n\n* A paid order ships.\n\n## Out of scope\n\n* Refunds."
+TOLLS = [entry("log"), entry("toller", depends_on=["log"]), entry("chime")]
+
+
+def taken(store: FakeStore, tmp_path: Path) -> list[dict]:
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    planning.save_section(store, feature, "Contract", "Names: log, toller, chime.", False)
+    run(store, tmp_path, TOLLS)
+    path = tmp_path / "draft.md"
+    path.write_text(DRAFTED)
+    step = Draft(store)
+    for ref in ("ACME-1", "ACME-2", "ACME-3"):
+        step.apply([ref, "--file", str(path), *TEAM])
+        step.apply([ref, "take", *TEAM])
+    return [resave("ACME-1", "log"), resave("ACME-2", "toller", depends_on=["ACME-1"]), resave("ACME-3", "chime")]
+
+
+def resave(ref: str, key: str, **over: object) -> dict:
+    return entry(ref, title=f"Story {key}", outcome=f"Outcome of {key}.") | over
+
+
+def test_a_resave_with_a_new_title_keeps_a_taken_drafts_body(tmp_path: Path):
+    store = setup()
+    resaved = taken(store, tmp_path)
+    resaved[2] = resave("ACME-3", "chime", title="Chime rule file")
+    store.writes.clear()
+    run(store, tmp_path, resaved)
+    assert store.writes == [("set_issue_text", story_id("chime"), "Chime rule file", DRAFTED)]
+    for key in ("log", "toller", "chime"):
+        found = store.issue(story_id(key))
+        assert found is not None
+        assert found["description"] == DRAFTED
+    store.writes.clear()
+    run(store, tmp_path, resaved)
+    assert store.writes == []
+
+
+@pytest.mark.parametrize(
+    ("approved", "ending"),
+    [
+        (False, "drop the draft first so the map's text applies, or change only its title$"),
+        (True, "after approval a new story that cuts it carries the change, or change only its title$"),
+    ],
+)
+def test_a_map_change_to_a_story_whose_taken_draft_is_its_text_is_refused(tmp_path: Path, approved: bool, ending: str):
+    store = setup()
+    resaved = taken(store, tmp_path)
+    if approved:
+        approve(store, "log", "toller", "chime")
+    resaved[2] = resave("ACME-3", "chime", title="Chime rule file", unknowns=["the wording?"])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^ACME-3 took its draft, which is its description; " + ending):
+        run(store, tmp_path, resaved)
+    assert store.writes == []
+
+
+def test_a_changed_outcome_after_a_dropped_draft_rewrites_the_body(tmp_path: Path):
+    store = setup()
+    resaved = taken(store, tmp_path)
+    Draft(store).apply(["ACME-1", "drop", *TEAM])
+    resaved[0] = resave("ACME-1", "log", outcome="A better outcome.")
+    run(store, tmp_path, resaved)
+    found = store.issue(story_id("log"))
+    assert found is not None
+    assert found["description"] == "Outcome: A better outcome."
+
+
 def test_map_refuses_cycle(tmp_path: Path):
     store = setup()
     store.writes.clear()
@@ -181,11 +342,12 @@ def test_map_refuses_unknown_repository(tmp_path: Path):
 
 def test_map_refuses_a_repeated_key_and_an_unknown_dependency(tmp_path: Path):
     store = setup()
+    before = list(store.writes)
     with pytest.raises(Refusal, match="more than once"):
         run(store, tmp_path, [entry("a"), entry("a")])
     with pytest.raises(Refusal, match="nowhere"):
         run(store, tmp_path, [entry("a", depends_on=["nowhere"])])
-    assert [w for w in store.writes if w[0] != "create_project" and w[0] != "set_project_dates"] == []
+    assert store.writes == before
 
 
 @pytest.mark.parametrize(
@@ -220,7 +382,7 @@ def test_map_over_budget_hint_notes_but_does_not_refuse(tmp_path: Path, capsys: 
     run(store, tmp_path, [entry(f"s{n}") for n in range(9)])
     assert len(store.project_issues(P1)) == 9
     capsys.readouterr()
-    Feature(store, lambda: date(2026, 11, 17)).context([*TEAM, "--json"])
+    Feature(store, lambda: datetime(2026, 11, 17, 12, tzinfo=UTC)).context([*TEAM, "--json"])
     held = json.loads(capsys.readouterr().out)["open"][0]
     assert held["story_hint"] == {"stories": 9, "hint": 8, "over": True}
 
@@ -233,7 +395,7 @@ def approve(store: FakeStore, *keys: str) -> None:
         store.put_record(story_id(key), Record(features.APPROVAL, P1, version, "person:s", {}))
 
 
-def test_story_added_after_approval_needs_missed_by_and_a_cut(tmp_path: Path):
+def test_a_discovered_story_must_cut_one(tmp_path: Path):
     store = setup()
     run(store, tmp_path, [entry("a"), entry("c")])
     approve(store, "a", "c")
@@ -242,18 +404,61 @@ def test_story_added_after_approval_needs_missed_by_and_a_cut(tmp_path: Path):
     for bad, match in [
         (entry("b"), "missed_by"),
         (entry("b", missed_by="whim", cuts="c"), "missed_by"),
-        (entry("b", missed_by="rule"), "cuts"),
+        (entry("b", missed_by="rule"), "needs cuts"),
+        (entry("b", missed_by="rule", spends_budget=True), "unknown field spends_budget"),
         (entry("b", missed_by="rule", cuts="ghost"), "ghost"),
         (entry("b", missed_by="rule", cuts="a"), "still in the map"),
     ]:
         with pytest.raises(Refusal, match=match):
             run(store, tmp_path, [kept, bad])
     assert store.writes == []
-    run(store, tmp_path, [kept, entry("b", missed_by="rule", cuts="c")])
+
+
+def test_the_cut_story_carries_the_miss(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    approve(store, "a", "c")
+    run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="c")])
     [record] = [r for r in store.records(story_id("b")) if r.kind == "discovered"]
     assert record.data == {"missed_by": "rule", "cuts": "c"}
-    run(store, tmp_path, [kept, entry("b", missed_by="spike", spends_budget=True)])
-    assert any(r.data.get("spends_budget") for r in store.records(story_id("b")))
+    [cut] = cuts.of(store.records(settings.issue_id("ACME")), P1)
+    assert cut.subject == f"{P1}:{story_id('c')}"
+    assert (cut.data["cause"], cut.data["for"], cut.data["missed_by"]) == ("discovered", "b", "rule")
+    assert store.issue(story_id("c"))["project"] is None
+    store.writes.clear()
+    run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="c")])
+    assert store.writes == []
+
+
+def test_cuts_applies_only_to_a_story_new_after_approval(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    store.writes.clear()
+    with pytest.raises(
+        Refusal, match="^b cuts c, but a story is cut only after approval; before it, the person cancels it in Linear$"
+    ):
+        run(store, tmp_path, [entry("a"), entry("b", cuts="c")])
+    assert store.writes == []
+    run(store, tmp_path, [entry("a"), entry("b"), entry("c")])
+    approve(store, "a", "b", "c")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^b cuts c, but only a story new after approval cuts one$"):
+        run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="c")])
+    assert store.writes == []
+
+
+def test_a_reshaped_feature_map_adopts_its_moved_stories(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("b", depends_on=["a"])])
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    into, _ = cuts.reshape(store, "ACME", feature, "viewer-1", "n1")
+    store.set_project_dates(into, "2026-12-01", "2026-12-08")
+    started(store, "2026-12-01T00:00:00Z", into)
+    store.writes.clear()
+    run(store, tmp_path, [entry("a"), entry("b", depends_on=["a"])])
+    assert [w for w in store.writes if w[0] == "create_issue"] == []
+    assert {s["id"] for s in store.project_issues(into)} == {story_id("a"), story_id("b")}
 
 
 def test_a_voided_approval_keeps_the_rule_for_new_stories(tmp_path: Path):
@@ -283,9 +488,8 @@ def test_plan_saves_and_prints_a_section(tmp_path: Path, capsys: pytest.CaptureF
     plan.apply(["Frame", *TEAM, "--file", str(path), "--drafted"])
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    saved = planning.section(store, feature, "Frame")
-    assert saved is not None
-    assert saved.startswith("Drafted by an agent, accepted by the person.")
+    assert planning.section(store, feature, "Frame") == "Why we plan."
+    assert planning.provenance(store, feature, "Frame") == planning.DRAFTED
     capsys.readouterr()
     plan.context(["Frame", *TEAM])
     assert "Why we plan." in capsys.readouterr().out
@@ -304,6 +508,7 @@ def test_feature_context_names_the_next_planning_step(capsys: pytest.CaptureFixt
 
 
 FIELDS = {
+    "algorithm",
     "key",
     "title",
     "outcome",
@@ -317,7 +522,6 @@ FIELDS = {
     "decisions",
     "missed_by",
     "cuts",
-    "spends_budget",
 }
 
 
@@ -367,6 +571,21 @@ def test_stories_refuse_while_spike_live(tmp_path: Path, monkeypatch: pytest.Mon
     assert store.writes == written
     Stories(store, fleet_of(spike_row(key, "done", None))).apply([*TEAM, "--file", str(path)])
     assert store.writes != written
+
+
+def test_stories_refuse_while_a_resumed_spike_runs_under_a_title_of_its_own(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path / "state"))
+    store, key = setup(), asked_spike()
+    written = list(store.writes)
+    path = tmp_path / "map.json"
+    path.write_text(json.dumps([entry("a")]))
+    with LocalState(default_path()) as rows:
+        rows.want(f"spike-{key}", key, "", "spike", "/w")
+        rows.launched(f"spike-{key}", "07fc8010")
+    titled = spike_row(key, "working", "busy") | {"id": "07fc8010", "name": "queue order spike"}
+    with pytest.raises(Refusal, match=f"spike {key} is still running"):
+        Stories(store, fleet_of(titled)).apply([*TEAM, "--file", str(path)])
+    assert store.writes == written
 
 
 @pytest.mark.parametrize("readable", [True, False])
@@ -424,7 +643,7 @@ def test_the_map_records_tier_and_chart_without_a_dialog(tmp_path: Path, monkeyp
     assert tiers.from_record(held["tier"].data) == tiers.TIERS[1]
     assert held["state-chart"].data == {"chart": chart}
     assert {r.author for r in held.values()} == {"agent:stories"}
-    assert {"tier", "state-chart"}.isdisjoint(decisions.KINDS)
+    assert {"tier", "state-chart"}.isdisjoint(dialogs.KINDS)
     assert not (tmp_path / "state" / decisions.PENDING).exists()
 
 
@@ -444,3 +663,202 @@ def test_the_map_refuses_a_bad_tier_chart_or_after_merge_before_any_write(tmp_pa
     with pytest.raises(Refusal, match=match):
         run(store, tmp_path, [entry("api", **over)])
     assert store.writes == []
+
+
+def test_only_the_owner_maps_the_stories(tmp_path: Path):
+    store = setup()
+    store.set_project_lead(P1, "viewer-2")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
+        run(store, tmp_path, [entry("a")])
+    assert store.writes == []
+
+
+P2 = create_id("ACME:Beta", "feature")
+
+
+# Beta sorts before Alpha, so a step that takes the first feature the person owns lands in Beta.
+def second_feature(store: FakeStore) -> None:
+    store.create_project(P2, "ACME", "Beta", "", [FEATURE_LABEL])
+    store.set_project_dates(P2, "2026-11-30", "2026-12-07")
+    started(store, "2026-11-30T00:00:00Z", P2)
+    store.set_project_lead(P2, "viewer-1")
+
+
+def two_open(tmp_path: Path) -> FakeStore:
+    store = setup()
+    store.set_project_lead(P1, "viewer-1")
+    run(store, tmp_path, [entry("a"), entry("c")])
+    approve(store, "a", "c")
+    second_feature(store)
+    found, _ = features.open_features(store, "ACME")
+    assert [f.project["id"] for f in found] == [P2, P1]
+    store.writes.clear()
+    return store
+
+
+@pytest.mark.parametrize("cut", ["c", "ACME-2"])
+def test_a_discovered_story_lands_in_the_feature_of_the_story_it_cuts(tmp_path: Path, cut: str):
+    store = two_open(tmp_path)
+    assert store.issue(story_id("c"))["identifier"] == "ACME-2"
+    discovered = [entry("a"), entry("b", missed_by="example", cuts=cut)]
+    run(store, tmp_path, discovered)
+    assert {s["id"] for s in store.project_issues(P1)} == {story_id("a"), story_id("b")}
+    assert store.project_issues(P2) == []
+    assert store.issue(story_id("c"))["project"] is None
+    [record] = [r for r in store.records(story_id("b")) if r.kind == "discovered"]
+    assert record.data == {"missed_by": "example", "cuts": cut}
+    store.writes.clear()
+    run(store, tmp_path, discovered)
+    assert store.writes == []
+
+
+def test_a_map_names_its_feature_with_project(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = two_open(tmp_path)
+    run(store, tmp_path, [entry("x")], "--project", P2)
+    assert [s["id"] for s in store.project_issues(P2)] == [create_id(P2, "story:x")]
+    capsys.readouterr()
+    Stories(store).context([*TEAM, "--project", P1, "--json"])
+    assert json.loads(capsys.readouterr().out)["feature"] == "Alpha"
+
+
+def test_a_map_with_two_features_open_and_none_named_is_refused(tmp_path: Path):
+    store = two_open(tmp_path)
+    many = f"^more than one feature you plan is open: Beta \\({P2}\\), Alpha \\({P1}\\); pass --project ID$"
+    for entries, more, match in [
+        ([entry("x")], (), many),
+        ([entry("b", missed_by="rule", cuts="ghost")], (), "^ghost is no story of an open feature you plan$"),
+        ([entry("b", missed_by="rule", cuts="ACME-9")], (), "^ACME-9 is no story of an open feature you plan$"),
+        ([entry("x")], ("--project", "nowhere"), "^no open feature has the id nowhere$"),
+    ]:
+        with pytest.raises(Refusal, match=match):
+            run(store, tmp_path, entries, *more)
+    with pytest.raises(Refusal, match=many):
+        Stories(store).context(TEAM)
+    assert store.writes == []
+
+
+APPROVED = (
+    "approved: a map now holds only the new stories, each with missed_by and cuts; a story left out of it is kept"
+)
+
+
+def test_context_names_each_story_and_says_a_map_after_approval_adds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    capsys.readouterr()
+    Stories(store).context([*TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    assert (shown["held"], shown["after_approval"]) == (
+        [{"key": "a", "ref": "ACME-1"}, {"key": "c", "ref": "ACME-2"}],
+        "",
+    )
+    approve(store, "a", "c")
+    Stories(store).context(TEAM)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2:5] == ["held: ACME-1 a", "held: ACME-2 c", APPROVED]
+    Stories(store).context([*TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["after_approval"] == APPROVED
+
+
+def test_a_resave_keyed_by_ref_updates_each_story_and_creates_none(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    run(store, tmp_path, [entry("log", unknowns=["tests?"]), entry("lamp"), entry("sentry", depends_on=["log"])])
+    store.writes.clear()
+    capsys.readouterr()
+    resaved = [entry("ACME-1"), entry("ACME-2"), entry("ACME-3", depends_on=["ACME-1"])]
+    run(store, tmp_path, resaved)
+    assert [w for w in store.writes if w[0] == "create_issue"] == []
+    assert {s["id"] for s in store.project_issues(P1)} == {story_id(k) for k in ("log", "lamp", "sentry")}
+    stubs = [r for r in store.records(story_id("log")) if r.kind == "stub"]
+    assert {r.subject for r in stubs} == {"log"}
+    assert stubs[-1].data["unknowns"] == []
+    assert capsys.readouterr().out.splitlines() == [
+        "done: Alpha holds 3 stories",
+        "updated: ACME-1 log",
+        "updated: ACME-2 lamp",
+        "updated: ACME-3 sentry",
+    ]
+    store.writes.clear()
+    run(store, tmp_path, resaved)
+    assert store.writes == []
+
+
+def test_a_map_after_approval_names_what_it_cut_and_what_it_kept(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c"), entry("d")])
+    approve(store, "a", "c", "d")
+    capsys.readouterr()
+    run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="ACME-2")])
+    assert capsys.readouterr().out.splitlines() == [
+        "done: Alpha holds 3 stories",
+        "updated: ACME-1 a",
+        "created: ACME-4 b",
+        "cut: ACME-2 c",
+        "kept: ACME-3 d",
+    ]
+
+
+def test_a_map_refuses_keys_that_name_no_story_of_its_own_or_one_story_twice(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("b")])
+    store.writes.clear()
+    for entries, match in [
+        ([], "^the story map holds no story$"),
+        ([entry("a"), entry("b"), entry("ACME-9")], "^ACME-9 is no story of Alpha; a new story takes a short key$"),
+        ([entry("a"), entry("b"), entry("ACME-1")], "^a and ACME-1 name the same story ACME-1$"),
+    ]:
+        with pytest.raises(Refusal, match=match):
+            run(store, tmp_path, entries)
+    assert store.writes == []
+
+
+def test_context_says_a_map_before_approval_is_the_whole_feature(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    capsys.readouterr()
+    Stories(store).context([*TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["before_approval"] == BEFORE
+    Stories(store).context(TEAM)
+    assert BEFORE in capsys.readouterr().out.splitlines()
+    approve(store, "a")
+    Stories(store).context([*TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["before_approval"] == ""
+
+
+BEFORE = (
+    "before approval: the map is the whole feature; name each held story by its key or REF,"
+    " and the person cancels in Linear a story to drop"
+)
+
+
+def test_a_ref_names_its_own_story_before_any_stub_key(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("b")])
+    store.put_record(story_id("a"), Record("stub", "ACME-2", "1", versions.MAP_AUTHOR, {}))
+    capsys.readouterr()
+    run(store, tmp_path, [entry("a"), entry("ACME-2", title="Story b")])
+    assert capsys.readouterr().out.splitlines() == [
+        "done: Alpha holds 2 stories",
+        "updated: ACME-1 a",
+        "updated: ACME-2 b",
+    ]
+
+
+def test_a_map_before_approval_that_leaves_out_a_held_story_is_refused(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("log"), entry("lamp", unknowns=["tests?"]), entry("sentry", depends_on=["log"])])
+    store.writes.clear()
+    left = (
+        "^the map leaves out ACME-1 log, ACME-3 sentry; include each held story,"
+        " or have the person cancel it in Linear$"
+    )
+    with pytest.raises(Refusal, match=left):
+        run(store, tmp_path, [entry("ACME-2")])
+    assert store.writes == []
+    store.set_issue_state(story_id("log"), "Canceled")
+    store.set_issue_state(story_id("sentry"), "Canceled")
+    run(store, tmp_path, [entry("lamp")])
+    assert {s["id"] for s in store.project_issues(P1)} == {story_id(k) for k in ("log", "lamp", "sentry")}

@@ -6,7 +6,7 @@ from typing import Any
 from deckhand.records import Record
 from deckhand.ref import Ref
 from deckhand.store import Store
-from deckhand.store.cached import READS, WRITES, CachedStore
+from deckhand.store.cached import PASSES, READS, WRITES, CachedStore
 from deckhand.store.fake import FakeStore
 
 TEAM = "team-1"
@@ -35,6 +35,10 @@ class Counting(FakeStore):
         self.calls.append("project_issues")
         return super().project_issues(project)
 
+    def assignee(self, issue: str) -> str | None:
+        self.calls.append("assignee")
+        return super().assignee(issue)
+
 
 def seeded() -> tuple[Counting, CachedStore]:
     inner = Counting()
@@ -45,12 +49,13 @@ def seeded() -> tuple[Counting, CachedStore]:
 
 def test_every_store_method_is_a_read_a_write_or_a_record_call() -> None:
     names = {n for n, _ in inspect.getmembers(Store, inspect.isfunction) if not n.startswith("_")}
-    assert names == READS | WRITES | {"put_record", "records", "recorded"}
+    assert names == READS | WRITES | PASSES | {"put_record", "records", "recorded", "flush"}
     assert not READS & WRITES
+    assert not PASSES & (READS | WRITES)
 
 
 def test_every_store_method_is_defined_on_the_cache_itself() -> None:
-    assert READS | WRITES | {"put_record", "records", "recorded"} <= set(vars(CachedStore))
+    assert READS | WRITES | PASSES | {"put_record", "records", "recorded", "flush"} <= set(vars(CachedStore))
 
 
 def test_a_repeated_read_reaches_the_inner_store_once() -> None:
@@ -67,6 +72,14 @@ def test_a_write_clears_every_cached_read() -> None:
     found = cached.issue(ISSUE)
     assert inner.calls == ["issue", "issue"]
     assert found is not None and found["title"] == "New"
+
+
+def test_moving_an_issue_out_of_its_project_clears_the_cached_issues() -> None:
+    inner, cached = seeded()
+    cached.project_issues(PROJECT)
+    cached.set_issue_project(ISSUE, None)
+    assert cached.project_issues(PROJECT) == []
+    assert inner.calls == ["project_issues", "project_issues"]
 
 
 def test_records_are_never_cached() -> None:
@@ -107,6 +120,41 @@ def test_issues_seed_the_issue_read() -> None:
     inner, cached = seeded()
     [found] = cached.issues([ISSUE])
     held = cached.issue(ISSUE)
-    assert held == {k: v for k, v in found.items() if k not in ("state", "completed_at")}
+    assert held == {k: v for k, v in found.items() if k not in ("state", "state_type", "completed_at")}
     assert cached.issue_by_ref(Ref(TEAM, 1)) == held
     assert inner.calls == ["issues"]
+    assert held == inner.issue(ISSUE)
+
+
+def test_assignee_is_read_every_call() -> None:
+    inner, cached = seeded()
+    cached.assignee(ISSUE)
+    inner.assign(ISSUE, "user-2")
+    assert cached.assignee(ISSUE) == "user-2"
+    assert inner.calls == ["assignee", "assignee"]
+
+
+def test_attachments_and_archived_issues_pass_through_to_the_inner_store() -> None:
+    inner, cached = seeded()
+    cached.project_issues(PROJECT)
+    made = cached.attach(ISSUE, "https://linear.app/x", "T", "S", {"v": 1})
+    assert made["url"] == "https://linear.app/x"
+    assert cached.attachments_of(ISSUE) == inner.attachments_of(ISSUE) == [made]
+    inner.archive_issue(ISSUE)
+    assert cached.archived_issues(PROJECT) == [ISSUE]
+
+
+def test_a_write_still_clears_reads_for_the_new_writes() -> None:
+    inner, cached = seeded()
+    cached.project_issues(PROJECT)
+    cached.cancel_issue(ISSUE)
+    cached.project_issues(PROJECT)
+    assert inner.calls == ["project_issues", "project_issues"]
+
+
+def test_forget_drops_every_cached_read() -> None:
+    inner, cached = seeded()
+    cached.issue(ISSUE)
+    cached.forget()
+    cached.issue(ISSUE)
+    assert inner.calls == ["issue", "issue"]

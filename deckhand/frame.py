@@ -10,7 +10,7 @@ from deckhand.brief import Glyphs
 WIDTH = 110
 NARROW = 60
 SHORT = 8
-AGE = 5
+AGE = 7
 REF = 14
 STATE = 28
 FIRST = "reading Linear for the first time"
@@ -79,6 +79,10 @@ def _header(found: Board, g: Glyphs, note: str, width: int) -> Line:
     else:
         middle = [sep, (f"updated {found.updated} ago", "dim")] if found.updated else []
     return Line((*lead, *middle, *rest))
+
+
+def _features(found: Board) -> list[Line]:
+    return [Line(((" ", ""), (line, ""))) for line in found.features]
 
 
 def _fleet(found: Board, g: Glyphs) -> list[Line]:
@@ -203,7 +207,7 @@ def render(
     asking: bool = False,
 ) -> list[Line]:
     width = cols
-    top = [_header(found, g, note, width), *_banner(found, g, width), *_fleet(found, g)]
+    top = [_header(found, g, note, width), *_banner(found, g, width), *_fleet(found, g), *_features(found)]
     if rows is not None and rows < SHORT:
         return [_clip(line, width, g) for line in top[:2][:rows]]
     body, end = _body(found, g, width, selected, expanded)

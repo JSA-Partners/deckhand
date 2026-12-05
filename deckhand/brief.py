@@ -10,9 +10,12 @@ from deckhand.linear.meter import clock
 
 LINE_LIMIT = 50
 LINE_STALE_SECONDS = 30 * 60
+REJECTED = "unauthorized"
 SETUP = "run /deckhand:setup"
 UNKNOWN = f"cannot tell what needs you: the personal Linear key could not be read; {SETUP}"
 UNKNOWN_LINE = "personal key unreadable"
+FLOOR = "no hand can start: {floor}"
+FLOOR_LINE = "update Claude Code"
 RED, GREEN, DIM, RESET = "\x1b[31m", "\x1b[32m", "\x1b[2m", "\x1b[0m"
 PAINT = {"needs": RED, "working": GREEN, "stale": DIM}
 MARKERS = "*-+"
@@ -26,6 +29,7 @@ ACTIONS = {
     "stalled": "has a stalled hand",
     "after-merge": "has an after-merge chore for you",
     "planning": "needs planning",
+    "crew-join": "is open to join",
     "spike": "has a spike answer to read",
     "policy": "needs its repository policy fixed",
 }
@@ -81,11 +85,18 @@ def stage_label(stage: dict | None) -> str:
 def unreachable_line(status: dict | None, now: float) -> str:
     if status is None:
         return "Linear unreachable; no earlier state"
+    if status.get("stale_why") == REJECTED:
+        return "Linear refused the key; run setup"
     return f"Linear unreachable; showing the state as of {age(elapsed(status['written_at'], now))} ago"
 
 
 def unknown(status: dict) -> bool:
     return status.get("person_unknown") is True
+
+
+def floor(status: dict) -> str:
+    found = status.get("floor")
+    return FLOOR.format(floor=clean(found)) if isinstance(found, str) and found else ""
 
 
 def nothing(since: float | None, stale: bool) -> str:
@@ -116,12 +127,64 @@ def _heading(items: list[dict], now: float, g: Glyphs) -> str:
 
 
 def _top(items: list[dict], stories: list[dict], now: float, g: Glyphs) -> str:
-    top = items[0]
+    top = standing.asked(items)
+    if top is None:
+        return f"{items[0]['kind']} {clean(items[0]['ref'])} put off; give words"
     line = f"**{top['kind']}**" + (f" {clean(top['ref'])}" if len(items) > 1 else "")
     detail, waited = _detail(top, stories), _waited(top, now)
     line += f" at {detail}" if detail else ""
     line += f"{g.sep}waiting {waited}" if waited else ""
     return line
+
+
+def day(budget: object) -> str:
+    if not isinstance(budget, dict) or budget.get("days_used") is None or budget.get("budget_days") is None:
+        return ""
+    late = ", past its deadline" if budget.get("over") is True else ""
+    return f"day {budget['days_used']} of {budget['budget_days']}{late}"
+
+
+def _project(budget: object) -> object:
+    return budget.get("project") if isinstance(budget, dict) else None
+
+
+# The quiet line names the current feature's day, so its own line repeats it only when asked.
+def feature_lines(status: dict, g: Glyphs, current: bool = False) -> list[str]:
+    lines, shown, primary = [], False, _project(status.get("budget"))
+    for found in standing.dicts(status, "features"):
+        name, owner, waiting = (clean(standing.text(found, key)) for key in ("name", "owner", "waiting_on"))
+        budget = found.get("budget")
+        other = _project(budget) != primary
+        days = day(budget) if current or other else ""
+        shown = shown or bool(owner or waiting or (days and other))
+        parts = [f"{name}, owned by {owner}" if owner else name, days, f"waiting on {waiting}" if waiting else ""]
+        lines.append(g.sep.join(part for part in parts if part))
+    return lines if shown else []
+
+
+def team_lines(status: dict, g: Glyphs) -> str:
+    lines = []
+    for found in standing.dicts(status, "team_stories"):
+        if standing.text(found, "state") == standing.DONE:
+            continue
+        blockers = ", ".join(clean(b) for b in standing.strings(found, "blocked_by"))
+        parts = [f"{clean(standing.text(found, 'ref'))} {clean(standing.text(found, 'title'))}"]
+        parts += [clean(standing.text(found, "owner")) or "a teammate", stage_label(found.get("stage"))]
+        parts += [f"blocked by {blockers}" if blockers else ""]
+        lines.append(g.sep.join(part for part in parts if part))
+    return "\n".join(lines)
+
+
+def drift_lines(status: dict) -> list[str]:
+    stories = [*standing.dicts(status, "stories"), *standing.dicts(status, "team_stories")]
+    return [clean(line) for line in (standing.drift(s) for s in stories) if line]
+
+
+def _unrecorded(status: dict) -> list[str]:
+    budgets = [status.get("budget"), *(found.get("budget") for found in standing.dicts(status, "features"))]
+    named = {_project(b): b for b in budgets if isinstance(b, dict) and b.get("recorded") is False}
+    unread = "is not recorded; read from Linear's dates"
+    return [f"the budget of {clean(standing.text(b, 'feature'))} {unread}" for b in named.values()]
 
 
 def _quiet(status: dict, now: float, g: Glyphs) -> str:
@@ -130,12 +193,12 @@ def _quiet(status: dict, now: float, g: Glyphs) -> str:
     parts = [f"{g.working} {tally[standing.WORKING]} working"]
     parts += [f"{g.stopped} {stopped} stopped"] if stopped else []
     parts.append(f"{g.queued} {tally[standing.QUEUED]} queued")
-    if not status["items"] and not unknown(status):
+    if not status["items"] and not unknown(status) and not floor(status):
         parts.append(nothing(elapsed(status["written_at"], now), bool(status.get("stale_since"))))
     parts.append(f"slots {status['slots']['used']}/{status['slots']['cap']}")
     budget = status.get("budget")
     if budget:
-        parts.append(f"{clean(budget['feature'])} day {budget['days_used']} of {budget['budget_days']}")
+        parts.append(f"{clean(budget['feature'])} {day(budget)}")
     elif status.get("feature"):
         parts.append(clean(status["feature"]))
     return g.sep.join(parts)
@@ -147,11 +210,18 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
         blocks.append(unreachable_line(status, now))
     if status is not None and unknown(status):
         blocks.append(UNKNOWN)
+    if status is not None and floor(status):
+        blocks.append(floor(status))
     if status is not None:
         items = status["items"]
         if items:
             blocks += [_heading(items, now, g), _top(items, status["stories"], now, g)]
         blocks.append(_quiet(status, now, g))
+        blocks += feature_lines(status, g)
+        blocks += _unrecorded(status)
+        team = team_lines(status, g)
+        blocks += [team] if team else []
+        blocks += drift_lines(status)
     blocks += [clean(note) for note in notes]
     return "\n\n".join("\\" + block if block[:1] in MARKERS and block[1:2] == " " else block for block in blocks)
 
@@ -165,8 +235,8 @@ def _line_parts(status: dict, now: float, g: Glyphs, entries: list[standing.Entr
     if not items:
         entries = standing.classify(status, standing.filed(status)) if entries is None else entries
         working = standing.counts(entries)[standing.WORKING]
-        return f"{working} working", "nothing needs you"
-    top = items[0]
+        return f"{working} working", "" if floor(status) else "nothing needs you"
+    top = standing.asked(items) or items[0]
     waited = _waited(top, now) if standing.timestamp(standing.text(top, "since")) is not None else ""
     head = f"{len(items)} {'needs' if len(items) == 1 else 'need'} you"
     kind, ref = clean(standing.text(top, "kind")), clean(standing.text(top, "ref"))
@@ -191,9 +261,17 @@ def segment(
     if paused and limited is not None:
         limit = f"limited until {clock(limited)}"
         room = LINE_LIMIT - len(glyph) - 1 - len(head) - 2 * len(g.sep) - len(limit)
-        ref = clean(standing.text(items[0], "ref"))[: max(1, room)] if items else ""
-        return glyph, g.sep.join(part for part in (head, ref, limit) if part), tone
-    return glyph, f"{head}{g.sep}{tail}", tone
+        ref = clean(standing.text(standing.asked(items) or items[0], "ref"))[: max(1, room)] if items else ""
+        return _floored(status, glyph, g.sep.join(part for part in (head, ref, limit) if part), tone, g)
+    return _floored(status, glyph, g.sep.join(part for part in (head, tail) if part), tone, g)
+
+
+# The floor joins the line only whole, so it never crowds out the count, the top item or a limit.
+def _floored(status: dict, glyph: str, text: str, tone: str, g: Glyphs) -> tuple[str, str, str]:
+    shown = f"{text}{g.sep}{FLOOR_LINE}"
+    if not floor(status) or len(g.needs) + 1 + len(shown) > LINE_LIMIT:
+        return glyph, text, tone
+    return g.needs, shown, "needs"
 
 
 def line(status: dict | None, now: float, g: Glyphs, color: bool = False) -> str:

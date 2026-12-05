@@ -1,19 +1,23 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass
 
-from deckhand.records import Record
+from deckhand.records import Record, content_hash
 from deckhand.review import (
     PROPOSAL,
     accepted,
     at_cap,
+    cap_answers,
     counted,
     decided,
+    declined,
     excused,
     last,
     open_p1,
     proceeded,
     reviewed,
+    round_number,
     rounds_of,
     waived,
 )
@@ -92,59 +96,128 @@ def left_open_gaps(records: list[Record], story: str, stage: str, ref: str) -> l
     return found
 
 
-def _feature_delivery(records: list[Record], project: str, ref: str) -> list[Gap]:
-    proposed = {r.subject for r in records if r.kind == PROPOSAL}
-    found = []
-    for id in (f["id"] for f in undecided_delivery(records, project, "feature")):
-        if id in proposed:
-            hand = f"{id} waits for the person: decide context finding {ref} --finding {id}"
-            person = f"finding {id} changes what the feature delivers; decide it"
-        else:
-            hand = (
-                f"{id} changes what the feature delivers; propose an answer with feature-review apply resolve"
-                f" --propose-accept {id} or --propose-decline {id} --reason TEXT"
-            )
-            person = f"finding {id} changes what the feature delivers; it waits for a proposal"
-        found.append(Gap(id, hand, person))
-    return found
-
-
+KIND = "feature-review"
 OPEN_P1 = "the feature review holds an open P1"
 P1_KIND = "feature-p1"
+NOT_RUN = "the feature review has not run"
 
 
-def _feature_p1(records: list[Record], prefix: str, latest: Record, ref: str) -> list[Gap]:
-    held, excusing = counted(records, prefix)[0], excused(records, prefix)
-    capped = at_cap(held, excusing, proceeded(records, prefix))
-    settled = set(decided(records))
-    proposed = {r.subject for r in records if r.kind == PROPOSAL} - settled
-    found = []
-    for f in open_p1(latest, excusing):
-        id = f["id"]
-        person = f"{OPEN_P1} {id}: {f['summary']}"
-        if id in proposed:
-            hand = f"{person}; it waits for the person: decide context finding {ref} --finding {id}"
-        elif capped:
-            hand = f"{person}; three rounds left a P1 open: decide context review-cap {ref} --stage feature"
-        elif id in settled:
-            hand = f"{person}; fix it and review again"
-        else:
-            hand = (
-                f"{person}; fix it and review again, or propose declining it with feature-review apply resolve"
-                f" --propose-decline {id} --reason TEXT"
-            )
-        found.append(Gap(id, hand, person, P1_KIND))
-    return found
+@dataclass(frozen=True)
+class OpenP1:
+    id: str
+    summary: str
+    proposed: bool
+    settled: bool
 
 
-def feature_gaps(project: str, records: list[Record], at: str, ref: str) -> list[Gap]:
+@dataclass(frozen=True)
+class Delivery:
+    id: str
+    proposed: bool
+
+
+@dataclass(frozen=True)
+class Outcome:
+    reviewed: str
+    p1: tuple[OpenP1, ...] = ()
+    delivery: tuple[Delivery, ...] = ()
+    capped: bool = False
+    cap: str = ""
+    declined: tuple[str, ...] = ()
+    accepted: tuple[str, ...] = ()
+
+    def data(self) -> dict:
+        return json.loads(json.dumps(asdict(self)))
+
+    @classmethod
+    def read(cls, data: dict) -> Outcome | None:
+        try:
+            p1 = tuple(OpenP1(**item) for item in data["p1"])
+            delivery = tuple(Delivery(**item) for item in data["delivery"])
+            ids = {name: tuple(data[name]) for name in ("declined", "accepted")}
+            found = cls(data["reviewed"], p1, delivery, data["capped"], data["cap"], **ids)
+        except (KeyError, TypeError):
+            return None
+        return found if _typed(found) else None
+
+
+def _typed(found: Outcome) -> bool:
+    texts = [found.reviewed, found.cap, *found.declined, *found.accepted, *(p.id for p in found.p1)]
+    texts += [p.summary for p in found.p1] + [d.id for d in found.delivery]
+    flags = [found.capped, *(p.proposed for p in found.p1), *(p.settled for p in found.p1)]
+    flags += [d.proposed for d in found.delivery]
+    return all(isinstance(t, str) for t in texts) and all(isinstance(f, bool) for f in flags)
+
+
+def outcome(project: str, records: list[Record]) -> Outcome:
     prefix = f"{project}:feature"
-    latest = last(rounds_of(records, prefix))
+    rounds = rounds_of(records, prefix)
+    latest = last(rounds)
     if latest is None:
-        return [both("feature-review", "the feature review has not run")]
-    if reviewed(latest) != at:
+        return Outcome("")
+    held, excusing = counted(records, prefix)[0], excused(records, prefix)
+    settled = set(decided(records))
+    proposed = {r.subject for r in records if r.kind == PROPOSAL}
+    p1 = tuple(
+        OpenP1(f["id"], f["summary"], f["id"] in proposed - settled, f["id"] in settled)
+        for f in open_p1(latest, excusing)
+    )
+    delivery = tuple(Delivery(f["id"], f["id"] in proposed) for f in undecided_delivery(records, project, "feature"))
+    ids = {f["id"] for r in rounds for f in r.data["findings"]}
+    answers = sorted(cap_answers(records, prefix), key=round_number)
+    return Outcome(
+        reviewed(latest),
+        p1,
+        delivery,
+        at_cap(held, excusing, proceeded(records, prefix)),
+        str(answers[-1].data.get("answer", "")) if answers else "",
+        tuple(sorted(declined(records) & ids)),
+        tuple(sorted(accepted(records) & ids)),
+    )
+
+
+def shared(project: str, records: list[Record]) -> Record:
+    data = outcome(project, records).data()
+    return Record(KIND, project, content_hash(json.dumps(data, sort_keys=True)), "agent:review", data)
+
+
+def _p1_gap(found: Outcome, item: OpenP1, ref: str) -> Gap:
+    id = item.id
+    person = f"{OPEN_P1} {id}: {item.summary}"
+    if item.proposed:
+        hand = f"{person}; it waits for the person: decide context finding {ref} --finding {id}"
+    elif found.capped:
+        hand = f"{person}; three rounds left a P1 open: decide context review-cap {ref} --stage feature"
+    elif item.settled:
+        hand = f"{person}; fix it and review again"
+    else:
+        hand = (
+            f"{person}; fix it and review again, or propose declining it with feature-review apply resolve"
+            f" --propose-decline {id} --reason TEXT"
+        )
+    return Gap(id, hand, person, P1_KIND)
+
+
+def _delivery_gap(item: Delivery, ref: str) -> Gap:
+    id = item.id
+    if item.proposed:
+        hand = f"{id} waits for the person: decide context finding {ref} --finding {id}"
+        person = f"finding {id} changes what the feature delivers; decide it"
+    else:
+        hand = (
+            f"{id} changes what the feature delivers; propose an answer with feature-review apply resolve"
+            f" --propose-accept {id} or --propose-decline {id} --reason TEXT"
+        )
+        person = f"finding {id} changes what the feature delivers; it waits for a proposal"
+    return Gap(id, hand, person)
+
+
+def outcome_gaps(found: Outcome, at: str, ref: str) -> list[Gap]:
+    if not found.reviewed:
+        return [both("feature-review", NOT_RUN)]
+    if found.reviewed != at:
         text = "the feature review has not reviewed the current contract and stories"
         return [Gap("feature-review", f"{text}; run a feature round", f"{text}; a feature review is due")]
-    p1 = _feature_p1(records, prefix, latest, ref)
-    held = {gap.id for gap in p1}
-    return p1 + [gap for gap in _feature_delivery(records, project, ref) if gap.id not in held]
+    held = {item.id for item in found.p1}
+    p1 = [_p1_gap(found, item, ref) for item in found.p1]
+    return p1 + [_delivery_gap(item, ref) for item in found.delivery if item.id not in held]

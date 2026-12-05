@@ -3,7 +3,9 @@ from __future__ import annotations
 import pytest
 
 from deckhand import board, brief, fleet, frame
+from deckhand.fleet import Fleet
 from deckhand.records import iso
+from tests.test_reading import teammate_feature
 
 NOW = 1795000000.0
 TODAY = NOW - 10 * 3600
@@ -33,7 +35,15 @@ def sample(**changes) -> dict:
         "written_at": at(0.1),
         "team": "ACME",
         "feature": "Alpha",
-        "budget": {"feature": "Alpha", "days_used": 2, "budget_days": 7, "planning_note": False},
+        "budget": {
+            "feature": "Alpha",
+            "project": "p1",
+            "days_used": 2,
+            "budget_days": 7,
+            "half": False,
+            "over": False,
+            "recorded": True,
+        },
         "slots": {"used": 2, "cap": 2},
         "items": [
             item("k16", "question", "ACME-16", "Rotate the access log", 3, "decide context question q1"),
@@ -53,7 +63,6 @@ def sample(**changes) -> dict:
             {"name": "hand-ACME-15", "ref": "ACME-15", "state": "working", "waiting_for": None, "started_at": at(30)},
             {"name": "hand-ACME-17", "ref": "ACME-17", "state": "working", "waiting_for": None, "started_at": at(9)},
         ],
-        "release": False,
         "stale_since": None,
     }
     return found | changes
@@ -311,6 +320,52 @@ def test_a_teammates_story_shows_as_theirs_in_plain_text():
     assert {style for text, style in row.spans if text.strip()} <= {"", "bold", "dim"}
 
 
+ALPHA = sample()["budget"]
+
+
+def test_each_feature_gets_a_line_under_the_header_with_its_owner_and_who_it_waits_on():
+    named = [
+        {"name": "Alpha", "owner": "Pat", "phase": "building", "mine": True, "waiting_on": None, "budget": ALPHA},
+        {"name": "Beta", "owner": "Sam", "phase": "planning", "mine": False, "waiting_on": "Sam", "budget": None},
+    ]
+    found = texts(shown(sample(items=[], features=named), cols=frame.WIDTH))
+    assert "Alpha" not in found[0]
+    assert found[1:3] == [" Alpha, owned by Pat | day 2 of 7", " Beta, owned by Sam | waiting on Sam"]
+
+
+@pytest.mark.parametrize("cols", [frame.WIDTH, 80])
+def test_every_open_features_day_count_shows_at_the_boards_widths(cols: int):
+    late = {"feature": "Mooring book", "project": "p2", "days_used": 8, "budget_days": 7, "half": True, "over": True}
+    named = [
+        {"name": "Alpha", "owner": "Pat", "phase": "building", "mine": True, "waiting_on": None, "budget": ALPHA},
+        {"name": "Mooring book", "owner": "Pat", "phase": "building", "mine": True, "waiting_on": None, "budget": late},
+    ]
+    found = texts(shown(sample(items=[], features=named), cols=cols))
+    assert " Mooring book, owned by Pat | day 8 of 7, past its deadline" in found
+    assert " Alpha, owned by Pat | day 2 of 7" in found
+
+
+def test_board_lists_a_team_features_stories_under_team():
+    stories = [
+        story("ACME-30", "Receipts", owner="Sam", mine=False, stage=stage("checks", 5)),
+        story("ACME-31", "Refunds", owner="Sam", mine=False, stage=stage("building", 9)),
+    ]
+    lines = shown(sample(items=[], stories=stories, hands=[]), sessions=[])
+    assert rules(lines) == ["needs you 0", "team 2"]
+    assert [t.split()[1] for t in section(lines, "team")] == ["ACME-30", "ACME-31"]
+
+
+def test_the_board_shows_a_teammates_blocked_story_without_a_default_stage():
+    _, snapshot = teammate_feature()
+    lines = frame.render(
+        board.build(snapshot, Fleet([]), 1795000000.0, 1794964000.0, brief.ASCII), brief.ASCII, 100, None
+    )
+    rows = [line.text.rstrip() for line in lines]
+    start = next(i for i, text in enumerate(rows) if text.startswith("-- team  "))
+    assert rows[start + 1].split()[1:] == ["ACME-3", "Three", "viewer-2", "|", "building", "<1m"]
+    assert " ".join(rows[start + 2].split()[1:]) == "ACME-4 Refunds by email viewer-2 | blocked by ACME-3"
+
+
 def test_a_stale_board_says_what_was_waiting_not_an_all_clear():
     unreachable = section(shown(sample(items=[], written_at=at(5), stale_since=at(1))), "needs you")
     assert unreachable == ["   nothing was waiting as of 5m ago; 2 working"]
@@ -336,3 +391,21 @@ def test_the_engine_tab_shows_the_engines_count_and_a_reserved_hand_as_resuming(
     assert built.slots == ("2", "2")
     assert [row.ref for row in working.rows] == ["ACME-15", "ACME-17"]
     assert "resuming" in working.rows[1].state
+
+
+def test_a_rejected_key_names_the_key_on_the_board():
+    banner = texts(shown(sample(written_at=at(5), stale_since=at(1), stale_why="unauthorized")))[1]
+    assert banner == " - stale: Linear refused the key, this is the state from 5m ago"
+
+
+def test_the_header_says_past_its_deadline():
+    over = sample(budget=sample()["budget"] | {"days_used": 8, "over": True})
+    assert "| Alpha | day 8 of 7, past its deadline |" in texts(shown(over))[0]
+
+
+def test_a_merge_linear_lags_on_names_the_drift_in_its_details():
+    lagging = story("ACME-13", "Add a farewell line", "Done", completed_at=at(120), linear_state="In Review")
+    status = sample(stories=[lagging])
+    lines = shown(status, selected="story:ACME-13", expanded="story:ACME-13")
+    drift = "ACME-13 merged on GitHub; Linear still shows In Review, which is Linear's to move"
+    assert section(lines, "done today")[-1].strip() == drift

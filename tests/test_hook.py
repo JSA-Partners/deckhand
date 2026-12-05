@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import answers, cli
+from deckhand.store.state import HandRow
 
 
 def run(monkeypatch: pytest.MonkeyPatch, args: list[str], payload: object) -> int:
@@ -161,6 +162,26 @@ def test_recommended_in_a_fixed_description_still_denies(monkeypatch, tmp_path: 
     assert deny(capsys)
 
 
+def test_a_captain_brainstorm_dialog_with_a_recommended_option_is_denied(monkeypatch, capsys):
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    assert run(monkeypatch, ["ask"], asked("Scope", ["Wide (Recommended)", "Narrow"])) == 0
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny"
+    assert out["permissionDecisionReason"] == "Mark no option as recommended in any dialog the captain shows."
+
+
+def test_a_captain_brainstorm_dialog_without_a_recommended_option_passes(monkeypatch, capsys):
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    assert run(monkeypatch, ["ask"], asked("Scope", ["Wide", "Narrow"])) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_a_plain_session_dialog_with_a_recommended_option_passes(monkeypatch, capsys):
+    monkeypatch.delenv("DECKHAND_ROLE", raising=False)
+    assert run(monkeypatch, ["ask"], asked("Scope", ["Wide (Recommended)", "Narrow"])) == 0
+    assert capsys.readouterr().out == ""
+
+
 def hook_with(monkeypatch: pytest.MonkeyPatch, store, args: list[str], payload: object, captain=None) -> int:
     from deckhand.steps.hook import Hook
 
@@ -197,6 +218,24 @@ def test_session_hook_prints_captain_context_only_for_captain(monkeypatch, capsy
     monkeypatch.delenv("DECKHAND_ROLE")
     hook_with(monkeypatch, store, ["session"], {}, Captain(clock=lambda: NOW))
     assert capsys.readouterr().out == ""
+
+
+def test_session_hook_leaves_the_half_week_line_for_the_captain(monkeypatch, capsys, tmp_path: Path):
+    from datetime import UTC, datetime
+
+    from deckhand.steps.captain import SAY, Captain
+    from tests.test_clock import started
+    from tests.test_feature_approval import setup
+    from tests.test_step_captain import NOW, engine_wrote
+
+    store = setup()
+    started(store, "2026-11-16T09:00:00Z")
+    engine_wrote(store, now=datetime(2026, 11, 20, 8, tzinfo=UTC))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    hook_with(monkeypatch, store, ["session"], {"hook_event_name": "SessionStart"}, Captain(clock=lambda: NOW))
+    assert SAY not in capsys.readouterr().out
+    Captain(clock=lambda: NOW).context([])
+    assert SAY in capsys.readouterr().out
 
 
 class Raising:
@@ -380,10 +419,17 @@ def test_hooks_json_uses_the_full_path_form():
         [entry] = hooks[event]
         assert entry["matcher"] == matcher
         [command] = entry["hooks"]
-        assert command["command"] == f'"${{CLAUDE_PLUGIN_ROOT}}/bin/deckhand" hook apply {action}'
+        assert (
+            command["command"]
+            == f'[ -n "$DECKHAND_ROLE" ] || exit 0; "${{CLAUDE_PLUGIN_ROOT}}/bin/deckhand" hook apply {action}'
+        )
     pre = {entry["matcher"]: [h["command"] for h in entry["hooks"]] for entry in hooks["PreToolUse"]}
     assert pre["Bash"] == [
-        '[ "$DECKHAND_ROLE" = captain ] || exit 0; "${CLAUDE_PLUGIN_ROOT}/bin/deckhand" hook apply bash || exit 2'
+        '[ "$DECKHAND_ROLE" = captain ] || exit 0; "${CLAUDE_PLUGIN_ROOT}/bin/deckhand" hook apply bash || exit 2',
+        '[ "$DECKHAND_ROLE" = hand ] || exit 0; "${CLAUDE_PLUGIN_ROOT}/bin/deckhand" hook apply bash || exit 0',
+    ]
+    assert pre["WebFetch"] == [
+        '[ "$DECKHAND_ROLE" = hand ] || exit 0; "${CLAUDE_PLUGIN_ROOT}/bin/deckhand" hook apply fetch || exit 2'
     ]
 
 
@@ -420,7 +466,9 @@ def test_permission_gap_recorded_once_the_next_feature_opens(monkeypatch, tmp_pa
     assert len(store.records("s1")) == 1
 
 
-def turn_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str | None) -> str | None:
+def turn_marked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str | None, action: str, stdin: str = ""
+) -> HandRow:
     from deckhand.steps.hook import Hook
     from deckhand.store.state import LocalState
 
@@ -430,16 +478,31 @@ def turn_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str | None
         monkeypatch.delenv("DECKHAND_ROLE", raising=False)
     else:
         monkeypatch.setenv("DECKHAND_ROLE", role)
-    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    monkeypatch.setattr("sys.stdin", io.StringIO(stdin))
     with LocalState(tmp_path / "deckhand.db") as rows:
         rows.want("hand-ACME-1", "ACME-1", "s1", "story", str(tmp_path))
-    Hook(Raising()).apply(["stop"])
+    Hook(Raising()).apply([action])
     with LocalState(tmp_path / "deckhand.db") as rows:
-        return rows.hands()["hand-ACME-1"].turn_ended
+        return rows.hands()["hand-ACME-1"]
+
+
+def turn_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str | None) -> str | None:
+    return turn_marked(tmp_path, monkeypatch, role, "stop").turn_ended
 
 
 def test_hook_stop_marks_the_turn_end_for_a_hand(monkeypatch, tmp_path: Path, capsys):
     assert turn_ended(tmp_path, monkeypatch, "hand") is not None
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", "")
+
+
+@pytest.mark.parametrize(
+    ("stdin", "failures"),
+    [('{"hook_event_name": "StopFailure"}', 1), ('{"hook_event_name": "Stop"}', 0), ("not json", 0)],
+)
+def test_a_stop_failure_marks_the_turn_failed(monkeypatch, tmp_path: Path, capsys, stdin, failures):
+    hand = turn_marked(tmp_path, monkeypatch, "hand", "stop", stdin)
+    assert (hand.turn_ended is not None, hand.turn_failures) == (True, failures)
     out = capsys.readouterr()
     assert (out.out, out.err) == ("", "")
 
@@ -451,11 +514,24 @@ def test_hook_stop_outside_a_hand_writes_nothing(monkeypatch, tmp_path: Path, ca
     assert (out.out, out.err) == ("", "")
 
 
-def test_a_hand_may_apply_the_stop_hook(monkeypatch):
+@pytest.mark.parametrize("action", ["stop", "fetch"])
+def test_a_hand_may_apply_the_stop_and_fetch_hooks(monkeypatch, action):
     from deckhand.step import hand_may_apply
 
     monkeypatch.setenv("DECKHAND_ROLE", "hand")
-    assert hand_may_apply("hook", ["stop"])
+    assert hand_may_apply("hook", [action])
+
+
+@pytest.mark.parametrize("role", ["captain", None])
+def test_hook_start_writes_turn_started_in_the_hand_role_only(monkeypatch, tmp_path: Path, capsys, role):
+    from deckhand.step import hand_may_apply
+
+    assert turn_marked(tmp_path / "hand", monkeypatch, "hand", "start").turn_started is not None
+    assert turn_marked(tmp_path / "other", monkeypatch, role, "start").turn_started is None
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", "")
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    assert hand_may_apply("hook", ["start"])
 
 
 def test_hook_stop_marks_the_turn_end_for_a_spike_hand(monkeypatch, tmp_path: Path, capsys):
@@ -488,12 +564,28 @@ def test_a_captain_startup_clears_the_hold_and_a_compact_keeps_it(tmp_path: Path
     Captain().apply(["hold"])
     capsys.readouterr()
     context = []
-    stub = type("Stub", (), {"context": lambda self, args: context.append(args)})()
+    stub = type("Stub", (), {"context": lambda self, args, tell: context.append((args, tell))})()
     hook_with(monkeypatch, Raising(), ["session"], {"hook_event_name": "SessionStart", "source": source}, stub)
     with LocalState(default_path()) as rows:
         assert (rows.get(HOLD) is not None) is kept
-    assert context == [[]]
+    assert context == [([], False)]
     assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(("role", "kept"), [("captain", False), ("hand", True), (None, True)])
+def test_only_the_captains_stop_ends_its_hold(tmp_path: Path, monkeypatch, capsys, role, kept):
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+    from deckhand.watch import HOLD
+
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    with LocalState(default_path()) as rows:
+        rows.put(HOLD, {})
+    turn_ended(tmp_path, monkeypatch, role)
+    with LocalState(default_path()) as rows:
+        assert (rows.get(HOLD) is not None) is kept
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", "")
 
 
 @pytest.mark.parametrize("payload", ["", "not json", "[1]"])
@@ -509,11 +601,11 @@ def test_a_captain_session_with_unreadable_input_still_prints_its_context_as_a_s
     Captain().apply(["hold"])
     capsys.readouterr()
     context = []
-    stub = type("Stub", (), {"context": lambda self, args: context.append(args)})()
+    stub = type("Stub", (), {"context": lambda self, args, tell: context.append((args, tell))})()
     hook_with(monkeypatch, Raising(), ["session"], payload, stub)
     with LocalState(default_path()) as rows:
         assert rows.get(HOLD) is None
-    assert context == [[]]
+    assert context == [([], False)]
     assert capsys.readouterr().err == ""
 
 
@@ -539,7 +631,7 @@ def bash(command: object) -> dict:
     [
         "deckhand captain context",
         "deckhand",
-        'deckhand feature apply new --name "Help files" --weeks 1',
+        'deckhand feature apply new --name "Help files"',
         'deckhand review apply X resolve --reason "a; b & c"',
         "deckhand decide context decision-item 'Search & filter'",
         "deckhand plan apply Facts --file /tmp/x/facts.md --drafted",
@@ -625,13 +717,18 @@ def test_the_bash_hook_leaves_a_hand_and_a_plain_session_alone(monkeypatch, caps
     assert capsys.readouterr().out == ""
 
 
-def bash_hook_command() -> str:
-    hooks = json.loads((Path(__file__).parent.parent / "hooks" / "hooks.json").read_text())["hooks"]
-    entry = next(e for e in hooks["PreToolUse"] if e["matcher"] == "Bash")
-    return entry["hooks"][0]["command"]
+def hooks() -> dict:
+    return json.loads((Path(__file__).parent.parent / "hooks" / "hooks.json").read_text())["hooks"]
 
 
-def run_bash_hook(base: Path, role: str | None, stub: str | None) -> int:
+def every_hook() -> list[tuple[str, str | None]]:
+    return [(event, entry.get("matcher")) for event, entries in hooks().items() for entry in entries]
+
+
+def run_hook_process(
+    base: Path, event: str, matcher: str | None, role: str | None, stub: str | None, at: int = 0
+) -> subprocess.CompletedProcess[str]:
+    entry = next(e for e in hooks()[event] if e.get("matcher") == matcher)
     root = base / "plugin root"
     root.mkdir()
     if stub is not None:
@@ -642,7 +739,72 @@ def run_bash_hook(base: Path, role: str | None, stub: str | None) -> int:
     env = {"PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(root)}
     if role:
         env["DECKHAND_ROLE"] = role
-    return subprocess.run(["/bin/sh", "-c", bash_hook_command()], env=env, input="{}", text=True).returncode
+    command = entry["hooks"][at]["command"]
+    return subprocess.run(["/bin/sh", "-c", command], env=env, input="{}", text=True, capture_output=True)
+
+
+def run_hook(base: Path, event: str, matcher: str | None, role: str | None, stub: str | None) -> int:
+    return run_hook_process(base, event, matcher, role, stub).returncode
+
+
+def run_bash_hook(base: Path, role: str | None, stub: str | None) -> int:
+    return run_hook(base, "PreToolUse", "Bash", role, stub)
+
+
+@pytest.mark.parametrize("event,matcher", every_hook())
+def test_a_plain_session_starts_deckhand_only_for_the_question_dialog(tmp_path, event, matcher):
+    marker = tmp_path / "started"
+    run_hook(tmp_path, event, matcher, None, f"#!/bin/sh\ntouch '{marker}'\n")
+    assert marker.exists() == (matcher == "AskUserQuestion")
+
+
+@pytest.mark.parametrize("role", ["hand", "captain"])
+@pytest.mark.parametrize("event", ["Stop", "StopFailure"])
+def test_a_hand_and_the_captain_start_deckhand_on_a_stop(tmp_path, event, role):
+    argv = tmp_path / "argv"
+    run_hook(tmp_path, event, None, role, f"#!/bin/sh\necho \"$@\" >> '{argv}'\n")
+    assert argv.read_text() == "hook apply stop\n"
+
+
+PER_TURN = ["SessionStart", "Stop", "StopFailure", "UserPromptSubmit", "PermissionRequest", "PermissionDenied"]
+
+
+@pytest.mark.parametrize("event", PER_TURN)
+def test_per_turn_hooks_start_nothing_outside_a_deckhand_role(tmp_path, event):
+    argv = tmp_path / "argv"
+    [entry] = hooks()[event]
+    assert run_hook(tmp_path, event, entry.get("matcher"), None, f"#!/bin/sh\necho \"$@\" >> '{argv}'\n") == 0
+    assert not argv.exists()
+
+
+@pytest.mark.parametrize("role,starts", [("hand", True), ("captain", False)])
+def test_a_typed_prompt_starts_deckhand_only_for_a_hand(tmp_path, role, starts):
+    argv = tmp_path / "argv"
+    run_hook(tmp_path, "UserPromptSubmit", None, role, f"#!/bin/sh\necho \"$@\" >> '{argv}'\n")
+    assert argv.exists() == starts
+    if starts:
+        assert argv.read_text() == "hook apply start\n"
+
+
+@pytest.mark.parametrize("event", ["UserPromptSubmit", "Stop", "StopFailure"])
+def test_a_hands_turn_hook_exits_0_and_prints_nothing_when_deckhand_fails(tmp_path, event):
+    done = run_hook_process(tmp_path, event, None, "hand", "#!/bin/sh\necho context; echo oops >&2; exit 2\n")
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+
+
+def test_a_spike_hands_permission_gap_is_kept_for_its_answer(monkeypatch, tmp_path: Path):
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_SPIKE", "abc123")
+    monkeypatch.delenv("DECKHAND_STORY", raising=False)
+    hook_with(monkeypatch, Raising(), ["permission"], GAP)
+    hook_with(monkeypatch, Raising(), ["permission"], GAP)
+    want = {"event": "PermissionDenied", "tool": "Bash", "command": "gh pr list", "reason": "not allowed"}
+    with LocalState(default_path()) as rows:
+        assert rows.get("spike-gap:abc123") == [want, want]
 
 
 def test_the_bash_hook_command_exits_2_in_the_captain_role_when_deckhand_cannot_start(tmp_path: Path):
@@ -664,3 +826,231 @@ def test_the_bash_hook_command_exits_0_in_the_captain_role_when_deckhand_passes(
 
 def test_the_bash_hook_command_exits_2_in_the_captain_role_when_deckhand_refuses(tmp_path: Path):
     assert run_bash_hook(tmp_path, "captain", "#!/bin/sh\nexit 1\n") == 2
+
+
+def fetch(url: object) -> dict:
+    return {"hook_event_name": "PreToolUse", "tool_name": "WebFetch", "tool_input": {"url": url, "prompt": "p"}}
+
+
+def fetch_denial(domains: str) -> dict:
+    reason = f"a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {domains}"
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "url,domains,allowed",
+    [
+        ("https://API.GitHub.com./x", ["api.github.com"], True),
+        ("https://evil.com@api.github.com/", ["api.github.com"], True),
+        ("https://api.github.com.evil.com/", ["api.github.com"], False),
+        ("https://a.b.npmjs.org/", ["*.npmjs.org"], True),
+        ("https://npmjs.org/", ["*.npmjs.org"], False),
+        ("https://evilnpmjs.org/", ["*.npmjs.org"], False),
+        ("https://api.github.com:8443/", ["api.github.com"], True),
+        ("https://api.github.com:99999/", ["api.github.com"], True),
+        ("not a url", ["x"], False),
+        ("api.github.com/x", ["api.github.com"], False),
+        ("https://1.2.3.4/", ["x"], False),
+        ("https://[::1/", ["::1"], False),
+        ("https://./", [""], False),
+        ("https://evil.com\\@api.github.com/", ["api.github.com"], False),
+        ("https://api.github.com\\@evil.com/", ["api.github.com"], False),
+        ("https://api.github.com/a\\b", ["api.github.com"], False),
+        ("https://api.github.com/", [], False),
+    ],
+)
+def test_allowed_host(url, domains, allowed):
+    from deckhand.steps.hook import allowed_host
+
+    assert allowed_host(url, domains) is allowed
+
+
+def test_the_fetch_hook_denies_an_unlisted_host(monkeypatch, capsys):
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_WEB", "github.com *.npmjs.org")
+    assert run(monkeypatch, ["fetch"], fetch("https://evil.com/")) == 0
+    assert json.loads(capsys.readouterr().out) == fetch_denial("github.com, *.npmjs.org")
+
+
+@pytest.mark.parametrize("url", ["https://github.com/acme/widgets", "https://registry.npmjs.org/x"])
+def test_the_fetch_hook_lets_a_listed_host_through(monkeypatch, capsys, url):
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_WEB", "github.com *.npmjs.org")
+    assert run(monkeypatch, ["fetch"], fetch(url)) == 0
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    "payload",
+    ["not json", [], "", {"tool_name": "WebFetch"}, {"tool_input": "x"}, fetch(None), fetch(["https://github.com/"])],
+)
+def test_a_fetch_that_cannot_be_read_is_denied(monkeypatch, capsys, payload):
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_WEB", "github.com")
+    assert run(monkeypatch, ["fetch"], payload) == 0
+    assert json.loads(capsys.readouterr().out) == fetch_denial("github.com")
+
+
+def test_a_fetch_without_the_domain_list_is_denied(monkeypatch, capsys):
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.delenv("DECKHAND_WEB", raising=False)
+    assert run(monkeypatch, ["fetch"], fetch("https://github.com/")) == 0
+    assert json.loads(capsys.readouterr().out) == fetch_denial("none")
+
+
+@pytest.mark.parametrize("role", ["captain", None])
+def test_the_fetch_hook_command_starts_nothing_outside_a_hand(tmp_path: Path, role):
+    marker = tmp_path / "started"
+    assert run_hook(tmp_path, "PreToolUse", "WebFetch", role, f"#!/bin/sh\ntouch '{marker}'\n") == 0
+    assert not marker.exists()
+
+
+def test_the_fetch_hook_command_exits_2_in_a_hand_when_deckhand_cannot_start(tmp_path: Path):
+    assert run_hook(tmp_path, "PreToolUse", "WebFetch", "hand", None) == 2
+
+
+@pytest.mark.parametrize("role,starts", [("hand", True), ("captain", False), (None, False)])
+def test_the_hands_bash_hook_starts_deckhand_only_for_a_hand_and_never_blocks_on_its_failure(tmp_path, role, starts):
+    argv = tmp_path / "argv"
+    done = run_hook_process(tmp_path, "PreToolUse", "Bash", role, f"#!/bin/sh\necho \"$@\" >> '{argv}'\nexit 2\n", at=1)
+    assert done.returncode == 0
+    assert argv.exists() == starts
+
+
+SPIKE_TESTS = 'cd /tmp && sh {w}/tests/about_test.sh; echo "about rc=$?"; sh {w}/tests/coracle_test.sh'
+STALLED = 'cd tests && sh about_test.sh; echo "about exit=$?"; ./about_test.sh; echo "direct about exit=$?"'
+
+
+@pytest.fixture
+def worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "widgets" / ".worktrees" / "spike-abc"
+    (path / "tests").mkdir(parents=True)
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_WORKTREE", str(path))
+    return path
+
+
+def hand_bash(command: object, cwd: Path) -> dict:
+    return bash(command) | {"cwd": str(cwd)}
+
+
+@pytest.mark.parametrize(
+    "command,at",
+    [
+        (SPIKE_TESTS, "."),
+        ("cd", "."),
+        ("cd ~ && ls", "."),
+        ("git status\ncd /tmp", "."),
+        ("ls; cd ..", "."),
+        ("true && pushd /tmp", "."),
+        ("if true; then cd /tmp; fi", "."),
+        ("cd -P /tmp && ls", "."),
+        ("(cd /tmp && ls)", "."),
+        ("cd ../.. && ls", "tests"),
+        ("cd tests && cd ../..", "."),
+        ("cd {w}/../other && ls", "."),
+        ("cd /tmp && cat > m <<'EOF'\nx\nEOF", "."),
+        ("cd /tmp && git log <<< x", "."),
+        ("echo a && \\\ncd /tmp", "."),
+        ("cat <<EOF\ncd tests\nEOF\ncd /tmp", "."),
+        ("cat > s.sh <<'EOF'\nfoo \\\nEOF\ncd /tmp", "."),
+    ],
+)
+def test_a_hand_that_cds_out_of_its_worktree_is_told_to_stay(monkeypatch, capsys, worktree, command, at):
+    assert run(monkeypatch, ["bash"], hand_bash(command.format(w=worktree), worktree / at)) == 0
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert (out["hookEventName"], out["permissionDecision"]) == ("PreToolUse", "deny")
+    assert str(worktree) in out["permissionDecisionReason"]
+    assert "sh tests/" in out["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    "command,at",
+    [
+        (STALLED, "."),
+        ('cd tests && for f in *.sh; do sh "$f"; done', "."),
+        ("cd {w}/tests && sh about_test.sh", "."),
+        ('cd tests && echo "x=1"', "."),
+        ("pushd tests && ls", "."),
+        ("cd tests && cd .. && cd tests", "."),
+        ("cd ..", "tests/sub"),
+        ('cd "$PWD/tests" && echo "x=1"', "."),
+        ('cd "$TMPDIR" && ls', "."),
+        ("cd - && ls", "."),
+        ("cd . && ls", "."),
+        ("echo ====; cd {w} && ls -R | head -50", "."),
+        ("cd tests && cd ..", "."),
+        ("cd {w}/tests; cd ..", "."),
+        ('if cd tests; then echo "x=1"; fi', "."),
+        ("while cd tests; do break; done", "."),
+        ("until cd tests; do :; done", "."),
+        ("ls # list\ncd tests && echo x=1", "."),
+        ("echo ${{f#tests/}}; cd tests && echo x=1", "."),
+        ("git log --format=%h#x; cd tests", "."),
+        ("echo `cd tests && echo x=1`", "."),
+        ('echo "$(cd tests && ls)"', "."),
+        ("builtin cd tests && echo x=1", "."),
+        ("command cd tests", "."),
+        ("FOO=1 cd tests && echo x", "."),
+        ("time cd tests", "."),
+        ('"cd" tests', "."),
+        ("cd 'unbalanced", "."),
+        ("builtin cd ..", "tests"),
+        ("builtin cd /tmp; cd ..", "tests"),
+        ("ls 2>&1 | grep cd", "."),
+        ("sh tests/about_test.sh; echo cd /tmp", "."),
+    ],
+)
+def test_a_hand_cd_inside_its_worktree_is_told_to_name_paths(monkeypatch, capsys, worktree, command, at):
+    (worktree / "tests" / "sub").mkdir()
+    assert run(monkeypatch, ["bash"], hand_bash(command.format(w=worktree), worktree / at)) == 0
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert (out["hookEventName"], out["permissionDecision"]) == ("PreToolUse", "deny")
+    assert str(worktree) in out["permissionDecisionReason"]
+    assert "sh tests/" in out["permissionDecisionReason"]
+    assert "sh -c 'cd folder && command'" in out["permissionDecisionReason"]
+    assert "a folder of the worktree" in out["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    "command,at",
+    [
+        ("cd .. && ls", "tests"),
+        ("git log --format='cd /tmp'", "."),
+        ("ls 2>&1 | grep 'cd'", "."),
+        ('echo "#"; ls', "."),
+        ("sh -c 'cd tests && echo \"x=1\"'", "."),
+        ("cat <<EOF\nfoo \\\nEOF\ncd /tmp\nEOF", "."),
+        ("cd {w} && ls", "tests"),
+        ("cd {w}/tests/.. && ls", "tests/sub"),
+        ('for t in tests/*_test.sh; do sh "$t"; echo "exit=$?"; done', "."),
+        ("sh -c 'cd tests && sh about_test.sh'", "."),
+        ("cat <<EOF\ncd /tmp\nEOF", "."),
+        ("cat <<-'EOF'\n\tcd /tmp\n\tEOF\nls", "."),
+        ("cat <<\\EOF\ncd /tmp\nEOF", "."),
+        ("cat <<1x\ncd /tmp\n1x", "."),
+        ("cat <<EOF\n\tEOF\ncd /tmp\nEOF", "."),
+        ('git commit -F - <<"EOF" && ls\ncd /tmp\nEOF', "."),
+    ],
+)
+def test_a_hand_that_stays_in_its_worktree_is_left_alone(monkeypatch, capsys, worktree, command, at):
+    assert run(monkeypatch, ["bash"], hand_bash(command.format(w=worktree), worktree / at)) == 0
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("payload", ["not json", [], "", {"tool_name": "Bash"}, bash("ls 'unbalanced")])
+def test_a_hand_bash_call_that_cannot_be_read_is_left_to_the_prompt(monkeypatch, capsys, worktree, payload):
+    assert run(monkeypatch, ["bash"], payload) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_a_hand_launched_without_its_worktree_named_is_left_to_the_prompt(monkeypatch, capsys, worktree):
+    monkeypatch.delenv("DECKHAND_WORKTREE")
+    assert run(monkeypatch, ["bash"], hand_bash(SPIKE_TESTS.format(w=worktree), worktree)) == 0
+    assert capsys.readouterr().out == ""

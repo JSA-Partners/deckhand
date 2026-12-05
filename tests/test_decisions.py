@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, chores, decisions, review, signoff
+from deckhand import answers, chores, decisions, dialogs, review, signoff
+from deckhand.features import FEATURE_LABEL
 from deckhand.questions import as_tool_input
 from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
@@ -40,6 +41,7 @@ def answered(tmp_path: Path, question, answer: str, session: str = "sess", **cha
 
 def store_with(*ids: str) -> FakeStore:
     store = FakeStore()
+    store.create_project("Checkout", "ACME", "Checkout", "", [FEATURE_LABEL])
     for id in ids:
         store.create_issue(id, "ACME", id, "", None, [])
     store.writes.clear()
@@ -71,21 +73,61 @@ def test_decide_with_option_description_refuses(tmp_path: Path):
     assert store.writes == []
 
 
-def test_decide_records_on_every_story(tmp_path: Path):
-    question, pending = ask(tmp_path, stories=["s1", "s2"])
+def test_a_feature_kind_is_recorded_once_on_the_first_story(tmp_path: Path):
+    question, pending = ask(tmp_path, stories=["s2", "s1"])
     answered(tmp_path, question, "Approve", "sess-9")
     store = store_with("s1", "s2")
     assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
-    for story in ("s1", "s2"):
-        [record] = store.records(story)
-        assert (record.kind, record.subject, record.version) == ("feature-approval", "Checkout", "v1")
-        assert record.author == "person:sess-9"
-        assert record.data == {
-            "answer": "Approve",
-            "question": question.text,
-            "nonce": question.nonce,
-            "by": "viewer-1",
-        }
+    assert store.writes == [("put_record", "s2", "feature-approval", "Checkout")]
+    [record] = store.records("s2")
+    assert (record.kind, record.subject, record.version) == ("feature-approval", "Checkout", "v1")
+    assert record.author == "person:sess-9"
+    assert record.data == {
+        "answer": "Approve",
+        "question": question.text,
+        "nonce": question.nonce,
+        "by": "viewer-1",
+        "via": "plain",
+        "owner": "viewer-1",
+        "owner_name": "",
+    }
+
+
+def test_a_story_kind_is_recorded_on_every_story(tmp_path: Path):
+    question, pending = ask(tmp_path, "finding", stories=["s2", "s1"])
+    answered(tmp_path, question, review.DECLINE)
+    store = store_with("s1", "s2")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    assert store.writes == [("put_record", s, "finding", "Checkout") for s in ("s2", "s1")]
+
+
+@pytest.mark.parametrize(("answered_in", "deciding", "via"), [("captain", None, "plain"), (None, "captain", "captain")])
+def test_a_decision_names_the_kind_of_session_that_made_it(
+    tmp_path: Path, monkeypatch, answered_in: str | None, deciding: str | None, via: str
+):
+    question, pending = ask(tmp_path)
+    if answered_in is not None:
+        monkeypatch.setenv("DECKHAND_ROLE", answered_in)
+    answered(tmp_path, question, "Approve")
+    monkeypatch.delenv("DECKHAND_ROLE", raising=False)
+    if deciding is not None:
+        monkeypatch.setenv("DECKHAND_ROLE", deciding)
+    store = store_with("s1")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    [record] = store.records("s1")
+    assert record.data["via"] == via
+
+
+def test_an_answer_recorded_in_a_hand_never_decides(tmp_path: Path, monkeypatch):
+    question, pending = ask(tmp_path)
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    answered(tmp_path, question, "Approve")
+    monkeypatch.delenv("DECKHAND_ROLE")
+    store = store_with("s1")
+    rule = f"the answer to {question.nonce} was recorded in a hand session; ask the person again"
+    with pytest.raises(Refusal, match=rule):
+        decisions.decide(store, pending, tmp_path, "viewer-1")
+    assert store.writes == []
 
 
 def test_decide_twice_writes_once(tmp_path: Path):
@@ -112,13 +154,22 @@ def test_lean_is_a_choice_of_two_with_none_recommended():
     assert "(Recommended)" not in question.text
 
 
-@pytest.mark.parametrize("answer,written", [("Prove it in Lean", True), ("Not needed", False)])
-def test_only_proving_in_lean_records_a_lean_decision(tmp_path: Path, answer: str, written: bool):
+@pytest.mark.parametrize("answer", ["Prove it in Lean", "Not needed"])
+def test_not_needed_is_recorded_too(tmp_path: Path, answer: str):
     question, pending = ask(tmp_path, "lean")
     answered(tmp_path, question, answer)
     store = store_with("s1")
-    assert decisions.decide(store, pending, tmp_path, "viewer-1") is written
-    assert [r.kind for r in store.records("s1")] == (["lean"] if written else [])
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    assert [(r.kind, r.data["answer"]) for r in store.records("s1")] == [("lean", answer)]
+
+
+def test_a_lean_answer_in_own_words_refuses(tmp_path: Path):
+    question, pending = ask(tmp_path, "lean")
+    answered(tmp_path, question, "Only the pricing part")
+    store = store_with("s1")
+    with pytest.raises(Refusal, match="is not one of Prove it in Lean, Not needed"):
+        decisions.decide(store, pending, tmp_path, "viewer-1")
+    assert store.writes == []
 
 
 def test_question_text_is_ascii_and_names_what_is_asked():
@@ -245,6 +296,49 @@ def test_own_words_are_recorded_as_the_answer(tmp_path: Path):
     assert "note" not in record.data
 
 
+def customer_pin() -> decisions.Pin:
+    return decisions.Pin(
+        "abc", "v1", ["s1"], "Keep email addresses", "", ["ACME-1"], list(dialogs.CUSTOMER_OPTIONS), draft=""
+    )
+
+
+def ask_customer(tmp_path: Path):
+    shown = customer_pin()
+    question = decisions.make_question("decision-item", shown)
+    decisions.save_pending(question, shown, tmp_path)
+    return question, decisions.load_pending(question.nonce, tmp_path)
+
+
+def test_a_customer_data_item_is_asked_without_a_draft(tmp_path: Path):
+    question, _ = ask_customer(tmp_path)
+    [asked] = as_tool_input(question)["questions"]
+    assert re.fullmatch(
+        r"Keep email addresses\? Answer in your own words; this is about customer data, so nothing is drafted"
+        r" \[[0-9a-f]{12}\]",
+        asked["question"],
+    )
+    assert [o["label"] for o in asked["options"]] == ["Discuss first", "Later"]
+    assert [o["description"] for o in asked["options"]] == dialogs.CUSTOMER_DESCRIPTIONS
+
+
+@pytest.mark.parametrize("label", ["Discuss first", "Later", "Change"])
+def test_a_customer_data_item_records_only_own_words(tmp_path: Path, label: str):
+    question, pending = ask_customer(tmp_path)
+    answered(tmp_path, question, label)
+    store = store_with("s1")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is False
+    assert store.writes == []
+
+
+def test_typed_words_answer_a_customer_data_item(tmp_path: Path):
+    question, pending = ask_customer(tmp_path)
+    answered(tmp_path, question, "Keep them for 30 days")
+    store = store_with("s1")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    [record] = store.records("s1")
+    assert (record.data["answer"], record.data["item"]) == ("Keep them for 30 days", "Keep email addresses")
+
+
 def test_a_bare_change_records_nothing(tmp_path: Path):
     question, pending = ask(tmp_path, "decision-item")
     answered(tmp_path, question, "Change")
@@ -351,21 +445,12 @@ def test_option_descriptions_say_what_a_choice_does_and_never_repeat_the_subject
 
     assert shown("question", ["Redis", "SQS"]) == ["", ""]
     assert shown("finding") == ["the finding stays unfixed", "the hand fixes the finding"]
-    for kind in decisions.KINDS:
+    for kind in dialogs.KINDS:
         if kind != "question":
             assert all("Checkout" not in text for text in shown(kind)), kind
 
 
-def test_no_quiz_kind_remains():
-    assert "quiz" not in decisions.KINDS
-
-
-def test_no_sitting_kind_remains():
-    assert {"sitting", "tier", "state-chart"}.isdisjoint(decisions.KINDS)
-
-
-def test_no_contract_or_invariants_kind_remains():
-    assert {"contract", "invariants"}.isdisjoint(decisions.KINDS)
+def test_a_retired_kind_is_refused():
     with pytest.raises(Refusal, match="unknown decision kind"):
         decisions.make_question("contract", pin())
 
@@ -444,3 +529,101 @@ def test_only_done_in_tuicr_is_recorded(tmp_path: Path, said: str, written: bool
     store = store_with("s1")
     assert decisions.decide(store, pending, tmp_path, "u1") is written
     assert [r.kind for r in store.records("s1")] == (["tuicr"] if written else [])
+
+
+def test_an_approval_of_a_feature_that_is_gone_is_refused(tmp_path: Path):
+    question, pending = ask(tmp_path)
+    answered(tmp_path, question, "Approve")
+    store = FakeStore()
+    store.create_issue("s1", "ACME", "s1", "", None, [])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^no feature Checkout is left to approve$"):
+        decisions.decide(store, pending, tmp_path, "viewer-1")
+    assert store.writes == []
+
+
+def test_a_plannable_finding_answer_records_its_base_answer(tmp_path: Path):
+    item = {"lens": "correctness", "severity": "P2", "path": "a.py", "line": 1, "summary": "A hole."}
+    found = review.parse_findings(json.dumps([item | {"fix": "Fill it.", "evidence": "a.py:1", "confidence": 0.9}]))
+    store = store_with("s1")
+    store.put_record("s1", review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", found, "c1"))
+    finding = review.finding_id(found[0], "branch")
+    shown = decisions.Pin(finding, "v1", ["s1"], "", "ACME-1", ["ACME-1"], dialogs.FINDING_OPTIONS)
+    question = decisions.make_question("finding", shown)
+    decisions.save_pending(question, shown, tmp_path)
+    answered(tmp_path, question, "decline, plannable")
+    pending = decisions.load_pending(question.nonce, tmp_path)
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    assert review.declined(store.records("s1")) == {finding}
+    [mark] = [r for r in store.records("s1") if r.kind == "plannable"]
+    assert (mark.subject, mark.data["plannable"], mark.data["lens"]) == (finding, True, "correctness")
+
+
+def sign_at(tmp_path: Path, store: FakeStore, head: str, by: str, answer: str = signoff.SIGN) -> None:
+    shown = decisions.Pin("s1", f"{head}:digest", ["s1"], label="ACME-1", story_labels=["ACME-1"])
+    question = decisions.make_question(signoff.KIND, shown)
+    decisions.save_pending(question, shown, tmp_path)
+    answered(tmp_path, question, answer)
+    assert decisions.decide(store, decisions.load_pending(question.nonce, tmp_path), tmp_path, by, "Ann") is True
+
+
+def voids(store: FakeStore) -> list[tuple[str, str, str]]:
+    return [(r.subject, r.version, r.data["cause"]) for r in store.records("s1") if r.kind == signoff.VOID]
+
+
+@pytest.mark.parametrize("answer", [signoff.SIGN, signoff.NOT_YET])
+def test_an_answer_at_a_moved_head_voids_the_sign_off_it_replaces(tmp_path: Path, answer: str):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    sign_at(tmp_path, store, "c1", "ann")
+    [first] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    sign_at(tmp_path, store, "c2", "ann", answer if answer == signoff.SIGN else "Not yet, rename the file")
+    assert voids(store) == [(f"s1:{first.data['nonce']}", "c1", signoff.HEAD_MOVED)]
+    [held] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    assert signoff.voided(store.records("s1"), "s1", held) is None
+
+
+def test_a_sign_off_again_at_the_same_head_voids_nothing(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    sign_at(tmp_path, store, "c1", "ann")
+    sign_at(tmp_path, store, "c1", "ann")
+    assert voids(store) == []
+
+
+def test_a_sign_off_already_voided_is_not_voided_again(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    sign_at(tmp_path, store, "c1", "ann")
+    [first] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    store.put_record("s1", signoff.void_record("s1", first, "checks failed: lint", signoff.CHECKS_FAILED))
+    sign_at(tmp_path, store, "c2", "ann")
+    assert voids(store) == [(f"s1:{first.data['nonce']}", "c1", signoff.CHECKS_FAILED)]
+
+
+def test_a_new_owner_signing_at_a_moved_head_voids_the_old_owners_sign_off(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    sign_at(tmp_path, store, "c1", "ann")
+    [first] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    store.assign("s1", "bob")
+    sign_at(tmp_path, store, "c2", "bob")
+    assert voids(store) == [(f"s1:{first.data['nonce']}", "c1", signoff.HEAD_MOVED)]
+
+
+def test_a_new_owner_not_yet_at_the_same_head_voids_the_old_owners_sign_off(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    sign_at(tmp_path, store, "c1", "ann")
+    [first] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    store.assign("s1", "bob")
+    sign_at(tmp_path, store, "c1", "bob", "Not yet, rename the file")
+    assert voids(store) == [(f"s1:{first.data['nonce']}", "c1", signoff.REPLACED)]
+
+
+def test_an_answer_that_replaces_a_not_yet_voids_nothing(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    sign_at(tmp_path, store, "c1", "ann", "Not yet, rename the file")
+    sign_at(tmp_path, store, "c2", "ann")
+    assert voids(store) == []

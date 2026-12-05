@@ -6,11 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import implplan, review
+from deckhand import claims, implplan, review
 from deckhand.records import Record
 from deckhand.step import Refusal
-from deckhand.steps.implplan import ImplPlan
+from deckhand.steps.implplan import USAGE, ImplPlan
 from deckhand.store.fake import FakeStore
+from tests import origin
 from tests.test_feature_approval import approve_everything, setup
 
 TEAM = ["--team-key", "ACME"]
@@ -52,6 +53,9 @@ class Git:
     def __call__(self, argv, cwd=None, stdin=None):
         self.argvs.append(argv)
         self.calls.append((argv, cwd))
+        shown = origin.answer(argv, cwd)
+        if shown is not None:
+            return shown
         if argv[1] == "rev-parse":
             return subprocess.CompletedProcess(argv, 0 if self.head else 128, "", "fatal: bad ref")
         out = "base1\n" if argv[1] == "merge-base" else "\n".join(sorted(self.paths))
@@ -111,11 +115,11 @@ def test_plan_saved_with_manifest_record(tmp_path: Path, repo: Path):
     assert docs[0]["body"] == "# Plan\n\n- [ ] one\n"
     [record] = [r for r in store.records("s1") if r.kind == "implplan"]
     assert record.subject == "s1"
-    assert record.data == manifest(after_merge=["drop the old queue"])
+    assert record.data == manifest(after_merge=["drop the old queue"]) | {"owner": None}
     assert record.version == implplan.version((tmp_path / "plan.md").read_bytes(), record.data)
     assert review.saved_text(tmp_path / "state", "s1", record.version) == "# Plan\n\n- [ ] one\n"
     assert ["git", "merge-base", "HEAD", "origin/HEAD"] in git.argvs
-    assert ["git", "ls-tree", "-r", "--name-only", "base1"] in git.argvs
+    assert ["git", "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", "base1"] in git.argvs
 
 
 def test_version_changes_with_plan_or_manifest():
@@ -132,8 +136,8 @@ def test_refuses_before_feature_approval(tmp_path: Path, repo: Path):
     assert [r for r in store.records("s1") if r.kind == "implplan"] == []
 
 
-def test_refuses_when_no_feature_is_open(tmp_path: Path, repo: Path):
-    with pytest.raises(Refusal, match="no feature is open"):
+def test_refuses_a_story_of_no_feature(tmp_path: Path, repo: Path):
+    with pytest.raises(Refusal, match="^s1 is not a story of any feature of ACME$"):
         step(FakeStore(), repo).apply(files(tmp_path, manifest()))
 
 
@@ -222,3 +226,43 @@ def test_implplan_refuses_a_plan_that_drops_an_after_merge_item(tmp_path: Path, 
     with pytest.raises(Refusal, match="the plan drops the after-merge item rotate the key the person approved"):
         step(store, repo).apply(files(tmp_path, manifest(after_merge=["drop the old queue", "Rotate the key"])))
     assert store.writes == []
+
+
+def test_implplan_context_json_prints_the_same_facts(capsys: pytest.CaptureFixture[str], repo: Path):
+    step(FakeStore(), repo).context(["s1", *TEAM])
+    text = capsys.readouterr().out
+    step(FakeStore(), repo).context(["--json"])
+    found = json.loads(capsys.readouterr().out)
+    assert found == {"usage": USAGE, "fields": implplan.SHAPE}
+    assert text.splitlines()[0] == USAGE and all(
+        f"- {name}: {meaning}" in text for name, meaning in found["fields"].items()
+    )
+
+
+def test_a_previous_owners_implementation_plan_is_not_the_new_owners(tmp_path: Path, repo: Path):
+    store = setup()
+    approve_everything(store)
+    store.assign("s1", "bob")
+    args = files(tmp_path, manifest())
+    ImplPlan(store, Git(BASE), repo, me=lambda: "bob").apply(args)
+    [old] = [r for r in store.records("s1") if r.kind == implplan.PURPOSE]
+    assert old.data["owner"] == "bob"
+    assert implplan.version(b"# Plan\n\n- [ ] one\n", old.data) == old.version
+    assert implplan.held(store.records("s1"), store.issue("s1")) == old
+    store.assign("s1", "viewer-1")
+    assert implplan.held(store.records("s1"), store.issue("s1")) is None
+    ImplPlan(store, Git(BASE), repo, me=lambda: "viewer-1").apply(args)
+    new = implplan.held(store.records("s1"), store.issue("s1"))
+    assert new is not None and new.data["owner"] == "viewer-1" and new.version == old.version
+
+
+def test_a_plan_with_no_owner_is_held_for_any_assignee():
+    record = Record(implplan.PURPOSE, "s1", "v1", "agent:implplan", manifest())
+    assert implplan.held([record], {"id": "s1", "assignee": "bob"}) == record
+
+
+def test_a_finished_story_keeps_its_plan_from_an_earlier_tenure():
+    claim = Record(claims.KIND, "s1", "ann", "agent:engine", {"by": "ann", claims.TENURE: 2})
+    plan = Record(implplan.PURPOSE, "s1", "v1", "agent:implplan", {implplan.OWNER: "ann", claims.TENURE: 1})
+    done = {"id": "s1", "state": "Done", "assignee": "ann"}
+    assert implplan.held([claim, plan], done) == plan

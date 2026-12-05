@@ -3,6 +3,17 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from typing import Protocol
+
+
+class Polled[T](Protocol):
+    def latest(self) -> T | None: ...
+
+    def began(self) -> float | None: ...
+
+    def poke(self) -> None: ...
+
+    def stop(self) -> None: ...
 
 
 class Poller[T]:

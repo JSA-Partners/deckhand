@@ -2,10 +2,16 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+import re
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 
-from deckhand import git
-from deckhand.records import iso
+from deckhand import config, git
+from deckhand.records import epoch, iso
+from deckhand.step import Refusal
+from deckhand.store.local import default_path
+from deckhand.store.state import HandRow, LocalState
 
 COMMAND = ["claude", "agents", "--json", "--all"]
 HAND, SPIKE, CAPTAIN = "hand-", "spike-", "captain"
@@ -13,6 +19,8 @@ WORKING = "working"
 LIVE = (WORKING, "blocked")
 FAILED = ("failed", "stopped")
 PERMISSION = "permission prompt"
+LAUNCH_GRACE = 60.0
+PREFIXED = re.compile(rf"{config.OPERATOR.pattern}\.(?:{HAND}|{SPIKE}|{CAPTAIN})")
 
 
 @dataclass(frozen=True)
@@ -25,12 +33,20 @@ class Session:
     state: str
     status: str | None
     waiting_for: str | None
+    starting: bool = False
+    # When the engine first saw its current wait or idle, so a wait that comes back reads as new.
+    since: str = ""
+    # False once the hand's row shows no turn since this session's launch or resume.
+    turned: bool = True
 
 
 @dataclass(frozen=True)
 class Fleet:
     sessions: list[Session] = field(default_factory=list)
     note: str = ""
+    read_at: float = 0.0
+    # The operator whose names it holds once claimed, so a second claim drops nothing it kept.
+    operator: str | None = None
 
 
 def _text(row: dict, name: str) -> str:
@@ -43,21 +59,25 @@ def _optional(row: dict, name: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _session(row: dict) -> Session:
+# A launched or resumed session lists as working with no status until it attaches.
+def _session(row: dict, read_at: float) -> Session:
     started = row.get("startedAt")
+    stamped = isinstance(started, int) and not isinstance(started, bool)
+    status, state = _optional(row, "status"), _text(row, "state")
     return Session(
         id=_text(row, "id"),
         name=_text(row, "name"),
         session_id=_text(row, "sessionId"),
         cwd=_text(row, "cwd"),
-        started_at=iso(started) if isinstance(started, int) and not isinstance(started, bool) else "",
-        state=_text(row, "state"),
-        status=_optional(row, "status"),
+        started_at=iso(started) if stamped else "",
+        state=state,
+        status=status,
         waiting_for=_optional(row, "waitingFor"),
+        starting=stamped and status is None and state == WORKING and read_at - started / 1000 < LAUNCH_GRACE,
     )
 
 
-def sessions(runner: git.Runner = git.run) -> Fleet:
+def sessions(runner: git.Runner = git.run, clock: Callable[[], float] = time.time) -> Fleet:
     try:
         rows = json.loads(git.call(COMMAND, None, runner))
     except git.GitError as error:
@@ -66,7 +86,83 @@ def sessions(runner: git.Runner = git.run) -> Fleet:
         return Fleet([], "the fleet read failed: claude agents printed no JSON")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         return Fleet([], "the fleet read failed: claude agents printed no list of sessions")
-    return Fleet([_session(row) for row in rows])
+    read_at = clock()
+    return Fleet([_session(row, read_at) for row in rows], read_at=read_at)
+
+
+# A continued session keeps its first start time, so the engine's resume stamp says it is still attaching.
+def _attaching(session: Session, row: HandRow | None, read_at: float) -> bool:
+    if row is None or not row.resumed or session.id != row.short:
+        return False
+    return session.status is None and session.state == WORKING and 0 <= read_at - epoch(row.resumed) < LAUNCH_GRACE
+
+
+def launched_at(session: Session, row: HandRow) -> float:
+    return max(epoch(session.started_at), epoch(row.resumed) if row.resumed else 0.0)
+
+
+def turned(session: Session, row: HandRow) -> bool:
+    if not session.started_at:
+        return True
+    stamps = [epoch(stamp) for stamp in (row.turn_started, row.turn_ended) if stamp]
+    return any(stamp >= launched_at(session, row) for stamp in stamps)
+
+
+def qualified(name: str, operator: str) -> str:
+    return f"{operator}.{name}" if operator else name
+
+
+# A hand started before the operator was set keeps its unprefixed name, which its row knows.
+def _own(name: str, operator: str, rows: Mapping[str, HandRow]) -> str | None:
+    if operator and name.startswith(f"{operator}."):
+        return name.removeprefix(f"{operator}.")
+    if PREFIXED.match(name) or (operator and name not in rows):
+        return None
+    return name
+
+
+# A session may list under a title of its own, so the hand rows say whose it is.
+def claimed(read: Fleet, rows: Mapping[str, HandRow], operator: str) -> Fleet:
+    if read.note:
+        return read
+    shorts = {row.short: row for row in rows.values() if row.short}
+    recorded = {row.session: row for row in rows.values() if row.session}
+    owned = read.operator is not None
+    named = []
+    for session in read.sessions:
+        row = shorts.get(session.id) or recorded.get(session.session_id)
+        name = row.name if row else session.name if owned else _own(session.name, operator, rows)
+        if name is None:
+            continue
+        starting = session.starting or _attaching(session, row, read.read_at)
+        mine = row is not None and session.id == row.short
+        named.append(replace(session, name=name, starting=starting, turned=not mine or turned(session, row)))
+    return replace(read, sessions=named, operator=read.operator if owned else operator)
+
+
+def _claimed(found: Fleet, rows: Mapping[str, HandRow]) -> Fleet:
+    try:
+        operator = config.local().operator
+    except Refusal as error:
+        return Fleet([], f"the config could not be read: {error.rule}")
+    return claimed(found, rows, operator)
+
+
+def read_with(runner: git.Runner, rows: Mapping[str, HandRow]) -> Fleet:
+    found = sessions(runner)
+    return found if found.note else _claimed(found, rows)
+
+
+def read(runner: git.Runner = git.run, clock: Callable[[], float] = time.time) -> Fleet:
+    found = sessions(runner, clock)
+    if found.note:
+        return found
+    try:
+        with LocalState(default_path()) as rows:
+            hands = rows.hands()
+    except Refusal as error:
+        return Fleet([], f"the hand rows could not be read: {error.rule}")
+    return _claimed(found, hands)
 
 
 def hand_name(ref: str) -> str:
@@ -86,7 +182,7 @@ def ref_of(name: str) -> str:
 
 
 def _rank(session: Session) -> tuple[bool, str]:
-    return session.status is not None, session.started_at
+    return alive(session), session.started_at
 
 
 def _newest(sessions: list[Session], prefix: str) -> dict[str, Session]:
@@ -114,11 +210,11 @@ def captain(sessions: list[Session]) -> Session | None:
 
 
 def alive(session: Session) -> bool:
-    return session.status is not None
+    return session.status is not None or session.starting
 
 
 def live(session: Session) -> bool:
-    return session.status is not None and session.state in LIVE
+    return alive(session) and session.state in LIVE
 
 
 def failed(session: Session) -> bool:

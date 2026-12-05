@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from deckhand import review
-from deckhand.records import Record
+from deckhand import invariants, review
+from deckhand.invariants import Entry
+from deckhand.records import Record, iso
 from deckhand.review import RoundPlan, Stop
 from deckhand.step import Refusal
 
@@ -43,7 +47,7 @@ def test_unchanged_text_stops():
     assert review.next_round(rounds, "h1", set()) == Stop("unchanged")
 
 
-def test_unchanged_wins_over_clean_and_cap():
+def test_unchanged_wins_over_clean_below_the_cap():
     rounds = [done(1, "h1"), done(2, "h2"), done(3, "h3", raw(severity="P1"))]
     assert review.next_round(rounds, "h3", set()) == Stop("unchanged")
 
@@ -139,11 +143,11 @@ def test_proceed_restarts_the_count_of_p1_rounds():
     assert review.next_round([*rounds, fourth], "h5", excused, since=since) == RoundPlan(5, scoped=True, base_hash="h4")
 
 
-def test_at_the_cap_a_moved_head_with_the_same_diff_stops_at_the_cap():
+def test_at_the_cap_the_same_diff_stops_at_the_cap_whatever_the_head():
     p1 = raw(severity="P1")
     rounds = [done(n, f"h{n}", p1, stage="branch", head=f"c{n}") for n in (1, 2, 3)]
     assert review.next_round(rounds, "h3", set(), "c4") == Stop("cap")
-    assert review.next_round(rounds, "h3", set(), "c3") == Stop("unchanged")
+    assert review.next_round(rounds, "h3", set(), "c3") == Stop("cap")
 
 
 def test_a_waived_p1_is_never_carried_into_the_next_round():
@@ -151,6 +155,16 @@ def test_a_waived_p1_is_never_carried_into_the_next_round():
     rounds = [done(n, f"h{n}", p1) for n in (1, 2, 3)]
     assert [f["id"] for f in review.carried(rounds, "s1:plan")] == [id_of(p1)]
     assert review.carried([*rounds, proceed_at(rounds[-1])], "s1:plan") == []
+
+
+def test_an_accepted_p1_waived_by_proceed_is_neither_unfixed_nor_carried():
+    p1 = raw(severity="P1")
+    rounds = [done(n, f"h{n}", p1) for n in (1, 2, 3)]
+    accepted = [*rounds, person(id_of(p1), version="h1")]
+    assert summaries(accepted) == [p1["summary"]]
+    waived = [*accepted, proceed_at(rounds[-1]), done(4, "h4", p1, carried=(id_of(p1),))]
+    assert review.unfixed(waived) == []
+    assert review.carried(waived, "s1:plan") == []
 
 
 def test_an_accepted_finding_at_the_old_cap_count_is_carried_then_dropped_as_fixed():
@@ -350,3 +364,44 @@ def test_a_feature_rework_restarts_the_count():
     records = [*rounds, rework, feature(4, "h4")]
     held, _ = review.counted(records, prefix)
     assert review.p1_rounds(held, review.excused(records, prefix)) == 1
+
+
+event = st.one_of(
+    st.tuples(st.just("round"), st.integers(0, 3), st.sampled_from(["", "W", "V"])),
+    st.tuples(
+        st.just("cap"), st.sampled_from([review.PROCEED, review.REWORK]), st.sampled_from(["person:s", "agent:hand"])
+    ),
+)
+
+
+@settings(max_examples=200, deadline=None)
+@given(events=st.lists(event, max_size=16))
+def test_rounds_never_pass_the_cap_without_the_person(events: list[tuple]):
+    prefix, records, target = "s1:plan", [], 0
+
+    def keep(record: Record) -> None:
+        records.append(replace(record, at=iso(1000 * (len(records) + 1))))
+
+    for name, first, second in events:
+        latest = review.last(review.rounds_of(records, prefix))
+        if name == "cap":
+            if latest is not None:
+                answer = Record(review.CAP_DECISION, review.cap_subject(latest), review.cap_version(latest), second, {})
+                keep(replace(answer, data={"answer": first}))
+            continue
+        target += first
+        counted, cut = review.counted(records, prefix)
+        excused, since = review.excused(records, prefix), review.proceeded(records, prefix)
+        plan = review.next_round(counted, f"h{target}", excused, since=since)
+        if isinstance(plan, Stop):
+            continue
+        plan = replace(plan, n=plan.n + cut)
+        if plan.carry and latest is not None:
+            keep(review.carry_record("s1", "plan", plan, latest, "", f"h{target}"))
+        else:
+            hole = [raw(severity="P1", summary=f"Hole {second}.")] if second else []
+            keep(review.round_record("s1", "plan", plan, f"h{target}", findings(*hole)))
+        held = [r for r in records if r.kind != review.CAP_DECISION or r.author.startswith(review.PERSON)]
+        counted, _ = review.counted(held, prefix)
+        assert review.p1_rounds(counted, review.excused(held, prefix), review.proceeded(held, prefix)) <= review.CAP
+    assert invariants.rounds_bounded({"s1": [Entry("f1", r) for r in records]}) == []

@@ -1,19 +1,60 @@
 from __future__ import annotations
 
+import time
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from deckhand import asks, chores, config, features, fleet, implplan, mirror, planning, queue, spikes, stalls, wakes
-from deckhand.actions import Action, Adopt, Launch, Leave, Post, Remove, Resume, Stop
-from deckhand.idle import IDLE_AFTER
+from deckhand import (
+    approval,
+    asks,
+    chores,
+    claims,
+    close,
+    config,
+    crew,
+    cuts,
+    features,
+    fleet,
+    implplan,
+    mirror,
+    ops,
+    planning,
+    queue,
+    reading,
+    reassign,
+    review_gaps,
+    settings,
+    spikes,
+    stalls,
+    wakes,
+)
+from deckhand.actions import (
+    Action,
+    Adopt,
+    Attach,
+    Close,
+    ClosePull,
+    Flush,
+    Launch,
+    Leave,
+    MarkApproved,
+    Post,
+    Remove,
+    Resume,
+    Stop,
+)
+from deckhand.idle import IDLE_AFTER, WORKING_IDLE_AFTER
+from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.reading import Reading
-from deckhand.reconcile import IN_PROGRESS, LAUNCH_GRACE, Facts, reconcile, reserved
+from deckhand.reassign import IN_PROGRESS
+from deckhand.reconcile import Facts, mirrors_due, reconcile, reserved
 from deckhand.records import HAND, Record, content_hash, epoch, iso
 from deckhand.steps.after import After
-from deckhand.steps.build import Build
+from deckhand.steps.build import WORKTREE, Build, worktree_branch
 from deckhand.steps.decide import Decide
 from deckhand.steps.draft import Draft
 from deckhand.steps.plan import Plan
@@ -22,10 +63,25 @@ from deckhand.store.fake import FakeStore
 from deckhand.store.state import HandRow, Message
 from tests.shell import Shell, row
 from tests.test_chores import opened_next, released
-from tests.test_feature_approval import P1, TEAM, approve_everything, mapped, reapprove, setup
+from tests.test_clock import started as clock_started
+from tests.test_crew import joined
+from tests.test_cuts import building as cut_building
+from tests.test_feature_approval import (
+    P1,
+    TEAM,
+    approve_everything,
+    approved,
+    mapped,
+    ready_with_an_algorithm_story,
+    reapprove,
+    setup,
+)
+from tests.test_feature_approval import approved_while_drafting as drafting_approved
+from tests.test_feature_approval import decided as decided_by_person
 from tests.test_implplan import manifest, repo
 from tests.test_mirror import CONTRACT, mapped_stub, named, signed
 from tests.test_queue import asked, waiting
+from tests.test_queue import asked as store_asked
 from tests.test_step_after import CHORES
 from tests.test_step_build import Shell as GitShell
 from tests.test_step_draft import draft_file
@@ -59,13 +115,19 @@ def hand_row(
     wanted: str = BEFORE,
     issue: str = "s1",
     turn_ended: str | None = None,
+    turn_started: str | None = None,
+    turn_failures: int = 0,
+    resumed: str | None = None,
 ) -> HandRow:
     cwd = f"/w/{ref.lower()}"
-    return HandRow(fleet.hand_name(ref), ref, issue, kind, cwd, wanted, short, session, turn_ended, restarts)
+    name = fleet.hand_name(ref)
+    turn = (turn_ended, restarts, turn_started, turn_failures, resumed)
+    return HandRow(name, ref, issue, kind, cwd, wanted, short, session, *turn)
 
 
+# A held hand has taken a turn, so its restart continues its conversation.
 def held(ref: str = "ACME-1", **changes: object) -> HandRow:
-    return hand_row(ref, **({"short": f"id-{ref}", "session": f"sid-{ref}"} | changes))
+    return hand_row(ref, **({"short": f"id-{ref}", "session": f"sid-{ref}", "turn_started": BEFORE} | changes))
 
 
 def mail(seq: int = 1, written: float = T, delivered: str | None = None, hand: str = "hand-ACME-1") -> Message:
@@ -87,7 +149,10 @@ def facts(
     current = features.current(store, "ACME")
     seen = {s["id"] for s in current.stories} if current is not None else set()
     alive = frozenset(s.name for s in read.sessions if fleet.alive(s))
-    reading = Reading("ACME", current, me, [], {}, [], chores.elsewhere(store, "ACME", seen, alive))
+    elsewhere = chores.elsewhere(store, "ACME", seen, alive)
+    crewed = [current] if current is not None else []
+    answered = reading.answered(store, crewed, read)
+    read_now = Reading("ACME", current, me, [], {}, [], elsewhere, crewed=crewed, answered=answered)
     rest.setdefault("asked", frozenset(h.ref for h in hands if h.kind == "spike"))
     if "labels" not in rest:
         rest["labels"] = {"ACME": store.repository_labels("ACME")}
@@ -100,7 +165,7 @@ def facts(
         read=read,
         hands={h.name: h for h in hands},
         pending=list(pending),
-        reading=reading,
+        reading=read_now,
         cap=cap,
         **rest,
     )
@@ -185,8 +250,32 @@ def test_a_fresh_chore_hand_listed_before_it_attaches_is_neither_handed_over_nor
     fresh = held(short="id-new")
     assert reconcile(facts(store, old, attaching, hands=(fresh,), now=launched + 1), store) == []
     assert reconcile(facts(store, old, hands=(fresh,), now=launched + 1), store) == []
-    late = reconcile(facts(store, old, attaching, hands=(fresh,), now=launched + LAUNCH_GRACE + 1), store)
+    late = reconcile(facts(store, old, attaching, hands=(fresh,), now=launched + fleet.LAUNCH_GRACE + 1), store)
     assert [type(action).__name__ for action in late] == ["Leave"]
+
+
+def test_a_chore_launch_with_no_parsed_id_does_not_leave_within_the_grace(clone: Path):
+    store = released()
+    started(store)
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    launched = epoch(start.at)
+    fresh = held(short="")
+    assert reconcile(facts(store, hands=(fresh,), now=launched + 1), store) == []
+    late = reconcile(facts(store, hands=(fresh,), now=launched + fleet.LAUNCH_GRACE + 1), store)
+    assert [type(action).__name__ for action in late] == ["Leave"]
+
+
+def test_an_idle_draft_hand_is_nudged_on_a_story_its_claim_left_unassigned(clone: Path):
+    store = drafting_approved()
+    store.assign("s2", "someone-else")
+    store.relate("s1", "s2")
+    claims.claim(store, store.issue("s1"), ME, ME, "acme-1-orders", queue.DRAFT_HAND, 1)
+    idle, name = row("ACME-1", "idle", "idle"), frozenset({"hand-ACME-1"})
+    hand = held(kind=queue.DRAFT_HAND, turn_ended=at(T - 200))
+    found = reconcile(facts(store, idle, hands=(hand,), idle=name), store)
+    assert store.issue("s1")["assignee"] is None
+    assert [(a.name, a.kind) for a in found if isinstance(a, Post)] == [("hand-ACME-1", wakes.NUDGE)]
 
 
 def test_an_idle_chore_hand_past_its_nudge_is_stopped(clone: Path):
@@ -251,10 +340,20 @@ def test_an_older_feature_keeps_its_story_map_and_sign_offs_mirrored(clone: Path
     current = features.current(store, "ACME")
     assert current is not None
     [alpha] = chores.elsewhere(store, "ACME", {s["id"] for s in current.stories})
-    wanted = mirror.wanted(alpha, "")
+    wanted = mirror.wanted(alpha, "", ME)
     assert {type(a).__name__ for a in wanted} == {"Attach", "PutDocument"}
-    assert reconcile(facts(store, cap=0, contract=CONTRACT), store) == wanted
-    assert reconcile(facts(store, cap=0, contract=CONTRACT, readable=False), store) == []
+    contracts = {current.project["id"]: CONTRACT}
+    assert reconcile(facts(store, cap=0, contracts=contracts), store) == wanted
+    assert reconcile(facts(store, cap=0, contracts=contracts, readable=False), store) == []
+
+
+def test_the_mirrors_due_are_known_only_from_a_good_read_that_names_me(clone: Path):
+    store = named(building())
+    signed(store)
+    keys = {a.key for a in mirror.wanted(features.load(store, store.project(P1)), CONTRACT, ME)}
+    assert mirrors_due(facts(store, contracts={P1: CONTRACT})) == keys
+    assert mirrors_due(facts(store, contracts={P1: CONTRACT}, readable=False)) is None
+    assert mirrors_due(facts(store, contracts={P1: CONTRACT}, me=None)) is None
 
 
 def test_a_chore_with_no_clone_here_goes_to_the_person(clone: Path):
@@ -319,8 +418,34 @@ def test_a_copy_under_one_name_is_removed_and_the_recorded_one_kept(clone: Path)
     old = row("ACME-1", "working", "busy", at=1795000000000)
     new = row("ACME-1", "working", "busy", at=1795000060000) | {"id": "id-new", "sessionId": "sid-new"}
     assert reconcile(facts(store, old, new, hands=(held(),)), store) == [Remove("hand-ACME-1", "id-new")]
-    unrecorded = facts(store, old, new, hands=(held(session="sid-other"),))
-    assert reconcile(unrecorded, store) == [Remove("hand-ACME-1", "id-ACME-1")]
+
+
+def test_with_no_short_and_another_session_recorded_the_newest_copy_is_kept_and_adopted(clone: Path):
+    store = building()
+    old = row("ACME-1", "working", "busy", at=1795000000000)
+    new = row("ACME-1", "working", "busy", at=1795000060000) | {"id": "id-new", "sessionId": "sid-new"}
+    unrecorded = facts(store, old, new, hands=(held(short=None, session="sid-other"),))
+    newest = [Remove("hand-ACME-1", "id-ACME-1"), Adopt("hand-ACME-1", "id-new", "sid-new")]
+    assert reconcile(unrecorded, store) == newest
+
+
+def test_a_copy_newer_than_a_resumed_hand_not_yet_adopted_is_the_one_removed(clone: Path):
+    store = building()
+    own = row("ACME-1", "working", "busy", at=1795000000000)
+    copy = row("ACME-1", "working", "busy", at=1795000060000) | {"id": "id-new", "sessionId": "sid-new"}
+    found = reconcile(facts(store, own, copy, hands=(held(session="sid-before-the-resume"),)), store)
+    assert found == [Remove("hand-ACME-1", "id-new"), Adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")]
+
+
+def test_a_hand_resumed_under_a_title_of_its_own_is_neither_resumed_nor_launched_again(clone: Path):
+    store = building()
+    started(store)
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.RESTART}))
+    titled = row("ACME-1", "working", "busy") | {"id": "07fc8010", "name": "acme-1 plan", "sessionId": "07fc-uuid"}
+    found = facts(store, titled, hands=(held(short="07fc8010", session="07fc-uuid", restarts=2),), pending=(mail(),))
+    assert reconcile(replace(found, read=fleet.claimed(found.read, found.hands, "")), store) == []
 
 
 def test_an_answer_posts_one_keyed_message_with_its_wake_record(clone: Path):
@@ -331,10 +456,22 @@ def test_an_answer_posts_one_keyed_message_with_its_wake_record(clone: Path):
     records = store.records("s1")
     due = next(r for r in records if r.kind == asks.ANSWER)
     record = Record(asks.WAKE, "s1", "n1", HAND, {"decision": asks.ANSWER})
-    body = wakes.body(story(store, "ACME-1"), due, records)
+    body = wakes.body(story(store, "ACME-1"), [due], records)
     found = reconcile(facts(store, row("ACME-1", "working", "busy"), hands=(held(),)), store)
     assert found == [Post("hand-ACME-1", "wake:s1:n1", asks.ANSWER, body, "s1", record)]
     assert found[0].record is not None and found[0].record.kind == asks.WAKE
+
+
+def test_an_answer_wakes_my_draft_hand_on_a_story_its_claim_left_unassigned(clone: Path):
+    store = drafting_approved()
+    store.assign("s2", "someone-else")
+    store.relate("s1", "s2")
+    claims.claim(store, store.issue("s1"), ME, ME, "acme-1-orders", queue.DRAFT_HAND, 1)
+    decided(store, "s1", "n1")
+    hands = (held(kind=queue.DRAFT_HAND),)
+    found = reconcile(facts(store, row("ACME-1", "working", "busy"), hands=hands), store)
+    assert store.issue("s1")["assignee"] is None
+    assert [a.key for a in found if isinstance(a, Post)] == ["wake:s1:n1"]
 
 
 def merged_with_two_open(clone: Path) -> FakeStore:
@@ -477,6 +614,165 @@ def test_a_restart_answer_resumes_once_across_ticks_then_asks_again(clone: Path)
     assert stalled_items(store, stopped, hand.restarts) == [(stalls.STALLED, "ACME-1")]
 
 
+# The resumed session lists as working with no status until it attaches, so it is not read as gone.
+def test_a_hand_resumed_moments_ago_is_neither_stalled_nor_restarted(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    stopped = row("ACME-1", "stopped")
+    [first] = reconcile(facts(store, stopped, hands=(held(),)), store)
+    hand = replace(acted(store, first, held()), short="id-new")
+    fresh = row("ACME-1", "working", at=int(time.time() * 1000)) | {"id": "id-new", "sessionId": "sid-new"}
+    read = fleet.claimed(fleet.sessions(Shell(stopped, fresh)), {hand.name: hand}, "")
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": hand.restarts})
+    assert [(item.kind, item.ref) for item in found] == []
+    assert fleet.slots_used(read.sessions) == 1
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.RESTART}))
+    acting = reconcile(facts(store, stopped, fresh, hands=(hand,), pending=(mail(),)), store)
+    assert acting == [Adopt("hand-ACME-1", "id-new", "sid-new")]
+
+
+# A continued session keeps its first start, so the engine's own resume stamp says it is attaching.
+def test_a_continued_session_with_an_old_start_is_neither_stalled_nor_resumed_again(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    now = time.time()
+    hand = held(restarts=1, resumed=iso(int((now - 5) * 1000)))
+    continued = row("ACME-1", "working", at=int((now - 3600) * 1000)) | {"cwd": hand.cwd}
+    read = fleet.claimed(fleet.sessions(Shell(continued), lambda: now), {hand.name: hand}, "")
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": hand.restarts})
+    assert [(item.kind, item.ref) for item in found] == []
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.RESTART}))
+    ticked = replace(facts(store, continued, hands=(hand,), pending=(mail(),), now=now + 3600), read=read)
+    assert reconcile(ticked, store) == []
+
+
+def test_a_hand_still_with_no_status_past_the_launch_grace_is_stalled(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hand = held(short="id-new", restarts=1)
+    fresh = row("ACME-1", "working", at=int(T * 1000)) | {"id": "id-new", "sessionId": "sid-new"}
+    listed = fleet.sessions(Shell(row("ACME-1", "stopped"), fresh), lambda: T + fleet.LAUNCH_GRACE)
+    read = fleet.claimed(listed, {hand.name: hand}, "")
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": hand.restarts})
+    assert [(item.kind, item.ref) for item in found] == [(stalls.STALLED, "ACME-1")]
+
+
+UNSTARTED = Stop("hand-ACME-1", "id-ACME-1", "unstarted")
+
+
+def test_a_hand_whose_first_turn_never_starts_is_stopped_launched_again_once_then_asked(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hung, stopped, hand = row("ACME-1", "working", "busy"), row("ACME-1", "stopped"), held(turn_started=None)
+    assert reconcile(facts(store, hung, hands=(hand,), now=T + WORKING_IDLE_AFTER), store) == []
+    assert stalled_items(store, hung, 0) == []
+    assert reconcile(facts(store, hung, hands=(hand,), now=T + WORKING_IDLE_AFTER + 1), store) == [UNSTARTED]
+    assert reconcile(facts(store, stopped, hands=(hand,)), store) == [launch(store, clone, restart=True)]
+    store.put_record("s1", fresh_start(store))
+    hand, again = replace(hand, restarts=1), row("ACME-1", "working", "busy", at=int((T + 700) * 1000))
+    assert reconcile(facts(store, again, hands=(hand,), now=T + 700 + WORKING_IDLE_AFTER), store) == []
+    assert reconcile(facts(store, again, hands=(hand,), now=T + 701 + WORKING_IDLE_AFTER), store) == [UNSTARTED]
+    assert reconcile(facts(store, stopped, hands=(hand,)), store) == []
+    assert stalled_items(store, stopped, hand.restarts) == [(stalls.STALLED, "ACME-1")]
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.RESTART}))
+    assert reconcile(facts(store, stopped, hands=(hand,)), store) == [launch(store, clone, restart=True)]
+
+
+def test_a_leave_answer_keeps_a_hand_stopped_after_it_never_started(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hung, stopped, hand = row("ACME-1", "working", "busy"), row("ACME-1", "stopped"), held(restarts=1)
+    assert reconcile(facts(store, hung, hands=(hand,), now=T + WORKING_IDLE_AFTER + 1), store) == [UNSTARTED]
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.LEAVE}))
+    assert reconcile(facts(store, stopped, hands=(hand,)), store) == []
+    assert stalled_items(store, stopped, hand.restarts) == []
+
+
+# Resuming a session whose process still runs starts a copy, so it is stopped before any resume.
+@pytest.mark.parametrize("restarts", [0, 1])
+def test_a_hand_that_never_attached_is_stopped_before_it_is_resumed(clone: Path, restarts: int):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    silent = row("ACME-1", "working")
+    found = reconcile(facts(store, silent, hands=(held(restarts=restarts),), pending=(mail(),)), store)
+    assert found == [UNSTARTED]
+
+
+def test_mail_for_a_hand_that_never_started_waits_for_its_fresh_launch(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hand = held(turn_started=None)
+    found = reconcile(facts(store, row("ACME-1", "stopped"), hands=(hand,), pending=(mail(),)), store)
+    assert found == [launch(store, clone, restart=True)]
+
+
+def test_a_draft_hand_whose_first_turn_never_starts_is_stopped(clone: Path):
+    store = setup()
+    store.assign("s1", ME)
+    store.assign("s2", "someone-else")
+    started(store, kind=queue.DRAFT_HAND)
+    hung, hand = row("ACME-1", "working", "busy"), held(kind=queue.DRAFT_HAND, turn_started=None)
+    assert reconcile(facts(store, hung, hands=(hand,), now=T + WORKING_IDLE_AFTER), store) == []
+    assert reconcile(facts(store, hung, hands=(hand,), now=T + WORKING_IDLE_AFTER + 1), store) == [UNSTARTED]
+    begun = replace(hand, turn_started=at(T + 5))
+    assert reconcile(facts(store, hung, hands=(begun,), now=T + WORKING_IDLE_AFTER + 1), store) == []
+    stopped = row("ACME-1", "stopped")
+    [again] = reconcile(facts(store, stopped, hands=(hand,)), store)
+    assert isinstance(again, Launch) and (again.kind, again.restart) == (queue.DRAFT_HAND, True)
+    assert reconcile(facts(store, stopped, hands=(replace(hand, restarts=1),)), store) == []
+    assert (stalls.STALLED, "ACME-1") in stalled_items(store, stopped, 1)
+
+
+STUCK = "its hand never started its first turn and is still listed working though the engine stopped it"
+
+
+def stalled_lines(store: FakeStore, session: dict, hand: HandRow, idle: frozenset[str] = frozenset()) -> list[str]:
+    read = fleet.claimed(fleet.sessions(Shell(session)), {hand.name: hand}, "")
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": hand.restarts}, idle=idle)
+    return [line for item in found if item.kind == stalls.STALLED for line in item.lines if line.startswith("its hand")]
+
+
+def test_a_hand_that_never_started_and_could_not_be_stopped_reaches_the_person(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hand = held(turn_started=None, restarts=1)
+    assert stalled_lines(store, row("ACME-1", "working"), hand) == [STUCK]
+    assert stalled_lines(store, row("ACME-1", "working", "busy"), hand, frozenset({"ACME-1"})) == [STUCK]
+    assert stalled_lines(store, row("ACME-1", "stopped"), hand) == [
+        "its hand is stopped, and no record is new since it last started"
+    ]
+
+
+def test_a_second_attaching_session_of_a_hand_is_stopped_and_removed(clone: Path):
+    store = alone()
+    started(store)
+    now = int(time.time() * 1000)
+    kept = row("ACME-1", "working", at=now) | {"id": "id-new", "sessionId": "sid-new"}
+    other = row("ACME-1", "working", at=now) | {"id": "id-copy", "sessionId": "sid-copy"}
+    found = reconcile(facts(store, kept, other, hands=(held(short="id-new", session="sid-gone"),)), store)
+    assert found == [Remove("hand-ACME-1", "id-copy"), Adopt("hand-ACME-1", "id-new", "sid-new")]
+
+
 def test_a_relaunched_session_is_adopted_over_the_recorded_one(clone: Path):
     store = alone()
     started(store)
@@ -521,6 +817,18 @@ def test_a_finished_story_stops_its_idle_hand(clone: Path):
     late = facts(store, idle, hands=(held(),), pending=(mail(),), now=T + 600)
     assert reconcile(late, store) == [Stop("hand-ACME-1", "id-ACME-1", "finished")]
     assert reconcile(facts(store, row("ACME-1", "working", "busy"), hands=(held(),)), store) == []
+
+
+def test_a_finished_story_hand_stops_once_its_turn_ended_though_the_fleet_says_working(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    store.set_issue_state("s1", "Done")
+    working = row("ACME-1", "working", "busy")
+    ended = held(turn_started=at(T - 60), turn_ended=at(T - 30))
+    assert reconcile(facts(store, working, hands=(ended,)), store) == [Stop("hand-ACME-1", "id-ACME-1", "finished")]
+    busy = held(turn_started=at(T - 10), turn_ended=at(T - 30))
+    assert reconcile(facts(store, working, hands=(busy,)), store) == []
 
 
 def test_a_written_draft_stops_its_idle_hand(clone: Path):
@@ -569,10 +877,10 @@ def test_a_stopped_session_of_another_kind_is_not_adopted(clone: Path):
 
 def test_a_failed_launch_waits_out_its_backoff(clone: Path):
     store = alone()
-    failed = {"hand-ACME-1": (2, T)}
-    assert reconcile(facts(store, now=T + 119, failed=failed), store) == []
-    assert reconcile(facts(store, now=T + 121, failed=failed), store) == [launch(store, clone)]
-    assert reconcile(facts(store, now=T + 900, failed={"hand-ACME-1": (9, T)}), store) == [launch(store, clone)]
+    backoff = {"hand-ACME-1": (2, T)}
+    assert reconcile(facts(store, now=T + 119, backoff=backoff), store) == []
+    assert reconcile(facts(store, now=T + 121, backoff=backoff), store) == [launch(store, clone)]
+    assert reconcile(facts(store, now=T + 900, backoff={"hand-ACME-1": (9, T)}), store) == [launch(store, clone)]
 
 
 def test_a_wanted_spike_is_launched_within_the_slot_cap(clone: Path):
@@ -586,6 +894,15 @@ def test_a_wanted_spike_is_launched_within_the_slot_cap(clone: Path):
     assert reconcile(facts(store, spike_row(key, "working", "busy"), hands=(spike,), cap=2), store) == [
         Adopt(name, "id-x", "sid-x")
     ]
+
+
+def test_a_wanted_spike_stopped_at_its_box_is_never_launched(clone: Path):
+    store = empty_feature()
+    key = "a1b2c3d4e5f6"
+    name = fleet.spike_name(key)
+    spike = HandRow(name, key, P1, "spike", str(clone / ".worktrees" / name), BEFORE, None, None, None, 0)
+    box = {"minutes": 120, "asked_at": "2026-12-01T09:00:00Z", "boxes": 1, "stopped": True}
+    assert reconcile(facts(store, hands=(spike,), boxes={key: box}), store) == []
 
 
 def test_a_wanted_spike_with_a_stopped_session_restarts(clone: Path):
@@ -603,7 +920,7 @@ QUESTION = "Does the queue keep order?"
 def spike_hand(clone: Path, **changes: object) -> HandRow:
     key = spikes.key(P1, QUESTION)
     name = fleet.spike_name(key)
-    found = HandRow(name, key, "", "spike", str(clone / ".worktrees" / name), BEFORE, "id-x", "sid-x", None, 0)
+    found = HandRow(name, key, "", "spike", str(clone / ".worktrees" / name), BEFORE, "id-x", "sid-x", None, 0, BEFORE)
     return replace(found, **changes)
 
 
@@ -624,6 +941,17 @@ def test_a_started_spike_that_died_is_resumed_once(clone: Path):
     assert reconcile(facts(store, stopped, hands=(unadopted,)), store) == [relaunch]
     spike_answered(store)
     assert reconcile(facts(store, stopped, hands=(dead,)), store) == []
+
+
+def test_a_spike_whose_first_turn_never_starts_is_stopped_then_launched_again_once(clone: Path):
+    store, hung = empty_feature(), spike_hand(clone, turn_started=None)
+    busy, stopped = spike_row(hung.ref, "working", "busy"), spike_row(hung.ref, "stopped")
+    assert reconcile(facts(store, busy, hands=(hung,), now=T + WORKING_IDLE_AFTER), store) == []
+    stop = Stop(hung.name, "id-x", "unstarted")
+    assert reconcile(facts(store, busy, hands=(hung,), now=T + WORKING_IDLE_AFTER + 1), store) == [stop]
+    relaunch = Launch(hung.name, hung.ref, "spike", clone, None, ME, restart=True)
+    assert reconcile(facts(store, stopped, hands=(hung,)), store) == [relaunch]
+    assert reconcile(facts(store, stopped, hands=(replace(hung, restarts=1),)), store) == []
 
 
 def test_a_dead_spike_of_another_feature_is_not_restarted(clone: Path):
@@ -648,7 +976,18 @@ def test_an_idle_hand_after_a_killed_turn_gets_its_nudge(clone: Path):
     assert reconcile(facts(store, blocked, hands=(idle,)), store) == []
     assert reconcile(facts(store, blocked, hands=(replace(idle, restarts=1),), idle=quiet), store) == []
     spike_answered(store)
-    assert reconcile(facts(store, blocked, hands=(idle,), idle=quiet), store) == []
+    assert reconcile(facts(store, blocked, hands=(idle,), idle=quiet), store) == [Stop(idle.name, "id-x", "answered")]
+
+
+def test_a_failed_spike_turn_gets_a_nudge_that_keeps_its_restart(clone: Path):
+    store = empty_feature()
+    blocked, idle = spike_row(spike_hand(clone).ref, "blocked", "idle"), frozenset({spike_hand(clone).name})
+    for restarts, failures, want in ((1, 1, False), (0, 2, False), (0, 3, True)):
+        failed = spike_hand(clone, turn_ended=at(T - 200), restarts=restarts, turn_failures=failures)
+        [nudge] = reconcile(facts(store, blocked, hands=(failed,), idle=idle), store)
+        assert isinstance(nudge, Post) and (nudge.kind, nudge.restart) == (wakes.NUDGE, want)
+    spent = spike_hand(clone, turn_ended=at(T - 200), restarts=1, turn_failures=3)
+    assert reconcile(facts(store, blocked, hands=(spent,), idle=idle), store) == []
 
 
 def test_a_first_stop_is_restarted_once_with_the_restart_flag(clone: Path):
@@ -700,8 +1039,8 @@ def test_a_hand_stopped_as_unheard_keeps_its_slot_until_its_resume(clone: Path):
     found = reconcile(facts(store, stopped, hands=(hand,), pending=(sync,), now=T + 125, unheard=heard), store)
     assert found == [Resume("hand-ACME-1", "sid-ACME-1", "/w/acme-1", wakes.prompt([sync]), (1,))]
     assert stalled_items(store, stopped, 1) == [(stalls.STALLED, "ACME-1")]
-    failed = {"hand-ACME-1": (1, T + 125)}
-    waits = facts(store, stopped, hands=(hand,), pending=(sync,), now=T + 130, unheard=heard, failed=failed)
+    backoff = {"hand-ACME-1": (1, T + 125)}
+    waits = facts(store, stopped, hands=(hand,), pending=(sync,), now=T + 130, unheard=heard, backoff=backoff)
     assert reconcile(waits, store) == []
     feature = features.current(store, "ACME")
     read = fleet.sessions(Shell(stopped))
@@ -797,6 +1136,80 @@ def test_an_idle_hand_is_nudged_once_per_turn_end_as_its_restart(clone: Path):
     assert nudge == Post("hand-ACME-1", f"nudge:s1:{ENDED}", wakes.NUDGE, wakes.nudge_body(), "s1", start, True)
 
 
+def test_a_hand_working_by_the_fleet_after_its_turn_ended_is_nudged_then_left_for_the_person(clone: Path):
+    from deckhand.idle import idle
+
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    working, now = row("ACME-1", "working", "busy"), T + 601
+    for restarts, want in ((0, [wakes.NUDGE]), (1, [])):
+        hand = held(turn_started=at(T - 60), turn_ended=at(T), restarts=restarts)
+        found = idle(fleet.sessions(Shell(working)), {hand.name: hand}, [], now, 0.0)
+        assert found == {hand.name}
+        acts = reconcile(facts(store, working, hands=(hand,), idle=found, now=now), store)
+        assert [a.kind if isinstance(a, Post) else a for a in acts] == want
+
+
+def idle_story(clone: Path) -> FakeStore:
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    return store
+
+
+def test_a_turn_killed_by_sleep_after_the_restart_is_spent_gets_a_nudge(clone: Path):
+    store = idle_story(clone)
+    hand = held(turn_ended=ENDED, restarts=1, turn_failures=1)
+    [nudge] = reconcile(idle_facts(store, hand), store)
+    assert isinstance(nudge, Post)
+    assert (nudge.kind, nudge.key, nudge.restart) == (wakes.NUDGE, f"nudge:s1:{ENDED}", False)
+    feature, read = features.current(store, "ACME"), fleet.sessions(Shell(row("ACME-1", "blocked", "busy")))
+    counts = {"restarts": {"ACME-1": 1}, "failures": {"ACME-1": 1}}
+    found = queue.items(store, "ACME", feature, ME, read, policy, **counts, idle=frozenset({"ACME-1"}))
+    assert [item for item in found if item.kind == stalls.STALLED] == []
+
+
+def test_a_third_failed_turn_in_a_row_reaches_the_person(clone: Path):
+    store = idle_story(clone)
+    hand = held(turn_ended=ENDED, restarts=1, turn_failures=3)
+    assert reconcile(idle_facts(store, hand), store) == []
+    session = fleet.sessions(Shell(row("ACME-1", "blocked", "busy"))).sessions[0]
+    records = store.records("s1")
+    found = stalls.items(story(store, "ACME-1"), records, session, 2, queue.STORY_HAND, False, 1, True, 3)
+    assert [(item.kind, item.ref) for item in found] == [(stalls.STALLED, "ACME-1")]
+
+
+def test_a_third_failed_turn_with_its_restart_unspent_spends_it(clone: Path):
+    store = idle_story(clone)
+    [nudge] = reconcile(idle_facts(store, held(turn_ended=ENDED, turn_failures=3)), store)
+    assert isinstance(nudge, Post) and (nudge.kind, nudge.restart) == (wakes.NUDGE, True)
+
+
+def test_a_rate_limited_first_turn_keeps_its_restart(clone: Path):
+    store = idle_story(clone)
+    [nudge] = reconcile(idle_facts(store, held(turn_ended=ENDED, turn_failures=1)), store)
+    assert isinstance(nudge, Post) and (nudge.kind, nudge.restart) == (wakes.NUDGE, False)
+
+
+def test_a_failure_nudge_does_not_spend_the_restart(clone: Path, tmp_path: Path):
+    from deckhand.acts import Acts
+    from deckhand.store.local import LocalRecords
+    from deckhand.store.state import LocalState
+
+    store = idle_story(clone)
+    with LocalState(tmp_path / "deckhand.db", now=lambda: ENDED) as rows:
+        rows.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, "/w/acme-1")
+        rows.launched("hand-ACME-1", "id-ACME-1")
+        rows.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
+        rows.restarted("hand-ACME-1")
+        rows.turn_ended("hand-ACME-1", failed=True)
+        [nudge] = reconcile(idle_facts(store, rows.hands()["hand-ACME-1"]), store)
+        assert Acts(rows, LocalRecords(tmp_path / "records.db"), lambda: store, Shell()).run(nudge) is None
+        assert [m.kind for m in rows.pending("hand-ACME-1")] == [wakes.NUDGE]
+        assert rows.hands()["hand-ACME-1"].restarts == 1
+
+
 def test_no_nudge_while_linear_is_unreadable(clone: Path):
     store = alone()
     store.assign("s1", ME)
@@ -811,16 +1224,32 @@ def test_an_idle_hand_past_its_restart_waits_for_the_person(clone: Path):
     assert reconcile(idle_facts(store, held(turn_ended=ENDED, restarts=1)), store) == []
 
 
-def test_an_answered_idle_hand_is_stopped_for_the_restart_or_to_stay_stopped(clone: Path):
-    for answer in (stalls.RESTART, stalls.LEAVE):
-        store = alone()
-        store.assign("s1", ME)
-        started(store)
-        start = queue.last_start(store.records("s1"), queue.STORY_HAND)
-        assert start is not None
-        store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": answer}))
-        found = reconcile(idle_facts(store, held(turn_ended=ENDED, restarts=1)), store)
-        assert found == [Stop("hand-ACME-1", "id-ACME-1", "idle")]
+def answered_stall(answer: str) -> FakeStore:
+    store = idle_story(Path())
+    start = queue.last_start(store.records("s1"), queue.STORY_HAND)
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": answer}))
+    return store
+
+
+def test_an_idle_hand_left_stopped_is_stopped(clone: Path):
+    store = answered_stall(stalls.LEAVE)
+    found = reconcile(idle_facts(store, held(turn_ended=ENDED, restarts=1)), store)
+    assert found == [Stop("hand-ACME-1", "id-ACME-1", "idle")]
+
+
+def test_a_restart_answer_wakes_a_live_idle_hand_by_mail_then_asks_again(clone: Path):
+    store = answered_stall(stalls.RESTART)
+    hand = held(turn_ended=ENDED, restarts=1)
+    [wake] = reconcile(idle_facts(store, hand), store)
+    start = fresh_start(store)
+    assert wake == Post("hand-ACME-1", f"nudge:s1:{ENDED}", wakes.NUDGE, wakes.nudge_body(), "s1", start)
+    store.put_record("s1", start)
+    again = replace(hand, turn_ended=at(T - 150))
+    assert reconcile(idle_facts(store, again), store) == []
+    feature, read = features.current(store, "ACME"), fleet.sessions(Shell(row("ACME-1", "blocked", "busy")))
+    found = queue.items(store, "ACME", feature, ME, read, policy, restarts={"ACME-1": 1}, idle=frozenset({"ACME-1"}))
+    assert [(item.kind, item.ref) for item in found] == [(stalls.STALLED, "ACME-1")]
 
 
 def test_an_idle_hand_waiting_on_the_person_is_left_alone(clone: Path):
@@ -840,12 +1269,23 @@ def test_reconcile_wants_each_mirror_not_yet_written_and_none_when_unreadable(cl
     store = named(building())
     feature = features.current(store, "ACME")
     assert feature is not None
-    wanted = mirror.wanted(feature, CONTRACT)
-    assert reconcile(facts(store, cap=0, contract=CONTRACT), store) == wanted
+    wanted = mirror.wanted(feature, CONTRACT, ME)
+    assert reconcile(facts(store, cap=0, contracts={P1: CONTRACT}), store) == wanted
     written = {a.key: a.digest for a in wanted}
-    assert reconcile(facts(store, cap=0, contract=CONTRACT, mirrored=written), store) == []
-    assert reconcile(facts(store, cap=0, contract=CONTRACT, readable=False), store) == []
-    assert reconcile(facts(store, cap=0, contract=CONTRACT, busy=frozenset({"mirror:s1"})), store) == wanted[1:]
+    assert reconcile(facts(store, cap=0, contracts={P1: CONTRACT}, mirrored=written), store) == []
+    assert reconcile(facts(store, cap=0, contracts={P1: CONTRACT}, readable=False), store) == []
+    assert reconcile(facts(store, cap=0, contracts={P1: CONTRACT}, busy=frozenset({"mirror:s1"})), store) == wanted[1:]
+
+
+def test_a_crewed_feature_that_is_not_current_gets_its_approvals_mirrored(clone: Path):
+    store = named(building())
+    feature = features.current(store, "ACME")
+    assert feature is not None
+    seen = facts(store, cap=0, contracts={P1: CONTRACT})
+    aside = replace(seen, reading=replace(seen.reading, feature=None))
+    approvals = [a for a in mirror.wanted(feature, CONTRACT, ME) if isinstance(a, Attach)]
+    assert len(approvals) == 2
+    assert [a for a in reconcile(aside, store) if isinstance(a, Attach)] == approvals
 
 
 def replanned(section: str = "Invariants") -> FakeStore:
@@ -914,12 +1354,609 @@ def test_a_story_added_mid_build_is_drafted_before_the_approval(clone: Path, tmp
     assert launched == [added]
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    assert "ACME-3: it has no draft yet" in features.approval_gaps(store, feature)
+    assert "ACME-3: it has no draft yet" in approval.approval_gaps(store, "ACME", feature)
     step = Draft(store, me=lambda: ME)
     step.apply(["ACME-3", "--file", draft_file(tmp_path), *TEAM])
-    assert "ACME-3: its draft is not taken" in features.approval_gaps(store, features.open_feature(store, "ACME"))
+    assert "ACME-3: its draft is not taken" in approval.approval_gaps(
+        store, "ACME", features.open_feature(store, "ACME")
+    )
     step.apply(["ACME-3", "take", *TEAM])
     feature = features.open_feature(store, "ACME")
     assert feature is not None and feature.reapproval_due
-    assert not [gap for gap in features.approval_gaps(store, feature) if gap.startswith("ACME-3")]
+    assert not [gap for gap in approval.approval_gaps(store, "ACME", feature) if gap.startswith("ACME-3")]
     assert [a for a in reconcile(facts(store, working, cap=3), store) if isinstance(a, Launch)] == []
+
+
+def test_two_answers_before_a_wake_name_both_in_one_wake(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    for nonce in ("n1", "n2"):
+        store.put_record("s1", Record(asks.QUESTION, f"s1:q-{nonce}", "v1", HAND, {"question": "Which queue?"}))
+    for nonce in ("n1", "n2"):
+        data = {"answer": "Redis", "nonce": nonce, "by": ME}
+        store.put_record("s1", Record(asks.ANSWER, f"q-{nonce}", "v1", "person:session-1", data))
+    found = reconcile(facts(store, row("ACME-1", "working", "busy"), hands=(held(),)), store)
+    [post] = found
+    assert isinstance(post, Post) and post.key == "wake:s1:n2"
+    assert post.body.count("The person decided") == 2
+
+
+def approved_while_drafting() -> FakeStore:
+    store = drafting_approved()
+    store.assign("s1", ME)
+    store.assign("s2", "someone-else")
+    return store
+
+
+def test_a_live_draft_hand_of_a_feature_no_longer_replanning_is_stopped_then_the_story_hand_starts(clone: Path):
+    store = approved_while_drafting()
+    decided(store, "s1", "n1")
+    hand = held(kind=queue.DRAFT_HAND)
+    found = reconcile(facts(store, row("ACME-1", "blocked", "busy"), hands=(hand,)), store)
+    assert found == [Stop("hand-ACME-1", "id-ACME-1", "finished")]
+    assert reconcile(facts(store, row("ACME-1", "stopped"), hands=(hand,)), store) == [launch(store, clone)]
+
+
+def test_a_live_draft_hand_is_kept_while_its_feature_waits_for_approval_again(clone: Path):
+    store = approved_while_drafting()
+    store.relate("s1", "s2")
+    feature = features.current(store, "ACME")
+    assert feature is not None and feature.reapproval_due
+    found = reconcile(facts(store, row("ACME-1", "blocked", "busy"), hands=(held(kind=queue.DRAFT_HAND),)), store)
+    assert [a for a in found if isinstance(a, Stop)] == []
+
+
+def test_a_stopped_draft_hand_of_a_building_feature_gives_way_to_the_story_hand(clone: Path):
+    store = approved_while_drafting()
+    decided(store, "s1", "n1")
+    stopped, hand = row("ACME-1", "stopped"), held(kind=queue.DRAFT_HAND)
+    assert reconcile(facts(store, stopped, hands=(hand,)), store) == [launch(store, clone)]
+    assert stalled_items(store, stopped, 1) == []
+
+
+ANSWERED = "2026-12-01T10:23:00.000Z"
+
+
+def prompted(hand: HandRow, short: str | None = None) -> dict[str, dict]:
+    return {f"{wakes.PROMPTED}{hand.name}": {"short": short or hand.short, "at": ANSWERED}}
+
+
+def answer_nudge(hand: HandRow) -> Post:
+    return Post(hand.name, f"{wakes.PROMPTED}{hand.name}:{ANSWERED}", wakes.NUDGE, wakes.nudge_body(), hand.issue, None)
+
+
+def test_a_spike_interrupted_at_its_prompt_after_the_person_said_done_gets_one_nudge(clone: Path):
+    store = empty_feature()
+    spike = spike_hand(clone, turn_started="2026-12-01T10:21:18.792Z")
+    busy = spike_row(spike.ref, "working", "busy")
+    asking = busy | {"waitingFor": fleet.PERMISSION}
+    answers = prompted(spike)
+    assert reconcile(facts(store, asking, hands=(spike,), prompted=answers), store) == []
+    assert reconcile(facts(store, busy, hands=(spike,), prompted=answers), store) == [answer_nudge(spike)]
+    posted = frozenset({answer_nudge(spike).key})
+    assert reconcile(facts(store, busy, hands=(spike,), prompted=answers, posted=posted), store) == []
+
+
+def test_a_prompt_put_off_or_answered_for_an_earlier_session_posts_nothing(clone: Path):
+    store = empty_feature()
+    spike = spike_hand(clone, turn_started="2026-12-01T10:21:18.792Z")
+    busy = spike_row(spike.ref, "working", "busy")
+    assert reconcile(facts(store, busy, hands=(spike,)), store) == []
+    earlier = prompted(spike, short="id-old")
+    assert reconcile(facts(store, busy, hands=(spike,), prompted=earlier), store) == []
+
+
+@pytest.mark.parametrize("kind", [queue.STORY_HAND, queue.DRAFT_HAND])
+def test_a_story_or_draft_hand_gets_the_nudge_once_its_prompt_clears(clone: Path, kind: str):
+    store = alone() if kind == queue.STORY_HAND else setup()
+    started(store, kind=kind)
+    hand = held(kind=kind, turn_started=at(T - 60))
+    busy = row("ACME-1", "working", "busy")
+    found = reconcile(facts(store, busy, hands=(hand,), prompted=prompted(hand)), store)
+    assert [a for a in found if isinstance(a, Post)] == [answer_nudge(hand)]
+
+
+def test_a_chore_hand_gets_the_nudge_once_its_prompt_clears(clone: Path):
+    store = released(CHORES[:1])
+    started(store)
+    hand = held(turn_started=at(T - 60))
+    busy = row("ACME-1", "working", "busy")
+    found = reconcile(facts(store, busy, hands=(hand,), prompted=prompted(hand)), store)
+    assert [a for a in found if isinstance(a, Post)] == [answer_nudge(hand)]
+
+
+def test_a_second_done_in_the_same_session_posts_its_own_nudge(clone: Path):
+    store = empty_feature()
+    spike = spike_hand(clone, turn_started="2026-12-01T10:21:18.792Z")
+    busy = spike_row(spike.ref, "working", "busy")
+    posted = frozenset({answer_nudge(spike).key})
+    later = {f"{wakes.PROMPTED}{spike.name}": {"short": spike.short, "at": "2026-12-01T10:40:00.000Z"}}
+    expected = Post(
+        spike.name, f"{wakes.PROMPTED}{spike.name}:2026-12-01T10:40:00.000Z", wakes.NUDGE, wakes.nudge_body(), "", None
+    )
+    assert reconcile(facts(store, busy, hands=(spike,), prompted=later, posted=posted), store) == [expected]
+
+
+def test_a_stalled_spikes_done_posts_nothing(clone: Path):
+    store = empty_feature()
+    spent = spike_hand(clone, turn_ended=at(T - 700), restarts=1)
+    idle_row, quiet = spike_row(spent.ref, "idle", "idle"), frozenset({spent.name})
+    assert reconcile(facts(store, idle_row, hands=(spent,), idle=quiet), store) == []
+
+
+def test_a_hand_stopped_this_tick_gets_no_prompt_nudge(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    store.set_issue_state("s1", "Done")
+    working = row("ACME-1", "working", "busy")
+    ended = held(turn_started=at(T - 60), turn_ended=at(T - 30))
+    found = reconcile(facts(store, working, hands=(ended,), prompted=prompted(ended)), store)
+    assert found == [Stop("hand-ACME-1", "id-ACME-1", "finished")]
+
+
+def flushes(found: list[Action]) -> list[Action]:
+    return [action for action in found if isinstance(action, Flush)]
+
+
+def test_reconcile_emits_flush_only_when_something_waits(clone: Path):
+    store = building()
+    feature = features.current(store, "ACME")
+    assert feature is not None
+    assert flushes(reconcile(facts(store, cap=0), store)) == []
+    leadless = Flush(projects=((feature.project["id"], feature.project["name"]),))
+    assert flushes(reconcile(facts(store, cap=0, outbox=2), store)) == [leadless]
+    assert flushes(reconcile(facts(store, cap=0, outbox=2, readable=False), store)) == []
+    assert flushes(reconcile(facts(store, cap=0, outbox=2, busy=frozenset({"outbox"})), store)) == []
+    store.set_project_lead(feature.project["id"], BEA)
+    assert flushes(reconcile(facts(store, cap=0, outbox=2), store)) == [Flush()]
+
+
+def test_flush_shares_the_review_outcome_of_an_owned_feature_that_has_none(clone: Path):
+    store = building()
+    feature = features.current(store, "ACME")
+    assert feature is not None
+    project = feature.project["id"]
+    assert flushes(reconcile(facts(store, cap=0), store)) == []
+    store.set_project_lead(project, ME)
+    records = [r for s in feature.live for r in store.records(s["id"])]
+    share = ("s1", review_gaps.shared(project, records))
+    assert flushes(reconcile(facts(store, cap=0), store)) == [Flush(shares=(share,))]
+    store.set_project_lead(project, BEA)
+    assert flushes(reconcile(facts(store, cap=0), store)) == []
+    store.set_project_lead(project, ME)
+    ops.ensure_record(store, *share)
+    assert flushes(reconcile(facts(store, cap=0), store)) == []
+
+
+def test_flush_names_every_held_leadless_feature(clone: Path):
+    store = building()
+    found = facts(store, cap=0, outbox=1)
+    assert found.reading is not None and found.reading.feature is not None
+    first = found.reading.feature
+    second = replace(first, project=first.project | {"id": "p2", "name": "Beta"})
+    reading = replace(found.reading, chores=[second])
+    [flush] = flushes(reconcile(replace(found, reading=reading), store))
+    assert flush.projects == ((first.project["id"], "Alpha"), ("p2", "Beta"))
+
+
+BEA = "viewer-2"
+
+
+def seen_by(store: FakeStore, who: str, *sessions: dict, cap: int = 1) -> tuple[FakeStore, Facts]:
+    other = store if store.viewer()["id"] == who else store.operator(who, who)
+    found = reading.read(
+        other,
+        lambda: other,
+        "ACME",
+        fleet.sessions(Shell(*sessions)),
+        config.local(),
+        datetime(2026, 11, 17, 12, tzinfo=UTC),
+    )
+    return other, replace(facts(other, *sessions, cap=cap, me=who), reading=found)
+
+
+def launched(store: FakeStore, clone: Path, who: str, *refs: str) -> list[Launch]:
+    return [Launch(fleet.hand_name(ref), ref, queue.STORY_HAND, clone, story(store, ref), who, False) for ref in refs]
+
+
+def test_a_second_operator_starts_nothing_on_a_feature_it_does_not_crew(clone: Path):
+    store = building()
+    store.set_project_lead(P1, ME)
+    other, seen = seen_by(store, BEA, cap=2)
+    assert seen.reading is not None and seen.reading.crewed == []
+    assert [f.project["name"] for f in seen.reading.others] == ["Alpha"]
+    assert [i.kind for i in seen.reading.waiting] == [crew.JOIN]
+    other.writes.clear()
+    assert [a for a in reconcile(seen, other) if isinstance(a, Launch)] == []
+    assert other.writes == []
+
+
+def three_stories(blocked: bool) -> FakeStore:
+    store = setup()
+    store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
+    if blocked:
+        store.relate("s1", "s3")
+    mapped(store, "s3")
+    approve_everything(store)
+    store.set_project_lead(P1, ME)
+    store.assign("s1", ME)
+    store.set_issue_state("s1", "In Progress")
+    joined(store, BEA)
+    return store
+
+
+def test_a_joined_operator_starts_unassigned_unblocked_stories_in_build_order_within_its_slots(clone: Path):
+    store = three_stories(blocked=False)
+    other, seen = seen_by(store, BEA)
+    assert reconcile(seen, other) == launched(other, clone, BEA, "ACME-2")
+    other, seen = seen_by(store, BEA, cap=2)
+    assert reconcile(seen, other) == launched(other, clone, BEA, "ACME-2", "ACME-3")
+    store = three_stories(blocked=True)
+    other, seen = seen_by(store, BEA, cap=2)
+    assert reconcile(seen, other) == launched(other, clone, BEA, "ACME-2")
+
+
+def drafted_by_the_owner() -> FakeStore:
+    store = setup()
+    store.set_project_lead(P1, ME)
+    for issue in ("s1", "s2"):
+        claims.claim(store, store.issue(issue), ME, ME, f"{issue}-branch", queue.DRAFT_HAND, 1)
+    approve_everything(store)
+    return store
+
+
+def test_stories_the_owner_drafted_stay_open_so_a_crew_operator_joins_and_starts_them(clone: Path):
+    store = drafted_by_the_owner()
+    assert [store.issue(issue)["assignee"] for issue in ("s1", "s2")] == [None, None]
+    other, seen = seen_by(store, BEA, cap=2)
+    assert seen.reading is not None and [i.kind for i in seen.reading.waiting] == [crew.JOIN]
+    joined(store, BEA)
+    other, seen = seen_by(store, BEA, cap=2)
+    assert reconcile(seen, other) == launched(other, clone, BEA, "ACME-1", "ACME-2")
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_a_crew_build_claim_after_the_owners_draft_resets_only_the_owners_hand_row(clone: Path, live: bool):
+    store = drafted_by_the_owner()
+    joined(store, BEA)
+    other = store.operator(BEA, BEA)
+    claims.claim(other, other.issue("s1"), BEA, BEA, "acme-1-orders", queue.STORY_HAND, 2)
+    sessions = (row("ACME-1", "working", "busy"),) if live else (row("ACME-1", "stopped"),)
+    found = reconcile(facts(store, *sessions, hands=(held(kind=queue.DRAFT_HAND),), cap=2), store)
+    line = f"ACME-1 now belongs to {BEA}; its hand is stopped"
+    reset = (
+        Stop("hand-ACME-1", "id-ACME-1", line, say=line, reassigned="s1")
+        if live
+        else Leave("hand-ACME-1", "s1", (reassign.marker("s1"),))
+    )
+    assert [a for a in found if not isinstance(a, Flush)] == [reset, launch(store, clone, "ACME-2")]
+
+
+def reassigned_to(owner: str) -> FakeStore:
+    store = building()
+    store.set_project_lead(P1, ME)
+    store.set_issue_state("s1", IN_PROGRESS)
+    store.assign("s1", owner)
+    claim = {"by": ME, "name": ME, "branch": "acme-1-orders"}
+    store.put_record("s1", Record(claims.KIND, "s1", ME, "agent:engine", claim))
+    return store
+
+
+def test_a_story_reassigned_to_an_operator_who_never_joined_starts_fresh_there(clone: Path):
+    other, seen = seen_by(reassigned_to(BEA), BEA, cap=2)
+    assert seen.reading is not None and seen.reading.crewed == []
+    assert [f.project["name"] for f in seen.reading.assigned] == ["Alpha"]
+    assert reconcile(seen, other) == launched(other, clone, BEA, "ACME-1")
+
+
+def test_a_live_hand_in_a_feature_this_operator_does_not_crew_is_still_stopped(clone: Path):
+    live = row("ACME-1", "working", "busy")
+    other, seen = seen_by(reassigned_to(ME), BEA, live, cap=2)
+    line = f"ACME-1 now belongs to {ME}; its hand is stopped"
+    assert reconcile(seen, other) == [Stop("hand-ACME-1", "id-ACME-1", line, say=line, reassigned="s1")]
+
+
+def test_a_question_on_a_story_assigned_here_reaches_this_queue_without_a_join(clone: Path):
+    store = reassigned_to(BEA)
+    other = store.operator(BEA, BEA)
+    store_asked(other, "s1")
+    _, seen = seen_by(other, BEA)
+    assert seen.reading is not None
+    assert [(i.kind, i.ref) for i in seen.reading.waiting] == [("question", "ACME-1"), (crew.JOIN, "Alpha")]
+
+
+def test_the_owners_engine_marks_an_approved_feature_until_its_digest_is_kept(clone: Path):
+    store = named(building())
+    store.set_project_lead(P1, ME)
+    [mark] = [a for a in reconcile(facts(store, cap=0), store) if isinstance(a, MarkApproved)]
+    kept = {mark.key: mark.digest}
+    assert [a for a in reconcile(facts(store, cap=0, mirrored=kept), store) if isinstance(a, MarkApproved)] == []
+    assert [a for a in reconcile(facts(store, cap=0, me="viewer-3"), store) if isinstance(a, MarkApproved)] == []
+
+
+def test_a_cut_is_carried_out_once(clone: Path):
+    store = cut_building()
+    store.set_issue_state("s1", "Done")
+    cuts.cut(store, "ACME", features.of_project(store, "ACME", P1), "deadline", ME, "n1")
+    _, seen = seen_by(store, ME, row("ACME-2", "working", "busy"))
+    line = "ACME-2 was cut from Alpha"
+    carried = [Stop("hand-ACME-2", "id-ACME-2", line, say=line)]
+    carried += [ClosePull("pull:ACME-2", "s2", "ACME-2", "Alpha", clone, "acme-2-receipts")]
+    assert [a for a in reconcile(seen, store) if isinstance(a, Stop | ClosePull)] == carried
+    store.put_record("s2", Record(cuts.PULL_CLOSED, "acme-2-receipts", "acme-2-receipts", chores.ENGINE, {}))
+    _, seen = seen_by(store, ME, row("ACME-2", "stopped"))
+    assert [a for a in reconcile(seen, store) if isinstance(a, Stop | ClosePull)] == []
+
+
+def test_a_reshaped_story_starts_a_fresh_hand_in_its_kept_worktree(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    store.set_issue_state("s1", IN_PROGRESS)
+    claim = {"by": ME, "name": ME, "branch": "acme-1-orders", "launch": queue.STORY_HAND}
+    store.put_record("s1", Record(claims.KIND, "s1", ME, claims.AUTHOR, claim))
+    store.put_record("s1", Record(WORKTREE, "s1", "acme-1-orders", "agent:build", {"branch": "acme-1-orders"}))
+    started(store)
+    stopped = (row("ACME-1", "stopped"),)
+    assert reconcile(facts(store, *stopped, hands=(held(),)), store) == [nudge(store)]
+    store.put_record("s1", Record(cuts.RESHAPED, P1, "n1", cuts.AUTHOR, {"from": P1, "by": ME}))
+    assert queue.last_start(store.records("s1")) is None
+    assert reconcile(facts(store, *stopped, hands=(held(),)), store) == [launch(store, clone)]
+    assert worktree_branch(story(store, "ACME-1"), store.records("s1")) == "acme-1-orders"
+
+
+def test_a_read_taken_before_a_reshape_launches_no_hand_for_a_moved_story(clone: Path):
+    store = building()
+    before = facts(store, cap=2)
+    assert [a.ref for a in reconcile(before, store) if isinstance(a, Launch)] == ["ACME-1", "ACME-2"]
+    cuts.reshape(store, "ACME", features.of_project(store, "ACME", P1), ME, "n1")
+    stale = replace(before, reading=replace(before.reading, team_records=reading_records(store)))
+    assert [a for a in reconcile(stale, store) if isinstance(a, Launch | Resume)] == []
+
+
+def test_a_stopped_hand_whose_story_moved_to_a_parked_feature_is_not_resumed(clone: Path):
+    store = building()
+    cuts.reshape(store, "ACME", features.of_project(store, "ACME", P1), ME, "n1")
+    _, seen = seen_by(store, ME, row("ACME-1", "stopped"), cap=2)
+    seen = replace(seen, hands={"hand-ACME-1": held()}, pending=[mail()])
+    assert [a for a in reconcile(seen, store) if isinstance(a, Launch | Resume)] == []
+
+
+def parked_hand(store: FakeStore, at: int = 1795000000000) -> tuple[str, Facts]:
+    parked = create_id("ACME:Guest book (reshaped)", features.PURPOSE)
+    store.create_project(parked, "ACME", "Guest book (reshaped)", "", [features.FEATURE_LABEL])
+    store.create_issue("s9", "ACME", "Guests", "Outcome: a guest signs.", parked, ["widgets"])
+    ref = store.issue("s9")["identifier"]
+    unheard = mail(hand=fleet.hand_name(ref))
+    stopped = row(ref, "stopped", at=at)
+    return ref, facts(store, stopped, hands=(held(ref, issue="s9"),), pending=(unheard,), unheard={1})
+
+
+def cut_s9(store: FakeStore) -> None:
+    cut = {"cause": cuts.RESHAPED, "ref": "ACME-3"}
+    store.put_record(settings.issue_id("ACME"), Record(cuts.KIND, cuts.subject(P1, "s9"), "n1", cuts.AUTHOR, cut))
+
+
+def test_a_hand_moved_to_a_parked_feature_holds_no_slot_a_building_story_needs(clone: Path):
+    store = alone()
+    cut_s9(store)
+    _, found = parked_hand(store)
+    found = replace(found, reading=replace(found.reading, team_records=reading_records(store)))
+    assert reconcile(found, store) == [launch(store, clone)]
+
+
+def test_a_hand_in_a_feature_left_out_of_the_read_still_gets_its_mail(clone: Path):
+    store = alone()
+    ref, found = parked_hand(store)
+    body = f"body 1\n\nThen acknowledge with: deckhand mail apply {ref} ack 1"
+    resumed = Resume(fleet.hand_name(ref), f"sid-{ref}", f"/w/{ref.lower()}", body, (1,))
+    assert reconcile(found, store) == [resumed]
+
+
+def test_a_hand_started_after_its_story_was_cut_still_gets_its_mail(clone: Path):
+    store = alone()
+    cut_s9(store)
+    ref, found = parked_hand(store, at=4102444800000)
+    found = replace(found, reading=replace(found.reading, team_records=reading_records(store)))
+    body = f"body 1\n\nThen acknowledge with: deckhand mail apply {ref} ack 1"
+    resumed = Resume(fleet.hand_name(ref), f"sid-{ref}", f"/w/{ref.lower()}", body, (1,))
+    assert reconcile(found, store) == [resumed]
+
+
+def reading_records(store: FakeStore) -> dict[tuple[str, str], Record]:
+    return {(r.kind, r.subject): r for r in store.records(settings.issue_id("ACME"))}
+
+
+def test_a_stopped_spike_is_stopped_once(clone: Path):
+    store, hand = empty_feature(), spike_hand(clone)
+    box = {"minutes": 120, "asked_at": "2026-12-01T09:00:00Z", "boxes": 1, "stopped": True}
+    line = f"spike {hand.ref} was stopped at its box; a fact resting on it reads unverified"
+    live = spike_row(hand.ref, "idle", "idle")
+    found = reconcile(facts(store, live, hands=(hand,), boxes={hand.ref: box}), store)
+    assert found == [Stop(hand.name, "id-x", line, say=line)]
+    gone = spike_row(hand.ref, "stopped")
+    assert reconcile(facts(store, gone, hands=(hand,), boxes={hand.ref: box}), store) == []
+    assert reconcile(facts(store, live, hands=(hand,), boxes={hand.ref: box | {"stopped": False}}), store) == []
+
+
+def test_an_answered_spike_is_stopped_and_gives_back_its_slot(clone: Path):
+    store, hand = empty_feature(), spike_hand(clone)
+    working = spike_row(hand.ref, "working", "busy")
+    asking = spike_row(hand.ref, "blocked", "busy") | {"waitingFor": fleet.PERMISSION}
+    for live in (working, asking):
+        assert reconcile(facts(store, live, hands=(hand,), cap=2), store) == []
+    spike_answered(store)
+    store.create_issue("s9", "ACME", "Orders", "Outcome.", P1, [])
+    for live in (working, asking):
+        assert reconcile(facts(store, live, hands=(hand,), cap=2), store) == [Stop(hand.name, "id-x", "answered")]
+    gone = spike_row(hand.ref, "stopped")
+    assert fleet.slots_used(fleet.sessions(Shell(gone)).sessions) == 0
+    assert reconcile(facts(store, gone, hands=(hand,), cap=2), store) == []
+
+
+def test_only_the_owners_engine_writes_the_report_and_only_once():
+    store = released([])
+    store.set_project_lead(P1, ME)
+    _, seen = seen_by(store, ME)
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == [
+        Close(P1, "ACME", features.of_project(store, "ACME", P1))
+    ]
+    other, seen = seen_by(store, "viewer-2")
+    assert [a for a in reconcile(seen, other) if isinstance(a, Close)] == []
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 17, 12, tzinfo=UTC))
+    _, seen = seen_by(store, ME)
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == []
+
+
+def test_a_released_feature_with_every_story_canceled_is_closed_and_leaves_the_read():
+    store = released([])
+    store.set_project_lead(P1, ME)
+    for id in ("s1", "s2"):
+        store.set_issue_state(id, "Canceled")
+    _, seen = seen_by(store, ME)
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == [
+        Close(P1, "ACME", features.of_project(store, "ACME", P1))
+    ]
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 17, 12, tzinfo=UTC))
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and seen.reading.closing == []
+
+
+def test_a_feature_with_an_open_chore_is_not_closed_yet():
+    store = released()
+    store.set_project_lead(P1, ME)
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and [f.project["id"] for f in seen.reading.closing] == [P1]
+    assert [a for a in reconcile(seen, store) if isinstance(a, Close)] == []
+
+
+def closes(seen: Facts, store: FakeStore) -> list[str]:
+    found = [a for a in reconcile(seen, store) if isinstance(a, Close)]
+    for action in found:
+        close.write(store, "ACME", action.feature, datetime(2026, 11, 17, 12, tzinfo=UTC))
+    return [action.feature.project["name"] for action in found]
+
+
+def test_a_feature_released_while_another_holds_a_person_chore_closes_after_its_release(
+    state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = released(["rotate the webhook secret"])
+    store.set_project_lead(P1, ME)
+    After(store).apply(["ACME-1", "person", "1", "--why", "the secret lives in the vault", *TEAM])
+    beta = opened_next(store)
+    store.set_project_lead(beta, ME)
+    clock_started(store, "2026-11-23T00:00:00Z", beta)
+    store.set_issue_state("s3", "Done")
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and seen.reading.facts["feature"] == "Beta"
+    assert closes(seen, store) == []
+    assert not [item for item in seen.reading.waiting if item.kind == close.KIND]
+    answered(state, Decide(store), capsys, ["after-merge", "ACME-1", "--item", "1"], "Done")
+    _, seen = seen_by(store, ME)
+    assert sorted(closes(seen, store)) == ["Alpha", "Beta"]
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and closes(seen, store) == []
+    assert sorted(item.ref for item in seen.reading.waiting if item.kind == close.KIND) == ["Alpha", "Beta"]
+
+
+def test_a_chore_in_a_teammates_open_feature_holds_the_close(clone: Path):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    beta = opened_next(store)
+    store.set_project_lead(beta, "viewer-2")
+    store.create_issue("s4", "ACME", "Four", "Outcome.", beta, [])
+    store.put_record("s3", Record(implplan.PURPOSE, "s3", "p1", "agent:implplan", manifest(after_merge=CHORES)))
+    store.set_issue_state("s3", "Done")
+    _, seen = seen_by(store, ME)
+    assert seen.reading is not None and [f.project["name"] for f in seen.reading.others] == ["Beta"]
+    assert closes(seen, store) == []
+
+
+@pytest.mark.parametrize("lead", [ME, "viewer-2"])
+def test_a_planned_chore_of_an_unmerged_story_holds_no_close(clone: Path, lead: str):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    beta = opened_next(store)
+    store.set_project_lead(beta, lead)
+    store.put_record("s3", Record(implplan.PURPOSE, "s3", "p1", "agent:implplan", manifest(after_merge=CHORES)))
+    _, seen = seen_by(store, ME)
+    assert closes(seen, store) == ["Alpha"]
+
+
+def test_a_canceled_feature_retires_while_a_chore_is_open_elsewhere(state: Path, capsys: pytest.CaptureFixture[str]):
+    store = released(["rotate the webhook secret"])
+    store.set_project_lead(P1, ME)
+    After(store).apply(["ACME-1", "person", "1", "--why", "the secret lives in the vault", *TEAM])
+    beta = opened_next(store)
+    store.set_project_lead(beta, ME)
+    clock_started(store, "2026-11-23T00:00:00Z", beta)
+    store.set_issue_state("s3", "Canceled")
+    _, seen = seen_by(store, ME)
+    assert closes(seen, store) == ["Beta"]
+
+
+def test_a_signed_story_linear_has_not_finished_is_checked_against_github(tmp_path: Path):
+    from deckhand.actions import SettleMerge
+    from tests.test_merged import alpha, signed
+
+    store, clone = alpha(), tmp_path / "widgets"
+    signed(store)
+    found = facts(store, clones={"widgets": clone}, policies={clone: Policy("widgets")})
+    settles = [a for a in reconcile(found, store) if isinstance(a, SettleMerge)]
+    assert settles == [SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-one", clone)]
+
+
+def relean(store: FakeStore) -> FakeStore:
+    store.assign("s1", ME)
+    store.assign("s2", ME)
+    decided_by_person(store, "lean", "s1", "Not needed", ["s1"])
+    approved(store)
+    started(store, "s1")
+    started(store, "s2")
+    decided_by_person(store, "lean", "s1", "Prove it in Lean", ["s1"])
+    approved(store)
+    return store
+
+
+def test_a_reapproval_tells_the_hand_of_each_story_it_changed_once(clone: Path):
+    store = relean(ready_with_an_algorithm_story())
+    sessions = (row("ACME-1", "working", "busy"), row("ACME-2", "working", "busy"))
+    hands = (held("ACME-1"), held("ACME-2", issue="s2"))
+    feature = features.current(store, "ACME")
+    assert feature is not None and feature.approval is not None
+    key = "approved:s1:n1"
+    body = wakes.approval_body(story(store, "ACME-1"), feature.approval)
+    assert "- proof: now Lean\n" in body
+    expected = [Post("hand-ACME-1", key, wakes.APPROVAL, body, "s1", None)]
+    assert reconcile(facts(store, *sessions, hands=hands, cap=2), store) == expected
+    assert reconcile(facts(store, *sessions, hands=hands, cap=2, posted=frozenset({key})), store) == []
+
+
+def test_a_hand_started_after_the_reapproval_is_not_told(clone: Path):
+    store = relean(ready_with_an_algorithm_story())
+    started(store, "s1")
+    sessions = (row("ACME-1", "working", "busy"), row("ACME-2", "working", "busy"))
+    hands = (held("ACME-1"), held("ACME-2", issue="s2"))
+    assert reconcile(facts(store, *sessions, hands=hands, cap=2), store) == []
+
+
+def test_each_reapproval_of_a_lean_flip_and_back_tells_the_hand(clone: Path):
+    store = relean(ready_with_an_algorithm_story())
+    sessions = (row("ACME-1", "working", "busy"), row("ACME-2", "working", "busy"))
+    hands = (held("ACME-1"), held("ACME-2", issue="s2"))
+    posted: set[str] = set()
+    for answer, nonce in (("Not needed", "n2"), ("Prove it in Lean", "n3")):
+        posted |= {
+            a.key for a in reconcile(facts(store, *sessions, hands=hands, cap=2, posted=frozenset(posted)), store)
+        }
+        decided_by_person(store, "lean", "s1", answer, ["s1"])
+        approved(store, nonce)
+    posted |= {a.key for a in reconcile(facts(store, *sessions, hands=hands, cap=2, posted=frozenset(posted)), store)}
+    assert posted == {"approved:s1:n1", "approved:s1:n2", "approved:s1:n3"}
+
+
+def test_a_story_with_no_hand_row_gets_no_approval_post(clone: Path):
+    store = relean(ready_with_an_algorithm_story())
+    sessions = (row("ACME-1", "working", "busy"), row("ACME-2", "working", "busy"))
+    assert [a for a in reconcile(facts(store, *sessions, cap=2), store) if isinstance(a, Post)] == []

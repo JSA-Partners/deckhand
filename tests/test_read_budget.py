@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, implplan, reading, signoff
+from deckhand import answers, features, implplan, linker, reading, settings, signoff
 from deckhand.config import LocalConfig
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet
@@ -25,11 +25,15 @@ from deckhand.steps.stories import Stories
 from deckhand.store import open as store_open
 from deckhand.store.cached import READS, CachedStore
 from deckhand.store.fake import FakeStore
+from deckhand.store.linear import LinearStore
+from deckhand.store.local import LocalRecords
 from tests.conftest import CountingStore
 from tests.fake_graphql import FakeGraphQL
 from tests.shell import Shell
+from tests.test_clock import started
 from tests.test_feature_approval import P1, load, mapped, reapprove, reviewed, setup
 from tests.test_implplan import BASE, Git, manifest, repo
+from tests.test_mirror import named
 from tests.test_step_after import chored
 from tests.test_step_build import Shell as BuildShell
 from tests.test_step_hand import TEAM, clone
@@ -41,7 +45,7 @@ from tests.test_step_stories import setup as unmapped
 __all__ = ["clone", "repo", "state"]
 
 BOUND = 10
-DAY = date(2026, 11, 17)
+DAY = datetime(2026, 11, 17, 12, tzinfo=UTC)
 
 Serve = Callable[[FakeStore], dict[str, FakeGraphQL]]
 
@@ -69,14 +73,16 @@ def alpha(stories: int) -> FakeStore:
         store.relate(f"s{n}", f"s{n + 1}")
     reviewed(store)
     for story in load(store).live:
-        mapped(store, story["id"])
+        mapped(store, story["id"], algorithm=story["id"] == "s1")
     reapprove(store)
     return with_released(store)
 
 
 @pytest.fixture
 def team(tmp_path: Path, repo: Path) -> FakeStore:
-    return with_released(planned(tmp_path, repo))
+    store = planned(tmp_path, repo)
+    mapped(store, "s1", algorithm=True)
+    return with_released(store)
 
 
 @pytest.fixture
@@ -85,12 +91,29 @@ def opened(
 ) -> dict[str, CountingStore]:
     found = {"app": counting_store(team), "person": counting_store(team)}
 
-    def open_store(role: str, teams: dict[str, str] | None = None) -> CachedStore:
+    def open_store(
+        role: str, teams: dict[str, str] | None = None, person: object = None, places: object = None
+    ) -> CachedStore:
         found[role].opens += 1
         return CachedStore(found[role])
 
     monkeypatch.setattr(store_open, "open_store", open_store)
     return found
+
+
+class Seeded(LocalRecords):
+    def __init__(self, store: FakeStore, path: Path) -> None:
+        super().__init__(path)
+        self._store = store
+
+    def put_record(self, issue: str, record: Record) -> int:
+        return self._store.put_record(issue, record)
+
+    def records(self, issue: str) -> list[Record]:
+        return self._store.records(issue)
+
+    def recorded(self, kind: str) -> list[str]:
+        return self._store.recorded(kind)
 
 
 @pytest.fixture
@@ -99,7 +122,7 @@ def linear(monkeypatch: pytest.MonkeyPatch) -> Serve:
         clients = {"app": FakeGraphQL(store), "person": FakeGraphQL(store)}
         monkeypatch.setattr(store_open.Credentials, "load", staticmethod(lambda folder: "credentials"))
         monkeypatch.setattr(store_open, "connect", lambda credentials, role, meter: clients[role])
-        monkeypatch.setattr(store_open, "LocalRecords", lambda path: store)
+        monkeypatch.setattr(store_open, "LocalRecords", lambda path: Seeded(store, path))
         return clients
 
     return serve
@@ -174,29 +197,131 @@ def test_build_context_with_four_stories_stays_under_ten_requests(
     assert "IssueRelations" not in queries(served)
 
 
-def test_engine_read_with_no_open_feature_loads_one_feature(linear: Serve):
-    store = FakeStore()
-    for n in range(6):
-        released(store, f"F{n}", f"2026-10-{10 + n:02d}", f"2026-10-{20 + n:02d}" if n % 2 else None)
+def _teammates_release(store: FakeStore, n: int) -> None:
+    id = create_id(f"ACME:Mate{n}", "feature")
+    store.create_project(id, "ACME", f"Mate {n}", "", [FEATURE_LABEL])
+    store.set_project_dates(id, "2026-11-23", "2026-11-30")
+    started(store, "2026-11-23T00:00:00Z", id)
+    store.set_project_lead(id, "viewer-9")
+    store.create_issue(f"mate{n}", "ACME", f"Mate {n}", "Outcome.", id, ["widgets"])
+    store.set_issue_state(f"mate{n}", "Done")
+
+
+def _mirrored(store: FakeStore) -> FakeStore:
+    feature = features.of_project(store, "ACME", P1)
+    assert feature.approval is not None
+    held = {"version": feature.approval.version, "approvedBy": str(feature.approval.data["name"])}
+    for story in feature.live:
+        store.attach(story["id"], "https://linear.app/contract", "Plan approved", "", held)
+    return store
+
+
+@pytest.mark.parametrize("waiting", [0, 1, 4, 8])
+def test_an_idle_link_loads_only_the_owners_release_whatever_teammates_wait_on(linear: Serve, waiting: int):
+    store = _mirrored(named(_idle(_history(alpha(2), 153, parked=6))))
+    for n in range(waiting):
+        _teammates_release(store, n)
+    served = linear(store)
+    found = linker.link("ACME", Fleet, lambda: 0.0)
+    assert found.reading is not None and found.reading.facts["feature"] == "Alpha"
+    counts = Counter(name for name in queries(served) if name != "TeamId")
+    assert counts["ProjectIssues"] == 1
+    assert sum(counts.values()) <= 4, counts
+
+
+def test_an_idle_link_after_every_close_reads_the_last_closed_release_once(linear: Serve):
+    store = _mirrored(named(_closed(_history(alpha(2), 153, parked=6))))
+    for n in range(4):
+        _teammates_release(store, n)
+    served = linear(store)
+    found = linker.link("ACME", Fleet, lambda: 0.0)
+    assert found.reading is not None and found.reading.facts["feature"] == "Alpha"
+    counts = Counter(name for name in queries(served) if name != "TeamId")
+    assert counts == Counter({"Viewer": 1, "FeatureProjects": 1, "Project": 1, "ProjectIssues": 1, "TeamLabels": 1})
+
+
+def _with_chore(store: FakeStore, story: str) -> None:
+    plan = manifest(after_merge=["rotate the webhook secret"])
+    store.put_record(story, Record(implplan.PURPOSE, story, "p1", "agent:implplan", plan))
+    store.put_record(story, Record(signoff.KIND, story, "c1:digest", "person:sess", {"answer": "Sign off"}))
+
+
+def test_chore_features_cost_no_request_of_their_own(linear: Serve):
+    store = alpha(2)
+    counts = []
+    for story, name in (("beta0", "Beta"), ("gamma0", "Gamma"), ("delta0", "Delta")):
+        _with_chore(store, story)
+        served = linear(store)
+        found = engine_read()
+        assert name in [f.project["name"] for f in found.chores]
+        counts.append(Counter(queries(served)))
+    assert counts[0] == counts[1] == counts[2]
+    assert counts[0]["ProjectIssues"] == 1
+
+
+def _operator(store: FakeStore, tmp_path: Path, user: str, stories: list[str]) -> None:
+    approval = load(store).approval
+    assert approval is not None
+    other = store.operator(user, user)
+    written = LinearStore(FakeGraphQL(other), LocalRecords(tmp_path / f"{user}.db"))
+    written.issue("s1")
+    join = {"answer": "Join", "by": user}
+    written.put_record("s1", Record("crew-join", f"{P1}:{user}", approval.version, "person:s", join))
+    for id in stories:
+        claim = {"by": user, "name": user, "branch": f"{user}-{id}"}
+        written.put_record(id, Record("claim", id, f"c-{user}", "agent:claim", claim))
+    assert [a["creator"] for a in other.attachments_of("s1")].count(user) == 1
+
+
+def _joined(found: reading.Reading, users: tuple[str, ...]) -> None:
+    assert found.feature is not None
+    assert {s for (kind, s) in found.feature.shared if kind == "crew-join"} == {f"{P1}:{u}" for u in users}
+
+
+def test_engine_read_with_records_on_ten_stories_stays_under_ten_requests(tmp_path: Path, linear: Serve):
+    store = alpha(10)
+    _operator(store, tmp_path, "bea", [f"s{n}" for n in range(1, 11)])
     served = linear(store)
     found = engine_read()
-    assert found.facts["feature"] == "F5"
-    assert queries(served).count("ProjectIssues") == 1
-    assert len(queries(served)) < BOUND
+    assert len(found.facts["order"]) == 10
+    _joined(found, ("bea",))
+    assert len(queries(served)) < BOUND, Counter(queries(served))
 
 
-def test_one_chore_candidate_adds_at_most_two_requests(linear: Serve):
+def test_request_count_is_constant_in_operator_count(tmp_path: Path, linear: Serve):
+    counts = []
+    for operators in (("bea",), ("bea", "cy")):
+        store = alpha(4)
+        folder = tmp_path / str(len(operators))
+        folder.mkdir()
+        for user in operators:
+            _operator(store, folder, user, ["s1", "s2", "s3", "s4"])
+        served = linear(store)
+        found = engine_read()
+        assert len(found.facts["order"]) == 4
+        _joined(found, operators)
+        counts.append(Counter(queries(served)))
+    assert counts[0] == counts[1]
+    assert sum(counts[0].values()) < BOUND
+
+
+def test_each_open_feature_adds_a_project_issues_and_a_project_documents_request(linear: Serve):
     store = alpha(2)
+    settings.put(store, "ACME", settings.Settings(features_in_progress=2))
     served = linear(store)
     engine_read()
-    before = len(queries(served))
-    plan = manifest(after_merge=["rotate the webhook secret"])
-    store.put_record("beta0", Record(implplan.PURPOSE, "beta0", "p1", "agent:implplan", plan))
-    store.put_record("beta0", Record(signoff.KIND, "beta0", "c1:digest", "person:sess", {"answer": "Sign off"}))
+    one = Counter(queries(served))
+    omega = create_id("ACME:Omega", "feature")
+    store.create_project(omega, "ACME", "Omega", "", [FEATURE_LABEL])
+    store.set_project_dates(omega, "2026-11-23", "2026-11-30")
+    started(store, "2026-11-23T00:00:00Z", omega)
+    store.create_issue("omega0", "ACME", "Open", "Outcome.", omega, ["widgets"])
     served = linear(store)
-    found = engine_read()
-    assert [f.project["name"] for f in found.chores] == ["Beta"]
-    assert len(queries(served)) <= before + 2, Counter(queries(served))
+    engine_read()
+    two = Counter(queries(served))
+    assert two["ProjectIssues"] == one["ProjectIssues"] + 1
+    assert two - one == Counter({"ProjectIssues": 1, "ProjectDocuments": 1})
+    assert sum(two.values()) < BOUND
 
 
 def test_request_count_is_constant_in_story_count(linear: Serve):
@@ -270,16 +395,114 @@ def test_every_measured_command_stays_under_ten_queries(
         assert capsys.readouterr().out.startswith("done: recorded sign-off")
 
 
+def test_shared_writes_in_decide_add_only_the_attachment_and_viewer_requests(
+    tmp_path: Path, repo: Path, linear: Serve, capsys: pytest.CaptureFixture[str]
+):
+    store, run = _signed(tmp_path, repo, capsys)
+    capsys.readouterr()
+    served = linear(store)
+    run()
+    assert served["app"].names == []
+    assert served["person"].names == ["Viewer", "Issue", "AttachmentCreate"]
+    [(_, sent)] = [call for call in served["person"].calls if call[0] == "AttachmentCreate"]
+    assert sent["input"]["issueId"] == "s1"
+    assert sent["input"]["url"].split("?")[1].startswith("deckhand=records&writer=")
+
+
 # Exempt from the bound: every write clears the memo, so each story's ensure reads follow its own write.
-def test_stories_apply_reads_a_fixed_six_plus_three_per_new_story(tmp_path: Path, linear: Serve):
+def test_stories_apply_reads_a_fixed_six_plus_three_per_new_story_and_the_writer_once(tmp_path: Path, linear: Serve):
     keys = (("a", []), ("b", ["a"]), ("c", ["b"]), ("d", ["a"]))
     path = tmp_path / "map.json"
     path.write_text(json.dumps([entry(key, depends_on=deps) for key, deps in keys]))
     store = unmapped()
+    settings.put(store, "ACME", settings.Settings())
     served = linear(store)
     Stories(None).apply([*TEAM, "--file", str(path)])
-    assert len(queries(served)) <= 6 + 3 * len(keys)
+    assert queries(served).count("Viewer") == 1
+    assert len([name for name in queries(served) if name != "Viewer"]) <= 6 + 3 * len(keys)
     assert "IssueRelations" not in queries(served)
     served = linear(store)
     Stories(None).apply([*TEAM, "--file", str(path)])
-    assert len(queries(served)) <= 6 + len(keys)
+    assert queries(served).count("Viewer") == 1
+    assert len([name for name in queries(served) if name != "Viewer"]) <= 6 + len(keys)
+
+
+def test_a_teammates_blockers_cost_no_request_of_their_own(linear: Serve):
+    store = alpha(2)
+    settings.put(store, "ACME", settings.Settings(features_in_progress=2))
+    omega = create_id("ACME:Omega", "feature")
+    store.create_project(omega, "ACME", "Omega", "", [FEATURE_LABEL])
+    store.set_project_dates(omega, "2026-11-23", "2026-11-30")
+    started(store, "2026-11-23T00:00:00Z", omega)
+    for n in range(3):
+        store.create_issue(f"omega{n}", "ACME", f"Omega {n}", "Outcome.", omega, ["widgets"])
+    store.relate("omega0", "omega1")
+    store.relate("omega1", "omega2")
+    store.set_project_lead(omega, "viewer-2")
+    served = linear(store)
+    found = engine_read()
+    rows = sorted(found.facts["team_stories"], key=lambda row: row["title"])
+    assert [row["blocked_by"] for row in rows] == [[], [rows[0]["ref"]], [rows[1]["ref"]]]
+    assert "IssueRelations" not in queries(served)
+    assert sum(Counter(queries(served)).values()) < BOUND
+
+
+STEADY = 5
+
+
+def _history(store: FakeStore, projects: int, parked: int) -> FakeStore:
+    home = settings.issue_id("ACME")
+    for n in range(parked):
+        id = create_id(f"ACME:Parked{n}", "feature")
+        store.create_project(id, "ACME", f"Parked {n}", "", [FEATURE_LABEL])
+        store.put_record(home, Record("clock", id, "stopped", "person:feature", {"started": ""}))
+        if n % 2:
+            store.create_issue(f"parked{n}", "ACME", f"Parked {n}", "", id, ["widgets"])
+    for n in range(projects - len(store.team_projects("ACME"))):
+        id = create_id(f"ACME:Old{n}", "feature")
+        store.create_project(id, "ACME", f"Old {n}", "", [FEATURE_LABEL] if n % 5 else [])
+        store.set_project_dates(id, "2026-09-01", "2026-09-08")
+        store.create_issue(f"old{n}", "ACME", f"Old {n}", "", id, ["widgets"])
+        store.set_issue_state(f"old{n}", "Done" if n % 3 else "Canceled")
+        if n % 4:
+            store.put_record(home, Record("clock", id, "1", "person:feature", {"started": "2026-09-01T00:00:00Z"}))
+            store.put_record(home, Record("closed", id, "1", "agent:engine", {"name": f"Old {n}"}))
+    return store
+
+
+def _idle(store: FakeStore) -> FakeStore:
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    return store
+
+
+def _closed(store: FakeStore) -> FakeStore:
+    data = {"at": "2026-11-30T00:00:00Z", "name": "Alpha", "owner": store.viewer()["id"]}
+    store.put_record(settings.issue_id("ACME"), Record("closed", P1, "1", "agent:engine", data))
+    return _idle(store)
+
+
+SHAPES = {"one feature open": lambda store: store, "nothing open": _idle, "nothing open and all closed": _closed}
+
+
+@pytest.mark.parametrize("shape", SHAPES.values(), ids=SHAPES.keys())
+def test_a_steady_read_costs_the_same_on_a_team_of_153_projects(linear: Serve, shape: Callable[[FakeStore], FakeStore]):
+    counts = []
+    for store in (shape(alpha(2)), shape(_history(alpha(2), 153, parked=6))):
+        served = linear(store)
+        engine_read()
+        counts.append(Counter(name for name in queries(served) if name != "TeamId"))
+    assert len(store.team_projects("ACME")) == 153
+    assert counts[1] == counts[0], counts
+    assert counts[1]["ProjectIssues"] == 1
+    assert sum(counts[1].values()) <= STEADY, counts[1]
+
+
+def test_an_older_feature_with_an_open_chore_is_still_read_on_a_team_of_153_projects(linear: Serve):
+    store = _history(alpha(2), 153, parked=6)
+    _with_chore(store, "beta0")
+    served = linear(store)
+    found = engine_read()
+    assert [f.project["name"] for f in found.chores] == ["Beta"]
+    assert queries(served).count("ProjectIssues") == 1
+    assert sum(Counter(queries(served)).values()) < BOUND, Counter(queries(served))

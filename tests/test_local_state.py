@@ -66,6 +66,15 @@ def test_a_posted_message_is_pending_for_its_hand_in_order(tmp_path: Path) -> No
     assert [m.key for m in rows.pending()] == ["k1", "k3", "k2"]
 
 
+def test_posted_reads_only_the_named_hands_keys(tmp_path: Path) -> None:
+    rows = state(tmp_path)
+    rows.post("k1", "hand-ACME-1", "answer", "one")
+    rows.post("k2", "hand-ACME-2", "answer", "two")
+    rows.post("k3", "hand-ACME-3", "answer", "three")
+    assert rows.posted(["hand-ACME-1", "hand-ACME-3"]) == frozenset({"k1", "k3"})
+    assert rows.posted([]) == frozenset()
+
+
 def test_a_second_post_of_one_key_writes_nothing(tmp_path: Path) -> None:
     rows = state(tmp_path)
     assert rows.post("k1", "hand-ACME-1", "answer", "first") is True
@@ -88,7 +97,7 @@ def test_posted_keys_include_acknowledged_messages(tmp_path: Path) -> None:
     rows.post("k1", "hand-ACME-1", "answer", "one")
     rows.post("k2", "hand-ACME-2", "answer", "two")
     rows.ack("hand-ACME-1", 1)
-    assert rows.posted() == {"k1", "k2"}
+    assert rows.posted(["hand-ACME-1", "hand-ACME-2"]) == {"k1", "k2"}
 
 
 def test_an_ack_stamps_delivered_when_the_row_was_never_delivered(tmp_path: Path) -> None:
@@ -151,6 +160,15 @@ def test_want_for_another_kind_forgets_the_session(tmp_path: Path) -> None:
     row = rows.hands()["hand"]
     assert (row.kind, row.short, row.session, row.restarts) == (STORY_HAND, None, None, 0)
     assert row.wanted > first
+
+
+def test_resumed_stamps_the_time_and_keeps_the_session(tmp_path: Path) -> None:
+    rows = state(tmp_path)
+    rows.want("hand", "ACME-1", ISSUE, "story", "/work")
+    rows.adopt("hand", "1444880d", "sid-full")
+    rows.resumed("hand")
+    row = rows.hands()["hand"]
+    assert row.resumed is not None and (row.short, row.session) == ("1444880d", "sid-full")
 
 
 def test_restarted_counts_up_from_zero(tmp_path: Path) -> None:
@@ -246,17 +264,35 @@ def test_a_version_1_file_gains_the_new_tables(tmp_path: Path) -> None:
     opened(path).want("hand", "ACME-1", ISSUE, STORY_HAND, "/work")
     with closing(sqlite3.connect(path)) as db, db:
         assert db.execute("SELECT issue FROM records").fetchall() == [("i",)]
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (local.SCHEMA_VERSION,)
         assert db.execute("SELECT restarts FROM hands").fetchall() == [(0,)]
+
+
+def test_a_version_two_state_file_gains_the_turn_columns_on_open(tmp_path: Path) -> None:
+    path = tmp_path / "deckhand.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "CREATE TABLE hands (name TEXT PRIMARY KEY, ref TEXT NOT NULL, issue TEXT NOT NULL, "
+            "kind TEXT NOT NULL, cwd TEXT NOT NULL, wanted TEXT NOT NULL, short TEXT, session TEXT, "
+            "turn_ended TEXT, restarts INTEGER NOT NULL DEFAULT 0)"
+        )
+        db.execute(
+            "INSERT INTO hands (name, ref, issue, kind, cwd, wanted) VALUES ('hand', 'ACME-1', 'i', 's', '/w', 'w')"
+        )
+        db.execute("PRAGMA user_version=2")
+    row = opened(path).hands()["hand"]
+    assert (row.turn_started, row.turn_failures, row.resumed) == (None, 0, None)
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute("PRAGMA user_version").fetchone() == (local.SCHEMA_VERSION,)
 
 
 def test_a_newer_file_is_not_stamped_back(tmp_path: Path) -> None:
     path = tmp_path / "deckhand.db"
     with closing(sqlite3.connect(path)) as db, db:
-        db.execute("PRAGMA user_version=3")
+        db.execute(f"PRAGMA user_version={local.SCHEMA_VERSION + 1}")
     opened(path)
     with closing(sqlite3.connect(path)) as db, db:
-        assert db.execute("PRAGMA user_version").fetchone() == (3,)
+        assert db.execute("PRAGMA user_version").fetchone() == (local.SCHEMA_VERSION + 1,)
         assert db.execute("SELECT name FROM sqlite_master").fetchall() == []
 
 
@@ -296,20 +332,55 @@ def test_a_read_that_meets_a_broken_table_refuses_in_the_records_wording(tmp_pat
     assert refused.value.rule == f"deckhand.db in the state folder {tmp_path} cannot be used"
 
 
-def test_a_launch_clears_the_last_turn_end(tmp_path: Path) -> None:
+def test_a_launch_clears_the_last_turn_end_and_start(tmp_path: Path) -> None:
     rows = state(tmp_path)
     rows.want("hand", "ACME-1", ISSUE, STORY_HAND, "/work")
+    rows.turn_started("hand")
     rows.turn_ended("hand")
     rows.launched("hand", "1444880d")
-    assert rows.hands()["hand"].turn_ended is None
+    row = rows.hands()["hand"]
+    assert (row.turn_started, row.turn_ended) == (None, None)
 
 
-def test_want_for_another_kind_clears_the_last_turn_end(tmp_path: Path) -> None:
+def test_a_launch_keeps_a_turn_stamped_since_it_began(tmp_path: Path) -> None:
+    rows = state(tmp_path, now=ticking())
+    rows.want("hand", "ACME-1", ISSUE, STORY_HAND, "/work")
+    rows.turn_ended("hand")
+    since = rows.stamp()
+    rows.turn_started("hand")
+    rows.launched("hand", "1444880d", since)
+    row = rows.hands()["hand"]
+    assert (row.turn_started, row.turn_ended) == ("2026-11-19T10:00:03.000Z", None)
+
+
+def test_want_for_another_kind_clears_the_last_turn_end_and_start(tmp_path: Path) -> None:
     rows = state(tmp_path)
     rows.want("hand", "ACME-1", ISSUE, DRAFT_HAND, "/work")
+    rows.turn_started("hand")
     rows.turn_ended("hand")
     rows.want("hand", "ACME-1", ISSUE, STORY_HAND, "/work")
-    assert rows.hands()["hand"].turn_ended is None
+    row = rows.hands()["hand"]
+    assert (row.turn_started, row.turn_ended) == (None, None)
+
+
+def test_a_failed_turn_end_counts_until_a_clean_stop_or_a_launch(tmp_path: Path) -> None:
+    rows = state(tmp_path)
+    rows.want("hand", "ACME-1", ISSUE, STORY_HAND, "/work")
+    rows.turn_ended("hand", failed=True)
+    rows.turn_ended("hand", failed=True)
+    assert rows.hands()["hand"].turn_failures == 2
+    rows.turn_ended("hand")
+    assert rows.hands()["hand"].turn_failures == 0
+    rows.turn_ended("hand", failed=True)
+    rows.launched("hand", "1444880d")
+    assert rows.hands()["hand"].turn_failures == 0
+
+
+def test_turn_started_stamps_the_hand(tmp_path: Path) -> None:
+    rows = state(tmp_path, now=lambda: "2026-11-19T10:00:00.000Z")
+    rows.want("hand", "ACME-1", ISSUE, STORY_HAND, "/work")
+    rows.turn_started("hand")
+    assert rows.hands()["hand"].turn_started == "2026-11-19T10:00:00.000Z"
 
 
 def test_a_heartbeat_of_another_shape_reads_as_none(tmp_path: Path) -> None:

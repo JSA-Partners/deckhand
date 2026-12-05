@@ -6,6 +6,7 @@ from datetime import datetime
 from deckhand import fleet
 
 DONE = "Done"
+DRIFT = "{} merged on GitHub; Linear still shows {}, which is Linear's to move"
 NEEDS, WORKING, STOPPED, QUEUED, MERGED = "needs you", "working", "stopped", "queued", "done today"
 TEAM = "team"
 ORDER = (NEEDS, WORKING, STOPPED, QUEUED, TEAM, MERGED)
@@ -52,6 +53,11 @@ def text(found: object, key: str) -> str:
 def dicts(found: object, key: str) -> list[dict]:
     value = found.get(key) if isinstance(found, dict) else None
     return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
+
+
+# A sign-off held with a bare Not yet still needs the person, but is asked again only once a head or words change it.
+def asked(items: list[dict]) -> dict | None:
+    return next((item for item in items if item.get("put_off") is not True), None)
 
 
 def strings(found: object, key: str) -> list[str]:
@@ -115,7 +121,7 @@ def started(story: dict) -> bool:
 
 
 def _story(story: dict, hand: Hand | None) -> str:
-    if hand is not None:
+    if hand is not None and (hand.holds or story.get("mine") is not False):
         return WORKING if hand.holds else STOPPED
     if story.get("mine") is False:
         return TEAM
@@ -131,7 +137,7 @@ def classify(status: dict, hands: dict[str, Hand], today: float | None = None) -
     found[NEEDS] = [
         Entry(NEEDS, text(i, "ref"), by_ref.get(text(i, "ref"), {}), i, hands.get(text(i, "ref"))) for i in items
     ]
-    for story in stories:
+    for story in [*stories, *dicts(status, "team_stories")]:
         ref, hand = text(story, "ref"), hands.get(text(story, "ref"))
         if text(story, "state") == DONE:
             done = timestamp(text(story, "completed_at"))
@@ -148,3 +154,8 @@ def classify(status: dict, hands: dict[str, Hand], today: float | None = None) -
 
 def counts(entries: list[Entry]) -> dict[str, int]:
     return {kind: sum(entry.kind == kind for entry in entries) for kind in ORDER}
+
+
+def drift(story: dict) -> str:
+    state = text(story, "linear_state")
+    return DRIFT.format(text(story, "ref"), state) if state else ""

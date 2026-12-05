@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
-from deckhand import brief, config, features, git, launch, ops, planning
+from deckhand import approval, brief, clock, config, features, git, launch, ops, planning, sections, settings, spikes
 from deckhand.features import Phase
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import DEFAULT_BASE, fetch_origin
@@ -14,7 +14,7 @@ from deckhand.store.open import Stores
 
 USAGE = (
     "feature takes [--team-key KEY] on both verbs, --json on context only, and on apply one of:"
-    " new --name N --weeks 1|2 [--reference REF ...], pick --project ID --weeks 1|2, park --project ID, fetch"
+    " new --name N [--park] [--reference REF ...], pick --project ID, park --project ID, fetch"
 )
 PLANNING = "planning"
 
@@ -25,7 +25,9 @@ def _parse(args: list[str]) -> dict:
     for arg in rest:
         if arg == "--json":
             found["json"] = True
-        elif arg in ("--team-key", "--name", "--weeks", "--project", "--reference"):
+        elif arg == "--park":
+            found["park"] = True
+        elif arg in ("--team-key", "--name", "--project", "--reference"):
             value = next(rest, "")
             if arg == "--reference":
                 found["references"].append(value)
@@ -47,22 +49,25 @@ def _description(references: list[str]) -> str:
 @register("feature")
 class Feature:
     def __init__(
-        self, store: Store | None = None, today: Callable[[], date] = date.today, runner: git.Runner = git.run
+        self,
+        store: Store | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        runner: git.Runner = git.run,
     ) -> None:
         self._stores = Stores(person=store)
-        self._today = today
+        self._now = now
         self._runner = runner
 
     def _store_for_run(self) -> Store:
         return self._stores("person")
 
     def _facts(self, store: Store, team: str) -> dict:
-        today = self._today()
-        found = features.open_features(store, team)
+        now = self._now()
+        found, _ = features.open_features(store, team, ids=features.unclosed(store, team, fresh=True))
         parked = [{"id": p["id"], "name": p["name"]} for p in features.parked(store, team)]
         facts: dict = {"open": [], "parked": parked}
         for feature in found:
-            budget = features.budget_of(feature.project, today)
+            budget = clock.of(store, team, feature.project, now)
             current = features.phase(feature)
             replanning = features.replanning(feature)
             facts["open"].append(
@@ -72,8 +77,9 @@ class Feature:
                     "phase": current.value,
                     "stories": len(feature.stories),
                     "next_planning_step": planning.next_section(store, feature),
-                    "gaps": features.approval_gaps(store, feature, captain=True) if replanning else [],
+                    "gaps": approval.approval_gaps(store, team, feature, captain=True) if replanning else [],
                     "approval_void": feature.reapproval_due,
+                    "unread_spikes": _unread(store, feature) if current is Phase.PLANNING else [],
                     "story_hint": None
                     if budget is None
                     else {
@@ -86,8 +92,10 @@ class Feature:
                     else {
                         "days_used": budget.days_used,
                         "budget_days": budget.budget_days,
-                        "planning_note": budget.planning_note and current is Phase.PLANNING,
+                        "half": budget.half,
                         "over": budget.over,
+                        "set": budget.set,
+                        "recorded": budget.recorded,
                     },
                 }
             )
@@ -122,18 +130,17 @@ class Feature:
                 print("approval: the feature changed after it was approved; approve it again")
             for gap in held["gaps"]:
                 print(f"gap: {gap}")
+            for spike in held["unread_spikes"]:
+                key = spike["key"]
+                print(
+                    f"unread spike: {key} {brief.clean(spike['title'])}; read it with deckhand plan context spike {key}"
+                )
             hint = held["story_hint"]
             if hint and hint["over"]:
                 print(f"note: {hint['stories']} stories against a hint of {hint['hint']} for the budget")
             budget = held["budget"]
-            if budget is None:
-                print("budget: the dates are not one or two weeks apart")
-                continue
-            print(f"budget: {budget['days_used']} of {budget['budget_days']} days used")
-            if budget["over"]:
-                print("over budget")
-            if budget["planning_note"]:
-                print("planning has passed half of one week")
+            if budget is not None:
+                _budget_lines(name, budget)
         for row in facts["parked"]:
             print(f"parked: {brief.clean(row['name'])} ({row['id']})")
 
@@ -170,32 +177,30 @@ class Feature:
         name = parsed.get("name", "").strip()
         if not name:
             raise Refusal(f"--name is required; {USAGE}")
-        _weeks(parsed)
         store, team = self._store_for_run(), team_key(parsed)
         key = features.key(team, name)
-        _none_open(store, team, ops.create_id(key, features.PURPOSE))
+        if parsed.get("park"):
+            _unpicked(store, ops.create_id(key, features.PURPOSE))
+            id = ops.ensure_project(
+                store, key, features.PURPOSE, team, name, _description(parsed["references"]), [features.FEATURE_LABEL]
+            )
+            print(f"done: parked {name} ({id})")
+            return
+        _within_limit(store, team, ops.create_id(key, features.PURPOSE))
         self._refresh()
         id = ops.ensure_project(
             store, key, features.PURPOSE, team, name, _description(parsed["references"]), [features.FEATURE_LABEL]
         )
-        print(f"done: opened {name} ({id}), target {self._open(store, id, parsed)}")
-
-    def _open(self, store: Store, id: str, parsed: dict) -> str:
-        held = store.project(id)
-        if held is not None and held["start_date"] and held["target_date"]:
-            return held["target_date"]
-        today = self._today()
-        target = today + timedelta(days=7 * int(parsed["weeks"]))
-        ops.ensure_project_dates(store, id, today.isoformat(), target.isoformat())
-        return target.isoformat()
+        _lead(store, id)
+        target = clock.start(store, team, _project(store, id), self._now())
+        print(f"done: opened {name} ({id}), target {target}")
 
     def _move(self, action: str, parsed: dict) -> None:
-        if action == "pick":
-            _weeks(parsed)
         store = self._store_for_run()
         team = team_key(parsed)
         wanted = parsed.get("project", "")
-        project = next((p for p in features.team_features(store, team) if p["id"] == wanted), None)
+        held = [*features.parked(store, team), *features.started_features(store, team, [wanted])]
+        project = next((p for p in held if p["id"] == wanted), None)
         if project is None:
             raise Refusal(f"{wanted!r} is not a feature of team {team}")
         feature = features.load(store, project)
@@ -203,28 +208,64 @@ class Feature:
         if action == "pick":
             if current is not Phase.PARKED:
                 raise Refusal(f"{features.describe(project)} is {current.value}, not parked")
-            _none_open(store, team, project["id"])
+            _within_limit(store, team, project["id"])
             self._refresh()
-            print(f"done: picked {project['name']}, target {self._open(store, project['id'], parsed)}")
+            _lead(store, project["id"])
+            target = clock.start(store, team, _project(store, project["id"]), self._now())
+            print(f"done: picked {project['name']}, target {target}")
             return
-        if any(feature.approved(s) for s in feature.stories):
-            raise Refusal(f"{features.describe(project)} has a story with a feature-approval record")
+        if feature.approval is not None:
+            raise Refusal(f"{features.describe(project)} has a feature-approval record")
         if current is not Phase.PLANNING:
             raise Refusal(f"{features.describe(project)} is {current.value}, only a feature in planning can be parked")
-        ops.ensure_project_dates(store, project["id"], None, None)
+        clock.stop(store, team, project)
         print(f"done: parked {project['name']}")
 
 
-def _weeks(parsed: dict) -> None:
-    if parsed.get("weeks") not in ("1", "2"):
-        raise Refusal(f"--weeks must be 1 or 2, not {parsed.get('weeks', '')!r}")
+def _unpicked(store: Store, id: str) -> None:
+    found = store.project(id)
+    if found is None:
+        return
+    current = features.phase(features.load(store, found))
+    if current is not Phase.PARKED:
+        raise Refusal(
+            f"{features.describe(found)} is {current.value}, not parked; a picked feature is not parked by its name"
+        )
 
 
-def _none_open(store: Store, team: str, id: str) -> None:
-    held = [f for f in features.open_features(store, team) if f.project["id"] != id]
-    if held:
+def _project(store: Store, id: str) -> dict:
+    found = store.project(id)
+    if found is None:
+        raise Refusal(f"no project {id} to start")
+    return found
+
+
+def _budget_lines(name: str, budget: dict) -> None:
+    print(f"budget: {budget['days_used']} of {budget['budget_days']} days used")
+    if budget["over"]:
+        print("past its deadline")
+    if not budget["recorded"]:
+        print(f"the budget of {name} is not recorded; read from Linear's dates")
+    elif not budget["set"]:
+        print("budget not set: one week until the person sets it")
+
+
+def _lead(store: Store, project: str) -> None:
+    me = store.viewer()["id"]
+    held = store.project(project)
+    if held is None or held["lead"] != me:
+        store.set_project_lead(project, me)
+
+
+def _within_limit(store: Store, team: str, id: str) -> None:
+    fresh = features.unclosed(store, team, fresh=True)
+    held = [f for f in features.open_features(store, team, ids=fresh)[0] if f.project["id"] != id]
+    limit = settings.of(store, team)[0].features_in_progress
+    if len(held) >= limit:
         names = ", ".join(features.describe(f.project) for f in held)
-        raise Refusal(f"{names} is still open; finish or park it first")
+        raise Refusal(
+            f"{len(held)} features are open against the team's limit of {limit}; finish or park one first: {names}"
+        )
 
 
 def _sha(clone: Path, path: Path, runner: git.Runner) -> str | None:
@@ -247,3 +288,9 @@ def _input_folder() -> str | None:
         return str(launch.input_folder())
     except OSError:
         return None
+
+
+def _unread(store: Store, feature: features.Feature) -> list[dict]:
+    project, unread = feature.project["id"], sections.unread(store, feature)
+    found = [(spikes.key_of(project, d), d["title"]) for d in spikes.answered(store, feature)]
+    return [{"key": key, "title": title} for key, title in found if key in unread]

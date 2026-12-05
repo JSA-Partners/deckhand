@@ -33,12 +33,17 @@ HUD_BASH_C = (
 SETTINGS = '{\n    "model": "opus",\n    "statusLine": {"type": "command", "command": COMMAND, "padding": 1}\n}'
 
 
+def executable(path: Path, text: str) -> None:
+    path.write_text(text)
+    path.chmod(0o755)
+    # The first exec of a just-written script can stall past the segment's one-second bound.
+    subprocess.run([path], stdin=subprocess.DEVNULL, capture_output=True, check=False)
+
+
 def fake_root(base: Path) -> Path:
     root = base / "plugin root"
     (root / "bin").mkdir(parents=True)
-    deckhand = root / "bin" / "deckhand"
-    deckhand.write_text(FAKE_DECKHAND)
-    deckhand.chmod(0o755)
+    executable(root / "bin" / "deckhand", FAKE_DECKHAND)
     return root
 
 
@@ -217,7 +222,7 @@ def test_ccstatusline_without_its_settings_file_is_wrapped(places: Places):
     assert (report.owner, report.method) == ("ccstatusline", "wrapper")
 
 
-def test_ccometixline_gets_a_cmd_line(places: Places):
+def test_ccline_cmd_item_runs_the_segment_with_no_env_prefix(places: Places):
     owner_setup(places, "ccometixline")
     settings_before = places.settings.read_bytes()
     statusline.install(places, NOW)
@@ -226,8 +231,9 @@ def test_ccometixline_gets_a_cmd_line(places: Places):
     assert text.startswith(CCLINE)
     lines = tomllib.loads(text)["line"]
     assert lines[0] == {"left": ["model", "context"]}
-    assert lines[1] == {"left": [{"metric": "cmd", "options": {"run": segment(places), "cache_s": 5}}]}
-    assert run(lines[1]["left"][0]["options"]["run"]).stdout == PLAIN + "\n"
+    bare = str(places.config / "statusline-segment")
+    assert lines[1] == {"left": [{"metric": "cmd", "options": {"run": bare, "cache_s": 5}}]}
+    assert subprocess.run([bare], input=INPUT, capture_output=True, text=True, check=False).stdout == PLAIN + "\n"
 
 
 @pytest.mark.parametrize("text", [None, 'skin = "plain"\n', "line = []\n", "not toml ["])
@@ -398,8 +404,7 @@ def cache_root(base: Path, *versions: str, orphaned: tuple[str, ...] = ()) -> Pa
     for version in versions:
         bin_dir = plugin / version / "bin"
         bin_dir.mkdir(parents=True)
-        (bin_dir / "deckhand").write_text(f'#!/bin/sh\necho {version} "$@"\n')
-        (bin_dir / "deckhand").chmod(0o755)
+        executable(bin_dir / "deckhand", f'#!/bin/sh\necho {version} "$@"\n')
         if version in orphaned:
             (plugin / version / ".orphaned_at").write_text("1")
     return plugin / versions[0]

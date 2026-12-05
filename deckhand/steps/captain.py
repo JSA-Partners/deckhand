@@ -7,16 +7,17 @@ import sys
 import time
 from collections.abc import Callable
 
-from deckhand import answers, board, brief, config, fleet, frame, git, launch, status, watch
+from deckhand import answers, board, brief, config, fleet, frame, git, launch, standing, status, watch
 from deckhand.step import Refusal, register
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState, alive
 
-USAGE = "captain takes context [--json] [--line [--color]] [--board [--no-color]], or apply hold|release"
-ACTIONS = ("hold", "release")
+USAGE = "captain takes context [--json] [--line [--color]] [--board [--no-color]], or apply hold"
 FLAGS = ("--json", "--line", "--color", "--board", "--no-color")
 RUNNING, STOPPED = "engine: running", "engine: not running"
 UNREAD = "the engine has not read Linear yet"
+SAY = "say once:"
+PUT_OFF = "put off until the person gives words for it:"
 OUTDATED = f"the captain's settings are out of date; {brief.SETUP}, then restart the captain"
 
 
@@ -52,7 +53,7 @@ class Captain:
         self._runner = runner
         self._clock = clock
 
-    def context(self, args: list[str]) -> None:
+    def context(self, args: list[str], tell: bool = True) -> None:
         parsed = _parse(args)
         if parsed["words"]:
             raise Refusal(f"unknown argument {parsed['words'][0]}; {USAGE}")
@@ -69,6 +70,8 @@ class Captain:
             print(json.dumps(facts, indent=2))
             return
         _print(facts)
+        if tell and facts["brief"] is not None:
+            _tell(shown)
 
     def _line(self, color: bool) -> None:
         try:
@@ -81,21 +84,32 @@ class Captain:
 
     def _board(self, color: bool) -> None:
         g, terminal = brief.glyphs(_encoding()), sys.stdout.isatty()
-        read, now = fleet.sessions(self._runner), self._clock()
+        read, now = fleet.read(self._runner), self._clock()
         found = board.build(status.read(answers.state_dir()), read, now, board.midnight(now), g)
         cols = min(shutil.get_terminal_size((frame.WIDTH, 24)).columns, frame.WIDTH) if terminal else frame.WIDTH
         print(frame.text(frame.render(found, g, cols), color and terminal))
 
     def apply(self, args: list[str]) -> None:
-        words = _parse(args)["words"]
-        if words != args or len(words) != 1 or words[0] not in ACTIONS:
-            raise Refusal(f"captain apply takes hold or release; {USAGE}")
+        if args != ["hold"]:
+            raise Refusal(f"captain apply takes hold; {USAGE}")
         with LocalState(default_path()) as rows:
-            if args == ["hold"]:
-                rows.put(watch.HOLD, {})
-            else:
-                rows.drop(watch.HOLD)
+            rows.put(watch.HOLD, {"at": self._clock()})
         print("done")
+
+
+# The watcher rings a note to wake the captain; this line, printed once, is what the captain says.
+def _tell(shown: dict) -> None:
+    try:
+        with LocalState(default_path()) as rows:
+            body = rows.get(watch.TOLD)
+            told = [key for key in body.get("keys", []) if isinstance(key, str)] if isinstance(body, dict) else []
+            fresh = [(key, line) for key, line in watch.notes(shown) if key not in told]
+            if fresh:
+                rows.put(watch.TOLD, {"keys": told + [key for key, _ in fresh]})
+    except Refusal:
+        return
+    for _, line in fresh:
+        print(f"{SAY} {brief.clean(line.removeprefix('deckhand: '))}")
 
 
 def _encoding() -> str | None:
@@ -104,13 +118,15 @@ def _encoding() -> str | None:
 
 # A frozen snapshot would ask an answered item again, so a stopped engine shows no item.
 def _facts(shown: dict | None, running: bool, now: float) -> dict:
-    facts: dict = {"engine": RUNNING if running else STOPPED, "brief": None, "top": None, "release": None, "cycle": []}
+    facts: dict = {"engine": RUNNING if running else STOPPED, "brief": None, "top": None, "put_off": []}
+    facts["cycle"] = []
     if not running or shown is None:
         return facts
     items = shown["items"]
     facts["brief"] = brief.text(shown, now, brief.glyphs(_encoding()))
-    facts["top"] = {"lines": items[0]["lines"], "next": items[0]["next"]} if items else None
-    facts["release"] = shown["feature"] if shown["release"] else None
+    top = standing.asked(items)
+    facts["top"] = {"key": top["key"], "lines": top["lines"], "next": top["next"]} if top else None
+    facts["put_off"] = [command for item in items if item.get("put_off") is True for command in item["next"]]
     facts["cycle"] = shown.get("cycle", [])
     return facts
 
@@ -126,7 +142,7 @@ def _outdated() -> str | None:
     try:
         protected = launch.protected(config.config_dir(), answers.state_dir())
         return None if launch.captain_current(installed, protected, config.local().clones.values()) else OUTDATED
-    except Refusal:
+    except (Refusal, OSError, ValueError):
         return None
 
 
@@ -142,9 +158,10 @@ def _print(facts: dict) -> None:
             print(brief.clean(line))
         for command in facts["top"]["next"]:
             print(f"next: {command}")
+        print(f"item: {facts['top']['key']}")
+    for command in facts["put_off"]:
+        print(f"{PUT_OFF} {command}")
     if facts["cycle"]:
         print(status.cycle_line(facts["cycle"]))
-    if facts["release"]:
-        print(f"ready to release: {brief.clean(facts['release'])}")
     if facts["settings"]:
         print(facts["settings"])

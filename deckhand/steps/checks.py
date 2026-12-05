@@ -1,38 +1,18 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from deckhand import claims, git, ops, signoff, versions
+from deckhand import claims, commands, git, ops, proof, running, signoff, versions
 from deckhand.checks import KIND, passing
+from deckhand.contracts import Side
 from deckhand.records import Record
 from deckhand.step import Refusal, register, team_key
-from deckhand.steps.build import StoryStep, parse
+from deckhand.steps.build import Located, StoryStep, parse
 from deckhand.store import Store
 
 USAGE = "checks takes REF and [--team-key KEY] on both verbs; context [--json], apply runs the commands"
-TAIL_LINES = 20
-TIMEOUT = 600
-
-Checker = Callable[[str, Path], subprocess.CompletedProcess[str]]
-
-
-def run_command(command: str, cwd: Path) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(
-            command,
-            shell=True,
-            cwd=cwd,
-            env={**os.environ, "PATH": git.trusted_path()},
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT,
-        )
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(command, -1, "", f"timed out after {TIMEOUT} seconds")
 
 
 class Checks(StoryStep):
@@ -41,14 +21,14 @@ class Checks(StoryStep):
         store: Store | None = None,
         runner: git.Runner = git.run,
         repo: Path | None = None,
-        checker: Checker = run_command,
+        checker: commands.Runner = commands.run,
         *,
         me: Callable[[], str] | None = None,
     ) -> None:
         super().__init__(store, runner, repo, me=me)
         self._checker = checker
 
-    def _worktree(self, args: list[str]) -> tuple[dict, list[Record], str, list[str], Path]:
+    def _worktree(self, args: list[str]) -> tuple[Located, Path, str]:
         parsed = parse(args, USAGE)
         if len(parsed["words"]) != 1:
             raise Refusal(f"checks takes one story REF; {USAGE}")
@@ -56,16 +36,20 @@ class Checks(StoryStep):
         if at.path is None or at.head is None:
             ref = at.story["identifier"]
             raise Refusal(f"{ref} has no worktree; run build apply {ref} worktree")
-        return at.story, at.records, at.head, at.policy.checks, at.path
+        return at, at.path, at.head
 
     def context(self, args: list[str]) -> None:
-        story, records, head, commands, path = self._worktree(args)
+        at, path, head = self._worktree(args)
+        story, records, policy = at.story, at.records, at.policy
         held = versions.held(records, KIND, story["id"])
+        planned = proof.plan(policy, self._store_for_run(), at.feature, story, path)
         facts = {
             "story": story["identifier"],
             "worktree": str(path),
             "head": head,
-            "commands": commands,
+            "commands": policy.checks,
+            "runs": proof.runs(planned, policy),
+            "gaps": planned.gaps,
             "passed_at_head": passing(records, story["id"], head),
             "last": held.data if held else None,
         }
@@ -73,36 +57,58 @@ class Checks(StoryStep):
             print(json.dumps(facts, indent=2))
             return
         print(f"checks for {facts['story']} in {facts['worktree']} at {head}")
-        if not commands:
+        if not facts["runs"]:
             print("no checks are configured; apply records a pass")
-        for command in commands:
-            print(f"- {command}")
+        for run in facts["runs"]:
+            print(f"- {run['key']}: {run['command']}")
+        for gap in planned.gaps:
+            print(f"gap: {gap}")
         print("passed at this head" if facts["passed_at_head"] else "no passing record for this head")
 
     def apply(self, args: list[str]) -> None:
-        story, records, head, commands, path = self._worktree(args)
+        at, path, head = self._worktree(args)
+        story, records, policy = at.story, at.records, at.policy
         claims.owned(story, self.viewer())
-        if git.dirty(path, self._runner):
-            raise Refusal(f"{path} has uncommitted changes; commit them first so the pass is pinned to {head}")
-        failed, tail = None, ""
-        for command in commands:
-            done = self._checker(command, path)
-            if done.returncode != 0:
-                failed, tail = command, git.stderr_tail(f"{done.stdout}\n{done.stderr}", TAIL_LINES)
-                break
+        store = self._store_for_run()
+        planned = proof.plan(policy, store, at.feature, story, path)
+        proof.ready(planned, path)
+        # An ended run may have left files mid-write, so the tree is read only once the lock is held.
+        with running.sole(KIND, story["id"], story["identifier"]) as live:
+            if git.dirty(path, self._runner):
+                raise Refusal(f"{path} has uncommitted changes; commit them first so the pass is pinned to {head}")
+            with proof.sides(planned, path, policy.repository_label, self._runner) as sides:
+                ran = proof.run(planned, policy, path, self._checker, self._runner, sides)
+            live.confirm()
+            failed = self._record(store, story, records, head, ran, sides, planned)
+        if failed:
+            raise Refusal(proof.refusal(failed, policy.repository_label, head, sides))
+        print(f"done: {len(ran) or 'no'} checks passed for {story['identifier']} at {head}")
+
+    def _record(
+        self,
+        store: Store,
+        story: dict,
+        records: list[Record],
+        head: str,
+        ran: list[commands.Outcome],
+        sides: list[Side],
+        planned: proof.Plan,
+    ) -> commands.Outcome | None:
+        failed = ran[-1] if ran and not ran[-1].passed else None
         data = {
             "head": head,
             "passed": failed is None,
-            "command": failed,
-            "tail": tail if failed else None,
-            "commands": commands,
-        }
-        store = self._store_for_run()
+            "command": failed.command.run if failed else None,
+            "tail": failed.tail if failed else None,
+            "commands": [outcome.command.run for outcome in ran],
+            "keys": [outcome.command.key for outcome in ran],
+            "sides": proof.crossed(sides, ran),
+            "models": proof.stamps(planned.models),
+        } | claims.stamp(records)
         store.put_record(story["id"], Record(KIND, story["id"], head, "agent:checks", data))
         if failed:
-            _void(store, story["id"], records, head, failed)
-            raise Refusal(f"{failed} failed at {head}; the failure is recorded. Fix it and run checks again:\n{tail}")
-        print(f"done: {len(commands) or 'no'} checks passed for {story['identifier']} at {head}")
+            _void(store, story["id"], records, head, failed.command.run)
+        return failed
 
 
 def _void(store: Store, story: str, records: list[Record], head: str, failed: str) -> None:
@@ -110,7 +116,8 @@ def _void(store: Store, story: str, records: list[Record], head: str, failed: st
     if sign is None or sign.data.get("answer") != signoff.SIGN or signoff.signed_head(sign) != head:
         return
     if signoff.voided(records, story, sign) is None:
-        ops.ensure_record(store, story, signoff.void_record(story, sign, f"checks failed: {failed}", "agent:checks"))
+        void = signoff.void_record(story, sign, f"checks failed: {failed}", signoff.CHECKS_FAILED, "agent:checks")
+        ops.ensure_record(store, story, void)
 
 
 register("checks")(Checks)

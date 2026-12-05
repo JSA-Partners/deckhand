@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Mapping
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, datetime
 
 from deckhand import fleet, idle, queue, reading, status
 from deckhand.linear.client import LinearError
@@ -24,28 +24,54 @@ def held(facts: Facts, holding: frozenset[str]) -> tuple[frozenset[str], int, fr
     return quiet, used(replace(facts, busy=holding, holds=holding)), resuming
 
 
+Seen = dict[str, tuple[str, str]]
+LIMITED, FLOOR = "limited_until", "floor"
+
+
+# A failed fleet read saw nothing clear, so it keeps every wait it had.
+def stamped(read: fleet.Fleet, idle: frozenset[str], seen: Mapping[str, tuple[str, str]]) -> tuple[fleet.Fleet, Seen]:
+    if read.note:
+        return read, dict(seen)
+    at, kept = iso(int(read.read_at * 1000)), {}
+    for s in read.sessions:
+        wait = s.waiting_for if fleet.alive(s) and s.waiting_for else "idle" if s.name in idle else ""
+        prior = seen.get(s.id)
+        if wait:
+            kept[s.id] = prior if prior is not None and prior[0] == wait else (wait, at)
+    sessions = [replace(s, since=kept[s.id][1]) if s.id in kept else s for s in read.sessions]
+    return replace(read, sessions=sessions), kept
+
+
 class Shown:
-    def __init__(self, team: str, state: LocalState, lines: Lines, today: Callable[[], date]) -> None:
-        self._team, self._state, self._lines, self._today = team, state, lines, today
+    def __init__(self, team: str, state: LocalState, lines: Lines) -> None:
+        self._team, self._state, self._lines = team, state, lines
         self._fleet: fleet.Fleet | None = None
         self._quiet: frozenset[str] = frozenset()
         self._idle: frozenset[str] = frozenset()
         self._used: int | None = None
-        self._limit: str | None = None
+        # None until the first patch, so a restart clears what the last run left.
+        self._kept: dict[str, str | None] | None = None
+        self._seen: Seen = {}
+
+    def stamp(self, read: fleet.Fleet, idle: frozenset[str]) -> fleet.Fleet:
+        read, self._seen = stamped(read, idle, self._seen)
+        return read
 
     def moved(self, read: fleet.Fleet, quiet: frozenset[str], idle: frozenset[str], slots: int) -> bool:
         return read != self._fleet or quiet != self._quiet or idle != self._idle or slots != self._used
 
-    def stale(self, at: str) -> None:
+    def stale(self, at: str, why: str) -> None:
         previous = status.get(self._state)
         if previous is not None:
-            self._write(status.stale(previous, at), previous)
+            self._write(status.stale(previous, at, why), previous)
 
-    def limit(self, limit: str | None) -> None:
-        previous = status.get(self._state) if limit != self._limit else None
+    # A limit or a floor shows between reads, since neither waits on Linear.
+    def engine(self, limit: str | None) -> None:
+        kept = {LIMITED: limit, FLOOR: self._lines.floor()}
+        previous = status.get(self._state) if kept != self._kept else None
         if previous is not None:
-            self._write(previous | {"limited_until": limit}, previous)
-            self._limit = limit
+            self._write(previous | kept, previous)
+            self._kept = kept
 
     def read(
         self,
@@ -56,11 +82,12 @@ class Shown:
         quiet: frozenset[str],
         slots: tuple[int, frozenset[str]],
         limit: str | None,
-        stale_at: str | None,
+        stale: tuple[str, str] | None,
     ) -> Reading | None:
         stores = good.stores
         assert stores is not None
         restarts = {row.ref: row.restarts for row in hands.values()}
+        failures = {row.ref: row.turn_failures for row in hands.values()}
         try:
             found = reading.read(
                 stores("app"),
@@ -68,9 +95,10 @@ class Shown:
                 self._team,
                 read,
                 good.local,
-                self._today(),
+                datetime.fromtimestamp(good.at, UTC),
                 quiet=quiet,
                 restarts=restarts,
+                failures=failures,
                 idle=frozenset(fleet.ref_of(name) for name in idle),
             )
         except (LinearError, Refusal) as error:
@@ -79,12 +107,16 @@ class Shown:
         self._fleet, self._quiet, self._idle, self._used = read, quiet, idle, slots[0]
         self._lines.clear("read")
         previous = status.get(self._state)
-        waiting = queue.ranked([*queue.policy_items(found.feature, good.local.clones, good.broken), *found.waiting])
+        held = found.crewed or [found.feature]
+        broken = {i.ref: i for f in held for i in queue.policy_items(f, good.local.clones, good.broken)}
+        waiting = queue.ranked([*broken.values(), *found.waiting])
         at = iso(int(good.at * 1000))
         shown = status.snapshot(at, self._team, found.facts, waiting, read.sessions, found.me is None, idle, *slots)
-        shown["limited_until"] = self._limit = limit
-        if stale_at is not None:
-            shown["stale_since"] = (previous or {}).get("stale_since") or stale_at
+        self._kept = {LIMITED: limit, FLOOR: self._lines.floor()}
+        shown |= self._kept
+        if stale is not None:
+            shown["stale_since"] = (previous or {}).get("stale_since") or stale[0]
+            shown["stale_why"] = stale[1]
         self._write(shown, previous)
         return found
 

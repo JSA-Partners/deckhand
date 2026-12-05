@@ -2,14 +2,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 
-from deckhand import budget, config, fleet, mirror, planning, policy, reading
-from deckhand.linear.client import LinearError, default_transport
+from deckhand import budget, config, fleet, git, mirror, planning, policy, reading, settings
+from deckhand.linear.client import LinearError, Unauthorized, default_transport
 from deckhand.policy import Policy
 from deckhand.reading import Reading
 from deckhand.step import Refusal
+from deckhand.steps.build import fetch_origin
 from deckhand.store import open as store_open
 from deckhand.store.open import Stores
 from deckhand.worker import problem
@@ -24,12 +25,13 @@ class Linked:
     reading: Reading | None
     at: float
     error: str
+    code: str = ""
     local: config.LocalConfig = field(default_factory=config.LocalConfig)
     policies: Mapping[Path, Policy] = field(default_factory=dict)
     problems: tuple[str, ...] = ()
     labels: Mapping[str, list[str]] = field(default_factory=dict)
     broken: Mapping[Path, str] = field(default_factory=dict)
-    contract: str = ""
+    contracts: Mapping[str, str] = field(default_factory=dict)
     configured: bool = True
 
 
@@ -44,7 +46,13 @@ class Kept:
             self.teams, self.labels, self.at = {}, {}, now
 
 
-def _configured(problems: list[str]) -> tuple[config.LocalConfig, dict[Path, Policy], dict[Path, str], bool]:
+def code_of(error: Exception) -> str:
+    return "unauthorized" if isinstance(error, Unauthorized) else "unreachable"
+
+
+def _configured(
+    problems: list[str], runner: git.Runner
+) -> tuple[config.LocalConfig, dict[Path, Policy], dict[Path, str], bool]:
     try:
         local, loaded = config.local(), True
     except Refusal as error:
@@ -56,7 +64,7 @@ def _configured(problems: list[str]) -> tuple[config.LocalConfig, dict[Path, Pol
     broken: dict[Path, str] = {}
     for label, clone in local.clones.items():
         try:
-            policies[clone] = Policy.load(clone)
+            policies[clone] = _refetched(clone, runner)
         except Refusal as error:
             broken[clone] = policy.described(error.rule, clone, label)
             problems.append(f"{broken[clone]}; its stories do not start")
@@ -64,37 +72,74 @@ def _configured(problems: list[str]) -> tuple[config.LocalConfig, dict[Path, Pol
     return local, policies, broken, loaded and bool(local.clones)
 
 
+# A merged fix to a refused policy shows on the next read, not only after a launch fetches.
+def _refetched(clone: Path, runner: git.Runner) -> Policy:
+    try:
+        return Policy.load(clone, runner)
+    except Refusal:
+        try:
+            fetch_origin(clone, runner)
+        except Refusal:
+            pass
+        return Policy.load(clone, runner)
+
+
 def link(
     team: str,
     fleet_now: Callable[[], fleet.Fleet],
     clock: Callable[[], float],
     stores: Callable[[], Stores] | None = None,
-    today: Callable[[], date] = date.today,
     kept: Kept | None = None,
+    runner: git.Runner = git.run,
 ) -> Linked:
     at, problems = clock(), []
     kept = kept if kept is not None else Kept()
     kept.refresh(at)
-    local, policies, broken, loaded = _configured(problems)
+    local, policies, broken, loaded = _configured(problems, runner)
     held = stores() if stores is not None else Stores(teams=kept.teams)
     read = fleet_now() or fleet.Fleet([], NO_FLEET)
     try:
-        found = reading.read(held("app"), lambda: held("person"), team, read, local, today())
-        teams = sorted({team, *(s["team"] for s in found.feature.stories)} if found.feature else {team})
+        found = reading.read(held("app"), lambda: held("person"), team, read, local, datetime.fromtimestamp(at, UTC))
+        shown = [f for f in [found.feature, *found.crewed] if f is not None]
+        teams = sorted({team, *(s["team"] for f in shown for s in f.stories)})
         for name in teams:
             if name not in kept.labels:
                 kept.labels[name] = held("app").repository_labels(name)
         labels = {name: kept.labels[name] for name in teams}
-        # Reads the Contract here, so the engine's mirrors never make a Linear read of their own.
-        held_contract = None
-        if found.feature is not None and mirror.needs_contract(found.feature):
-            held_contract = planning.document(held("app"), found.feature, "Contract")
+        policies = {clone: settings.policy(policy, found.settings) for clone, policy in policies.items()}
+        # Reads each Contract here, so the engine's mirrors never make a Linear read of their own.
+        app, me = held("app"), found.me
+        owned = {
+            f.project["id"]: f for f in shown if me is not None and mirror.needs_contract(f, me, app.attachments_of)
+        }
+        documents = {project: planning.document(app, f, "Contract") for project, f in owned.items()}
     except (LinearError, Refusal) as error:
         return Linked(
-            None, None, at, problem(error), local, policies, tuple(problems), broken=broken, configured=loaded
+            None,
+            None,
+            at,
+            problem(error),
+            code=code_of(error),
+            local=local,
+            policies=policies,
+            problems=tuple(problems),
+            broken=broken,
+            configured=loaded,
         )
-    contract = held_contract["url"] if held_contract else ""
-    return Linked(held, found, at, "", local, policies, tuple(problems), labels, broken, contract, loaded)
+    contracts = {project: document["url"] for project, document in documents.items() if document}
+    return Linked(
+        held,
+        found,
+        at,
+        error="",
+        local=local,
+        policies=policies,
+        problems=tuple(problems),
+        labels=labels,
+        broken=broken,
+        contracts=contracts,
+        configured=loaded,
+    )
 
 
 # The poller calls this on its timer, on a poke and on a wake alike, so the budget gates all three.
@@ -106,7 +151,8 @@ class Linker:
 
     def __call__(self) -> Linked:
         last = self._last
-        if last is not None and not budget.due(budget.current(), self._clock(), last.at):
+        now = self._clock()
+        if last is not None and not budget.due(budget.current(now), now, last.at):
             return last
         default_transport.revive()
         try:

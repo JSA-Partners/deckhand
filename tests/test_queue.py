@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from deckhand import (
+    approval,
     asks,
     chores,
+    claims,
+    close,
+    cuts,
+    deadline,
     features,
     fleet,
     gaps,
@@ -17,23 +24,31 @@ from deckhand import (
     queue,
     review,
     review_gaps,
+    sections,
+    settings,
     signoff,
     spikes,
+    stalls,
 )
 from deckhand.features import FEATURE_LABEL
 from deckhand.fleet import Fleet, Session
 from deckhand.ops import create_id
 from deckhand.policy import Policy
-from deckhand.records import HAND, Record, iso
+from deckhand.records import HAND, Record, content_hash, iso
+from deckhand.status import item_key
 from deckhand.store.fake import FakeStore
+from deckhand.store.state import HandRow
 from deckhand.summary import ChangeSummary, ToCheck
 from tests.test_chores import opened_next, released
-from tests.test_feature_approval import approve_everything, reapprove, setup
+from tests.test_clock import budgeted
+from tests.test_clock import started as clocked
+from tests.test_feature_approval import P1, approve_everything, approved_while_drafting, reapprove, setup
 from tests.test_implplan import manifest
+from tests.test_sections import sample
 from tests.test_step_after import CHORES
 from tests.test_step_build import repo, state
 from tests.test_step_review import raw
-from tests.test_step_signoff import ready, sign
+from tests.test_step_signoff import not_ready_options, ready, sign
 
 __all__ = ["repo", "state"]
 
@@ -75,7 +90,18 @@ def hand(ref: str, state: str, status: str | None, waiting_for: str | None = Non
 
 
 def summarized(store: FakeStore, story: str, head: str) -> None:
+    store.put_record(story, Record(implplan.PURPOSE, story, "plan1", "agent:implplan", manifest()))
+    store.put_record(story, review.round_record(story, "plan", review.RoundPlan(1, False, ""), "plan1", []))
+    store.put_record(story, review.round_record(story, "branch", review.RoundPlan(1, False, ""), head, [], head))
+    store.put_record(story, Record("checks", story, head, "agent:checks", {"head": head, "passed": True}))
     store.put_record(story, signoff.summary_record(story, head, SUMMARY))
+
+
+def p1_round(store: FakeStore, head: str) -> str:
+    found = review.parse_findings(json.dumps([raw(severity="P1", path="src/a.py")]))
+    round = review.round_record("s1", "branch", review.RoundPlan(2, True, head), f"{head}-p1", found, head)
+    store.put_record("s1", round)
+    return review.finding_id(found[0], "branch")
 
 
 def asked(store: FakeStore, story: str, text: str = "Which queue?") -> None:
@@ -126,10 +152,41 @@ def test_a_story_with_an_open_finding_item_shows_no_signoff_item():
     assert kinds(waiting(store)) == [("sign-off", 0, "ACME-1")]
 
 
-def test_the_signoff_item_needs_only_a_summary_at_head():
+def test_the_signoff_item_needs_a_summary_at_head_and_nothing_left_for_the_hand():
     store = alpha()
     store.put_record("s1", signoff.summary_record("s1", "c2", SUMMARY))
+    assert waiting(store) == []
+    summarized(store, "s1", "c2")
     assert kinds(waiting(store)) == [("sign-off", 0, "ACME-1")]
+
+
+def test_an_open_accepted_p1_holds_back_the_sign_off_item():
+    store = alpha()
+    summarized(store, "s1", "c2")
+    finding = p1_round(store, "c2")
+    store.put_record("s1", Record(review.DECISION, finding, "v1", "person:pat", {"answer": review.ACCEPT}))
+    assert waiting(store) == []
+
+
+def test_the_queue_and_the_pin_agree_on_an_open_accepted_p1(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    assert kinds(waiting(store, me=store.viewer()["id"])) == [("sign-off", 0, "ACME-1")]
+    finding = p1_round(store, "c2")
+    store.put_record("s1", Record(review.DECISION, finding, "v1", "person:pat", {"answer": review.ACCEPT}))
+    assert waiting(store, me=store.viewer()["id"]) == []
+    assert not_ready_options(store, repo, capsys) == [signoff.NOT_YET, signoff.BACK]
+
+
+def test_no_stalled_item_while_a_resumed_hand_runs_under_a_title_of_its_own():
+    store = alpha()
+    started(store, "s2")
+    titled = Session("07fc8010", "acme-2 plan", "07fc-uuid", "/w", "", "working", "busy", None)
+    row = HandRow("hand-ACME-2", "ACME-2", "s2", "story", "/w", "", "07fc8010", "07fc-uuid", None, 2)
+    read = fleet.claimed(Fleet([titled]), {row.name: row}, "")
+    found = queue.items(store, "ACME", features.open_feature(store, "ACME"), ME, read, lambda story: Policy("widgets"))
+    assert [i for i in found if i.kind == "stalled"] == []
 
 
 def test_question_and_stalled_rank_with_blocked_hands_in_build():
@@ -139,7 +196,7 @@ def test_question_and_stalled_rank_with_blocked_hands_in_build():
     blocked = hand("ACME-1", "blocked", "waiting", fleet.PERMISSION, iso(1795000999000))
     found = waiting(store, sessions=(blocked, hand("ACME-2", "failed", None)))
     assert kinds(found) == [("stalled", 2, "ACME-2"), ("question", 2, "ACME-1"), ("prompt", 2, "ACME-1")]
-    assert found[2].next == ["claude attach id-ACME-1"]
+    assert found[2].next == ["decide context prompt id-ACME-1"]
     assert found[1].next[0].startswith("decide context question ")
 
 
@@ -174,7 +231,26 @@ def test_planning_items_shown_to_everyone():
     [item] = waiting(store, me=OTHER)
     assert item.next == ["/deckhand:feature"]
     assert item.lines == ["ACME-1: the story map gives no tier; save the map again"]
-    assert item.at == ""
+    assert item.at == "2026-11-16T00:00:00Z"
+
+
+def plan_items(store: FakeStore, me: str) -> list[list[str]]:
+    return [i.lines for i in waiting(store, me=me) if i.kind == "planning"]
+
+
+def test_planning_items_reach_only_the_owner_and_reapproval_every_crew_member():
+    from tests.test_crew import joined
+
+    store = alpha(planning=True)
+    store.set_project_lead(P1, ME)
+    assert (len(plan_items(store, ME)), plan_items(store, OTHER)) == (1, [])
+    store = alpha()
+    store.set_project_lead(P1, ME)
+    joined(store, OTHER)
+    planning.save_section(store, features.open_feature(store, "ACME"), "Invariants", "Totals are positive.", False)
+    assert plan_items(store, ME) == plan_items(store, OTHER) == [[queue.REAPPROVE]]
+    planning.save_section(store, features.open_feature(store, "ACME"), "Contract", "POST /refunds.", False)
+    assert (len(plan_items(store, ME)), plan_items(store, OTHER)) == (1, [])
 
 
 def test_a_voided_approval_with_no_gap_asks_for_the_approval_again():
@@ -195,6 +271,51 @@ def test_a_released_feature_raises_no_planning_item():
     assert [i for i in found if i.kind == "planning"] == []
 
 
+@pytest.mark.parametrize("readable", [True, False])
+def test_a_closed_feature_whose_stories_are_archived_is_released_and_needs_nothing(readable: bool):
+    store = alpha()
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 20, tzinfo=UTC))
+    for story in ("s1", "s2"):
+        store.archive_issue(story)
+    if not readable:
+        store.archived_issues = lambda project: []
+    feature = features.current(store, "ACME")
+    assert feature is not None and feature.stories == []
+    assert features.phase(feature) is features.Phase.RELEASED
+    found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"))
+    assert [i for i in found if i.kind == "planning"] == []
+
+
+def test_a_started_feature_with_no_stories_yet_is_planning():
+    store = FakeStore(now=Clock())
+    settings.put(store, "ACME", settings.Settings())
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    clocked(store, "2026-11-16T00:00:00Z", P1)
+    budgeted(store, P1)
+    for name in planning.SECTIONS:
+        planning.save_section(store, features.open_feature(store, "ACME"), name, sample(name), False)
+    feature = features.current(store, "ACME")
+    assert feature is not None and features.phase(feature) is features.Phase.PLANNING
+    found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"))
+    assert "the feature has no stories" in [line for i in found if i.kind == "planning" for line in i.lines]
+
+
+def test_a_released_feature_raises_no_deadline_item():
+    store = alpha()
+    over = datetime(2026, 12, 1, tzinfo=UTC)
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"), now=over)
+    assert [i.kind for i in found if i.kind == deadline.KIND] == [deadline.KIND]
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    feature = features.current(store, "ACME")
+    found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"), now=over)
+    assert [i for i in found if i.kind == deadline.KIND] == []
+
+
 def test_second_signoff_shown_only_to_others(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
@@ -206,19 +327,79 @@ def test_second_signoff_shown_only_to_others(
     assert kinds(waiting(store, me=OTHER)) == []
 
 
-def test_void_is_not_a_signoff_item_until_new_summary():
+def test_a_second_signoff_reaches_only_crew_members_other_than_the_owner(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_crew import joined
+
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    store.set_project_lead(P1, ME)
+    assert kinds(waiting(store, me=OTHER, second=True)) == []
+    joined(store, OTHER)
+    assert kinds(waiting(store, me=OTHER, second=True)) == [("second-sign-off", 0, "ACME-1")]
+    assert kinds(waiting(store, second=True)) == []
+
+
+def test_a_bare_second_not_yet_asks_the_second_signer_for_words(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    held = signoff.signed(store.records("s1"), "s1")
+    assert held is not None
+    data = {"answer": signoff.NOT_YET, "by": OTHER}
+    store.put_record("s1", Record(signoff.SECOND, "s1", signoff.second_version(held), "person:s2", data))
+    [item] = waiting(store, me=OTHER, second=True)
+    assert (item.kind, item.rank, item.lines[1:], item.put_off) == (
+        signoff.SECOND,
+        queue.WORDS_RANK,
+        [signoff.WORDS],
+        True,
+    )
+
+
+def signed_at_c2(store: FakeStore, nonce: str = "n1") -> Record:
+    version = signoff.version("c2", SUMMARY)
+    data = {"answer": "Sign off", "nonce": nonce, "by": ME}
+    held = Record(signoff.KIND, "s1", version, review.PERSON + "s", data)
+    store.put_record("s1", held)
+    return held
+
+
+def checks_voided(store: FakeStore) -> None:
+    summarized(store, "s1", "c2")
+    held = signed_at_c2(store)
+    store.put_record("s1", signoff.void_record("s1", held, "checks failed: ci", signoff.CHECKS_FAILED))
+
+
+def test_a_checks_void_at_the_summarized_head_is_a_sign_off_item_again():
+    store = alpha()
+    checks_voided(store)
+    [item] = waiting(store)
+    line = "the sign-off at c2 is void: checks failed: ci; sign again once they pass, or send it back"
+    assert (item.kind, item.lines[1], item.next) == ("sign-off", line, ["/deckhand:signoff ACME-1"])
+
+
+def test_a_moved_head_void_offers_no_sign_off_at_the_old_head():
     store = alpha()
     summarized(store, "s1", "c2")
     [item] = waiting(store)
     assert (item.kind, item.next) == ("sign-off", ["/deckhand:signoff ACME-1"])
-    version = signoff.version("c2", SUMMARY)
-    held = Record(signoff.KIND, "s1", version, review.PERSON + "s", {"answer": "Sign off", "nonce": "n1", "by": ME})
-    store.put_record("s1", held)
+    held = signed_at_c2(store)
     assert waiting(store) == []
-    store.put_record("s1", signoff.void_record("s1", held, "the head moved"))
+    store.put_record("s1", signoff.void_record("s1", held, "head moved: the worktree is at c3", signoff.HEAD_MOVED))
     assert waiting(store) == []
     summarized(store, "s1", "c3")
     assert [(i.kind, i.lines[1]) for i in waiting(store)] == [("sign-off", "ready to sign off at c3")]
+
+
+def test_a_new_sign_off_after_a_checks_void_clears_the_item():
+    store = alpha()
+    checks_voided(store)
+    assert [i.kind for i in waiting(store)] == ["sign-off"]
+    signed_at_c2(store, nonce="n2")
+    assert waiting(store) == []
 
 
 def test_a_sandbox_request_on_a_hand_is_an_item_with_the_attach_command():
@@ -226,11 +407,11 @@ def test_a_sandbox_request_on_a_hand_is_an_item_with_the_attach_command():
     store.put_record("s1", gaps.record("s1", "PermissionRequest", "Bash", "npm ci", "not allowed"))
     asking = hand("ACME-1", "blocked", "waiting", "sandbox request", iso(1795000000500))
     [item] = waiting(store, sessions=(asking,))
-    assert (item.kind, item.next) == ("prompt", ["claude attach id-ACME-1"])
-    assert item.lines == ["ACME-1 Orders", "hand-ACME-1 waits on sandbox request"]
+    assert (item.kind, item.next) == ("prompt", ["decide context prompt id-ACME-1"])
+    assert item.lines == ["ACME-1 Orders", "hand-ACME-1 waits on sandbox request", "claude attach id-ACME-1"]
     idle = hand("ACME-1", "idle", "idle", "input needed", iso(1795000000500))
     [item] = waiting(store, sessions=(idle,))
-    assert item.lines[1:] == ["hand-ACME-1 waits on input needed"]
+    assert item.lines[1:] == ["hand-ACME-1 waits on input needed", "claude attach id-ACME-1"]
     assert waiting(store, sessions=(hand("ACME-1", "failed", None, "input needed"),)) == []
 
 
@@ -239,7 +420,7 @@ def test_input_needed_on_a_spike_is_an_item_too(state: Path):
     asking = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "idle", "idle", "input needed")
     found = [i for i in waiting(store, me=OTHER, sessions=(asking,)) if i.kind == "prompt"]
     assert [(i.ref, i.lines, i.next) for i in found] == [
-        (key, [f"{fleet.spike_name(key)} waits on input needed"], ["claude attach id-s"])
+        (key, [f"{fleet.spike_name(key)} waits on input needed", "claude attach id-s"], ["decide context prompt id-s"])
     ]
 
 
@@ -256,6 +437,7 @@ def spiked(state: Path) -> tuple[FakeStore, str, str]:
     project = create_id("ACME:Beta", "feature")
     store.create_project(project, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(project, "2026-11-16", "2026-11-23")
+    clocked(store, "2026-11-16T00:00:00Z", project)
     key = spikes.key(project, QUESTION)
     asked_spike(state, key)
     return store, project, key
@@ -265,14 +447,23 @@ def answer(store: FakeStore, project: str, key: str, title: str = "Spike: Does t
     store.put_document(spikes.answer_id(project, key), project, title, "Yes.")
 
 
-def test_spike_answer_is_planning_item_until_story_map(state: Path):
+def test_an_unread_spike_answer_outlives_the_story_map(state: Path):
     store, project, key = spiked(state)
     answer(store, project, key)
     found = [i for i in waiting(store, me=OTHER) if i.kind == "spike"]
     [doc] = store.project_documents(project)
-    assert [(i.rank, i.ref, i.at, i.next) for i in found] == [(3, key, doc["at"], [doc["url"]])]
+    assert [(i.rank, i.ref, i.at, i.next) for i in found] == [(2, key, doc["at"], [doc["url"], queue.FEATURE_SKILL])]
     store.create_issue("s9", "ACME", "Orders", "Outcome.", project, [])
-    assert [i for i in waiting(store, me=OTHER) if i.kind == "spike"] == []
+    assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
+
+
+def test_an_answer_stays_unread_after_its_spike_is_stopped(state: Path):
+    store, project, key = spiked(state)
+    answer(store, project, key)
+    stopped = Session("id-x", fleet.spike_name(key), "sid-x", "/w", "", "stopped", None, None)
+    assert [i.ref for i in waiting(store, me=OTHER, sessions=(stopped,)) if i.kind == "spike"] == [key]
+    store.create_issue("s9", "ACME", "Orders", "Outcome.", project, [])
+    assert [i.ref for i in waiting(store, me=OTHER, sessions=(stopped,)) if i.kind == "spike"] == [key]
 
 
 def test_renamed_spike_document_not_counted(state: Path):
@@ -286,12 +477,12 @@ def test_failed_spike_hand_is_stalled(state: Path):
     store, project, key = spiked(state)
     gone = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "failed", None, None)
     found = [i for i in waiting(store, me=OTHER, sessions=(gone,)) if i.kind == "stalled"]
-    assert [(i.rank, i.ref, i.next) for i in found] == [(4, key, ["claude attach id-s"])]
+    assert [(i.rank, i.ref, i.next) for i in found] == [(2, key, ["claude attach id-s"])]
     working = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "working", "busy", None)
     assert [i for i in waiting(store, sessions=(working,)) if i.kind == "stalled"] == []
     assert [i for i in waiting(store, sessions=(gone,), note="the fleet read failed") if i.kind == "stalled"] == []
     answer(store, project, key)
-    assert [i.kind for i in waiting(store, sessions=(gone,))] == ["planning", "spike"]
+    assert [i.kind for i in waiting(store, sessions=(gone,))] == ["spike", "planning"]
 
 
 def spike_items(store: FakeStore, session: Session, restarts: int, idle: frozenset[str] = frozenset(), **rest) -> list:
@@ -320,6 +511,21 @@ def test_a_blocked_idle_spike_after_its_nudge_gives_a_stalled_item(state: Path):
     assert spike_items(store, blocked, 1, frozenset({key})) == found
     answer(store, project, key)
     assert spike_items(store, blocked, 1, frozenset({key})) == []
+
+
+def test_a_dead_spike_with_a_failed_turn_and_a_spent_restart_reaches_the_person(state: Path):
+    store, project, key = spiked(state)
+    for status in ("failed", "stopped"):
+        dead = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), status, None, None)
+        found = [("stalled", key, [f"{dead.name} is {status} with no answer document"])]
+        assert spike_items(store, dead, 1, failures={key: 1}) == found
+
+
+def test_an_idle_spike_after_a_failed_turn_is_stalled_only_past_its_failure_nudges(state: Path):
+    store, project, key = spiked(state)
+    blocked = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "idle", None)
+    counts = [len(spike_items(store, blocked, 1, frozenset({key}), failures={key: n})) for n in (0, 1, 2, 3)]
+    assert counts == [1, 0, 0, 1]
 
 
 def test_spike_of_another_feature_never_shows(state: Path):
@@ -472,7 +678,7 @@ def test_prompt_shows_the_latest_gap():
     [gap] = [r for r in store.records("s1") if r.data.get("command") == "npm test"]
     blocked = hand("ACME-1", "blocked", "waiting", fleet.PERMISSION, iso(1795000000500))
     [item] = waiting(store, sessions=(blocked,))
-    assert (item.kind, item.at, item.lines[-1]) == ("prompt", gap.at, "Bash: npm test")
+    assert (item.kind, item.at, item.lines[-2]) == ("prompt", gap.at, "Bash: npm test")
 
 
 def test_spike_hand_on_a_prompt_is_shown(state: Path):
@@ -481,7 +687,7 @@ def test_spike_hand_on_a_prompt_is_shown(state: Path):
         "id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "waiting", fleet.PERMISSION
     )
     found = [i for i in waiting(store, me=OTHER, sessions=(blocked,)) if i.kind == "prompt"]
-    assert [(i.rank, i.ref, i.next) for i in found] == [(4, key, ["claude attach id-s"])]
+    assert [(i.rank, i.ref, i.next) for i in found] == [(2, key, ["decide context prompt id-s"])]
 
 
 def test_a_broken_clone_is_one_item_for_the_clones_its_stories_use(tmp_path: Path):
@@ -510,12 +716,14 @@ def test_two_broken_clones_of_one_folder_name_are_told_apart_by_their_label(tmp_
     widgets, gadgets = tmp_path / "a" / "app", tmp_path / "b" / "app"
     clones = {"widgets": widgets, "gadgets": gadgets}
     broken = {
-        path: policy.described(f"{path / policy.FILE}: file not found", path, label) for label, path in clones.items()
+        path: policy.described(f"{path / policy.FILE}: {policy.NOT_ON_ORIGIN}", path, label)
+        for label, path in clones.items()
     }
     found = queue.policy_items(feature, clones, broken)
+    merge = "merge the setup pull request"
     assert [(i.ref, i.title, i.lines[0]) for i in found] == [
-        ("gadgets", "clone gadgets", ".claude/deckhand.toml is missing in clone gadgets"),
-        ("widgets", "clone widgets", ".claude/deckhand.toml is missing in clone widgets"),
+        ("gadgets", "clone gadgets", f"{policy.FILE} is not on origin's default branch of clone gadgets; {merge}"),
+        ("widgets", "clone widgets", f"{policy.FILE} is not on origin's default branch of clone widgets; {merge}"),
     ]
 
 
@@ -546,14 +754,51 @@ def test_one_feature_finding_makes_one_queue_item_across_stories():
     assert (item.ref, item.next) == ("Alpha", [f"decide context finding {project} --finding {finding['id']}"])
 
 
-def test_a_spike_item_drops_once_facts_is_saved_after_the_answer(state: Path):
+def facts(*spiked: str, folded: bool = False) -> str:
+    verified = "Its spike found order kept per partition." if folded else None
+    named = [{"fact": "The queue keeps order.", "verified_by": verified, "spike": key} for key in spiked]
+    plain = {"fact": "Orders exist.", "verified_by": "Read orders.py.", "spike": None}
+    return sections.render("Facts", {"facts": [plain, *named]})
+
+
+def save_facts(store: FakeStore, feature: features.Feature, held: dict) -> None:
+    body = sections.render("Facts", sections.stamped(store, feature, held))
+    planning.save_section(store, feature, "Facts", body, False)
+
+
+def test_a_spike_item_drops_once_facts_names_it_after_the_answer(state: Path):
     store, project, key = spiked(state)
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    planning.save_section(store, feature, "Facts", "Before the answer.", False)
+    planning.save_section(store, feature, "Facts", facts(key), False)
     answer(store, project, key)
     assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
-    planning.save_section(store, feature, "Facts", "Folded in.", False)
+    [item] = [i for i in waiting(store, me=OTHER) if i.kind == "spike"]
+    [doc] = [d for d in store.project_documents(project) if d["id"] == spikes.answer_id(project, key)]
+    assert item.next == [doc["url"], queue.FEATURE_SKILL]
+    save_facts(store, feature, sections.data(facts(key, folded=True)))
+    assert [i for i in waiting(store, me=OTHER) if i.kind == "spike"] == []
+
+
+def test_facts_saved_after_the_answer_without_its_key_leave_it_unread(state: Path):
+    store, project, key = spiked(state)
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    answer(store, project, key)
+    planning.save_section(store, feature, "Facts", facts(), False)
+    store.create_issue("s9", "ACME", "Orders", "Outcome.", project, [])
+    assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
+
+
+def test_an_answer_that_lands_after_its_fact_was_verified_stays_until_facts_is_saved_again(state: Path):
+    store, project, key = spiked(state)
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    planning.save_section(store, feature, "Facts", facts(key, folded=True), False)
+    answer(store, project, key)
+    assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
+    held = sections.data(planning.section(store, feature, "Facts"))
+    save_facts(store, feature, held)
     assert [i for i in waiting(store, me=OTHER) if i.kind == "spike"] == []
 
 
@@ -561,7 +806,7 @@ def capped_rounds(store: FakeStore) -> list[Record]:
     feature = features.open_feature(store, "ACME")
     project = feature.project["id"]
     p1 = review.parse_findings(json.dumps([raw(severity="P1")]))
-    current = features.content_hash(features.review_text(store, feature))
+    current = content_hash(approval.review_text(store, feature))
     rounds = []
     for n in (1, 2, 3):
         plan = review.RoundPlan(n, n > 1, f"h{n - 1}" if n > 1 else "")
@@ -610,7 +855,7 @@ def test_a_capped_feature_leaves_no_planning_line():
 def proposed_p1(store: FakeStore) -> None:
     feature = features.open_feature(store, "ACME")
     project = feature.project["id"]
-    current = features.content_hash(features.review_text(store, feature))
+    current = content_hash(approval.review_text(store, feature))
     p1 = review.parse_findings(json.dumps([raw(severity="P1", changes_delivery=True)]))
     round = review.round_record(project, "feature", review.RoundPlan(1, False, ""), current, p1)
     for story in ("s1", "s2"):
@@ -630,3 +875,148 @@ def test_rewording_the_person_text_does_not_change_which_gap_is_dropped(monkeypa
     store = voided()
     proposed_p1(store)
     assert [i.kind for i in waiting(store)] == [review.DECISION]
+
+
+def test_a_draft_hands_question_leaves_the_queue_once_its_feature_no_longer_replans():
+    store = approved_while_drafting()
+    store.assign("s1", ME)
+    asked(store, "s1")
+    assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == []
+    store.relate("s1", "s2")
+    assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == [asks.ANSWER]
+
+
+def test_a_draft_hands_question_reaches_its_owner_though_the_draft_claim_left_the_story_unassigned():
+    store = approved_while_drafting()
+    claims.claim(store, store.issue("s1"), ME, ME, "acme-1-orders", queue.DRAFT_HAND, 1)
+    asked(store, "s1")
+    store.relate("s1", "s2")
+    assert store.issue("s1")["assignee"] is None
+    assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == [asks.ANSWER]
+    assert [i.kind for i in waiting(store, "viewer-2") if i.ref == "ACME-1"] == []
+
+
+def test_a_reshaped_story_starts_fresh_after_approval():
+    def record(kind: str, at: str) -> Record:
+        return Record(kind, "s1", at, HAND, {"kind": queue.STORY_HAND}, at=at)
+
+    old = record(asks.HAND_START, "2026-11-20T00:00:00.000Z")
+    moved = record(cuts.RESHAPED, "2026-11-21T00:00:00.000Z")
+    fresh = record(asks.HAND_START, "2026-11-22T00:00:00.000Z")
+    assert queue.last_start([old]) == old
+    assert queue.last_start([old, moved]) is None
+    assert queue.last_start([old, moved, fresh], queue.STORY_HAND) == fresh
+
+
+def test_a_model_revised_before_the_sign_off_holds_the_sign_off_item(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_stalls import revised
+
+    store = ready(tmp_path, repo, state, capsys)
+    assert [i.kind for i in waiting(store)] == [signoff.KIND]
+    revised(store)
+    assert signoff.KIND not in [i.kind for i in waiting(store)]
+
+
+def test_the_approved_models_are_read_only_for_a_sign_off_to_offer(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    from deckhand import proof
+
+    reads: list[str] = []
+    real = proof.approved
+    monkeypatch.setattr(
+        proof, "approved", lambda store, feature, story: reads.append(story["id"]) or real(store, feature, story)
+    )
+    store = alpha()
+    started(store, "s1")
+    assert [i.kind for i in waiting(store)] == [stalls.STALLED] and reads == []
+    store = ready(tmp_path, repo, state, capsys)
+    assert [i.kind for i in waiting(store)] == [signoff.KIND]
+    assert reads == ["s1"]
+
+
+def test_a_bare_not_yet_waits_below_every_other_item(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys, signoff.NOT_YET)
+    store.assign("s2", ME)
+    asked(store, "s2")
+    feature = features.open_feature(store, "ACME")
+    broken = {Path("/w"): "the policy file is missing"}
+    found = queue.ranked([*waiting(store), *queue.policy_items(feature, {"widgets": Path("/w")}, broken)])
+    assert kinds(found) == [("question", 2, "ACME-2"), ("policy", 5, "widgets"), ("sign-off", 6, "ACME-1")]
+    assert found[-1].lines[1:] == [signoff.WORDS]
+
+
+def test_a_spike_answer_comes_before_the_planning_item_it_feeds(state: Path):
+    store, project, key = spiked(state)
+    answer(store, project, key)
+    assert [(i.kind, i.ref) for i in waiting(store)][:2] == [("spike", key), ("planning", "Beta")]
+
+
+def test_an_early_linked_spike_stays_unread_through_an_unrelated_facts_save(state: Path):
+    store, project, key = spiked(state)
+    other = "Does the queue drop messages?"
+    second = spikes.key(project, other)
+    asked_spike(state, second, other)
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    planning.save_section(store, feature, "Facts", facts(key, second), False)
+    answer(store, project, key)
+    answer(store, project, second, "Spike: " + other)
+    extra = {"fact": "Refunds exist.", "verified_by": "Read refunds.py.", "spike": None}
+    held = sections.data(planning.section(store, feature, "Facts"))
+    save_facts(store, feature, {"facts": [*held["facts"], extra]})
+    assert sorted(i.ref for i in waiting(store, me=OTHER) if i.kind == "spike") == sorted([key, second])
+    held["facts"][2]["verified_by"] = "Its spike found nothing dropped."
+    save_facts(store, feature, held)
+    assert [i.ref for i in waiting(store, me=OTHER) if i.kind == "spike"] == [key]
+
+
+def test_a_cap_reached_again_after_a_rework_is_a_new_item():
+    store = alpha()
+    latest = rounds(store, "branch", raw(severity="P1"))
+    store.put_record("s1", Record("checks", "s1", "h6", "agent:checks", {"head": "h6", "passed": True}))
+    [first] = waiting(store)
+    data = {"answer": review.REWORK}
+    version = review.cap_version(latest)
+    store.put_record("s1", Record(review.CAP_DECISION, review.cap_subject(latest), version, review.PERSON + "s", data))
+    assert waiting(store) == []
+    found = review.parse_findings(json.dumps([raw(severity="P1")]))
+    for n in (4, 5, 6):
+        plan = review.RoundPlan(n, scoped=True, base_hash="")
+        store.put_record("s1", review.round_record("s1", "branch", plan, f"branch-hash{n}", found, f"h{n}"))
+    [second] = waiting(store)
+    assert second.lines == first.lines and item_key(second) != item_key(first)
+
+
+def test_a_second_prompt_on_one_session_after_a_clear_is_a_new_item():
+    store = alpha()
+    store.put_record("s1", gaps.record("s1", "PermissionRequest", "Bash", "npm test", "not allowed"))
+    blocked = hand("ACME-1", "blocked", "waiting", fleet.PERMISSION, iso(1795000000500))
+    [first] = waiting(store, sessions=(replace(blocked, since=iso(1795000100000)),))
+    [second] = waiting(store, sessions=(replace(blocked, since=iso(1795000200000)),))
+    assert first.lines == second.lines and item_key(first) != item_key(second)
+    assert second.at == iso(1795000200000)
+
+
+def POLICY(story: dict) -> Policy:
+    return Policy("widgets")
+
+
+def test_a_spike_that_waits_or_idles_again_is_a_new_item(state: Path):
+    store, project, key = spiked(state)
+    name = fleet.spike_name(key)
+    blocked = Session("id-s", name, "sid", "/w", iso(1795000000000), "blocked", "waiting", fleet.PERMISSION)
+    idle = Session("id-s", name, "sid", "/w", iso(1795000000000), "blocked", "idle", None)
+    for session, idled in ((blocked, frozenset()), (idle, frozenset({key}))):
+        found, feature = [], features.open_feature(store, "ACME")
+        for at in (1795000100000, 1795000200000):
+            read = Fleet([replace(session, since=iso(at))])
+            items = queue.items(store, "ACME", feature, OTHER, read, POLICY, restarts={key: 1}, idle=idled)
+            found += [i for i in items if i.kind in ("prompt", "stalled")]
+        first, second = found
+        assert first.lines == second.lines and item_key(first) != item_key(second)

@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from deckhand import asks, chores, claims, features, fleet, queue, spikes, stalls, startable, timebox, wakes
+from deckhand.actions import Action, Launch, Post, Resume, Stop
+from deckhand.features import Feature
+from deckhand.idle import UNSTARTED, began, over, unstarted
+from deckhand.launch import SPIKE
+from deckhand.records import HAND, Record, epoch
+from deckhand.store import Store
+from deckhand.store.state import HandRow
+
+if TYPE_CHECKING:
+    from deckhand.reconcile import _Tick
+
+
+def records_of(feature: Feature, story: dict) -> list[Record]:
+    return feature.records.get(story["id"], [])
+
+
+# A saved draft ends a draft hand's work, and so does a feature no longer replanning, since no draft can be saved.
+def finished(tick: _Tick, feature: Feature) -> list[Action]:
+    found = []
+    for story in feature.live:
+        name, records = fleet.hand_name(story["identifier"]), records_of(feature, story)
+        session, start = tick.alive(name), queue.last_start(records)
+        if session is None or start is None:
+            continue
+        drafting = start.data.get("kind") == queue.DRAFT_HAND
+        if not over(session, tick.facts.hands.get(name)) and not drafting:
+            continue
+        if (drafting and not features.replanning(feature)) or chores.finished(story, records, start):
+            found.append(tick.take(Stop(name, session.id, "finished"), slot=False))
+    return found
+
+
+# A saved answer ends a spike's work, so its session gives back the slot it holds.
+def answered(tick: _Tick) -> list[Action]:
+    found = []
+    for key in sorted(tick.facts.reading.answered if tick.facts.reading is not None else ()):
+        name = fleet.spike_name(key)
+        session = tick.alive(name)
+        if session is not None and name not in tick.acted:
+            found.append(tick.take(Stop(name, session.id, "answered"), slot=False))
+    return found
+
+
+# A hand that never starts its first turn is stopped, so it starts again once and then reaches the person.
+def never_started(tick: _Tick) -> list[Action]:
+    hung = unstarted(tick.sessions, tick.facts.hands, tick.facts.now, tick.facts.woke)
+    found = []
+    for name, short in sorted(hung.items()):
+        if name not in tick.acted:
+            found.append(tick.take(Stop(name, short, UNSTARTED), slot=False))
+    return found
+
+
+def answers(tick: _Tick, feature: Feature) -> list[Action]:
+    found: list[Action] = []
+    for story in feature.live:
+        held = claims.holds(story, records_of(feature, story), tick.me)
+        decisions = startable.wakes_due(feature, story) if held else []
+        if not decisions:
+            continue
+        due = decisions[-1]
+        version = str(due.data.get("nonce") or due.version)
+        wake = Record(asks.WAKE, story["id"], version, HAND, {"decision": due.kind})
+        body = wakes.body(story, decisions, records_of(feature, story))
+        name = fleet.hand_name(story["identifier"])
+        found.append(Post(name, f"wake:{story['id']}:{version}", due.kind, body, story["id"], wake))
+    return found
+
+
+FAILURE_NUDGES = 2
+
+
+def failed_turn(failures: int) -> bool:
+    return 0 < failures <= FAILURE_NUDGES
+
+
+# A failed turn's nudge and the person's Restart keep the one restart; any other idle nudge spends it.
+def nudges(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
+    found: list[Action] = []
+    for story in feature.live if tick.facts.readable else []:
+        name, records = fleet.hand_name(story["identifier"]), records_of(feature, story)
+        row, session = tick.facts.hands.get(name), tick.alive(name)
+        if name not in tick.facts.idle or row is None or not row.turn_ended or session is None:
+            continue
+        launch = startable.launch_of(startable.kind(feature, story))
+        known = startable.clone_of(story, tick.facts.clones) in tick.facts.policies
+        second = known and queue.second_due(store, feature, story, tick.policy_for) is not None
+        if not claims.holds(story, records, tick.me):
+            continue
+        approved = queue.approved_of(store, feature, story)
+        if not stalls.stalled(story, records, session, launch, second, idle=True, approved=approved):
+            continue
+        key = f"nudge:{story['id']}:{row.turn_ended}"
+        if failed_turn(row.turn_failures):
+            found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], None))
+        elif stalls.auto_restart(records, launch, row.restarts):
+            start = asks.hand_start(story, records, launch)
+            found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start, restart=True))
+        elif not features.done(story) and stalls.stall_answer(records, launch) == stalls.RESTART:
+            start = asks.hand_start(story, records, launch)
+            found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start))
+        elif features.done(story) or stalls.stall_answer(records, launch) is not None:
+            found.append(tick.take(Stop(name, session.id, "idle"), slot=False))
+    return found
+
+
+def approvals(tick: _Tick, feature: Feature) -> list[Action]:
+    found: list[Action] = []
+    for story in feature.live:
+        name, records = fleet.hand_name(story["identifier"]), records_of(feature, story)
+        key, row = wakes.approval_due(feature, story), tick.facts.hands.get(name)
+        if key is None or feature.approval is None or row is None or row.kind != queue.STORY_HAND:
+            continue
+        if claims.holds(story, records, tick.me) and key not in tick.facts.posted:
+            body = wakes.approval_body(story, feature.approval)
+            found.append(Post(name, key, wakes.APPROVAL, body, story["id"], None))
+    return found
+
+
+def sync(tick: _Tick, feature: Feature) -> list[Action]:
+    found: list[Action] = []
+    for done in feature.live:
+        if not features.done(done) or not done.get("completed_at"):
+            continue
+        labels = set(tick.facts.labels.get(done["team"], [])) & set(done["labels"])
+        for other in feature.live:
+            if features.done(other) or not labels & set(other["labels"]):
+                continue
+            name = fleet.hand_name(other["identifier"])
+            row, key = tick.facts.hands.get(name), f"sync:{done['id']}:{name}"
+            if row is None or row.kind != queue.STORY_HAND or epoch(row.wanted) >= epoch(done["completed_at"]):
+                continue
+            if key not in tick.facts.posted:
+                found.append(Post(name, key, wakes.SYNC, wakes.sync_body(done), other["id"], None))
+    return found
+
+
+# A turn the person interrupts at a native prompt runs no Stop hook, so the person's Done wakes it once it clears.
+def prompted(tick: _Tick) -> list[Action]:
+    found: list[Action] = []
+    for key, answer in sorted(tick.facts.prompted.items()):
+        name, posted = key.removeprefix(wakes.PROMPTED), f"{key}:{answer.get('at')}"
+        row, session = tick.facts.hands.get(name), tick.alive(name)
+        if row is None or session is None or session.waiting_for or posted in tick.facts.posted or name in tick.acted:
+            continue
+        if answer.get("short") == session.id:
+            found.append(Post(name, posted, wakes.NUDGE, wakes.nudge_body(), row.issue, None))
+    return found
+
+
+def wanted_spikes(tick: _Tick) -> list[Action]:
+    found = []
+    boxed = timebox.stopped(tick.facts.boxes)
+    for row in tick.facts.hands.values():
+        parents = Path(row.cwd).parents
+        if row.kind != SPIKE or row.short or len(parents) < 2 or tick.alive(row.name) is not None:
+            continue
+        if tick.free() and row.name not in tick.acted and row.ref not in boxed and not tick.backing_off(row.name):
+            restart = any(s.name == row.name for s in tick.sessions)
+            spike = Launch(row.name, row.ref, SPIKE, parents[1], None, tick.me, restart)
+            found.append(tick.take(spike, slot=True))
+    return found
+
+
+# A spike that died or idles with no answer gets one restart, and a failed turn a nudge that keeps it.
+def stalled_spikes(tick: _Tick, store: Store, feature: Feature | None) -> list[Action]:
+    asked, hands = tick.facts.asked, tick.facts.hands.values()
+    due = (r for r in hands if not r.restarts or failed_turn(r.turn_failures))
+    boxed = timebox.stopped(tick.facts.boxes)
+    rows = [r for r in due if r.kind == SPIKE and r.short and r.ref in asked and r.ref not in boxed]
+    if feature is None or feature.stories or not tick.facts.readable or not rows:
+        return []
+    project = feature.project["id"]
+    answered = {spikes.key_of(project, document) for document in spikes.answered(store, feature)}
+    found: list[Action] = []
+    for row in sorted(rows, key=lambda held: held.name):
+        if row.ref in answered or row.name in tick.acted:
+            continue
+        session = tick.alive(row.name)
+        if session is not None and row.name in tick.facts.idle and row.turn_ended:
+            key = f"nudge:{row.ref}:{row.turn_ended}"
+            restart = not failed_turn(row.turn_failures)
+            found.append(Post(row.name, key, wakes.NUDGE, wakes.nudge_body(), row.issue, None, restart=restart))
+        elif session is None and not row.restarts and tick.free() and not tick.backing_off(row.name):
+            found += [tick.take(action, slot=True) for action in _restarted_spike(tick, row)]
+    return found
+
+
+def _restarted_spike(tick: _Tick, row: HandRow) -> list[Launch | Resume]:
+    if row.session and tick.listed(row.session) and began(row):
+        return [Resume(row.name, row.session, row.cwd, wakes.nudge_body(), (), None, restart=True)]
+    parents = Path(row.cwd).parents
+    return [Launch(row.name, row.ref, SPIKE, parents[1], None, tick.me, restart=True)] if len(parents) > 1 else []

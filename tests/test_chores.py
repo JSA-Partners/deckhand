@@ -14,6 +14,7 @@ from deckhand.steps.decide import Decide
 from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from tests.conftest import CountingStore
+from tests.test_clock import started
 from tests.test_feature_approval import TEAM, approve_everything, setup
 from tests.test_implplan import manifest
 from tests.test_step_after import CHORES, statuses
@@ -42,6 +43,7 @@ def opened_next(store: FakeStore) -> str:
     beta = create_id("ACME:Beta", "feature")
     store.create_project(beta, "ACME", "Beta", "", [FEATURE_LABEL])
     store.set_project_dates(beta, "2026-11-23", "2026-11-30")
+    started(store, "2026-11-23T00:00:00Z", beta)
     store.create_issue("s3", "ACME", "Three", "Outcome.", beta, [])
     return beta
 
@@ -81,6 +83,7 @@ def test_elsewhere_loads_only_a_signed_feature_with_an_item_not_settled(
     gamma = create_id("ACME:Gamma", "feature")
     store.create_project(gamma, "ACME", "Gamma", "", [FEATURE_LABEL])
     store.set_project_dates(gamma, "2026-11-02", "2026-11-09")
+    started(store, "2026-11-02T00:00:00Z", gamma)
     store.create_issue("s4", "ACME", "Four", "Outcome.", gamma, [])
     store.put_record("s4", Record(implplan.PURPOSE, "s4", "p1", "agent:implplan", manifest(after_merge=CHORES)))
     store.set_issue_state("s4", "Done")
@@ -89,7 +92,7 @@ def test_elsewhere_loads_only_a_signed_feature_with_an_item_not_settled(
     found = chores.elsewhere(CachedStore(counting), "ACME", {"s3"})
     assert [f.project["id"] for f in found] == [alpha]
     assert chores.open_in(found[0])
-    assert [call[1] for call in counting.log if call[0] == "project_issues"] == [(alpha,)]
+    assert [call[0] for call in counting.log if call[0] == "project_issues"] == []
     assert [call[1] for call in counting.log if call[0] == "issues"] == [(["s1"],)]
     assert chores.elsewhere(CachedStore(counting), "ACME", {"s1", "s3"}) == []
     for n in (1, 2):
@@ -98,6 +101,28 @@ def test_elsewhere_loads_only_a_signed_feature_with_an_item_not_settled(
     assert chores.elsewhere(CachedStore(counting), "ACME", {"s3"}) == []
     assert {call[0] for call in counting.log} <= {"recorded", "records", "team_projects"}
     assert [f.project["id"] for f in chores.elsewhere(store, "ACME", {"s3"}, frozenset({"hand-ACME-1"}))] == [alpha]
+
+
+def test_chore_features_cost_no_request_of_their_own(counting_store: Callable[[FakeStore], CountingStore]):
+    store = released()
+    opened_next(store)
+    for name, story in (("Gamma", "s4"), ("Delta", "s5")):
+        id = create_id(f"ACME:{name}", "feature")
+        store.create_project(id, "ACME", name, "", [FEATURE_LABEL])
+        store.set_project_dates(id, "2026-11-02", "2026-11-09")
+        started(store, "2026-11-02T00:00:00Z", id)
+        store.create_issue(story, "ACME", name, "Outcome.", id, [])
+        store.put_record(story, Record(implplan.PURPOSE, story, "p1", "agent:implplan", manifest(after_merge=CHORES)))
+        store.set_issue_state(story, "Done")
+    store.put_record("s4", Record(signoff.KIND, "s4", "c1:digest", "person:sess", {"answer": "Sign off"}))
+    store.put_record("s5", Record(signoff.KIND, "s5", "c1:digest", "person:sess", {"answer": "Sign off"}))
+    counts = []
+    for seen in ({"s3", "s4", "s5"}, {"s3", "s5"}, {"s3"}):
+        counting = counting_store(store)
+        found = chores.elsewhere(CachedStore(counting), "ACME", seen)
+        assert [len(f.stories) for f in found] == [1] * len(found)
+        counts.append((len(found), [call[0] for call in counting.log if call[0] in ("issues", "project_issues")]))
+    assert counts == [(1, ["issues"]), (2, ["issues"]), (3, ["issues"])]
 
 
 def test_a_long_chore_name_is_cut_at_a_word():
