@@ -7,6 +7,7 @@ from deckhand import (
     claims,
     crew,
     cuts,
+    drafts,
     features,
     fleet,
     git,
@@ -216,6 +217,21 @@ def _check_whole(feature: features.Feature, mapped: set[str]) -> None:
         )
 
 
+DROP_FIRST = "drop the draft first so the map's text applies, or change only its title"
+CUT_INSTEAD = "after approval a new story that cuts it carries the change, or change only its title"
+
+
+def _check_drafted(feature: features.Feature, entries: list[dict], ids: dict[str, str]) -> None:
+    refs = {s["id"]: s["identifier"] for s in feature.stories}
+    for entry in entries:
+        records = feature.records.get(ids[entry["key"]], [])
+        stub = next((r for r in records if r.kind == "stub"), None)
+        held = stub.data.get("description") if stub else None
+        if drafts.owns_text(records) and isinstance(held, str) and held != _description(entry):
+            then = DROP_FIRST if features.replanning(feature) else CUT_INSTEAD
+            raise Refusal(f"{refs[ids[entry['key']]]} took its draft, which is its description; {then}")
+
+
 def _feature(store: Store, team: str, me: str, project: str, cut: list[str]) -> features.Feature:
     if not cut:
         return crew.planned(store, team, me, project)
@@ -315,6 +331,7 @@ class Stories:
         ids = {e["key"]: mapkeys.story_id(feature, e["key"]) for e in entries}
         existing = {s["id"] for s in feature.stories}
         _check_whole(feature, set(ids.values()))
+        _check_drafted(feature, entries, ids)
         for entry in entries:
             id = ids[entry["key"]]
             if id not in existing:
@@ -330,7 +347,10 @@ class Stories:
                 )
         for entry in entries:
             id = ids[entry["key"]]
-            ops.ensure_issue_text(store, id, entry["title"], _description(entry))
+            if drafts.owns_text(feature.records.get(id, [])):
+                ops.ensure_issue_title(store, id, entry["title"])
+            else:
+                ops.ensure_issue_text(store, id, entry["title"], _description(entry))
             ops.ensure_labels(store, id, [entry["repository"]], known)
             for dep in entry["depends_on"]:
                 ops.ensure_relation(store, ids[dep], id)

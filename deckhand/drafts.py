@@ -13,6 +13,12 @@ def drafted(records: list[Record]) -> bool:
     return any(r.kind in (queue.DRAFT, *queue.TAKEN_KINDS) for r in records)
 
 
+# A taken draft is the story's description until a drop restores the story map's text.
+def owns_text(records: list[Record]) -> bool:
+    kinds = {r.kind for r in records}
+    return queue.TAKEN in kinds and queue.DROPPED_DRAFT not in kinds
+
+
 def untaken(records: list[Record]) -> Record | None:
     if any(r.kind in queue.TAKEN_KINDS for r in records):
         return None

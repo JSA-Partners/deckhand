@@ -9,12 +9,25 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, cuts, decisions, dialogs, features, ops, planning, settings, spikes, tiers, versions
+from deckhand import (
+    answers,
+    cuts,
+    decisions,
+    dialogs,
+    features,
+    ops,
+    planning,
+    settings,
+    spikes,
+    tiers,
+    versions,
+)
 from deckhand.features import FEATURE_LABEL
 from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
 from deckhand.records import Record
 from deckhand.step import Refusal
+from deckhand.steps.draft import Draft
 from deckhand.steps.feature import Feature
 from deckhand.steps.plan import Plan
 from deckhand.steps.stories import Stories
@@ -241,6 +254,74 @@ def test_map_changed_outcome_updates_the_description(tmp_path: Path):
         ("set_issue_text", story_id("api"), "Story api"),
         ("put_record", story_id("api"), "stub"),
     ]
+
+
+DRAFTED = "## Outcome\n\nOrders ship.\n\n## Examples\n\n* A paid order ships.\n\n## Out of scope\n\n* Refunds."
+TOLLS = [entry("log"), entry("toller", depends_on=["log"]), entry("chime")]
+
+
+def taken(store: FakeStore, tmp_path: Path) -> list[dict]:
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    planning.save_section(store, feature, "Contract", "Names: log, toller, chime.", False)
+    run(store, tmp_path, TOLLS)
+    path = tmp_path / "draft.md"
+    path.write_text(DRAFTED)
+    step = Draft(store)
+    for ref in ("ACME-1", "ACME-2", "ACME-3"):
+        step.apply([ref, "--file", str(path), *TEAM])
+        step.apply([ref, "take", *TEAM])
+    return [resave("ACME-1", "log"), resave("ACME-2", "toller", depends_on=["ACME-1"]), resave("ACME-3", "chime")]
+
+
+def resave(ref: str, key: str, **over: object) -> dict:
+    return entry(ref, title=f"Story {key}", outcome=f"Outcome of {key}.") | over
+
+
+def test_a_resave_with_a_new_title_keeps_a_taken_drafts_body(tmp_path: Path):
+    store = setup()
+    resaved = taken(store, tmp_path)
+    resaved[2] = resave("ACME-3", "chime", title="Chime rule file")
+    store.writes.clear()
+    run(store, tmp_path, resaved)
+    assert store.writes == [("set_issue_text", story_id("chime"), "Chime rule file", DRAFTED)]
+    for key in ("log", "toller", "chime"):
+        found = store.issue(story_id(key))
+        assert found is not None
+        assert found["description"] == DRAFTED
+    store.writes.clear()
+    run(store, tmp_path, resaved)
+    assert store.writes == []
+
+
+@pytest.mark.parametrize(
+    ("approved", "ending"),
+    [
+        (False, "drop the draft first so the map's text applies, or change only its title$"),
+        (True, "after approval a new story that cuts it carries the change, or change only its title$"),
+    ],
+)
+def test_a_map_change_to_a_story_whose_taken_draft_is_its_text_is_refused(tmp_path: Path, approved: bool, ending: str):
+    store = setup()
+    resaved = taken(store, tmp_path)
+    if approved:
+        approve(store, "log", "toller", "chime")
+    resaved[2] = resave("ACME-3", "chime", title="Chime rule file", unknowns=["the wording?"])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^ACME-3 took its draft, which is its description; " + ending):
+        run(store, tmp_path, resaved)
+    assert store.writes == []
+
+
+def test_a_changed_outcome_after_a_dropped_draft_rewrites_the_body(tmp_path: Path):
+    store = setup()
+    resaved = taken(store, tmp_path)
+    Draft(store).apply(["ACME-1", "drop", *TEAM])
+    resaved[0] = resave("ACME-1", "log", outcome="A better outcome.")
+    run(store, tmp_path, resaved)
+    found = store.issue(story_id("log"))
+    assert found is not None
+    assert found["description"] == "Outcome: A better outcome."
 
 
 def test_map_refuses_cycle(tmp_path: Path):

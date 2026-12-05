@@ -46,6 +46,12 @@ def ensure_issue_text(store: Store, issue: str, title: str, description: str) ->
     store.set_issue_text(issue, title, description)
 
 
+def ensure_issue_title(store: Store, issue: str, title: str) -> None:
+    found = store.issue(issue)
+    if found is not None and found["title"] != title:
+        store.set_issue_text(issue, title, found["description"] or "")
+
+
 # Linear stores markdown rewritten this way: no trailing newline, [ as \[, and _c_ as *c*.
 def as_stored(body: str) -> str:
     escaped = re.sub(r"(?<!\\)\[", r"\\[", body.rstrip("\n"))
