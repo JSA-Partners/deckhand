@@ -236,6 +236,9 @@ class LinearStore(Store):
     def project_queued(self, project: str) -> dict[tuple[str, str], int]:
         return self._cache.project_queued(project)
 
+    def queued_records(self, issue: str) -> list[Record]:
+        return self._cache.outbox(issue)
+
     def flush(self, home: Callable[[str], str | None]) -> list[str]:
         return self._snapshots.flush(home)
 

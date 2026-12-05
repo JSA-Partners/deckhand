@@ -312,6 +312,21 @@ class FakeGraphQL:
         return {"attachmentDelete": {"success": True}}
 
 
+class Rewriting(FakeGraphQL):
+    def _DocumentCreate(self, variables: dict[str, Any]) -> dict[str, Any]:
+        return super()._DocumentCreate(_rewritten(variables))
+
+    def _DocumentUpdate(self, variables: dict[str, Any]) -> dict[str, Any]:
+        return super()._DocumentUpdate(_rewritten(variables))
+
+
+# Linear rewrites markdown on the way in: it drops a trailing newline, escapes [ and turns _c_ into *c*.
+def _rewritten(variables: dict[str, Any]) -> dict[str, Any]:
+    fields = variables["input"]
+    content = re.sub(r"_(\w+)_", r"*\1*", fields["content"].rstrip("\n").replace("[", "\\["))
+    return variables | {"input": fields | {"content": content}}
+
+
 MUTATIONS = frozenset(
     name.removeprefix("_") for name in vars(FakeGraphQL) if name.endswith(("Create", "Update", "Delete"))
 )

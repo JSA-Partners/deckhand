@@ -138,7 +138,9 @@ def _closing(
         return []
     loaded = {primary.project["id"]: primary} if primary is not None else {}
     started = features.started_features(store, *asked)
-    projects = [p for p in close.closing(store, started, held) if p["lead"] in (None, me)]
+    # A tally Linear refused waits in the outbox, and the close it ends is not sent again while it waits.
+    queued = store.queued_records(settings.issue_id(asked[0]))
+    projects = [p for p in close.closing(store, started, [*held, *queued]) if p["lead"] in (None, me)]
     found = [loaded.get(p["id"]) or features.load(store, p) for p in projects]
     return [f for f in found if features.owner(f)[0] == me]
 

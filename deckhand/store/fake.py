@@ -246,6 +246,9 @@ class FakeStore(Store):
     def project_queued(self, project: str) -> dict[tuple[str, str], int]:
         return {}
 
+    def queued_records(self, issue: str) -> list[Record]:
+        return []
+
     def flush(self, home: Callable[[str], str | None]) -> list[str]:
         return []
 

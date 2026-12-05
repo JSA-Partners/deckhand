@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from typing import Any
 
@@ -45,12 +46,18 @@ def ensure_issue_text(store: Store, issue: str, title: str, description: str) ->
     store.set_issue_text(issue, title, description)
 
 
+# Linear stores markdown rewritten this way: no trailing newline, [ as \[, and _c_ as *c*.
+def as_stored(body: str) -> str:
+    escaped = re.sub(r"(?<!\\)\[", r"\\[", body.rstrip("\n"))
+    return re.sub(r"_([^_\s]+)_", r"*\1*", escaped)
+
+
 def ensure_document(
     store: Store, key: str, purpose: str, parent: str, title: str, body: str, project: bool = False
 ) -> str:
     id = create_id(key, purpose)
     found = store.document(id)
-    if found is None or found["title"] != title or found["body"] != body:
+    if found is None or found["title"] != title or as_stored(found["body"]) != as_stored(body):
         store.put_document(id, parent, title, body, project)
     return id
 

@@ -161,6 +161,12 @@ class SharedCache:
             (kind, subject): version for kind, subject, version in rows if shared.project_of(kind, subject) == project
         }
 
+    def outbox(self, issue: str) -> list[Record]:
+        with opened(self._path) as db:
+            rows = db.execute("SELECT body FROM outbox WHERE issue = ? ORDER BY seq", (issue,)).fetchall()
+        held = [json.loads(body) for (body,) in rows]
+        return [replace(Record.from_json(row["record"]), at=row["at"]) for row in held]
+
     def next_version(self, kind: str, subject: str) -> int:
         with opened(self._path) as db:
             return self._next(db, kind, subject)

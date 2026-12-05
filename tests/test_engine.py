@@ -151,6 +151,7 @@ LOCAL = (
     "archived_issues",
     "project_records",
     "project_queued",
+    "queued_records",
     "attachments_of",
 )
 

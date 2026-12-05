@@ -13,7 +13,10 @@ from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
 from deckhand.records import Record
 from deckhand.store.fake import FakeStore
+from deckhand.store.linear import LinearStore
 from tests.test_clock import started
+from tests.test_read_budget import Seeded
+from tests.test_shared import Flaky
 
 P1 = create_id("ACME:Alpha", "feature")
 ME = "viewer-1"
@@ -165,7 +168,7 @@ def test_a_link_that_fails_leaves_the_merge_due_so_the_next_check_links_it():
     with pytest.raises(LinearError):
         settled(down)
     expected = SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-one", CLONES["widgets"])
-    assert merged.checks([loaded(down)], ME, CLONES) == [expected]
+    assert merged.checks(down, [loaded(down)], ME, CLONES) == [expected]
 
 
 def test_find_asks_nothing_without_a_repository_or_once_a_merge_is_recorded():
@@ -182,18 +185,18 @@ def test_find_asks_nothing_without_a_repository_or_once_a_merge_is_recorded():
 
 def test_checks_names_only_my_signed_stories_linear_has_not_finished():
     store = alpha()
-    assert merged.checks([loaded(store)], ME, CLONES) == []
+    assert merged.checks(store, [loaded(store)], ME, CLONES) == []
     signed(store)
     expected = SettleMerge("merged:ACME-1", "s1", "ACME-1", "acme-1-one", CLONES["widgets"])
-    assert merged.checks([loaded(store)], ME, CLONES) == [expected]
-    assert merged.checks([loaded(store)], "viewer-2", CLONES) == []
+    assert merged.checks(store, [loaded(store)], ME, CLONES) == [expected]
+    assert merged.checks(store, [loaded(store)], "viewer-2", CLONES) == []
     signed(store, repo="")
-    assert merged.checks([loaded(store)], ME, {}) == []
+    assert merged.checks(store, [loaded(store)], ME, {}) == []
     signed(store)
     settled(store)
-    assert merged.checks([loaded(store)], ME, CLONES) == []
+    assert merged.checks(store, [loaded(store)], ME, CLONES) == []
     store.set_issue_state("s1", "In Review")
-    assert merged.checks([loaded(store)], ME, CLONES) == []
+    assert merged.checks(store, [loaded(store)], ME, CLONES) == []
 
 
 def test_linear_moving_a_merged_story_toward_done_keeps_it_merged():
@@ -225,14 +228,14 @@ def test_once_linear_reports_done_the_record_retires_and_a_reopen_reads_linear()
     signed(store)
     settled(store)
     store.set_issue_state("s1", "Shipped", "completed")
-    assert merged.checks([loaded(store)], ME, {}) == []
+    assert merged.checks(store, [loaded(store)], ME, {}) == []
     store.set_issue_state("s1", "Done")
-    retires = [a for a in merged.checks([loaded(store)], ME, {}) if isinstance(a, merged.RetireMerge)]
+    retires = [a for a in merged.checks(store, [loaded(store)], ME, {}) if isinstance(a, merged.RetireMerge)]
     for action in retires:
         merged.retire(store, store.issues([action.story])[0])
     store.set_issue_state("s1", "Backlog")
     assert features.done(first(store)) is False
-    assert merged.checks([loaded(store)], ME, {}) == []
+    assert merged.checks(store, [loaded(store)], ME, {}) == []
 
 
 def test_a_pull_request_at_the_signed_head_on_another_branch_does_not_count():
@@ -252,3 +255,21 @@ def test_a_custom_started_state_keeps_the_record_and_a_custom_unstarted_state_vo
     assert features.done(first(store)) is False
     store.set_issue_state("s1", "Inbox", "triage")
     assert features.done(first(store)) is False
+
+
+def test_a_refused_retire_costs_no_issues_read_per_pass_while_it_waits(tmp_path: Path):
+    fake = alpha()
+    signed(fake)
+    settled(fake)
+    fake.set_issue_state("s1", "Done")
+    client = Flaky(fake)
+    client.fail = [LinearError("INPUT_ERROR", "refused")] * 100
+    store = LinearStore(client, Seeded(fake, tmp_path / "a.db"), clock=client.clock)
+
+    def engine_pass() -> int:
+        for action in merged.checks(store, [loaded(fake)], ME, {}):
+            merged.retire(store, store.issues([action.story])[0])
+        store.flush(lambda _: None)
+        return client.names.count("Issues")
+
+    assert [engine_pass() for _ in range(4)] == [1, 1, 1, 1]

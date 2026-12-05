@@ -3,19 +3,25 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 from deckhand import close, cuts, features, learning, merged, reading, review, settings
 from deckhand.config import LocalConfig
 from deckhand.fleet import Fleet
+from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
 from deckhand.queue import Item
 from deckhand.records import HAND, Record
+from deckhand.retry import RETRY_AFTER
 from deckhand.store.fake import FakeStore
+from deckhand.store.linear import LinearStore
+from tests.fake_graphql import Rewriting
 from tests.test_chores import released
 from tests.test_feature_approval import P1
 from tests.test_queue import ME
-from tests.test_read_budget import Serve, engine_read, linear, queries
+from tests.test_read_budget import Seeded, Serve, engine_read, linear, queries
 from tests.test_reading import building
+from tests.test_shared import Flaky
 
 __all__ = ["linear"]
 
@@ -267,3 +273,52 @@ def test_write_puts_the_document_then_the_tally_once():
     store.writes.clear()
     close.write(store, "ACME", alpha(store), datetime(2026, 11, 21, tzinfo=UTC))
     assert store.writes == []
+
+
+class Refusing(Rewriting, Flaky):
+    pass
+
+
+def refused(tmp_path: Path) -> tuple[LinearStore, Refusing]:
+    fake = closed_feature()
+    fake.create_issue(SETTINGS, "ACME", "deckhand team settings", "", None, [])
+    client = Refusing(fake)
+    client.fail = [LinearError("INPUT_ERROR", "refused")] * 100
+    return LinearStore(client, Seeded(fake, tmp_path / "a.db"), clock=client.clock), client
+
+
+def engine_pass(store: LinearStore) -> list[str]:
+    found = reading.read(store, lambda: store, "ACME", Fleet(), LocalConfig(), NOW)
+    for feature in found.closing:
+        close.write(store, "ACME", feature, NOW)
+    store.flush(lambda _: None)
+    return [f.project["name"] for f in found.closing]
+
+
+def sent(client: Refusing, *names: str) -> list[str]:
+    return [name for name in client.names if name in names]
+
+
+DOCUMENT_WRITES = ("DocumentCreate", "DocumentUpdate")
+
+
+def test_a_refused_tally_sends_the_report_once_across_engine_passes(tmp_path: Path):
+    store, client = refused(tmp_path)
+    assert [engine_pass(store) for _ in range(4)] == [["Alpha"], [], [], []]
+    assert sent(client, *DOCUMENT_WRITES) == ["DocumentCreate"]
+
+
+def test_the_close_goes_quiet_once_the_refusals_end(tmp_path: Path):
+    store, client = refused(tmp_path)
+    engine_pass(store)
+    engine_pass(store)
+    client.fail.clear()
+    engine_pass(store)
+    client.clock.later(RETRY_AFTER * 4)
+    engine_pass(store)
+    landed = len(client.names)
+    assert [engine_pass(store) for _ in range(3)] == [[], [], []]
+    assert sent(client, *DOCUMENT_WRITES, "AttachmentCreate")[-1:] == ["AttachmentCreate"]
+    assert sent(client, *DOCUMENT_WRITES) == ["DocumentCreate"]
+    assert [n for n in client.names[landed:] if n in (*DOCUMENT_WRITES, "AttachmentCreate")] == []
+    assert [r.subject for r in store.records(SETTINGS) if r.kind == close.CLOSED] == [P1]

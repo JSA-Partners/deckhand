@@ -7,14 +7,14 @@ import pytest
 
 from deckhand.linear import queries
 from deckhand.linear.client import DuplicateId, LinearError
-from deckhand.ops import create_id, ensure_relation
+from deckhand.ops import create_id, ensure_document, ensure_relation
 from deckhand.records import Record
 from deckhand.ref import Ref
 from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
 from deckhand.store.linear import LinearStore
 from deckhand.store.local import LocalRecords
-from tests.fake_graphql import FakeGraphQL, team_id
+from tests.fake_graphql import FakeGraphQL, Rewriting, team_id
 
 UUID = "3f2b8c9e-7a41-4d55-9c1e-0a1b2c3d4e5f"
 TEAM_ID = "team-1"
@@ -1296,3 +1296,24 @@ def test_an_app_store_with_no_person_refuses_a_shared_record(tmp_path: Path) -> 
     with pytest.raises(Refusal, match="no person store is open"):
         store.put_record(UUID, shared_item())
     assert client.calls == [] and store.records(UUID) == []
+
+
+BODY = "# Report\n\nSee [the plan] and _this_.\n"
+
+
+def test_a_document_linear_rewrote_is_sent_again_only_after_an_edit(records: LocalRecords) -> None:
+    fake = FakeStore()
+    fake.create_project("p1", "ACME", "Alpha", "", [])
+    client = Rewriting(fake)
+    store = LinearStore(client, records)
+    for _ in range(3):
+        id = ensure_document(store, "p1", "report", "p1", "Report", BODY, project=True)
+    assert [n for n in client.names if n.startswith("Document")] == [
+        "Document",
+        "DocumentCreate",
+        "Document",
+        "Document",
+    ]
+    fake.put_document(id, "p1", "Report", "# Edited")
+    ensure_document(store, "p1", "report", "p1", "Report", BODY, project=True)
+    assert fake.document(id)["body"] == "# Report\n\nSee \\[the plan] and *this*."

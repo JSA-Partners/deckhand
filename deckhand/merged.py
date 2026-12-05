@@ -120,14 +120,19 @@ def _retiring(story: dict, records: list[Record], me: str) -> bool:
     return story["assignee"] == me and finished and held is not None and not held.data.get(RETIRED)
 
 
-def checks(held: list[features.Feature], me: str, clones: Mapping[str, Path]) -> list[SettleMerge | RetireMerge]:
+def checks(
+    store: Store, held: list[features.Feature], me: str, clones: Mapping[str, Path]
+) -> list[SettleMerge | RetireMerge]:
     from deckhand.startable import clone_of
     from deckhand.steps.build import branch_of
 
     found: list[SettleMerge | RetireMerge] = []
     for feature in held:
         for story in feature.live:
-            records, ref = feature.records.get(story["id"], []), story["identifier"]
+            # A merge record Linear refused waits in the outbox, and its check is not run again while it waits.
+            queued = [r for r in store.queued_records(story["id"]) if r.kind == KIND]
+            records = [*feature.records.get(story["id"], []), *queued]
+            ref = story["identifier"]
             branch, clone = branch_of(records, story) or story.get("branch_name"), clone_of(story, clones)
             if _retiring(story, records, me):
                 found.append(RetireMerge(f"retire:{ref}", story["id"], ref))

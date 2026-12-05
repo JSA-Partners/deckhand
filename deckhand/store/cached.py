@@ -48,7 +48,9 @@ WRITES = frozenset(
 )
 
 
-PASSES = frozenset({"assignee", "attachments_of", "archived_issues", "waiting", "project_records", "project_queued"})
+PASSES = frozenset(
+    {"assignee", "attachments_of", "archived_issues", "waiting", "project_records", "project_queued", "queued_records"}
+)
 
 
 class CachedStore(Store):
@@ -135,6 +137,9 @@ class CachedStore(Store):
 
     def project_queued(self, project: str) -> dict[tuple[str, str], int]:
         return self._inner.project_queued(project)
+
+    def queued_records(self, issue: str) -> list[Record]:
+        return self._inner.queued_records(issue)
 
     def flush(self, home: Callable[[str], str | None]) -> list[str]:
         return self._inner.flush(home)
