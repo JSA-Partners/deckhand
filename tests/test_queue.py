@@ -12,6 +12,7 @@ from deckhand import (
     asks,
     chores,
     claims,
+    close,
     cuts,
     deadline,
     features,
@@ -24,6 +25,7 @@ from deckhand import (
     review,
     review_gaps,
     sections,
+    settings,
     signoff,
     spikes,
     stalls,
@@ -38,9 +40,11 @@ from deckhand.store.fake import FakeStore
 from deckhand.store.state import HandRow
 from deckhand.summary import ChangeSummary, ToCheck
 from tests.test_chores import opened_next, released
+from tests.test_clock import budgeted
 from tests.test_clock import started as clocked
 from tests.test_feature_approval import P1, approve_everything, approved_while_drafting, reapprove, setup
 from tests.test_implplan import manifest
+from tests.test_sections import sample
 from tests.test_step_after import CHORES
 from tests.test_step_build import repo, state
 from tests.test_step_review import raw
@@ -265,6 +269,38 @@ def test_a_released_feature_raises_no_planning_item():
     assert feature is not None and features.phase(feature) is features.Phase.RELEASED
     found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"))
     assert [i for i in found if i.kind == "planning"] == []
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_a_closed_feature_whose_stories_are_archived_is_released_and_needs_nothing(readable: bool):
+    store = alpha()
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 20, tzinfo=UTC))
+    for story in ("s1", "s2"):
+        store.archive_issue(story)
+    if not readable:
+        store.archived_issues = lambda project: []
+    feature = features.current(store, "ACME")
+    assert feature is not None and feature.stories == []
+    assert features.phase(feature) is features.Phase.RELEASED
+    found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"))
+    assert [i for i in found if i.kind == "planning"] == []
+
+
+def test_a_started_feature_with_no_stories_yet_is_planning():
+    store = FakeStore(now=Clock())
+    settings.put(store, "ACME", settings.Settings())
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    clocked(store, "2026-11-16T00:00:00Z", P1)
+    budgeted(store, P1)
+    for name in planning.SECTIONS:
+        planning.save_section(store, features.open_feature(store, "ACME"), name, sample(name), False)
+    feature = features.current(store, "ACME")
+    assert feature is not None and features.phase(feature) is features.Phase.PLANNING
+    found = queue.items(store, "ACME", feature, ME, Fleet([], ""), lambda story: Policy("widgets"))
+    assert "the feature has no stories" in [line for i in found if i.kind == "planning" for line in i.lines]
 
 
 def test_a_released_feature_raises_no_deadline_item():

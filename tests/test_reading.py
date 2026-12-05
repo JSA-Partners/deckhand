@@ -366,6 +366,19 @@ def test_a_released_feature_has_no_budget():
     assert found.facts["feature"] == "Alpha" and found.facts["budget"] is None
 
 
+def test_a_closed_feature_whose_stories_linear_archived_reads_as_released():
+    store = building()
+    for story in ("s1", "s2"):
+        store.set_issue_state(story, "Done")
+    close.write(store, "ACME", features.of_project(store, "ACME", P1), datetime(2026, 11, 20, tzinfo=UTC))
+    for story in ("s1", "s2"):
+        store.archive_issue(story)
+    store.archived_issues = lambda project: []
+    found = reading.read(store, lambda: store, "ACME", Fleet([]), LOCAL, datetime(2026, 12, 1, tzinfo=UTC))
+    assert (found.facts["feature"], found.facts["budget"], found.facts["order"]) == ("Alpha", None, [])
+    assert [i for i in found.waiting if i.kind == "planning"] == []
+
+
 def test_team_records_cost_no_request(linear: Serve):
     released = building()
     for story in ("s1", "s2"):

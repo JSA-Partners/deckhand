@@ -35,6 +35,7 @@ class Feature:
     shared: dict[tuple[str, str], Record] = field(default_factory=dict)
     issues: frozenset[str] | None = None
     sections: dict[str, str] = field(default_factory=dict)
+    closed: bool = False
 
     @property
     def approval(self) -> Record | None:
@@ -62,7 +63,10 @@ def finished(story: dict) -> bool:
     return story["state"] in FINISHED or MERGED in story
 
 
+# A closed record outlives the stories Linear archives, so it alone decides a closed feature.
 def phase(feature: Feature) -> Phase:
+    if feature.closed:
+        return Phase.RELEASED
     if not feature.project["start_date"]:
         return Phase.PARKED
     stories = feature.stories
@@ -171,12 +175,12 @@ def finished_project(store: Store, project: dict) -> bool:
     return bool(stories) and all(finished(s) for s in stories)
 
 
-def load(store: Store, project: dict) -> Feature:
+def load(store: Store, project: dict, closed: bool = False) -> Feature:
     stories, records = read_stories(store, store.project_issues(project["id"]))
     archived = [id for id in store.archived_issues(project["id"]) if id not in records]
     held = feature_records([*records.values(), *(store.records(id) for id in archived)])
     records = {s["id"]: owned(s, records[s["id"]], held.get((APPROVAL, project["id"]))) for s in stories}
-    feature = Feature(project, stories, records, shared=held, issues=frozenset([*records, *archived]))
+    feature = Feature(project, stories, records, shared=held, issues=frozenset([*records, *archived]), closed=closed)
     if phase(feature) is not Phase.RELEASED:
         feature.version = versions.feature_version(store, feature)
         feature.sections = planning.digests(store, feature)
@@ -294,7 +298,7 @@ def released(store: Store, team: str, ids: Iterable[str], me: str | None) -> Fea
         return max(waiting, key=lambda f: (_last_merge(f), f.project["id"]))
     last = close.last_closed(store.records(settings.issue_id(team)), me)
     project = store.project(last) if last is not None else None
-    return load(store, project) if project is not None and is_feature(project) else None
+    return load(store, project, closed=True) if project is not None and is_feature(project) else None
 
 
 def _last_merge(feature: Feature) -> str:
