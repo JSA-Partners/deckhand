@@ -273,3 +273,14 @@ def test_a_refused_retire_costs_no_issues_read_per_pass_while_it_waits(tmp_path:
         return client.names.count("Issues")
 
     assert [engine_pass() for _ in range(4)] == [1, 1, 1, 1]
+
+
+def test_a_queued_sign_off_starts_no_merge_check(tmp_path: Path):
+    fake = alpha()
+    fake.put_record("s1", Record("worktree", "s1", "1", "agent:build", {"branch": "acme-1-one"}))
+    client = Flaky(fake)
+    client.fail = [LinearError("INPUT_ERROR", "refused")]
+    store = LinearStore(client, Seeded(fake, tmp_path / "a.db"), clock=client.clock)
+    store.put_record("s1", Record("sign-off", "s1", "c2:v", "person:s", SIGNED))
+    assert [r.kind for r in store.queued_records("s1")] == ["sign-off"]
+    assert merged.checks(store, [loaded(fake)], ME, CLONES) == []
