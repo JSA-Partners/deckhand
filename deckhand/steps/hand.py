@@ -88,11 +88,11 @@ class Hand:
             raise Refusal(
                 f"{features.describe(feature.project)} already has stories; a spike runs before the story map"
             )
-        clone = config.local().clones.get(label)
+        clones = config.local().clones
+        clone = clones.get(label)
         if clone is None:
-            raise Refusal(
-                f"no clone for {label or 'a repository'} in {config.config_dir() / config.FILE}; pass --repository"
-            )
+            where, labels = config.config_dir() / config.FILE, ", ".join(sorted(clones)) or "none"
+            raise Refusal(f"no clone for {label or 'a repository'} in {where}; pass --repository with one of: {labels}")
         Policy.load(clone, self._runner)
         read = self._fleet()
         key = spikes.key(feature.project["id"], question)
