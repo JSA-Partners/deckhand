@@ -224,13 +224,17 @@ def test_pending_edited_after_the_answer_is_refused(tmp_path: Path, changes: dic
     assert store.writes == []
 
 
+def test_the_approval_question_leaves_the_stories_to_its_story_map():
+    shown = decisions.Pin("p1", "v1", ["u1"], label="Alpha", story_labels=["ACME-1 Orders"], screens="6. story map")
+    question = decisions.make_question("feature-approval", shown)
+    assert re.fullmatch(r"6\. story map\n\nApprove the feature Alpha\? \[[0-9a-f]{12}\]", question.text)
+
+
 def test_question_text_states_story_labels_not_ids():
     shown = decisions.Pin("p1", "v1", ["u1", "u2"], label="Alpha", story_labels=["ACME-1 Orders", "ACME-2 Receipts"])
-    question = decisions.make_question("feature-approval", shown)
-    assert re.fullmatch(
-        r"Approve the feature Alpha \(stories ACME-1 Orders, ACME-2 Receipts\)\? \[[0-9a-f]{12}\]", question.text
-    )
-    assert decisions.make_question("feature-approval", replace(shown, version="v2")).text != question.text
+    question = decisions.make_question("crew-join", shown)
+    assert re.fullmatch(r"Join Alpha \(stories ACME-1 Orders, ACME-2 Receipts\)\? \[[0-9a-f]{12}\]", question.text)
+    assert decisions.make_question("crew-join", replace(shown, version="v2")).text != question.text
     assert not any(id in question.text for id in ("p1", "u1", "u2"))
     assert question.text.isascii()
     assert (

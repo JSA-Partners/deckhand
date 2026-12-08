@@ -321,7 +321,7 @@ def test_questions_show_identifiers_titles_and_the_feature_name(state: Path, cap
     store = approved_ready()
     Decide(store).context(["feature-approval", P1, *TEAM, "--json"])
     text = json.loads(capsys.readouterr().out)["tool_input"]["questions"][0]["question"]
-    assert "Alpha" in text and "ACME-1 Orders, ACME-2 Receipts" in text
+    assert "Alpha" in text and "  ACME-1 Orders: " in text and "  ACME-2 Receipts: " in text
     assert P1 not in text and "s1" not in text
     Decide(algorithm(store, "s2")).context(["lean", "ACME-2", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)["tool_input"]["questions"][0]
