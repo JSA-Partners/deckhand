@@ -47,6 +47,18 @@ def test_approval_screen_holds_every_part():
     )
 
 
+def test_the_summary_links_the_contract_and_folds_each_part():
+    store = setup()
+    planning.save_section(store, load(store), "Contract", "\n".join(f"Rule {n}." for n in range(1, 13)), False)
+    store.relate("s1", "s2")
+    found = approval.summary(store, load(store)).splitlines()
+    url = planning.document(store, load(store), "Contract")["url"]
+    assert found[:2] == [f"plan: {url}", "1. contract"]
+    assert found[2:10] == [*(f"  Rule {n}." for n in range(1, 8)), "  and 5 more"]
+    assert found[-3:] == ["6. story map", "  ACME-1 Orders", "  ACME-2 Receipts, depends on ACME-1"]
+    assert "4. pre-mortem" in found and "  1. the queue drops a message" in found
+
+
 def test_an_item_with_no_draft_reads_not_decided_alone():
     assert approval.item_answer([], "Greeting wording", "") == "(not decided)"
     assert approval.item_answer([], "Greeting wording", "Yes") == "Yes (not decided)"

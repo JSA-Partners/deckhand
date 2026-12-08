@@ -9,6 +9,7 @@ from pathlib import Path
 
 from deckhand import (
     answers,
+    approval,
     chores,
     claims,
     clock,
@@ -186,6 +187,8 @@ class Decide(StoryStep):
         )
         if at is not None:
             pin = replace(pin, screens=Signoff(runner=self._runner).screens(at, kind))
+        if kind == features.APPROVAL:
+            pin = replace(pin, screens=approval.summary(store, feature))
         self._ask(kind, pin, parsed["json"], repo)
 
     def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:

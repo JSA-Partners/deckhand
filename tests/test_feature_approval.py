@@ -382,6 +382,10 @@ def test_feature_approval_through_the_dialog_reaches_building(state: Path, capsy
     )
     step.apply([shown["nonce"], *TEAM])
     assert features.phase(load(store)) is Phase.BUILDING
+    contract = planning.document(store, load(store), "Contract")
+    assert contract is not None
+    assert asked["question"].startswith(f"plan: {contract['url']}\n1. contract\n")
+    assert "\n6. story map\n  ACME-1 Orders\n  ACME-2 Receipts\n\nApprove the feature Alpha" in asked["question"]
 
 
 def test_a_changed_draft_is_asked_again():

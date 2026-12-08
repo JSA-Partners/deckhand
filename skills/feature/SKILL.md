@@ -48,4 +48,4 @@ scores the list; save it with
 finding with
 `deckhand decide context finding PROJECT --finding ID`, the cap with
 `deckhand decide context review-cap PROJECT --stage feature`. Once no gap remains, and again
-after revising for a Change, show `deckhand plan context approval` and decide feature-approval.
+after revising for a Change, decide feature-approval; its question carries the plan.
