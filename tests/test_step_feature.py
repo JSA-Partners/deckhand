@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import clock, git, launch, planning, settings
+from deckhand import clock, cuts, features, git, launch, planning, settings
 from deckhand.features import FEATURE_LABEL
 from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
@@ -509,6 +509,84 @@ def test_new_and_pick_take_no_weeks(action: list[str]):
     with pytest.raises(Refusal, match="unknown argument --weeks"):
         step(store).apply([*action, *TEAM, "--weeks", "1"])
     assert store.writes == []
+
+
+def opened(store: FakeStore) -> None:
+    configured()
+    Feature(store, lambda: NOW - timedelta(days=7), Git()).apply(["new", *TEAM, "--name", "Alpha"])
+
+
+def canceled(store: FakeStore) -> None:
+    store.create_issue("s1", "ACME", "t", "", P1, [])
+    store.cancel_issue("s1")
+    cuts.retire(store, "ACME", features.load(store, store.project(P1) or {}))
+
+
+def cut(store: FakeStore) -> None:
+    store.create_issue("s1", "ACME", "t", "", P1, [])
+    cuts.cut(store, "ACME", features.load(store, store.project(P1) or {}), "withdrawn", "viewer-1", "n1")
+
+
+def emptied(store: FakeStore) -> None:
+    cuts.retire(store, "ACME", features.load(store, store.project(P1) or {}))
+
+
+def released(store: FakeStore) -> None:
+    store.create_issue("s1", "ACME", "t", "", P1, [])
+    store.set_issue_state("s1", "Done")
+
+
+ENDINGS = [canceled, cut, emptied, released]
+
+
+@pytest.mark.parametrize("park", [[], ["--park"]])
+@pytest.mark.parametrize("ending", ENDINGS)
+def test_new_refuses_the_name_of_a_feature_that_already_ran(ending, park: list[str]):
+    store = FakeStore()
+    opened(store)
+    ending(store)
+    store.writes.clear()
+    with pytest.raises(Refusal, match="a feature named Alpha already ran; choose another name"):
+        step(store).apply(["new", *TEAM, "--name", "Alpha", *park])
+    assert store.writes == []
+
+
+@pytest.mark.parametrize("ending", [canceled, cut, released])
+def test_pick_refuses_a_feature_that_already_ran(ending):
+    store = FakeStore()
+    opened(store)
+    ending(store)
+    store.set_project_labels(P1, [FEATURE_LABEL])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="a feature named Alpha already ran; choose another name"):
+        step(store).apply(["pick", *TEAM, "--project", P1])
+    assert store.writes == []
+
+
+def test_pick_refuses_a_parked_feature_with_an_approval():
+    store = FakeStore()
+    parked(store)
+    store.create_issue("s1", "ACME", "t", "", P1, [])
+    store.put_record("s1", Record("feature-approval", P1, "1", "person:s", {}))
+    store.writes.clear()
+    with pytest.raises(Refusal, match="a feature named Alpha already ran; choose another name"):
+        step(store).apply(["pick", *TEAM, "--project", P1])
+    assert store.writes == []
+
+
+def test_pick_starts_a_parked_feature_that_holds_a_drafted_story_again():
+    store = FakeStore()
+    parked(store)
+    step(store).apply(["pick", *TEAM, "--project", P1])
+    store.create_issue("s1", "ACME", "t", "", P1, [])
+    store.put_record("s1", Record("draft-taken", "s1", "1", "agent:engine", {}))
+    step(store).apply(["park", *TEAM, "--project", P1])
+    store.writes.clear()
+    step(store).apply(["pick", *TEAM, "--project", P1])
+    assert store.writes[-2:] == [
+        ("put_record", SETTINGS, "clock", P1),
+        ("set_project_dates", P1, "2026-11-20", "2026-11-27"),
+    ]
 
 
 def test_park_stops_the_clock():

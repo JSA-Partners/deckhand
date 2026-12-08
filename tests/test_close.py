@@ -77,7 +77,7 @@ def test_a_feature_whose_last_merge_linear_lags_on_closes_and_keeps_its_label():
     assert [f.project["id"] for f in found.closing] == [P1]
     close.write(store, "ACME", alpha(store), NOW)
     assert [r.subject for r in team_records(store) if r.kind == close.CLOSED] == [P1]
-    cuts.retire(store, alpha(store))
+    cuts.retire(store, "ACME", alpha(store))
     project = store.project(P1) or {}
     assert (project["labels"], project["start_date"]) == ([features.FEATURE_LABEL], "2026-11-16")
 

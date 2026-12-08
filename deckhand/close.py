@@ -197,7 +197,7 @@ def report(store: Store, team: str, feature: Feature, team_records: Iterable[Rec
 # A stale read can send the close again, so a feature already closed is left as it is.
 def write(store: Store, team: str, feature: Feature, now: datetime) -> None:
     if not any(features.done(s) for s in feature.live):
-        cuts.retire(store, feature)
+        cuts.retire(store, team, feature)
         return
     home, project = settings.issue_id(team), feature.project["id"]
     held = store.records(home)
