@@ -7,6 +7,7 @@ from deckhand.checks import KIND as CHECKS
 from deckhand.records import Record
 
 FOLD = 8
+NOTHING = "Nothing found."
 _ESCAPE = re.compile(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|.)")
 _RANK = {"P1": 0, "P2": 1}
 Part = tuple[list[str], list[str]]
@@ -20,7 +21,7 @@ def finding(item: dict, where: str = "") -> str:
 def folded(found: list[dict]) -> list[str]:
     sure = [f for f in found if f["confidence"] >= review.DOUBTFUL]
     doubtful = [f for f in found if f["confidence"] < review.DOUBTFUL]
-    lines = [finding(f) for f in sure] or (["Nothing found."] if not doubtful else [])
+    lines = [finding(f) for f in sure] or ([NOTHING] if not doubtful else [])
     return lines + (["doubtful:", *(finding(f) for f in doubtful)] if doubtful else [])
 
 
@@ -85,5 +86,5 @@ def fold(must: list[str], rest: list[str]) -> list[str]:
 def block(names: tuple[str, ...], parts: list[Part]) -> str:
     lines = []
     for n, (name, (must, rest)) in enumerate(zip(names, parts, strict=False), start=1):
-        lines += [f"{n} {name}", *(f"  {line}" for line in fold(must, rest))]
+        lines += [f"{n}. {name}", *(f"  {line}" for line in fold(must, rest))]
     return "\n".join(lines)

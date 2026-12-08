@@ -1305,6 +1305,17 @@ def test_the_tuicr_question_before_the_review_commit_is_built_refuses_and_writes
     assert not (answers.state_dir() / decisions.PENDING).exists()
 
 
+def test_a_clean_branch_round_says_nothing_found_under_its_numbered_screen(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    branch_round(store, n=2)
+    lines = asked_text(store, shell, repo, capsys, "tuicr").splitlines()
+    at = lines.index("3. findings")
+    assert lines[at + 1 : at + 3] == ["  branch round 2", "  Nothing found."]
+    assert lines[0] == "1. what changed"
+
+
 def test_a_long_screen_is_folded_in_the_tuicr_question(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
