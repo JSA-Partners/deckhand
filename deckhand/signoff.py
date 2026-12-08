@@ -13,6 +13,8 @@ from deckhand.summary import ChangeSummary, digest, parse_summary
 
 KIND = "sign-off"
 SIGN, NOT_YET, DONE, BACK, LATER = "Sign off", "Not yet", "Done", "Back", "Later"
+# The captain asks an item put off again only once the person writes, so every Later says so.
+AGAIN = "you are asked again after your next message"
 SUMMARY = "change-summary"
 VOID = "sign-off-void"
 TUICR = "tuicr-review"

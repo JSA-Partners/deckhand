@@ -75,6 +75,10 @@ def counts_on_every_view(status: dict) -> tuple[str, str, dict[str, int]]:
     quiet_line = brief.text(status, NOW, brief.UNICODE).split("\n\n")[-1]
     line = brief.line(status, NOW, brief.UNICODE)
     found = board.build(status, None, NOW, TODAY, brief.UNICODE)
+    end = brief.closing(status, NOW)
+    needs = {section.name: len(section.rows) for section in found.sections}["needs you"]
+    assert end.startswith(f"{needs} need") or not needs or brief.unknown(status)
+    assert ("nothing needs you" in line) == (end == "Nothing needs you.")
     return quiet_line, line, {section.name: len(section.rows) for section in found.sections}
 
 
@@ -109,6 +113,23 @@ def test_a_started_story_with_no_live_hand_reads_stopped():
         (standing.QUEUED, "ACME-19"),
         (standing.MERGED, "ACME-13"),
     ]
+
+
+def test_a_finished_draft_hand_leaves_its_story_queued_not_stopped():
+    stories = [
+        story("ACME-30", "Drafted", "Backlog", stage=stage("planning", 4), drafted=True, approved=False),
+        story("ACME-31", "Planned by its hand", stage=stage("planning", 4), drafted=False, approved=True),
+    ]
+    status = sample(items=[], stories=stories, hands=[])
+    hands = standing.live([session("x", "ACME-30", state="stopped", status=None), session("y", "ACME-31", "failed")])
+    assert kinds(status, hands) == [(standing.STOPPED, "ACME-31"), (standing.QUEUED, "ACME-30")]
+    rows = board.build(status, fleet.Fleet(list(hands_of(hands))), NOW, TODAY, brief.UNICODE).sections
+    queued = next(s for s in rows if s.name == standing.QUEUED).rows
+    assert [(r.ref, r.state) for r in queued] == [("ACME-30", "waits for approval")]
+
+
+def hands_of(hands: dict[str, standing.Hand]) -> list[fleet.Session]:
+    return [session(h.id, ref, state=h.state, status=None) for ref, h in hands.items()]
 
 
 def test_a_failed_spike_off_the_board_surfaces():
@@ -151,6 +172,15 @@ def test_a_teammates_story_with_a_hand_here_or_an_item_is_this_persons():
 def test_a_teammates_story_whose_hand_here_was_stopped_is_theirs():
     hands = standing.live([session("x", "ACME-20", state="stopped", status=None)])
     assert kinds(teammates(), hands)[0] == (standing.TEAM, "ACME-20")
+
+
+def test_a_put_off_item_still_needs_you_on_every_view():
+    put_off = item("k14", "sign-off", "ACME-14", "Print every greeting", 14, "next") | {"put_off": True}
+    status = sample(items=[put_off], hands=HANDS)
+    _, line, sections = counts_on_every_view(status)
+    assert line.startswith("● 1 needs you · sign-off ACME-14")
+    assert sections["needs you"] == 1
+    assert brief.closing(status, NOW) == "1 needs you: sign-off ACME-14."
 
 
 def test_a_stale_state_reads_stale_on_every_view():

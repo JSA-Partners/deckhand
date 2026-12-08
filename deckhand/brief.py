@@ -226,6 +226,20 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
     return "\n\n".join("\\" + block if block[:1] in MARKERS and block[1:2] == " " else block for block in blocks)
 
 
+# The captain ends its turn with this line, counted from the items the board and the status line count.
+def closing(status: dict, now: float) -> str:
+    items = standing.dicts(status, "items")
+    if unknown(status):
+        found = UNKNOWN
+    elif items:
+        named = ", ".join(f"{clean(standing.text(i, 'kind'))} {clean(standing.text(i, 'ref'))}" for i in items)
+        found = f"{len(items)} {'needs' if len(items) == 1 else 'need'} you: {named}"
+        found += f"; {floor(status)}" if floor(status) else ""
+    else:
+        found = floor(status) or nothing(elapsed(status["written_at"], now), bool(status.get("stale_since")))
+    return f"{found[:1].upper()}{found[1:]}."
+
+
 def colored(env: Mapping[str, str]) -> bool:
     return not env.get("NO_COLOR") and env.get("TERM") != "dumb"
 

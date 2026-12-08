@@ -260,10 +260,13 @@ def test_spike_refuses_a_question_a_title_cannot_hold(clone: Path, tmp_path: Pat
     assert not (answers.state_dir() / "spikes").exists()
 
 
-def test_spike_refuses_a_repository_without_a_clone(clone: Path, tmp_path: Path):
+@pytest.mark.parametrize(("given", "named"), [(["--repository", "gadgets"], "gadgets"), ([], "a repository")])
+def test_spike_refuses_a_repository_without_a_clone_and_names_the_labels(
+    clone: Path, tmp_path: Path, given: list[str], named: str
+):
     store, shell = empty_feature(), Shell()
-    with pytest.raises(Refusal, match="no clone for gadgets"):
-        hand(store, shell).apply(["spike", "--repository", "gadgets", "--file", question_file(tmp_path), *TEAM])
+    with pytest.raises(Refusal, match=f"no clone for {named} in .*; pass --repository with one of: widgets$"):
+        hand(store, shell).apply(["spike", *given, "--file", question_file(tmp_path), *TEAM])
     assert shell.launches() == []
     assert wanted() == {}
 

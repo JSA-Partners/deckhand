@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from deckhand import chores, clock, crew, cuts, features, ops, review, settings
+from deckhand import chores, clock, crew, cuts, features, ops, review, settings, signoff
 from deckhand.features import Feature, Phase
 from deckhand.records import Record, epoch
 from deckhand.step import Refusal
@@ -23,7 +23,7 @@ PURPOSE = "close-report"
 TITLE = "Close report"
 DONE, LATER = "Done", "Later"
 OPTIONS = [DONE, LATER]
-DESCRIPTIONS = ["the report is read", "nothing is recorded; you are asked again"]
+DESCRIPTIONS = ["the report is read", signoff.AGAIN]
 ASK = "Read the close report of"
 MAKE, NOT_NOW = chores.MAKE_STORY, "Not now"
 OFFER_OPTIONS = [MAKE, NOT_NOW]
@@ -315,7 +315,9 @@ def pin(team_records: Iterable[Record], team: str, feature: Feature, me: str) ->
         raise Refusal(f"{features.describe(feature.project)} has no close report yet")
     if me not in held.data.get("crew", []):
         raise Refusal(f"only the crew of {name} reads its close report")
-    return Pin(subject(project, me), held.version, [settings.issue_id(team)], "", name, [name])
+    url = str(held.data.get("url") or "")
+    link = f"report: {url}" if url else ""
+    return Pin(subject(project, me), held.version, [settings.issue_id(team)], "", name, [name], screens=link)
 
 
 def offer_pin(team_records: Iterable[Record], team: str, found: str) -> Pin:

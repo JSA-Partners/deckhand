@@ -150,7 +150,8 @@ class Signoff(StoryStep):
 
     def _finding_parts(self, at: Located) -> screens.Part:
         last = _last_branch(at.records, at.story["id"])
-        heading = [f"branch round {last['n']}"] if last else ["the branch review has not run"]
+        clean = [] if last.get("findings") else [screens.NOTHING]
+        heading = [f"branch round {last['n']}", *clean] if last else ["the branch review has not run"]
         moved = bool(last.get("head")) and last.get("head") != at.head
         heading += [f"reviewed at {last['head']}, not this head"] if moved else []
         unreviewed = _unreviewed(at, last["head"], self._runner) if moved else []

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from deckhand import (
     answers,
+    approval,
     chores,
     claims,
     clock,
@@ -39,6 +40,7 @@ from deckhand.records import Record, iso
 from deckhand.ref import Ref
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import Located, StoryStep
+from deckhand.steps.captain import SAY
 from deckhand.steps.signoff import Signoff
 from deckhand.store import Store, shared
 from deckhand.store.local import default_path
@@ -185,6 +187,8 @@ class Decide(StoryStep):
         )
         if at is not None:
             pin = replace(pin, screens=Signoff(runner=self._runner).screens(at, kind))
+        if kind == features.APPROVAL:
+            pin = replace(pin, screens=approval.summary(store, feature))
         self._ask(kind, pin, parsed["json"], repo)
 
     def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
@@ -249,6 +253,7 @@ class Decide(StoryStep):
         decisions.pending_path(nonce, state).unlink(missing_ok=True)
         found = answers.find(nonce, pending.question, state)
         print(f"done: answered {found.answer if found else ''}, no {pending.kind} recorded")
+        _again(found)
 
 
 # A story finding names its story by REF, which is never a project id, so it asks Linear nothing.
@@ -314,7 +319,13 @@ def _prompted(pending: decisions.Pending, state: Path) -> Answer:
             rows.put(f"{wakes.PROMPTED}{pending.subject}", {"short": pending.version, "at": iso(int(found.at * 1000))})
     decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
     print(f"done: answered {found.answer} for {pending.label}")
+    _again(found)
     return found
+
+
+def _again(found: Answer | None) -> None:
+    if found is not None and found.answer == signoff.LATER:
+        print(f"{SAY} {signoff.AGAIN}")
 
 
 def _team_or_none(parsed: dict) -> str:

@@ -1203,9 +1203,10 @@ def test_a_new_head_waits_again(tmp_path: Path, repo: Path, state: Path, capsys:
 
 def test_later_records_nothing(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
     store, shell = reviewing(tmp_path, repo, state, capsys)
-    assert in_tuicr(store, shell, repo, state, capsys, "Later").splitlines()[-1] == (
-        "done: answered Later, no tuicr recorded"
-    )
+    assert in_tuicr(store, shell, repo, state, capsys, "Later").splitlines()[-2:] == [
+        "done: answered Later, no tuicr recorded",
+        f"say once: {signoff.AGAIN}",
+    ]
     assert [r for r in store.records("s1") if r.kind == "tuicr"] == []
     assert screen_five(store, shell, repo, capsys)["lines"][-1] == WAITING
 
@@ -1302,6 +1303,17 @@ def test_the_tuicr_question_before_the_review_commit_is_built_refuses_and_writes
         Decide(store, runner=Diffing(), repo=repo).context(["tuicr", "ACME-1", *TEAM, "--json"])
     assert store.writes == before
     assert not (answers.state_dir() / decisions.PENDING).exists()
+
+
+def test_a_clean_branch_round_says_nothing_found_under_its_numbered_screen(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    branch_round(store, n=2)
+    lines = asked_text(store, shell, repo, capsys, "tuicr").splitlines()
+    at = lines.index("3. findings")
+    assert lines[at + 1 : at + 3] == ["  branch round 2", "  Nothing found."]
+    assert lines[0] == "1. what changed"
 
 
 def test_a_long_screen_is_folded_in_the_tuicr_question(

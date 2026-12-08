@@ -94,7 +94,7 @@ def question_text(kind: str, pin: Pin) -> str:
     shown = " ".join(part for part in (ask, pin.label) if part)
     if pin.detail:
         shown += f": {pin.detail}"
-    stories = pin.story_labels or pin.stories
+    stories = [] if kind == features.APPROVAL else pin.story_labels or pin.stories
     if stories and stories != [pin.label]:
         shown += f" (stories {', '.join(stories)})"
     asked = f"{shown.rstrip('?')}? [{check}]"

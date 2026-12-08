@@ -2,7 +2,20 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from deckhand import features, models, ops, order, planning, queue, review, review_gaps, sections, spec, versions
+from deckhand import (
+    features,
+    models,
+    ops,
+    order,
+    planning,
+    queue,
+    review,
+    review_gaps,
+    screens,
+    sections,
+    spec,
+    versions,
+)
 from deckhand.features import Feature
 from deckhand.records import Record, content_hash
 from deckhand.store import Store
@@ -65,6 +78,32 @@ def screen(store: Store, feature: Feature) -> str:
     shown = [spec.planning_text(store, feature, SECTIONS), "# Story map\n"]
     shown += [_story(store, feature, s) for s in stories]
     return "\n".join(spec.plain(part) for part in shown)
+
+
+# The dialog folds the approval screen but keeps the story map whole, for its tiers and proofs.
+def summary(store: Store, feature: Feature) -> str:
+    edges = order.edges(store, feature)
+    stories, _ = order.build_order(feature.live, edges)
+    held = [planning.section(store, feature, name) for name in SECTIONS]
+    parts = [([], [] if body is None else _plain(sections.markdown(body))) for body in held]
+    parts.append(([line for s in stories for line in _mapped(store, feature, s)], []))
+    contract = planning.document(store, feature, "Contract")
+    link = [f"plan: {contract['url']}"] if contract is not None else []
+    return "\n".join([*link, screens.block((*(n.lower() for n in SECTIONS), "story map"), parts)])
+
+
+def _plain(text: str) -> list[str]:
+    return [line for line in spec.plain(text).splitlines() if not line.startswith("#")]
+
+
+def _mapped(store: Store, feature: Feature, story: dict) -> list[str]:
+    ids = versions.blockers(store, feature, story)
+    blockers = [s["identifier"] for s in feature.live if s["id"] in ids]
+    level = versions.tier(feature.records.get(story["id"], []), story["id"])
+    tier = f"tier {level.label}" if level else "tier not given"
+    after = f", depends on {', '.join(blockers)}" if blockers else ""
+    proof = proof_lines(feature.records.get(story["id"], []), story["id"])
+    return [f"{story['identifier']} {story['title']}: {tier}{after}", *(f"  {line}" for line in proof)]
 
 
 def _map_gaps(feature: Feature, story: dict, skeletons: Skeletons | None) -> list[str]:
