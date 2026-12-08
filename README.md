@@ -226,6 +226,7 @@ These are slash commands, typed in a Claude Code session in one of your reposito
 | `/deckhand:signoff REF` | Walks you through story REF's sign-off, from the summary screens to tuicr |
 | `/deckhand:commit` | Writes a conventional commit for the staged changes |
 | `/deckhand:document` | Records what a branch taught in `docs/claude/` |
+| `/deckhand:improve` | Finds where deckhand made someone work by hand in recent sessions, and keeps the findings for the next release |
 
 Run setup once per machine, and again when a repository joins. Then launch the captain with the line
 it prints, which starts Claude Code under the captain's own settings, in focus view: your prompt, a
@@ -362,8 +363,7 @@ work, and what trips it up there becomes the next release.
 
 Questions and bug reports go in [issues](https://github.com/JSA-Partners/deckhand/issues), and pull
 requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup and the
-commit rules. Contributors also have a `lookout` skill in `.claude/skills/lookout/`, described
-there.
+commit rules.
 
 ## License
 

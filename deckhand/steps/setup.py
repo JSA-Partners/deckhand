@@ -35,6 +35,7 @@ REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 USAGE = (
     "setup takes --team-key KEY, --repository LABEL=owner/name (repeatable), --clone LABEL=PATH (repeatable), "
     "--slot-cap N, --policy LABEL=FILE (repeatable), --features-in-progress N, --second-signoff on|off, "
+    "--source PATH, deckhand's own clone, "
     "and --json on context only; "
     "or --statusline or --statusline-remove alone"
 )
@@ -78,6 +79,7 @@ def _parse(args: list[str]) -> dict[str, Any]:
         "policies": {},
         "features_in_progress": None,
         "second_signoff": None,
+        "source": None,
     }
     modes = [arg for arg in args if arg in STATUSLINE]
     if modes:
@@ -86,7 +88,7 @@ def _parse(args: list[str]) -> dict[str, Any]:
         return {**parsed, "statusline": STATUSLINE[modes[0]]}
     rest = iter(args)
     for arg in rest:
-        if arg not in ("--team-key", "--repository", "--clone", "--slot-cap", "--policy", *settings.FLAGS):
+        if arg not in ("--team-key", "--repository", "--clone", "--slot-cap", "--policy", "--source", *settings.FLAGS):
             raise Refusal(f"unknown argument {arg}; {USAGE}")
         value = next(rest, "")
         if arg == "--team-key":
@@ -104,6 +106,11 @@ def _parse(args: list[str]) -> dict[str, Any]:
             if not label or not path:
                 raise Refusal(f"--policy takes LABEL=FILE, not {value!r}")
             parsed["policies"][label] = path
+        elif arg == "--source":
+            source = Path(value).expanduser().absolute()
+            if not value or not source.is_dir():
+                raise Refusal(f"--source PATH needs a directory, not {value!r}")
+            parsed["source"] = source
         elif arg == "--features-in-progress":
             parsed["features_in_progress"] = settings.limit(value)
         elif arg == "--second-signoff":
@@ -129,6 +136,7 @@ def _config_text(
     current: config.LocalConfig,
     clones: dict[str, Path],
     teams: dict[str, str],
+    source: Path | None = None,
 ) -> str:
     lines = [f"team_key = {json.dumps(team_key)}", f"slot_cap = {slot_cap}"]
     if current.operator:
@@ -137,6 +145,8 @@ def _config_text(
         lines.append(f"sandbox_write = {json.dumps(current.sandbox_write)}")
     if current.sandbox_read:
         lines.append(f"sandbox_read = {json.dumps(current.sandbox_read)}")
+    if source is not None:
+        lines.append(f"source = {json.dumps(str(source))}")
     if clones:
         lines += _table("clones", {label: str(path) for label, path in clones.items()})
     return "\n".join([*lines, *_table("teams", teams)]) + "\n"
@@ -148,7 +158,8 @@ def _local_files(parsed: dict[str, Any], team_id: str) -> dict[Path, str]:
     clones = {**current.clones, **parsed["clones"]}
     teams = {**current.teams, parsed["team_key"]: team_id}
     slot_cap = parsed["slot_cap"] or current.slot_cap
-    text = _config_text(parsed["team_key"], slot_cap, current, clones, teams)
+    source = parsed["source"] or current.source
+    text = _config_text(parsed["team_key"], slot_cap, current, clones, teams, source)
     captain = launch.captain_settings(launch.protected(directory, answers.state_dir()), clones=clones.values())
     return {directory / config.FILE: text, directory / launch.CAPTAIN_SETTINGS: json.dumps(captain, indent=2) + "\n"}
 

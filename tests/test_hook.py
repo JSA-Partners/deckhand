@@ -1054,3 +1054,12 @@ def test_a_hand_launched_without_its_worktree_named_is_left_to_the_prompt(monkey
     monkeypatch.delenv("DECKHAND_WORKTREE")
     assert run(monkeypatch, ["bash"], hand_bash(SPIKE_TESTS.format(w=worktree), worktree)) == 0
     assert capsys.readouterr().out == ""
+
+
+def test_unquoted_blanks_quoted_text_and_keeps_its_length():
+    from deckhand.steps.hook import unquoted
+
+    command = """git commit -m "fix: gh pr edit" && echo 'x'"""
+    assert unquoted(command) == """git commit -m "fix: gh pr edit" && echo    """
+    assert unquoted(command, double=True) == "git commit -m " + " " * len('"fix: gh pr edit"') + " && echo    "
+    assert len(unquoted(command, double=True)) == len(command)

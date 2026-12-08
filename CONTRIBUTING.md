@@ -22,10 +22,9 @@ The lifecycle model lives in `spec/`. Check it with a JDK 11 or later and the TL
 
 ## Watching deckhand
 
-`.claude/skills/lookout/` is a skill for contributors, not part of the plugin. It reads the sessions
-and the board to find where a person did by hand what deckhand should have done, and times how long
-the person waits on the queue. Open Claude Code in this repository and ask what deckhand's sessions
-are doing, or run `uv run .claude/skills/lookout/scripts/time_study.py` directly.
+Run `/deckhand:improve`. It reads the recent sessions and deckhand's own state to find where a
+person did by hand what deckhand should have done, shows how long the person waits on the queue,
+and keeps the findings as a numbered list for the next release.
 
 ## Pull requests
 
