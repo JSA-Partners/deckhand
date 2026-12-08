@@ -82,6 +82,6 @@ def made(store: Store, team: str, feature: Feature, answer: str, by: str, nonce:
         cause = "deadline" if _over(store, team, feature, now) is not None else "withdrawn"
         into, moved = "", cuts.cut(store, team, feature, cause, by, nonce)
     if not moved:
-        cuts.retire(store, feature)
+        cuts.retire(store, team, feature)
     stories = sorted({r.subject.partition(":")[2] for r in prior} | {s["id"] for s in moved})
     return {"stories": stories, "into": into or next((str(r.data.get("into", "")) for r in prior), "")}

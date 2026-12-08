@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, claims, cuts, features, fleet, settings, startable, strays
+from deckhand import asks, claims, clock, cuts, features, fleet, settings, startable, strays
 from deckhand.actions import ClosePull, Stop
 from deckhand.features import FEATURE_LABEL, Phase
 from deckhand.ops import create_id
@@ -115,6 +115,13 @@ def test_a_cut_of_every_story_with_nothing_done_retires_the_feature():
     cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1")
     assert features.team_features(store, "ACME") == []
     assert len(cuts.of(store.records(SETTINGS), P1)) == 2
+
+
+def test_a_retired_feature_leaves_its_clock_stopped():
+    store = building()
+    cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1")
+    [held] = [r for r in store.records(SETTINGS) if (r.kind, r.subject) == (clock.CLOCK, P1)]
+    assert held.data["started"] == ""
 
 
 def test_records_before_a_reshape_do_not_count():

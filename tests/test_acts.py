@@ -1040,7 +1040,14 @@ def test_close_of_a_feature_with_no_done_story_retires_it(rows: LocalState, db: 
     store.writes.clear()
     executor = Acts(rows, LocalRecords(db), lambda: store, Shell(), now=lambda: datetime(2026, 11, 20, tzinfo=UTC))
     assert executor.run(Close(P1, "ACME", features.of_project(store, "ACME", P1))) is None
-    assert store.writes == [("set_project_dates", P1, None, None), ("set_project_labels", P1, [])]
+    home = settings.issue_id("ACME")
+    assert store.writes == [
+        ("create_issue", home),
+        ("cancel_issue", home),
+        ("put_record", home, "clock", P1),
+        ("set_project_dates", P1, None, None),
+        ("set_project_labels", P1, []),
+    ]
     assert features.team_features(store, "ACME") == []
 
 
