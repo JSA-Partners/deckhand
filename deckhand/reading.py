@@ -248,7 +248,7 @@ def _build_order(store: Store, feature: Feature, me: str | None) -> tuple[list[d
             "stage": stage.as_data(stage.of(s, feature.records.get(s["id"], []), feature.approval)),
             "draft": _draft_at(feature.records.get(s["id"], [])),
             "drafted": _drafted(feature.records.get(s["id"], [])),
-            "approved": feature.approval is not None,
+            "approved": not features.replanning(feature),
         }
         for s in placed
     ]
