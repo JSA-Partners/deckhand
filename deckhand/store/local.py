@@ -15,7 +15,7 @@ from deckhand.ref import Ref
 from deckhand.step import Refusal
 from deckhand.store.shared import is_shared
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 BUSY_SECONDS = 5
 
 _PROBLEMS = {
@@ -123,6 +123,7 @@ _TABLES = (
 
 _HAND_COLUMNS = {"turn_started": "TEXT", "turn_failures": "INTEGER NOT NULL DEFAULT 0", "resumed": "TEXT"}
 _RECORD_COLUMNS = {"outbox": "TEXT"}
+_DELETE_COLUMNS = {"writer": "TEXT NOT NULL DEFAULT ''"}
 
 _UPSERT = """
 INSERT INTO records (issue, kind, subject, body, written) VALUES (?, ?, ?, ?, ?)
@@ -249,11 +250,13 @@ def _create(db: sqlite3.Connection) -> None:
     if db.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
         for table in _TABLES:
             db.execute(table)
-        for table, columns in (("hands", _HAND_COLUMNS), ("records", _RECORD_COLUMNS)):
+        for table, columns in (("hands", _HAND_COLUMNS), ("records", _RECORD_COLUMNS), ("deletes", _DELETE_COLUMNS)):
             held = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
             for column, kind in columns.items():
                 if column not in held:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+        # A delete queued before writers were kept has no owner to drain it; the next read queues it again.
+        db.execute("DELETE FROM deletes WHERE writer = ''")
         db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     db.execute("COMMIT")
 

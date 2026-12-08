@@ -266,20 +266,20 @@ def columns(path: Path, table: str) -> set[str]:
         return {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
 
 
-def test_schema_four_database_opens_as_six_with_its_rows_kept(tmp_path: Path) -> None:
+def test_schema_four_database_opens_as_the_current_schema_with_its_rows_kept(tmp_path: Path) -> None:
     path = tmp_path / "deckhand.db"
     built(path, 4, V4_HANDS)
     store = LocalRecords(path)
     assert [(r.kind, r.subject) for r in store.records(ID)] == [("tier", ID)]
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,) == (6,)
+        assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,) == (7,)
     assert {"shared", "outbox", "deletes"} <= {
         name for (name,) in sqlite3.connect(path).execute("SELECT name FROM sqlite_master WHERE type = 'table'")
     }
     assert "outbox" in columns(path, "records")
 
 
-def test_schema_two_database_opens_as_six(tmp_path: Path) -> None:
+def test_schema_two_database_opens_as_the_current_schema(tmp_path: Path) -> None:
     path = tmp_path / "deckhand.db"
     built(path, 2, V2_HANDS)
     LocalRecords(path)
@@ -287,10 +287,10 @@ def test_schema_two_database_opens_as_six(tmp_path: Path) -> None:
     assert {"turn_started", "turn_failures", "resumed"} <= columns(path, "hands")
     assert {"attachment", "issue", "writer", "at", "body"} == columns(path, "shared")
     with sqlite3.connect(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (6,)
+        assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
 
 
-def test_schema_five_database_keeps_its_shared_rows_when_it_opens_as_six(tmp_path: Path) -> None:
+def test_schema_five_database_keeps_its_shared_rows_when_it_opens(tmp_path: Path) -> None:
     path = tmp_path / "deckhand.db"
     LocalRecords(path)
     with sqlite3.connect(path) as db:
@@ -305,4 +305,4 @@ def test_schema_five_database_keeps_its_shared_rows_when_it_opens_as_six(tmp_pat
         assert db.execute("SELECT token, version FROM unread").fetchall() == [("t1", 3)]
         assert db.execute("SELECT attachment, writer FROM deletes").fetchall() == [("att-1", "user-a")]
         assert db.execute("SELECT count(*) FROM backoff").fetchone() == (0,)
-        assert db.execute("PRAGMA user_version").fetchone() == (6,)
+        assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
