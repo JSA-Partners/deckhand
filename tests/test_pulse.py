@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import budget, engine, gaps, pulse, status
+from deckhand import budget, decisions, engine, gaps, learning, pulse, status
 from deckhand.records import Record, epoch
 from deckhand.store.cache import SharedCache
 from deckhand.store.local import LocalRecords
@@ -115,3 +115,31 @@ def test_a_section_that_fails_says_so_and_the_rest_still_print(state: Path, monk
     monkeypatch.setattr(status, "read", broken)
     shown = pulse.lines(state, NOW, DAY)
     assert shown == ["engine: not running", "waiting: could not be read: ValueError"]
+
+
+def queue_time(store: LocalRecords, subject: str, shown: str, answered: str | None, answer: str | None) -> None:
+    data = {"kind": "approval", "subject": subject, "shown": shown, "answered": answered, "answer": answer}
+    data |= {"recorded": answer not in (None, "Later"), "by": "ana"}
+    store.put_record(learning.QUEUE_TIME, Record(learning.QUEUE_TIME, subject, "v1", "ana", data))
+
+
+def test_the_wait_on_the_queue_is_summed_by_kind(state: Path):
+    store = LocalRecords(state / "deckhand.db")
+    queue_time(store, "a", "2026-11-20T08:00:00.000Z", "2026-11-20T08:01:00.000Z", "approve")
+    queue_time(store, "b", "2026-11-20T08:10:00.000Z", "2026-11-20T08:15:00.000Z", "approve")
+    queue_time(store, "c", "2026-11-20T08:20:00.000Z", "2026-11-20T08:23:00.000Z", "Later")
+    queue_time(store, "d", "2026-11-01T08:00:00.000Z", "2026-11-01T09:00:00.000Z", "approve")
+    queue_time(store, "e", "2026-11-20T09:00:00.000Z", None, None)
+    assert "queue: approval 3 answered, median 3m, 90th percentile 5m, 1 with no record" in pulse.lines(state, NOW, DAY)
+
+
+def test_a_question_shown_and_never_answered_is_named(state: Path):
+    rows(state).close()
+    folder = state / decisions.PENDING
+    folder.mkdir()
+    for name, age in (("old.json", 3 * 86400), ("new.json", 600)):
+        (folder / name).write_text("{}")
+        os.utime(folder / name, (NOW - age, NOW - age))
+    shown = pulse.lines(state, NOW, DAY)
+    assert "queue: shown, never answered: old.json, 3d" in shown
+    assert not any("new.json" in line for line in shown)

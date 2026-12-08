@@ -63,9 +63,8 @@
   sections and their JSON tail, `timebox.py` a spike's box, `learning.py` the plannable marks,
   queue times and classes of miss, `close.py` the close report, its item and the check offers,
   `dialogs.py` the dialog tables of each decision kind
-- `.claude/skills/lookout/` is for contributors and is not shipped
 - `improve` reads recent transcripts in `transcripts.py`, their signals in `evidence.py`, deckhand's own
-  state in `pulse.py`, and keeps the findings in `candidates.py`
+  state and the wait on the queue in `pulse.py`, and keeps the findings in `candidates.py`
 - `frame.py` lays the board out to a width and `tui.py` draws it full screen, row by row in plain
   escape codes; `statusline.py` installs and removes the captain's segment in the person's status
   line, with a backup, and writes the `deckhand` launcher in deckhand's config directory; `hosts.py`

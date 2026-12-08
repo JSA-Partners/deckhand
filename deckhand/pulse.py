@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import math
+import statistics
+from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
-from deckhand import brief, budget, engine, gaps, standing, status
+from deckhand import brief, budget, decisions, engine, gaps, learning, standing, status
 from deckhand.step import Refusal
 from deckhand.store.cache import SharedCache
 from deckhand.store.local import LocalRecords
@@ -14,6 +17,7 @@ DB = "deckhand.db"
 ITEMS = 8
 GAPS = 5
 QUOTE = 160
+DAY = 86400.0
 
 
 def _ago(at: object, now: float) -> str:
@@ -96,6 +100,32 @@ def _gaps(state: Path, now: float, hours: float) -> list[str]:
     return out
 
 
+def _queue(state: Path, now: float, hours: float) -> list[str]:
+    store = LocalRecords(state / DB)
+    cutoff = now - hours * 3600
+    waits: dict[str, list[float]] = defaultdict(list)
+    unrecorded: dict[str, int] = defaultdict(int)
+    for issue in store.recorded(learning.QUEUE_TIME):
+        for r in store.records(issue):
+            shown, answered = (standing.timestamp(str(r.data.get(key) or "")) for key in ("shown", "answered"))
+            if r.kind != learning.QUEUE_TIME or shown is None or answered is None or shown < cutoff:
+                continue
+            kind = str(r.data.get("kind") or "unknown")
+            waits[kind].append(answered - shown)
+            unrecorded[kind] += 0 if r.data.get("recorded") else 1
+    out = []
+    for kind, found in sorted(waits.items()):
+        found.sort()
+        ninetieth = found[math.ceil(0.9 * len(found)) - 1]
+        out.append(
+            f"queue: {kind} {len(found)} answered, median {brief.age(statistics.median(found))}, "
+            f"90th percentile {brief.age(ninetieth)}, {unrecorded[kind]} with no record"
+        )
+    folder = state / decisions.PENDING
+    stale = [(p.name, now - p.stat().st_mtime) for p in sorted(folder.glob("*.json")) if p.is_file()]
+    return out + [f"queue: shown, never answered: {name}, {brief.age(age)}" for name, age in stale if age > DAY]
+
+
 def _stderr(state: Path, now: float, hours: float) -> list[str]:
     file = state / engine.STDERR
     try:
@@ -124,6 +154,7 @@ def lines(state: Path, now: float, hours: float) -> list[str]:
         *_section("waiting", lambda: _waiting(state, now)),
         *_section("hands", lambda: _hands(state, now)),
         *_section("linear", lambda: _linear(state, now)),
+        *_section("queue", lambda: _queue(state, now, hours)),
         *_section("permission gaps", lambda: _gaps(state, now, hours)),
         *_section("engine stderr", lambda: _stderr(state, now, hours)),
     ]

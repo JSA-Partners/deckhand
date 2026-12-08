@@ -147,7 +147,7 @@ def _check_captain_bash(hook_input: dict) -> None:
 
 
 # A heredoc body is text, not commands, so its lines are dropped before the rest is read.
-def _commands(command: str) -> str:
+def without_heredocs(command: str) -> str:
     kept: list[str] = []
     ends: list[tuple[str, bool, bool]] = []
     joined = False
@@ -227,7 +227,7 @@ def _check_hand_bash(hook_input: dict) -> None:
     if not worktree or not isinstance(command, str):
         return
     cwd = Path(str(hook_input.get("cwd") or worktree))
-    commands = _commands(command)
+    commands = without_heredocs(command)
     # Claude Code prompts on some commands with any cd in them, so a cd that cannot be traced is denied.
     words = len(CD_WORD.findall(_unquoted(commands)))
     if words and _strays(_traced(commands, words), cwd, Path(worktree)):

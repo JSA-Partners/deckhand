@@ -19,7 +19,8 @@ QUOTE = 160
 GH_WRITE = r"[^\n|;&]*(?:\s(?:-X|--method)\s*(?:POST|PUT|PATCH|DELETE)\b|\s(?:-[fF]|--field|--raw-field|--input)\s)"
 
 RAN, SCRIPT, SAID, FAILED = "ran", "script", "said", "failed"
-TYPED, READ, REPEATED = "typed", "read", "repeated"
+TYPED, GATE, READ, REPEATED = "typed", "gate", "read", "repeated"
+GATED = re.compile(r"(?:go|go on|go ahead|next|yes|y|yep|ok|okay|continue|proceed|sure|do it)[\s.!]*", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ SIGNALS = (
         re.compile(r"\bpython[^\n]*(?:\bimport deckhand\b|\bfrom deckhand\b|-m deckhand\b)[^\n|;&]*"),
         RAN,
     ),
+    Signal("worked around it", re.compile(r"\bgit push\b[^\n|;&]*"), RAN),
     Signal("worked around it", re.compile(r"\bsqlite3\b[^\n|;&]*deckhand\.db[^\n|;&]*"), RAN),
     Signal(
         "worked around it",
@@ -61,6 +63,7 @@ SIGNALS = (
     Signal("retried", re.compile(r"[^\n]+"), REPEATED),
     Signal("read deckhand's source", re.compile(r"[^\s\"']*/plugins/cache/[^/\s]+/deckhand/[^\s\"']*\.py\b"), READ),
     Signal("read deckhand's source", re.compile(r"[^\s\"']*/plugins/cache/[^/\s]+/deckhand/[^\s\"']*\.py\b"), RAN),
+    Signal("typed a gate", re.compile(r".+"), GATE),
     Signal(
         "person said",
         re.compile(
@@ -127,7 +130,7 @@ def _evidence(sources: dict[str, list[str]]) -> list[str]:
 
 
 def scan(path: Path, cap: int = CAP) -> Session | None:
-    sources: dict[str, list[str]] = {name: [] for name in (RAN, SCRIPT, SAID, FAILED, TYPED, READ, REPEATED)}
+    sources: dict[str, list[str]] = {name: [] for name in (RAN, SCRIPT, SAID, FAILED, TYPED, GATE, READ, REPEATED)}
     who = {"cwd": "", "branch": "", "name": ""}
     tokens, called, spoken = 0, {}, []
     calls: list[str] = []
@@ -143,12 +146,12 @@ def scan(path: Path, cap: int = CAP) -> Session | None:
         if record.get("isMeta"):
             spoken.extend(b.get("text", "") for b in parts(record) if isinstance(b.get("text"), str))
         if said := typed(record):
-            sources[TYPED].append(said)
+            sources[GATE if GATED.fullmatch(said) else TYPED].append(said)
         for block in parts(record):
             given = block.get("input") if isinstance(block.get("input"), dict) else {}
             if block.get("type") == "tool_use" and block.get("name") == "Bash":
                 script = str(given.get("command") or "")
-                command = hook._commands(script)
+                command = hook.without_heredocs(script)
                 sources[SCRIPT].append(script)
                 sources[RAN].append(command)
                 found = CALL.findall(command)

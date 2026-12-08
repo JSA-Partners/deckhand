@@ -83,6 +83,8 @@ def test_a_session_that_never_ran_deckhand_is_not_scanned(tmp_path: Path):
             f"read deckhand's source: {CACHE}/6.0.0/deckhand/queue.py",
         ),
         ([typed("why did it stop?")], "person said: why did it stop?"),
+        ([typed("go")], "typed a gate: go"),
+        (ran("git push origin main"), "worked around it: git push origin main"),
     ],
 )
 def test_each_signal_is_found(tmp_path: Path, rows: list[dict], line: str):

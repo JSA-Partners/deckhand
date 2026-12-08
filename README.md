@@ -363,8 +363,7 @@ work, and what trips it up there becomes the next release.
 
 Questions and bug reports go in [issues](https://github.com/JSA-Partners/deckhand/issues), and pull
 requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup and the
-commit rules. Contributors also have a `lookout` skill in `.claude/skills/lookout/`, described
-there.
+commit rules.
 
 ## License
 
