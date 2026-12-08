@@ -145,6 +145,7 @@ def test_captain_context_with_a_stale_heartbeat_withholds_every_item(clone: Path
         "top": None,
         "put_off": [],
         "cycle": [],
+        "end": None,
         "settings": None,
     }
 
@@ -188,6 +189,7 @@ def test_the_brief_when_nothing_waits(clone: Path, capsys: pytest.CaptureFixture
         "◐ 0 working · ○ 2 queued · nothing needs you · slots 0/1 · Alpha day 1 of 7",
         "",
         "engine: running",
+        "end the turn with: Nothing needs you.",
     ]
 
 
@@ -264,6 +266,7 @@ def test_a_bare_not_yet_is_not_asked_again_at_its_head_but_still_needs_you(
     facts = json.loads(output(["--json"], capsys))
     assert (facts["top"], facts["put_off"]) == (None, ["/deckhand:signoff ACME-1"])
     assert facts["brief"].startswith("## ● ACME-1 needs you")
+    assert facts["end"] == "1 needs you: sign-off ACME-1."
     summarized(store, "s1", "c3")
     engine_wrote(store)
     facts = json.loads(output(["--json"], capsys))

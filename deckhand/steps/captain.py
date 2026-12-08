@@ -17,6 +17,7 @@ FLAGS = ("--json", "--line", "--color", "--board", "--no-color")
 RUNNING, STOPPED = "engine: running", "engine: not running"
 UNREAD = "the engine has not read Linear yet"
 SAY = "say once:"
+END = "end the turn with:"
 PUT_OFF = "put off until the person gives words for it:"
 OUTDATED = f"the captain's settings are out of date; {brief.SETUP}, then restart the captain"
 
@@ -119,11 +120,12 @@ def _encoding() -> str | None:
 # A frozen snapshot would ask an answered item again, so a stopped engine shows no item.
 def _facts(shown: dict | None, running: bool, now: float) -> dict:
     facts: dict = {"engine": RUNNING if running else STOPPED, "brief": None, "top": None, "put_off": []}
-    facts["cycle"] = []
+    facts["cycle"], facts["end"] = [], None
     if not running or shown is None:
         return facts
     items = shown["items"]
     facts["brief"] = brief.text(shown, now, brief.glyphs(_encoding()))
+    facts["end"] = brief.closing(shown, now)
     top = standing.asked(items)
     facts["top"] = {"key": top["key"], "lines": top["lines"], "next": top["next"]} if top else None
     facts["put_off"] = [command for item in items if item.get("put_off") is True for command in item["next"]]
@@ -165,3 +167,5 @@ def _print(facts: dict) -> None:
         print(status.cycle_line(facts["cycle"]))
     if facts["settings"]:
         print(facts["settings"])
+    if facts["end"]:
+        print(f"{END} {facts['end']}")

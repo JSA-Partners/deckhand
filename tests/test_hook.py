@@ -206,7 +206,7 @@ def test_session_hook_prints_captain_context_only_for_captain(monkeypatch, capsy
     engine_wrote(owned())
     Captain(clock=lambda: NOW).context([])
     want = capsys.readouterr().out
-    assert want.splitlines()[-1] == "engine: running"
+    assert want.splitlines()[-2:] == ["engine: running", "end the turn with: Nothing needs you."]
     store = owned()
     monkeypatch.setenv("DECKHAND_ROLE", "captain")
     hook_with(monkeypatch, store, ["session"], {"hook_event_name": "SessionStart"}, Captain(clock=lambda: NOW))

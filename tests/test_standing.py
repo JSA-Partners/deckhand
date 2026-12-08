@@ -75,6 +75,10 @@ def counts_on_every_view(status: dict) -> tuple[str, str, dict[str, int]]:
     quiet_line = brief.text(status, NOW, brief.UNICODE).split("\n\n")[-1]
     line = brief.line(status, NOW, brief.UNICODE)
     found = board.build(status, None, NOW, TODAY, brief.UNICODE)
+    end = brief.closing(status, NOW)
+    needs = {section.name: len(section.rows) for section in found.sections}["needs you"]
+    assert end.startswith(f"{needs} need") or not needs or brief.unknown(status)
+    assert ("nothing needs you" in line) == (end == "Nothing needs you.")
     return quiet_line, line, {section.name: len(section.rows) for section in found.sections}
 
 
@@ -151,6 +155,15 @@ def test_a_teammates_story_with_a_hand_here_or_an_item_is_this_persons():
 def test_a_teammates_story_whose_hand_here_was_stopped_is_theirs():
     hands = standing.live([session("x", "ACME-20", state="stopped", status=None)])
     assert kinds(teammates(), hands)[0] == (standing.TEAM, "ACME-20")
+
+
+def test_a_put_off_item_still_needs_you_on_every_view():
+    put_off = item("k14", "sign-off", "ACME-14", "Print every greeting", 14, "next") | {"put_off": True}
+    status = sample(items=[put_off], hands=HANDS)
+    _, line, sections = counts_on_every_view(status)
+    assert line.startswith("● 1 needs you · sign-off ACME-14")
+    assert sections["needs you"] == 1
+    assert brief.closing(status, NOW) == "1 needs you: sign-off ACME-14."
 
 
 def test_a_stale_state_reads_stale_on_every_view():
