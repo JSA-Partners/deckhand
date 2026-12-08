@@ -18,6 +18,8 @@ RUNNING, STOPPED = "engine: running", "engine: not running"
 UNREAD = "the engine has not read Linear yet"
 SAY = "say once:"
 END = "end the turn with:"
+END_DOWN = "Nothing is asked until the engine runs."
+END_UNREAD = "Nothing is asked until the engine has read Linear."
 PUT_OFF = "put off until the person gives words for it:"
 OUTDATED = f"the captain's settings are out of date; {brief.SETUP}, then restart the captain"
 
@@ -120,7 +122,7 @@ def _encoding() -> str | None:
 # A frozen snapshot would ask an answered item again, so a stopped engine shows no item.
 def _facts(shown: dict | None, running: bool, now: float) -> dict:
     facts: dict = {"engine": RUNNING if running else STOPPED, "brief": None, "top": None, "put_off": []}
-    facts["cycle"], facts["end"] = [], None
+    facts["cycle"], facts["end"] = [], END_UNREAD if running else END_DOWN
     if not running or shown is None:
         return facts
     items = shown["items"]

@@ -234,6 +234,7 @@ def closing(status: dict, now: float) -> str:
     elif items:
         named = ", ".join(f"{clean(standing.text(i, 'kind'))} {clean(standing.text(i, 'ref'))}" for i in items)
         found = f"{len(items)} {'needs' if len(items) == 1 else 'need'} you: {named}"
+        found += f"; {floor(status)}" if floor(status) else ""
     else:
         found = floor(status) or nothing(elapsed(status["written_at"], now), bool(status.get("stale_since")))
     return f"{found[:1].upper()}{found[1:]}."
