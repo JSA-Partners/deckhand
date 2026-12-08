@@ -315,7 +315,9 @@ def pin(team_records: Iterable[Record], team: str, feature: Feature, me: str) ->
         raise Refusal(f"{features.describe(feature.project)} has no close report yet")
     if me not in held.data.get("crew", []):
         raise Refusal(f"only the crew of {name} reads its close report")
-    return Pin(subject(project, me), held.version, [settings.issue_id(team)], "", name, [name])
+    url = str(held.data.get("url") or "")
+    link = f"report: {url}" if url else ""
+    return Pin(subject(project, me), held.version, [settings.issue_id(team)], "", name, [name], screens=link)
 
 
 def offer_pin(team_records: Iterable[Record], team: str, found: str) -> Pin:

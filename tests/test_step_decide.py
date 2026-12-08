@@ -1456,6 +1456,14 @@ def test_done_clears_the_close_item_and_later_records_nothing(state: Path, capsy
     assert len([r for r in held if r.kind == close.KIND]) == 1 - left
 
 
+def test_the_close_question_carries_the_report_link(state: Path, capsys):
+    store = closed_alpha()
+    [held] = [r for r in store.records(settings.issue_id("ACME")) if r.kind == close.CLOSED and r.subject == P1]
+    assert held.data["url"]
+    question = ask(state, store, capsys, [close.KIND, P1], close.DONE)
+    assert question["question"].startswith(f"report: {held.data['url']}\n\nRead the close report of Alpha?")
+
+
 def test_a_spike_box_finds_its_feature_by_the_spikes_key(state: Path, capsys):
     from tests.test_step_stories import second_feature
 
