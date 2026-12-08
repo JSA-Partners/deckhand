@@ -13,7 +13,7 @@ Open a feature with `deckhand feature apply new --name N [--park] [--reference R
 (`--park` parks an idea mid-feature); pick or park one with
 `deckhand feature apply pick --project ID` or `deckhand feature apply park --project ID`. Two
 features open? Add `--project ID` to plan, stories, hand and feature-review. Read code only with
-Read and Grep in the planning worktree; on resuming, `deckhand feature apply fetch`.
+Read, Grep and Glob in the planning worktree; on resuming, `deckhand feature apply fetch`.
 A story marked `algorithm` needs the `lean` decision; a tier 3 story needs a model, as
 `deckhand model context REF` says.
 Shape it with superpowers:brainstorming before its Frame. Mark no option recommended, in chat or
