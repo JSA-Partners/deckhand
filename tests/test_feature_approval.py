@@ -385,7 +385,7 @@ def test_feature_approval_through_the_dialog_reaches_building(state: Path, capsy
     contract = planning.document(store, load(store), "Contract")
     assert contract is not None
     assert asked["question"].startswith(f"plan: {contract['url']}\n1. contract\n")
-    assert "\n6. story map\n  ACME-1 Orders\n  ACME-2 Receipts\n\nApprove the feature Alpha" in asked["question"]
+    assert "\n6. story map\n  ACME-1 Orders: tier None of these\n" in asked["question"]
 
 
 def test_a_changed_draft_is_asked_again():
@@ -522,6 +522,7 @@ def test_the_approval_screen_shows_the_lean_choice(answer: str | None, line: str
     screen = approval.screen(store, load(store))
     assert f"tier: None of these\n{line}\n" in screen
     assert screen.count("proof:") == 1
+    assert f"    {line}" in approval.summary(store, load(store)).splitlines()
 
 
 def test_a_feature_without_a_lean_answer_keeps_its_version():
@@ -591,6 +592,10 @@ def test_the_approval_screen_shows_states_and_invariants():
         "states:\n- holder: none, p1 or p2\n"
         "invariants:\n- A: One writer at a time.\n- B: A lock is released.\n"
     ) in screen
+    summary = approval.summary(store, load(store))
+    assert "  ACME-1 Orders: tier Jobs, retries, webhooks, queues or two writers" in summary.splitlines()
+    assert "    - A: One writer at a time.\n    - B: A lock is released." in summary
+    assert "more" not in summary.split("story map")[1]
 
 
 def test_a_tier_three_story_must_depend_on_its_skeleton():

@@ -55,7 +55,8 @@ def test_the_summary_links_the_contract_and_folds_each_part():
     url = planning.document(store, load(store), "Contract")["url"]
     assert found[:2] == [f"plan: {url}", "1. contract"]
     assert found[2:10] == [*(f"  Rule {n}." for n in range(1, 8)), "  and 5 more"]
-    assert found[-3:] == ["6. story map", "  ACME-1 Orders", "  ACME-2 Receipts, depends on ACME-1"]
+    tier = "tier not given"
+    assert found[-3:] == ["6. story map", f"  ACME-1 Orders: {tier}", f"  ACME-2 Receipts: {tier}, depends on ACME-1"]
     assert "4. pre-mortem" in found and "  1. the queue drops a message" in found
 
 
