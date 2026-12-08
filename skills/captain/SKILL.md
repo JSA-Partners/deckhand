@@ -31,7 +31,7 @@ line:
 - A link and `/deckhand:feature`, for a spike's answer: give the link, then run the skill, which
   reads it with the person.
 
-An item the person put off (Later, Back, a pause, a dismissed dialog) is not asked again until the
+An item the person put off (Later, Back, a pause, a dismissed dialog) is asked again after the
 person next writes; one just answered, until another `item:` is on top. Run a `put off` line once
 they write about its story.
 
