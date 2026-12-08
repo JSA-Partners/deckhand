@@ -18,6 +18,7 @@ from deckhand import (
     cuts,
     deadline,
     decisions,
+    dialogs,
     features,
     implplan,
     learning,
@@ -26,6 +27,7 @@ from deckhand import (
     queue,
     review,
     settings,
+    signoff,
     spec,
     spikes,
     stalls,
@@ -658,6 +660,14 @@ def test_later_on_a_hands_prompt_records_nothing(state: Path, capsys):
     with LocalState(default_path()) as rows:
         assert rows.keyed(wakes.PROMPTED) == {}
     assert not decisions.pending_path(shown["nonce"], state).exists()
+    assert f"say once: {signoff.AGAIN}" in capsys.readouterr().out.splitlines()
+
+
+def test_every_later_says_the_one_rule_the_captain_keeps():
+    held = [(dialogs.OPTIONS[k], dialogs.DESCRIPTIONS[k]) for k in dialogs.OPTIONS if k in dialogs.DESCRIPTIONS]
+    shown = [dict(zip(o, d, strict=True))[signoff.LATER] for o, d in held if signoff.LATER in o]
+    shown.append(dict(zip(dialogs.CUSTOMER_OPTIONS, dialogs.CUSTOMER_DESCRIPTIONS, strict=True))[signoff.LATER])
+    assert shown and set(shown) == {signoff.AGAIN}
 
 
 def test_a_prompt_for_a_session_no_hand_runs_refuses_and_asks_nothing(state: Path):
@@ -1451,6 +1461,7 @@ def test_make_it_a_story_parks_a_check_feature(state: Path, capsys):
 def test_done_clears_the_close_item_and_later_records_nothing(state: Path, capsys, choice: str, left: int):
     store = closed_alpha()
     ask(state, store, capsys, [close.KIND, P1], choice)
+    assert (f"say once: {signoff.AGAIN}" in capsys.readouterr().out) == (choice == close.LATER)
     held = store.records(settings.issue_id("ACME"))
     assert [i.ref for i in close.items(held, "viewer-1")] == ["Past", *(["Alpha"] * left)]
     assert len([r for r in held if r.kind == close.KIND]) == 1 - left

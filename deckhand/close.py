@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from deckhand import chores, clock, crew, cuts, features, ops, review, settings
+from deckhand import chores, clock, crew, cuts, features, ops, review, settings, signoff
 from deckhand.features import Feature, Phase
 from deckhand.records import Record, epoch
 from deckhand.step import Refusal
@@ -23,7 +23,7 @@ PURPOSE = "close-report"
 TITLE = "Close report"
 DONE, LATER = "Done", "Later"
 OPTIONS = [DONE, LATER]
-DESCRIPTIONS = ["the report is read", "nothing is recorded; you are asked again"]
+DESCRIPTIONS = ["the report is read", signoff.AGAIN]
 ASK = "Read the close report of"
 MAKE, NOT_NOW = chores.MAKE_STORY, "Not now"
 OFFER_OPTIONS = [MAKE, NOT_NOW]

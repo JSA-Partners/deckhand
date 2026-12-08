@@ -1203,9 +1203,10 @@ def test_a_new_head_waits_again(tmp_path: Path, repo: Path, state: Path, capsys:
 
 def test_later_records_nothing(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
     store, shell = reviewing(tmp_path, repo, state, capsys)
-    assert in_tuicr(store, shell, repo, state, capsys, "Later").splitlines()[-1] == (
-        "done: answered Later, no tuicr recorded"
-    )
+    assert in_tuicr(store, shell, repo, state, capsys, "Later").splitlines()[-2:] == [
+        "done: answered Later, no tuicr recorded",
+        f"say once: {signoff.AGAIN}",
+    ]
     assert [r for r in store.records("s1") if r.kind == "tuicr"] == []
     assert screen_five(store, shell, repo, capsys)["lines"][-1] == WAITING
 

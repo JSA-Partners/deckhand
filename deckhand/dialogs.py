@@ -30,7 +30,7 @@ PIN_OPTIONS = (ITEM, "finding", asks.ANSWER, signoff.KIND, deadline.KIND)
 CUSTOMER_OPTIONS = ["Discuss first", "Later"]
 CUSTOMER_DESCRIPTIONS = [
     "nothing is recorded; talk it through, then answer in your own words",
-    "nothing is recorded; you are asked again",
+    signoff.AGAIN,
 ]
 
 FINDING_OPTIONS = ["Accept, plannable", "Accept, not plannable", "Decline, plannable", "Decline, not plannable"]
@@ -82,7 +82,7 @@ DESCRIPTIONS = {
         "the hand merges it, pinned to the signed head",
         "type what to change; the story waits for a new sign-off",
     ],
-    signoff.IN_TUICR: ["your tuicr comments are read now", "nothing is recorded; you are asked again"],
+    signoff.IN_TUICR: ["your tuicr comments are read now", signoff.AGAIN],
     chores.AFTER: [
         "the item is done",
         "type why instead of picking this; the item is dropped with your words",
@@ -90,7 +90,7 @@ DESCRIPTIONS = {
     ],
     asks.EDIT: ["you made the change", "the hand carries on without it"],
     stalls.STALLED: ["the hand is woken, or started again if it stopped", "the hand is stopped"],
-    queue.PROMPT: ["you answered its prompt; the hand is woken once it clears", "you are asked again later"],
+    queue.PROMPT: ["you answered its prompt; the hand is woken once it clears", signoff.AGAIN],
     crew.JOIN: crew.DESCRIPTIONS,
     clock.BUDGET: clock.DESCRIPTIONS,
     timebox.KIND: timebox.DESCRIPTIONS,
