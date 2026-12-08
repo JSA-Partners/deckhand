@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import __version__, candidates
+from deckhand import __version__
 from deckhand.cli import _load_steps, main
 from deckhand.step import REGISTRY
 from tests.test_transcripts import SESSION, call, result, write
 
-NEXT = candidates.next_version(__version__)
+LIST = f"candidates-after-{__version__}.md"
 
 
 @pytest.fixture
@@ -45,7 +45,7 @@ def test_context_on_a_fresh_machine_prints_every_section_and_writes_nothing(
     assert f"state: no deckhand.db in {state()}; deckhand has not run here" in shown
     assert "versions: no session ran deckhand; installed none" in shown
     assert "evidence, last 24h:" in shown and "Nothing found." in shown
-    assert f"candidates: none yet; apply add writes {state() / 'improve' / f'candidates-{NEXT}.md'}" in shown
+    assert f"candidates: none yet; apply add writes {state() / 'improve' / LIST}" in shown
     assert not state().exists()
 
 
@@ -92,7 +92,7 @@ def test_ship_names_the_source_clone_or_how_to_set_it(tmp_path: Path, capsys: py
     (config / "config.toml").write_text(f'source = "{tmp_path}"\n')
     assert context(capsys, "--ship") == [
         f"source: {tmp_path}",
-        f"candidates: {state() / 'improve' / f'candidates-{NEXT}.md'}",
+        f"candidates: {state() / 'improve' / LIST}",
     ]
 
 
@@ -103,7 +103,7 @@ def test_add_and_drop_keep_the_list(claude: Path, capsys: pytest.CaptureFixture[
     out = capsys.readouterr().out.splitlines()
     assert out == ["done: added finding 1 (speed)", "done: added finding 2 (correctness)", "done: dropped finding 1"]
     shown = context(capsys)
-    assert f"candidates: {state() / 'improve' / f'candidates-{NEXT}.md'}" in shown
+    assert f"candidates: {state() / 'improve' / LIST}" in shown
     assert "2. a stall restarts" in shown and "1. the captain reads twice" not in shown
 
 
@@ -133,3 +133,14 @@ def test_a_list_left_from_an_earlier_version_is_named(claude: Path, capsys: pyte
     old.parent.mkdir(parents=True)
     old.write_text("x")
     assert f"older list: {old}" in context(capsys)
+
+
+def test_sessions_in_the_source_clone_are_skipped(claude: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    source = tmp_path / "deckhand"
+    config = Path(os.environ["DECKHAND_CONFIG_DIR"])
+    config.mkdir()
+    (config / "config.toml").write_text(f'source = "{source}"\n')
+    rows = [call("t1", "deckhand merge apply ACME-1"), result("t1", "Exit code 1\ndeckhand: no", True)]
+    rows[0]["cwd"] = str(source / ".worktrees" / "fix")
+    write(claude / "projects" / "deckhand", rows)
+    assert "  refused: deckhand: no" not in context(capsys)

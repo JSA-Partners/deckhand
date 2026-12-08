@@ -48,6 +48,18 @@ def _number(found: dict, name: str, default: float) -> float:
     return value
 
 
+def _source() -> Path | None:
+    try:
+        return config.local().source
+    except Refusal:
+        return None
+
+
+# A session working on deckhand itself, a shipping one included, flags its own tests and probes.
+def _inside(cwd: str, source: Path | None) -> bool:
+    return source is not None and bool(cwd) and Path(cwd).is_relative_to(source)
+
+
 def _file() -> Path:
     return candidates.path(answers.state_dir(), __version__)
 
@@ -85,7 +97,7 @@ def _candidates() -> list[str]:
         return [f"candidates: {refusal.rule}", *_older(file)]
     if not ledger.findings:
         return [f"candidates: none yet; apply add writes {file}", *_older(file)]
-    body = sections.markdown(candidates.render(candidates.next_version(__version__), ledger))
+    body = sections.markdown(candidates.render(__version__, ledger))
     return [f"candidates: {file}", *body.splitlines()[2:], *_older(file)]
 
 
@@ -109,6 +121,7 @@ class Improve:
             print(f"source: {source}\ncandidates: {_file()}")
             return
         hours, now = _number(found, "since", SINCE), self._clock()
+        source = _source()
         sessions = []
         for path in transcripts.recent(transcripts.projects(), now - hours * 3600):
             try:
@@ -116,7 +129,7 @@ class Improve:
             except Exception as error:
                 print(f"transcript {path.stem[:8]}: cannot be read: {type(error).__name__}")
                 continue
-            if scanned is not None:
+            if scanned is not None and not _inside(scanned.cwd, source):
                 sessions.append(scanned)
         newest = evidence.installed(sandbox.claude_dir())
         print("pulse:")
@@ -149,5 +162,5 @@ class Improve:
             ledger = candidates.dropped(ledger, int(words[1]))
             said = f"done: dropped finding {words[1]}"
         file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        file.write_text(candidates.render(candidates.next_version(__version__), ledger), encoding="utf-8")
+        file.write_text(candidates.render(__version__, ledger), encoding="utf-8")
         print(said)

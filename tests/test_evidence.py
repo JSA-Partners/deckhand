@@ -145,6 +145,46 @@ def test_the_head_says_who_the_session_is_and_which_deckhand_it_ran(tmp_path: Pa
     assert evidence.head(found, "6.0.0", found.touched).endswith("on 6.0.0")
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        'deckhand improve context --around "gh pr create"',
+        'deckhand improve apply add --cost speed --text "a hand ran git push by hand"',
+        'git commit -m "fix: stop gh issue edit"',
+        "echo 'gh api -X PUT repos/acme/widgets'",
+        'git commit -m "see deckhand --help"',
+    ],
+)
+def test_a_signal_inside_a_quoted_argument_is_text(tmp_path: Path, command: str):
+    assert lines(tmp_path, ran(command)) == []
+
+
+def test_a_signal_whose_command_is_unquoted_keeps_its_quoted_arguments(tmp_path: Path):
+    found = lines(tmp_path, ran('python3 -c "from deckhand import config"'))
+    assert found == ['  worked around it: python3 -c "from deckhand import config"']
+
+
+def test_a_quoted_source_path_is_still_read(tmp_path: Path):
+    path = f"{CACHE}/6.0.0/deckhand/steps/hook.py"
+    assert lines(tmp_path, ran(f'cat "{path}"')) == [f"  read deckhand's source: {path}"]
+
+
+def test_a_session_that_only_ran_improve_is_not_scanned(tmp_path: Path):
+    rows = ran("deckhand improve context --since 72", "deckhand: improve context: --since takes a number")
+    assert evidence.scan(write(tmp_path, rows)) is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "line"),
+    [
+        ("deckhand: captain context could not be read: OperationalError", "failed"),
+        ("mkdir: /x: Operation not permitted", "sandbox refused"),
+    ],
+)
+def test_a_context_that_failed_at_exit_zero_is_found(tmp_path: Path, answer: str, line: str):
+    assert lines(tmp_path, ran("deckhand captain context", answer)) == [f"  {line}: {answer}"]
+
+
 def test_a_checkout_run_is_named(tmp_path: Path):
     found = evidence.scan(write(tmp_path, ran("/work/deckhand/bin/deckhand captain context")))
     assert found is not None and found.versions == ["a checkout"]

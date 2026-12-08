@@ -169,24 +169,25 @@ def without_heredocs(command: str) -> str:
 
 
 # Single-quoted text never runs, so it is blanked; the sh -c folder form passes for that reason.
-def _unquoted(command: str) -> str:
-    kept, single, double, escaped = [], False, False, False
+def unquoted(command: str, double: bool = False) -> str:
+    kept, single, inside, escaped = [], False, False, False
     for char in command:
         if single:
             single = char != "'"
             kept.append(" ")
             continue
+        blank = double and (inside or char == '"')
         if escaped:
             escaped = False
         elif char == "\\":
             escaped = True
         elif char == '"':
-            double = not double
-        elif char == "'" and not double:
+            inside = not inside
+        elif char == "'" and not inside:
             single = True
             kept.append(" ")
             continue
-        kept.append(char)
+        kept.append(" " if blank else char)
     return "".join(kept)
 
 
@@ -229,7 +230,7 @@ def _check_hand_bash(hook_input: dict) -> None:
     cwd = Path(str(hook_input.get("cwd") or worktree))
     commands = without_heredocs(command)
     # Claude Code prompts on some commands with any cd in them, so a cd that cannot be traced is denied.
-    words = len(CD_WORD.findall(_unquoted(commands)))
+    words = len(CD_WORD.findall(unquoted(commands)))
     if words and _strays(_traced(commands, words), cwd, Path(worktree)):
         _pre_tool_denial(AWAY.format(worktree))
 

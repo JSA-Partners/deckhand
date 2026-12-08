@@ -9,13 +9,8 @@ from deckhand.candidates import Finding, Ledger
 from deckhand.step import Refusal
 
 
-def test_next_version_is_the_patch_after_the_running_one():
-    assert candidates.next_version("6.0.0") == "6.0.1"
-    assert candidates.next_version("5.1.9") == "5.1.10"
-
-
-def test_the_file_is_named_for_the_next_version(tmp_path: Path):
-    assert candidates.path(tmp_path, "6.0.0") == tmp_path / "improve" / "candidates-6.0.1.md"
+def test_the_file_is_named_for_the_version_the_findings_come_after(tmp_path: Path):
+    assert candidates.path(tmp_path, "6.0.0") == tmp_path / "improve" / "candidates-after-6.0.0.md"
 
 
 def test_a_missing_file_holds_no_findings(tmp_path: Path):
@@ -26,9 +21,9 @@ def test_added_findings_are_numbered_and_grouped_by_cost(tmp_path: Path):
     found = candidates.added(Ledger(), "speed", "the captain reads the snapshot twice")
     found = candidates.added(found, "correctness", "a stall is restarted after its answer")
     found = candidates.added(found, "wording", "the refusal names no fix")
-    text = candidates.render("6.0.1", found)
+    text = candidates.render("6.0.0", found)
     assert sections.markdown(text).splitlines() == [
-        "# deckhand 6.0.1 candidates",
+        "# deckhand candidates after 6.0.0",
         "",
         "## Correctness",
         "",
@@ -51,7 +46,7 @@ def test_a_number_is_never_reused_after_a_drop(tmp_path: Path):
     found = candidates.added(candidates.added(Ledger(), "speed", "one"), "speed", "two")
     found = candidates.dropped(found, 2)
     file = tmp_path / "candidates.md"
-    file.write_text(candidates.render("6.0.1", found))
+    file.write_text(candidates.render("6.0.0", found))
     assert candidates.added(candidates.read(file), "speed", "three").findings[-1] == Finding(3, "speed", "three")
 
 

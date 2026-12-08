@@ -32,5 +32,5 @@ Read this when the candidates list is ripe. The work happens in the source clone
 
 Findings the release cleared may have left damage: a story closed that should not have been, a
 record a hand wrote by hand. Repair those once the new version is installed, and verify each. Drop
-the findings the release closed; new findings go to the next version's list, which the candidates
-line names once the new version runs.
+the findings the release closed. Once the new version runs, new findings go to a list named for it,
+and the old list shows as an older list until it is empty.

@@ -25,13 +25,9 @@ class Ledger:
     next: int = 1
 
 
-def next_version(current: str) -> str:
-    major, minor, patch = (int(part) for part in current.split("."))
-    return f"{major}.{minor}.{patch + 1}"
-
-
+# The next version is release-please's to compute, so a list is named for the one its findings came after.
 def path(state: Path, current: str) -> Path:
-    return state / FOLDER / f"candidates-{next_version(current)}.md"
+    return state / FOLDER / f"candidates-after-{current}.md"
 
 
 def _finding(found: object) -> Finding | None:
@@ -83,7 +79,7 @@ def dropped(ledger: Ledger, number: int) -> Ledger:
 
 
 def render(version: str, ledger: Ledger) -> str:
-    lines = [f"# deckhand {version} candidates"]
+    lines = [f"# deckhand candidates after {version}"]
     for cost in COSTS:
         held = [f for f in ledger.findings if f.cost == cost]
         if held:

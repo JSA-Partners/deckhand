@@ -118,3 +118,19 @@ def test_around_names_an_ambiguous_or_unknown_session(claude: Path):
 def test_redact_hides_credentials(text: str):
     hidden = transcripts.redact(text)
     assert "abc" not in hidden and "[redacted]" in hidden
+
+
+def test_around_shows_the_first_hits_and_counts_the_rest(claude: Path):
+    write(claude / "projects" / "a", [typed(f"hit {n}") for n in range(transcripts.HITS + 3)])
+    lines = transcripts.around(claude / "projects", SESSION[:8], "hit", 0)
+    assert lines[-1] == "3 more matches; narrow the text"
+    assert len(lines) == transcripts.HITS + 1
+
+
+def test_around_of_an_unreadable_transcript_says_so(claude: Path):
+    file = write(claude / "projects" / "a", [typed("x")])
+    file.chmod(0)
+    try:
+        assert transcripts.around(claude / "projects", SESSION[:8], "x", 1) == [f"{SESSION[:8]}: cannot be read"]
+    finally:
+        file.chmod(0o600)

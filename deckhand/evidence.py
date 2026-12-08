@@ -28,6 +28,7 @@ class Signal:
     label: str
     pattern: re.Pattern[str]
     source: str
+    quoted: bool = False
 
 
 # The order is the weight: past the cap, the heavier signals are the ones kept.
@@ -53,16 +54,21 @@ SIGNALS = (
         RAN,
     ),
     Signal("refused", re.compile(r"^deckhand: [^\n]*", re.MULTILINE), FAILED),
-    Signal("refused", re.compile(r"^deckhand: [a-z-]+ context[: ][^\n]*", re.MULTILINE), SAID),
+    Signal("failed", re.compile(r"[^\n]*could not be read:[^\n]*"), SAID),
+    Signal("sandbox refused", re.compile(r"[^\n]*Operation not permitted[^\n]*"), SAID),
+    Signal("refused", re.compile(r"^deckhand: [a-z-]+ context: [^\n]*", re.MULTILINE), SAID),
     Signal(
         "traceback",
         re.compile(r"^Traceback \(most recent call last\):\n(?:[ \t][^\n]*\n)*([^\n]+)", re.MULTILINE),
         SAID,
     ),
-    Signal("went looking", re.compile(r"\bdeckhand\b[^\n|;&<>]*\s(?:--help|-h)\b"), RAN),
+    Signal("went looking", re.compile(r"[^\n|;&<>]*\bdeckhand\b[^\n|;&<>]*?\s(?P<at>--help|-h)\b"), RAN),
     Signal("retried", re.compile(r"[^\n]+"), REPEATED),
     Signal("read deckhand's source", re.compile(r"[^\s\"']*/plugins/cache/[^/\s]+/deckhand/[^\s\"']*\.py\b"), READ),
-    Signal("read deckhand's source", re.compile(r"[^\s\"']*/plugins/cache/[^/\s]+/deckhand/[^\s\"']*\.py\b"), RAN),
+    # A path argument is runtime even in quotes.
+    Signal(
+        "read deckhand's source", re.compile(r"[^\s\"']*/plugins/cache/[^/\s]+/deckhand/[^\s\"']*\.py\b"), RAN, True
+    ),
     Signal("typed a gate", re.compile(r".+"), GATE),
     Signal(
         "person said",
@@ -75,6 +81,8 @@ SIGNALS = (
 )
 
 CALL = re.compile(r"(?:^|[;&|(]\s*|[/\"])deckhand\"?\s+([a-z][a-z-]*\s+[a-z][a-z-]*[^\n|;&<>]*)", re.MULTILINE)
+# A pass of the loop itself is not evidence about deckhand.
+OWN = "improve "
 DESCRIPTOR = re.compile(r"\s+\d$")
 CACHED = re.compile(r"/deckhand/(\d+\.\d+\.\d+)/")
 CHECKOUT = re.compile(r"bin/deckhand\b")
@@ -115,12 +123,25 @@ def _versions(texts: list[str]) -> list[str]:
     return found or (["a checkout"] if any(CHECKOUT.search(text) for text in texts) else [])
 
 
+# A command found inside a quoted argument is text, so a ran match must start outside quotes.
+def _hits(signal: Signal, text: str) -> list[str]:
+    if signal.source != RAN or signal.quoted:
+        return [hit if isinstance(hit, str) else hit[0] for hit in signal.pattern.findall(text)]
+    masked = hook.unquoted(text, double=True)
+    found = []
+    for match in signal.pattern.finditer(text):
+        at = match.start("at") if "at" in match.groupdict() else match.start()
+        if masked[at] == text[at]:
+            found.append(match.group(0))
+    return found
+
+
 def _evidence(sources: dict[str, list[str]]) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
     for signal in SIGNALS:
         for text in sources[signal.source]:
-            for hit in signal.pattern.findall(text):
+            for hit in _hits(signal, text):
                 quote = redact(" ".join(hit.split()))[:QUOTE]
                 line = f"  {signal.label}: {quote}"
                 if quote and line not in seen:
@@ -152,9 +173,11 @@ def scan(path: Path, cap: int = CAP) -> Session | None:
             if block.get("type") == "tool_use" and block.get("name") == "Bash":
                 script = str(given.get("command") or "")
                 command = hook.without_heredocs(script)
+                found = CALL.findall(command)
+                if any(each.startswith(OWN) for each in found):
+                    continue
                 sources[SCRIPT].append(script)
                 sources[RAN].append(command)
-                found = CALL.findall(command)
                 if found:
                     called[block.get("id")] = True
                 for each in found:

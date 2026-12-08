@@ -12,6 +12,7 @@ CHUNK = 262_144
 CAP = 8_388_608
 SHORT = 400
 LINE = 400
+HITS = 5
 SECRET = re.compile(
     r"(?i)((?:authorization:\s*(?:bearer\s+)?|bearer\s+|\b[a-z_]*(?:token|key|secret|password)=)['\"]?)[^\s'\"]+"
 )
@@ -130,8 +131,12 @@ def around(root: Path, session: str, pattern: str, width: int) -> list[str]:
     found = sorted(root.glob(f"*/{session}*.jsonl"))
     if len(found) != 1:
         return [f"{len(found)} transcripts start with {session}; give more of the id"]
-    lines = _flat(found[0])
-    hits = [i for i, line in enumerate(lines) if re.search(re.escape(pattern), line, re.IGNORECASE)]
+    try:
+        lines = _flat(found[0])
+    except OSError:
+        return [f"{session}: cannot be read"]
+    every = [i for i, line in enumerate(lines) if re.search(re.escape(pattern), line, re.IGNORECASE)]
+    hits = every[:HITS]
     out: list[str] = []
     shown = -1
     for hit in hits:
@@ -141,4 +146,6 @@ def around(root: Path, session: str, pattern: str, width: int) -> list[str]:
         for i in range(start, min(hit + width + 1, len(lines))):
             out.append(f"{'>' if i == hit else ' '} {redact(lines[i])[:LINE]}")
             shown = i
+    if len(every) > HITS:
+        out.append(f"{len(every) - HITS} more matches; narrow the text")
     return out or [f"nothing in {session} matches {pattern}"]
