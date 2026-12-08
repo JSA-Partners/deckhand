@@ -115,6 +115,23 @@ def test_a_started_story_with_no_live_hand_reads_stopped():
     ]
 
 
+def test_a_finished_draft_hand_leaves_its_story_queued_not_stopped():
+    stories = [
+        story("ACME-30", "Drafted", "Backlog", stage=stage("planning", 4), drafted=True, approved=False),
+        story("ACME-31", "Planned by its hand", stage=stage("planning", 4), drafted=False, approved=True),
+    ]
+    status = sample(items=[], stories=stories, hands=[])
+    hands = standing.live([session("x", "ACME-30", state="stopped", status=None), session("y", "ACME-31", "failed")])
+    assert kinds(status, hands) == [(standing.STOPPED, "ACME-31"), (standing.QUEUED, "ACME-30")]
+    rows = board.build(status, fleet.Fleet(list(hands_of(hands))), NOW, TODAY, brief.UNICODE).sections
+    queued = next(s for s in rows if s.name == standing.QUEUED).rows
+    assert [(r.ref, r.state) for r in queued] == [("ACME-30", "waits for approval")]
+
+
+def hands_of(hands: dict[str, standing.Hand]) -> list[fleet.Session]:
+    return [session(h.id, ref, state=h.state, status=None) for ref, h in hands.items()]
+
+
 def test_a_failed_spike_off_the_board_surfaces():
     spikes = [
         fleet.Session("f", "spike-k9", "sid-f", "/w", at(9), "failed", None, None),

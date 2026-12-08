@@ -229,6 +229,10 @@ def _draft_at(records: list[Record]) -> str | None:
     return draft.at if draft is not None else None
 
 
+def _drafted(records: list[Record]) -> bool:
+    return drafts.drafted(records) and not drafts.built(records)
+
+
 def _build_order(store: Store, feature: Feature, me: str | None) -> tuple[list[dict], list[str]]:
     edges = order.edges(store, feature)
     by_id = {s["id"]: s for s in feature.live}
@@ -243,6 +247,8 @@ def _build_order(store: Store, feature: Feature, me: str | None) -> tuple[list[d
             "blocked_by": _blockers(s, edges, by_id),
             "stage": stage.as_data(stage.of(s, feature.records.get(s["id"], []), feature.approval)),
             "draft": _draft_at(feature.records.get(s["id"], [])),
+            "drafted": _drafted(feature.records.get(s["id"], [])),
+            "approved": feature.approval is not None,
         }
         for s in placed
     ]

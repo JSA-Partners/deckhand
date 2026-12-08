@@ -120,7 +120,10 @@ def started(story: dict) -> bool:
     return bool(name) and name not in NOT_STARTED
 
 
+# Once a story's draft is in and no story hand has started, a hand that holds no slot is its finished draft hand.
 def _story(story: dict, hand: Hand | None) -> str:
+    if hand is not None and not hand.holds and story.get("drafted") is True:
+        hand = None
     if hand is not None and (hand.holds or story.get("mine") is not False):
         return WORKING if hand.holds else STOPPED
     if story.get("mine") is False:

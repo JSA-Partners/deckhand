@@ -114,7 +114,8 @@ def _hand_row(entry: Entry, now: float) -> Row:
 def _queued(entry: Entry, full: bool) -> Row:
     story, ref = entry.story, brief.clean(entry.ref)
     blockers = [brief.clean(b) for b in standing.strings(story, "blocked_by")]
-    state = f"blocked by {', '.join(blockers)}" if blockers else "waits for a slot" if full else "ready"
+    waiting = "waits for approval" if story.get("approved") is False else "waits for a slot" if full else "ready"
+    state = f"blocked by {', '.join(blockers)}" if blockers else waiting
     label, _ = _stage(story)
     detail = (("owner", _clean(story, "owner") or "unassigned", ""),) + ((("stage", label, ""),) if label else ())
     return Row(f"story:{ref}", "queued", ref, _clean(story, "title"), state, "", detail)

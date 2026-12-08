@@ -69,7 +69,7 @@ def read(
 def story(ref: str, title: str, since: str) -> dict:
     stage = {"name": "planning", "round": None, "since": since}
     found = {"ref": ref, "title": title, "state": "Backlog", "owner": None, "mine": True, "blocked_by": []}
-    return found | {"stage": stage, "completed_at": None, "draft": None}
+    return found | {"stage": stage, "completed_at": None, "draft": None, "drafted": True, "approved": True}
 
 
 def test_read_returns_the_building_facts():
