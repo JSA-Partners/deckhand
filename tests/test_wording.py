@@ -98,7 +98,7 @@ LINES = {
     "cut, early": "Cut or reshape the open stories of Tides?",
     "spike-box": "Give the cors spike another box?",
     "close": "Read the close report of Tides?",
-    "check-offer": "Make a check for lens:security, seen in two features?",
+    "check-offer": "Make a check for the security lens, seen in two features?",
 }
 
 OPTIONS = {
@@ -149,7 +149,7 @@ def test_a_long_feature_name_is_cut_at_a_word_with_no_marker():
     name = "Tide tables for every harbor on the eastern seaboard with their datum corrections"
     text = wording.question("feature-approval", feature(key=name, detail="3 stories across api and web"))
     assert len(text) <= wording.QUESTION_LIMIT and "..." not in text and text.endswith("?")
-    assert text == "Approve Tide tables for every harbor on the: 3 stories across api and web?"
+    assert text == "Approve Tide tables for every harbor: 3 stories across api and web?"
 
 
 def test_a_long_title_yields_before_the_path():
@@ -166,7 +166,7 @@ def test_a_deep_finding_path_keeps_its_last_two_parts_and_the_line():
 
 def test_a_finding_title_loses_its_markup():
     text = wording.question("finding", finding(name="`Decode` leaves | trailing **JSON**."))
-    assert text == "Fix Decode leaves trailing JSON in api server.go:54?"
+    assert text == "Fix decode leaves trailing JSON in api server.go:54?"
 
 
 def test_a_finding_place_is_repo_path_line():
@@ -176,7 +176,7 @@ def test_a_finding_place_is_repo_path_line():
 
 
 def test_fit_keeps_whole_words_that_fit():
-    assert wording.fit("Tide tables for every harbor", 17) == "Tide tables for"
+    assert wording.fit("Tide tables for every harbor", 17) == "Tide tables"
     assert wording.fit("Tide tables", 40) == "Tide tables"
 
 
@@ -196,3 +196,44 @@ def test_the_approval_story_count(count: int, repos: list[str], line: str):
 def test_the_chat_block_names_the_story_in_full_before_the_pins_lines():
     assert wording.chat("sign-off", story(chat=["head c2"])) == ["TDW-2 Tide tables", "head c2"]
     assert wording.chat("budget", feature()) == []
+
+
+def test_a_hand_question_under_a_long_key_still_fits_the_line():
+    asked = "Should the order queue drop a message after five failed retries?"
+    text = wording.question("question", story(key="WIDGETS-1234", name=asked))
+    assert len(text) <= wording.QUESTION_LIMIT and text.startswith("WIDGETS-1234 asks: Should the order")
+    assert text.endswith("?") and text.count("?") == 1 and "  " not in text
+
+
+@pytest.mark.parametrize(
+    "title, shown",
+    [
+        ("A hole", "Fix a hole in api server.go:54?"),
+        ("JSON trails the body", "Fix JSON trails the body in api server.go:54?"),
+        ("v2 drops the header", "Fix v2 drops the header in api server.go:54?"),
+        ("config.toml is read twice", "Fix config.toml is read twice in api server.go:54?"),
+    ],
+)
+def test_a_finding_title_is_lowercased_unless_its_first_word_is_an_acronym_or_identifier(title: str, shown: str):
+    assert wording.question("finding", finding(name=title)) == shown
+
+
+def test_fit_drops_a_trailing_stop_word_and_punctuation():
+    assert wording.fit("Tide tables for every harbor", 17) == "Tide tables"
+    assert wording.fit("Tide tables, harbors and more", 13) == "Tide tables"
+
+
+def test_fit_never_cuts_a_word():
+    assert wording.fit("Supercalifragilistic tables", 10) == ""
+
+
+def test_a_place_too_long_for_any_line_drops_the_name_and_keeps_one_space():
+    deep = {"repo": "api", "path": "a/" * 30 + "handlers_" + "x" * 70 + ".go", "line": 54}
+    text = wording.question("finding", finding(detail=wording.where(deep)))
+    assert text == "Fix the finding?"
+
+
+def test_a_check_offer_names_its_class_in_plain_words():
+    assert wording.question("check-offer", feature(name="missed:spec-gap")) == (
+        "Make a check for misses by spec gap, seen in two features?"
+    )

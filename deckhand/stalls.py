@@ -105,16 +105,21 @@ def _assistant_text(line: str) -> str:
         return ""
     if not isinstance(row, dict) or row.get("type") != "assistant":
         return ""
-    content = (row.get("message") or {}).get("content") or []
+    message = row.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
     if not isinstance(content, list):
         return ""
     return "\n".join(str(b.get("text", "")) for b in content if isinstance(b, dict) and b.get("type") == "text")
+
+
+def spike_version(row: HandRow) -> str:
+    return f"{row.short or ''}:{row.restarts}"
 
 
 def spike_pin(key: str, row: HandRow, asked: str) -> Pin:
     from deckhand.decisions import Pin
 
     said = last_said(row.session or "")
-    chat = [f"spike question: {asked}", *([f"its last message: {said}"] if said else [])]
-    version = f"{row.short or ''}:{row.restarts}"
+    chat = [*([f"spike question: {asked}"] if asked else []), *([f"its last message: {said}"] if said else [])]
+    version = spike_version(row)
     return Pin(key, version, [], label=f"spike {key}", name=spikes.UNNAMED, chat=chat)

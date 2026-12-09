@@ -222,7 +222,9 @@ def _box_pin(store: Store, feature: features.Feature, key: str) -> Pin:
     if body.get("stopped"):
         raise Refusal(f"spike {key} is already stopped")
     asked = spikes.asked(answers.state_dir(), key)
-    return Pin(key, f"{key}:{body['boxes']}", [], label=f"spike {key}", name=spikes.UNNAMED, chat=[asked])
+    return Pin(
+        key, f"{key}:{body['boxes']}", [], label=f"spike {key}", name=spikes.UNNAMED, chat=[asked] if asked else []
+    )
 
 
 # Checked before any feature is read, so a malformed call never falls back to guessing one.

@@ -1246,7 +1246,7 @@ def test_a_proposed_decline_is_asked_with_leave_it_recommended(state: Path, caps
     Decide(store).context(["finding", "ACME-1", "--finding", finding, *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
-    assert (asked["header"], asked["question"]) == ("Finding", "Fix A hole in a.py:1?")
+    assert (asked["header"], asked["question"]) == ("Finding", "Fix a hole in a.py:1?")
     assert [(o["label"], o["description"]) for o in asked["options"]] == [
         ("Leave it (Recommended)", "out of scope"),
         ("Fix it", "the hand fixes the finding"),
@@ -1454,7 +1454,7 @@ def test_make_it_a_story_parks_a_check_feature(state: Path, capsys):
     held = store.records(settings.issue_id("ACME"))
     assert [o.ref for o in close.offers(held, "viewer-1")] == ["missed:example"]
     question = ask(state, store, capsys, [close.OFFER, "missed:example"], close.MAKE)
-    assert question["question"] == "Make a check for missed:example, seen in two features?"
+    assert question["question"] == "Make a check for misses by example, seen in two features?"
     id = create_id("ACME:check:missed:example", features.PURPOSE)
     made = store.project(id)
     assert made is not None
@@ -1596,3 +1596,32 @@ def test_decide_context_prints_the_chat_block_before_the_dialog(state: Path, cap
     assert lines[:3] == ["chat:", "Greeting wording", "draft: 'Bonjour'"]
     assert lines[3].startswith("nonce: ")
     assert json.loads("\n".join(lines[4:]))["questions"][0]["question"] == "Greeting wording: 'Bonjour'?"
+
+
+def test_a_stale_stalled_spike_answer_is_refused_with_no_change(state: Path, capsys, monkeypatch, tmp_path: Path):
+    store, key = stalled_spike(state, monkeypatch, tmp_path)
+    capsys.readouterr()
+    Decide(store).context(["stalled", key, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], stalls.LEAVE)
+    with LocalState(default_path()) as rows:
+        rows.restarted(f"spike-{key}")
+        before = rows.get(f"spike-box:{key}")
+    with pytest.raises(
+        Refusal, match=f"^the hand of spike {key} changed since it was asked; run decide context again$"
+    ):
+        Decide(store).apply([shown["nonce"], *TEAM])
+    with LocalState(default_path()) as rows:
+        assert rows.hands()[f"spike-{key}"].restarts == 2 and rows.get(f"spike-box:{key}") == before
+    assert decisions.pending_path(shown["nonce"], state).exists()
+
+
+def test_a_stalled_spike_with_no_question_or_transcript_has_no_blank_chat_line(
+    state: Path, capsys, monkeypatch, tmp_path
+):
+    store, key = stalled_spike(state, monkeypatch, tmp_path)
+    spikes.question_path(answers.state_dir(), key).unlink()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "elsewhere"))
+    capsys.readouterr()
+    Decide(store).context(["stalled", key, *TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["chat"] == [f"spike {key}"]

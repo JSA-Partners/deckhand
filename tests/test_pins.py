@@ -169,7 +169,7 @@ def test_finding_pin_shows_what_the_finding_touches_and_the_proposal():
         "the hand proposes to accept it: the spec allows it",
     ]
     question = decisions.make_question(review.DECISION, held)
-    assert question.text == "Fix A hole in a.py:1?"
+    assert question.text == "Fix a hole in a.py:1?"
     assert question.options == ["Fix it (Recommended)", "Leave it"]
     assert question.descriptions == ("the spec allows it", "the finding stays unfixed")
 

@@ -326,6 +326,9 @@ def _where(pending: decisions.Pending) -> str:
 def _spike_stall(pending: decisions.Pending, state: Path) -> Answer:
     found = decisions.check(pending, state)
     with LocalState(default_path()) as rows:
+        row = rows.hands().get(fleet.spike_name(pending.subject))
+        if row is None or stalls.spike_version(row) != pending.version:
+            raise Refusal(f"the hand of spike {pending.subject} changed since it was asked; run decide context again")
         if found.answer == stalls.RESTART:
             rows.rearmed(fleet.spike_name(pending.subject))
         elif found.answer == stalls.LEAVE:
