@@ -173,6 +173,7 @@ def test_a_finding_place_is_repo_path_line():
     assert wording.where({"repo": "api", "path": "server.go", "line": 54}) == "api server.go:54"
     assert wording.where({"path": "server.go", "line": 54}) == "server.go:54"
     assert wording.where({"repo": "", "path": "plan", "line": 7}) == "the plan, line 7"
+    assert wording.where({"repo": "", "path": "change", "line": 4}) == "the change"
 
 
 def test_fit_keeps_whole_words_that_fit():

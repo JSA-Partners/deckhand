@@ -6,7 +6,7 @@ from pathlib import Path
 
 from deckhand import config, review
 
-PLAN = "plan"
+PLAN, CHANGE = "plan", "change"
 
 
 def _within(clone: Path, path: Path) -> str | None:
@@ -24,14 +24,14 @@ def placer(
 ) -> review.Place:
     known = {**(config.local().clones if clones is None else clones), **dict([home] if home else [])}
     roots = sorted(((label, clone.resolve()) for label, clone in known.items()), key=lambda root: -len(root[1].parts))
-    plan = None if stage == "branch" else (state / review.TEXTS).resolve()
+    saved, folder = (CHANGE, state) if stage == "branch" else (PLAN, state / review.TEXTS)
 
     def place(raw: str) -> tuple[str, str] | None:
         if not os.path.isabs(raw):
-            return ("", PLAN) if raw == PLAN else (home[0] if home else "", raw)
+            return ("", raw) if raw in (PLAN, CHANGE) else (home[0] if home else "", raw)
         path = Path(raw).resolve()
-        if plan is not None and path.is_relative_to(plan):
-            return "", PLAN
+        if path.is_relative_to(folder.resolve()):
+            return "", saved
         label, clone = next(((label, clone) for label, clone in roots if path.is_relative_to(clone)), ("", None))
         within = _within(clone, path) if clone else None
         return (label, within) if within else None

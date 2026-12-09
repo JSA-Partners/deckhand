@@ -294,7 +294,7 @@ class Review(StoryStep):
             record = review.carry_record(owner, subject.stage, plan, review.last(counted), target.head, target.hash)
         else:
             carried = [f["id"] for f in review.carried(subject.records, subject.prefix)] if plan.scoped else []
-            ordered = review.ordered(found)
+            ordered = review.ordered(review.saved_repos(found, subject.records, subject.stage))
             record = review.round_record(owner, subject.stage, plan, target.hash, ordered, target.head, carried)
         if subject.story is not None:
             planned = implplan.stamp(subject.feature, subject.story) if subject.stage == "plan" else {}

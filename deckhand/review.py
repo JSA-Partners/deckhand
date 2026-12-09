@@ -241,6 +241,12 @@ def locate(records: list[Record], finding: str) -> tuple[Record, dict] | None:
     return None
 
 
+# A re-reported finding names its file relative to the root, so the repository is the one it was saved with.
+def saved_repos(findings: list[Finding], records: list[Record], stage: str) -> list[Finding]:
+    found = [(f, locate(records, finding_id(f, stage))) for f in findings]
+    return [replace(f, repo=held[1]["repo"]) if held and held[1].get("repo") else f for f, held in found]
+
+
 def group(records: list[Record], finding: str) -> list[str]:
     found = locate(records, finding)
     if found is None:

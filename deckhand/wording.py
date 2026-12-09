@@ -54,6 +54,8 @@ def where(item: dict) -> str:
     path, line = str(item.get("path") or ""), item.get("line")
     if path == "plan":
         return f"the plan, line {line}" if line else "the plan"
+    if path == "change":
+        return "the change"
     place = f"{path}:{line}" if line else path
     repo = str(item.get("repo") or "")
     return f"{repo} {place}" if repo else place

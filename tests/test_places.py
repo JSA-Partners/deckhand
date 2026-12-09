@@ -28,5 +28,7 @@ def test_a_relative_path_or_the_plan_keeps_its_place(tmp_path: Path):
     assert placed("plan") == ("", "plan")
 
 
-def test_the_plan_document_is_refused_on_a_branch(tmp_path: Path):
-    assert place(tmp_path, "branch")(str(tmp_path / "state" / "plans" / "s1" / "h1.md")) is None
+def test_on_a_branch_the_saved_diff_is_the_change(tmp_path: Path):
+    placed = place(tmp_path, "branch")
+    assert placed(str(tmp_path / "state" / "plans" / "s1" / "d1.md")) == ("", "change")
+    assert placed("change") == ("", "change")

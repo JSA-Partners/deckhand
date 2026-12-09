@@ -979,3 +979,33 @@ def test_a_plan_round_finding_on_the_plan_document_is_saved_as_the_plan(
     [item] = rounds(store)[0].data["findings"]
     assert (item["repo"], item["path"]) == ("", "plan")
     assert wording.where(item) == "the plan, line 2"
+
+
+def test_a_finding_in_another_clone_keeps_its_repo_when_re_reported(tmp_path: Path, repo: Path):
+    store = planned(tmp_path, repo)
+    tree = tmp_path / "web" / ".worktrees" / "acme-1-queue"
+    tree.mkdir(parents=True)
+    (tree / ".git").write_text("gitdir: elsewhere\n")
+    clones(tmp_path, web=tmp_path / "web")
+    step = Review(store, Git(BASE), repo)
+    record_round(step, tmp_path, raw(severity="P1", path=str(tree / "vite.config.ts")))
+    submit(store, tmp_path, repo, PLAN + "- [ ] send the receipt\n")
+    record_round(step, tmp_path, raw(severity="P1", path="vite.config.ts"), raw(summary="new", path="src/a.py"))
+    [first, second] = [r.data["findings"] for r in rounds(store)]
+    assert [(f["repo"], f["path"]) for f in first] == [("web", "vite.config.ts")]
+    assert [(f["repo"], f["path"]) for f in second] == [("web", "vite.config.ts"), ("widgets", "src/a.py")]
+    assert second[0]["id"] == first[0]["id"]
+
+
+def test_a_branch_finding_on_the_saved_diff_is_saved_as_the_change(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = planned(tmp_path, repo)
+    worktree(store, repo)
+    checked(store, "c1")
+    step = Review(store, BranchGit("c1", {"base1...HEAD": "+one\n"}), repo)
+    target = shown(step, capsys, "s1", "--stage", "branch")["target"]
+    record_round(step, tmp_path, raw(path=target, line=4), stage="branch")
+    [item] = rounds(store)[0].data["findings"]
+    assert (item["repo"], item["path"]) == ("", "change")
+    assert wording.where(item) == "the change"
