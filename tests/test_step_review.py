@@ -59,6 +59,16 @@ def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path / "state"
 
 
+SETTLED = {
+    "answer": "Accept",
+    "plannable": False,
+    "product_choice": False,
+    "title": "A step contradicts a criterion",
+    "reason": "cheap",
+}
+CHOICE = SETTLED | {"product_choice": True}
+
+
 def raw(**over: object) -> dict:
     item = {
         "lens": "correctness",
@@ -70,7 +80,10 @@ def raw(**over: object) -> dict:
         "evidence": "plan.md:3 with an empty cart",
         "confidence": 0.9,
     }
-    return item | over
+    found = item | over
+    if found.get("same_as") is None and "settle" not in found:
+        found["settle"] = SETTLED
+    return found
 
 
 def worktree(store: FakeStore, repo: Path, story: str = "s1") -> Path:
@@ -153,7 +166,8 @@ def answer(state: Path, step: Decide, capsys: pytest.CaptureFixture[str], args: 
 def test_agent_decline_refuses(tmp_path: Path, repo: Path):
     store = planned(tmp_path, repo)
     step = Review(store, Git(BASE), repo)
-    p1, delivery = raw(severity="P1"), raw(summary="Orders ship a day later.", changes_delivery=True)
+    p1 = raw(severity="P1")
+    delivery = raw(severity="P1", summary="Orders ship a day later.", changes_delivery=True)
     record_round(step, tmp_path, p1, delivery)
     before = list(store.writes)
     resolve = ["s1", "resolve", "--stage", "plan", *TEAM]
@@ -167,7 +181,9 @@ def test_agent_decline_refuses(tmp_path: Path, repo: Path):
     with pytest.raises(Refusal, match="not a finding of the last round"):
         step.apply([*resolve, "--accept", "000000000000"])
     with pytest.raises(Refusal, match="takes one resolution in a call"):
-        step.apply([*resolve, "--accept", finding_id(p1), "--propose-decline", finding_id(p1), "--reason", "r"])
+        step.apply(
+            [*resolve, "--accept", finding_id(p1), "--propose-decline", finding_id(p1), "--reason", "r", "--title", "T"]
+        )
     assert store.writes == before
     step.apply([*resolve, "--accept", finding_id(p1)])
     [accept] = [r for r in store.records("s1") if r.kind == review.HAND_ACCEPT]
@@ -178,12 +194,14 @@ def test_agent_decline_refuses(tmp_path: Path, repo: Path):
 def test_one_resolve_takes_accepts_and_proposals_together(tmp_path: Path, repo: Path, capsys):
     store = planned(tmp_path, repo)
     step = Review(store, Git(BASE), repo)
-    p1, p2 = raw(severity="P1"), raw(summary="Another gap.")
-    delivery = raw(summary="Orders ship a day later.", changes_delivery=True)
+    p1, p2 = raw(severity="P1"), raw(severity="P1", summary="Another gap.")
+    delivery = raw(severity="P1", summary="Orders ship a day later.", changes_delivery=True)
     record_round(step, tmp_path, p1, p2, delivery)
     before = len(store.writes)
     resolve = ["s1", "resolve", "--stage", "plan", *TEAM, "--accept", finding_id(p1), "--accept", finding_id(p2)]
-    step.apply([*resolve, "--propose-accept", finding_id(delivery), "--reason", "The spec allows a day."])
+    step.apply(
+        [*resolve, "--propose-accept", finding_id(delivery), "--reason", "The spec allows a day.", "--title", "T"]
+    )
     written = store.writes[before:]
     assert len(written) == 3
     held = store.records("s1")
@@ -191,7 +209,7 @@ def test_one_resolve_takes_accepts_and_proposals_together(tmp_path: Path, repo: 
     [proposal] = [r for r in held if r.kind == asks.PROPOSAL]
     assert (proposal.subject, proposal.data) == (
         finding_id(delivery),
-        {"reason": "The spec allows a day.", "answer": review.ACCEPT},
+        {"reason": "The spec allows a day.", "answer": review.ACCEPT, "title": "T"},
     )
     assert "accepted 2 and proposed 1 findings" in capsys.readouterr().out
 
@@ -203,7 +221,9 @@ def test_a_second_reason_refuses_and_writes_nothing(tmp_path: Path, repo: Path):
     record_round(step, tmp_path, one, two)
     before = list(store.writes)
     resolve = ["s1", "resolve", "--stage", "plan", *TEAM, "--propose-decline", finding_id(one), "--reason", "out"]
-    with pytest.raises(Refusal, match="one --reason covers every proposal in the call.*separate calls"):
+    with pytest.raises(
+        Refusal, match="one --reason covers the one proposal in the call; propose each finding in its own call"
+    ):
         step.apply([*resolve, "--propose-accept", finding_id(two), "--reason", "in"])
     assert store.writes == before
 
@@ -211,13 +231,13 @@ def test_a_second_reason_refuses_and_writes_nothing(tmp_path: Path, repo: Path):
 def test_a_delivery_finding_of_an_earlier_round_can_still_be_proposed(tmp_path: Path, repo: Path):
     store = planned(tmp_path, repo)
     step = Review(store, Git(BASE), repo)
-    delivery = raw(summary="Orders ship a day later.", changes_delivery=True)
+    delivery = raw(severity="P1", summary="Orders ship a day later.", changes_delivery=True)
     record_round(step, tmp_path, delivery)
     [first] = rounds(store)
     submit(store, tmp_path, repo, PLAN + "- [ ] send the receipt\n")
     record_round(step, tmp_path)
     resolve = ["s1", "resolve", "--stage", "plan", *TEAM]
-    step.apply([*resolve, "--propose-decline", finding_id(delivery), "--reason", "out of scope"])
+    step.apply([*resolve, "--propose-decline", finding_id(delivery), "--reason", "out of scope", "--title", "T"])
     [proposal] = [r for r in store.records("s1") if r.kind == asks.PROPOSAL]
     assert (proposal.subject, proposal.version) == (finding_id(delivery), first.version)
     [gap] = review_gaps.delivery_gaps(store.records("s1"), "s1", "plan", "ACME-1")
@@ -227,9 +247,9 @@ def test_a_delivery_finding_of_an_earlier_round_can_still_be_proposed(tmp_path: 
 def test_a_re_proposal_after_a_change_of_mind_is_the_newest(tmp_path: Path, repo: Path, capsys):
     store = planned(tmp_path, repo)
     step = Review(store, Git(BASE), repo)
-    delivery = raw(summary="Orders ship a day later.", changes_delivery=True)
+    delivery = raw(severity="P1", summary="Orders ship a day later.", changes_delivery=True)
     record_round(step, tmp_path, delivery)
-    resolve = ["s1", "resolve", "--stage", "plan", *TEAM]
+    resolve = ["s1", "resolve", "--stage", "plan", *TEAM, "--title", "T"]
     found = finding_id(delivery)
     step.apply([*resolve, "--propose-decline", found, "--reason", "out of scope"])
     step.apply([*resolve, "--propose-accept", found, "--reason", "in scope"])
@@ -251,9 +271,11 @@ def test_decline_proposal_awaits_person(tmp_path: Path, repo: Path, state: Path,
     with pytest.raises(Refusal, match="--reason"):
         step.apply([*resolve, "--propose-decline", finding_id(p1)])
     with pytest.raises(Refusal, match="not a finding of the last round"):
-        step.apply([*resolve, "--propose-decline", "000000000000", "--reason", "noise"])
+        step.apply([*resolve, "--propose-decline", "000000000000", "--reason", "noise", "--title", "T"])
     assert store.writes == before
-    step.apply([*resolve, "--propose-decline", finding_id(p1), "--reason", "The plan already orders these."])
+    step.apply(
+        [*resolve, "--propose-decline", finding_id(p1), "--reason", "The plan already orders these.", "--title", "T"]
+    )
     [proposal] = [r for r in store.records("s1") if r.kind == "decline-proposal"]
     assert (proposal.subject, proposal.author) == (finding_id(p1), "agent:review")
     assert proposal.data["reason"] == "The plan already orders these."
@@ -263,7 +285,7 @@ def test_decline_proposal_awaits_person(tmp_path: Path, repo: Path, state: Path,
     answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", finding_id(p1)], "Decline")
     assert asks.open_proposals(store.records("s1")) == []
     with pytest.raises(Refusal, match="already decided"):
-        step.apply([*resolve, "--propose-decline", finding_id(p1), "--reason", "again"])
+        step.apply([*resolve, "--propose-decline", finding_id(p1), "--reason", "again", "--title", "T"])
 
 
 def test_person_decline_through_decide(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
@@ -533,7 +555,7 @@ def test_a_feature_proposal_and_the_cap_answer_reach_every_machine(
         planning.save_section(store, load(store), "Contract", f"POST /orders returns 20{n}.", False)
         record_round(step, tmp_path, LATE_P1)
     found = finding_id(LATE_P1, "feature")
-    step.apply(["resolve", *TEAM, "--propose-decline", found, "--reason", "Orders write it."])
+    step.apply(["resolve", *TEAM, "--propose-decline", found, "--reason", "Orders write it.", "--title", "T"])
     other = store.operator(BEA, "Bea")
     held = approval.review_outcome(load(other))
     assert (held.capped, [(p.id, p.proposed) for p in held.p1]) == (True, [(found, True)])
@@ -766,7 +788,7 @@ def test_rounds_past_three_without_a_p1_keep_reviewing_and_never_print_cap_clear
     out = capsys.readouterr().out
     assert "round 4, scoped to the revision" in out and "cap-clear" not in out
     record_round(step, tmp_path)
-    assert shown(step, capsys, "s1", "--stage", "plan")["stop"] == "clean"
+    assert shown(step, capsys, "s1", "--stage", "plan")["stop"] == "settled"
 
 
 def test_a_plan_of_another_repository_refuses_to_save(tmp_path: Path, repo: Path):
@@ -1009,3 +1031,49 @@ def test_a_branch_finding_on_the_saved_diff_is_saved_as_the_change(
     [item] = rounds(store)[0].data["findings"]
     assert (item["repo"], item["path"]) == ("", "change")
     assert wording.where(item) == "the change"
+
+
+def test_review_context_prints_the_settle_shape_with_limits(tmp_path: Path, repo: Path, capsys):
+    store = planned(tmp_path, repo)
+    capsys.readouterr()
+    Review(store, Git(BASE), repo).context(["s1", "--stage", "plan", *TEAM])
+    out = capsys.readouterr().out
+    assert "confidence adds, on each finding whose same_as is null:" in out
+    assert "- title: at most 40 characters" in out
+
+
+def test_resolve_refuses_a_p2(tmp_path: Path, repo: Path):
+    store = planned(tmp_path, repo)
+    step = Review(store, Git(BASE), repo)
+    record_round(step, tmp_path, raw())
+    before = list(store.writes)
+    resolve = ["s1", "resolve", "--stage", "plan", *TEAM]
+    settles = "the agent settles P2 and P3 at round save; run settle apply ACME-1 --stage plan"
+    with pytest.raises(Refusal, match=settles):
+        step.apply([*resolve, "--propose-decline", finding_id(raw()), "--reason", "out", "--title", "Out"])
+    assert store.writes == before
+
+
+def test_a_proposal_title_over_40_is_refused_naming_its_length(tmp_path: Path, repo: Path):
+    store = planned(tmp_path, repo)
+    step = Review(store, Git(BASE), repo)
+    p1 = raw(severity="P1")
+    record_round(step, tmp_path, p1)
+    before = list(store.writes)
+    resolve = ["s1", "resolve", "--stage", "plan", *TEAM, "--propose-decline", finding_id(p1), "--reason", "out"]
+    with pytest.raises(Refusal, match="^--title is 41 characters; at most 40$"):
+        step.apply([*resolve, "--title", "x" * 41])
+    assert store.writes == before
+    step.apply([*resolve, "--title", "Keep the order"])
+    [proposal] = [r for r in store.records("s1") if r.kind == asks.PROPOSAL]
+    assert proposal.data["title"] == "Keep the order"
+
+
+def test_a_round_with_an_unsettled_p2_is_refused_with_no_write(tmp_path: Path, repo: Path):
+    store = planned(tmp_path, repo)
+    step = Review(store, Git(BASE), repo)
+    target = target_of(step)
+    before = list(store.writes)
+    with pytest.raises(Refusal, match="^finding 1 is a P2 with no settle"):
+        record_round(step, tmp_path, raw(), raw(summary="Other.", settle=None), target=target)
+    assert store.writes == before

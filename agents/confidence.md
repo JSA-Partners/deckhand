@@ -21,7 +21,13 @@ Two lenses can state one cause. Set `same_as` to the zero-based index, in the li
 an earlier finding whose fix is the same change; leave it null otherwise. Never merge findings on
 different files.
 
-Keep every finding, unchanged except for `confidence`, `reason` and `same_as`, in the order
+On each finding whose `same_as` is null, add `settle` in the shape the message gives. Accept when
+the fix is worth making in this story; Decline with the reason when it is not. A product choice is a
+fix that changes what the story delivers against the Contract in the approved spec; a reviewer's
+`changes_delivery` is a hint, not the answer. Plannable means the plan could have caught it.
+A P1 is declined only as a product choice. Settling never changes the score.
+
+Keep every finding, unchanged except for `confidence`, `reason`, `same_as` and `settle`, in the order
 received; `changes_delivery` and `touches` pass through as they are. Never drop, reword or reorder
 one. A low score is how a doubtful finding is folded, so a wrong low score costs a reader seconds and
 a deleted finding costs the finding.

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, claims, fleet, git, implplan, inputs, ops, review, versions, wakes
+from deckhand import answers, claims, fleet, git, implplan, inputs, ops, texts, versions, wakes
 from deckhand.records import Record
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import StoryStep
@@ -91,5 +91,5 @@ class ImplPlan(StoryStep):
         )
         record = Record(implplan.PURPOSE, story["id"], implplan.version(plan, manifest), "agent:implplan", data)
         ops.ensure_record(store, story["id"], record)
-        review.save_text(answers.state_dir(), story["id"], record.version, plan_text)
+        texts.save(answers.state_dir(), story["id"], record.version, plan_text)
         print(f"done: saved the implementation plan for {story['identifier']}")

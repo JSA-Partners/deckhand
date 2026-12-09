@@ -699,3 +699,23 @@ def test_the_option_that_carries_chat_words_says_so(kind: str, option: str, said
     assert described[option] == said
     plain = as_tool_input(decisions.make_question(kind, pin()))
     assert said not in [o["description"] for o in plain["questions"][0]["options"]]
+
+
+def test_a_finding_decision_is_written_for_every_member_of_its_group(tmp_path: Path):
+    settled = {"answer": "Decline", "plannable": False, "product_choice": True, "title": "Keep", "reason": "scope"}
+    head = {"lens": "scope", "severity": "P1", "path": "plan.md", "line": 3, "summary": "Ships later."}
+    head |= {"fix": "Ship now.", "evidence": "plan.md:3", "confidence": 0.9, "settle": settled}
+    member = head | {"lens": "security", "same_as": 0, "settle": None}
+    found = review.parse_findings(json.dumps([head, member]))
+    round = review.round_record("s1", "plan", review.RoundPlan(1, False, ""), "h1", found)
+    ids = [f["id"] for f in round.data["findings"]]
+    store = store_with("s1")
+    store.put_record("s1", round)
+    shown = decisions.Pin(ids[0], round.version, ["s1"], label="ACME-1", story_labels=["ACME-1"], key="ACME-1")
+    question = decisions.make_question("finding", shown)
+    decisions.save_pending(question, shown, tmp_path)
+    answered(tmp_path, question, review.DECLINE)
+    assert decisions.decide(store, decisions.load_pending(question.nonce, tmp_path), tmp_path, "viewer-1") is True
+    held = [r for r in store.records("s1") if r.kind == review.DECISION]
+    assert sorted(r.subject for r in held) == sorted(ids)
+    assert {r.data["nonce"] for r in held} == {question.nonce}

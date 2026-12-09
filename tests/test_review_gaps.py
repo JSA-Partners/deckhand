@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import asks, review, review_gaps
+from deckhand import asks, review, review_gaps, settle
 from deckhand.records import Record
 from deckhand.review import RoundPlan
 from tests.test_review import done, findings, id_of, proceed_at, raw
@@ -33,13 +33,13 @@ def test_a_delivery_p1_waived_at_the_cap_is_no_longer_undecided():
 
 
 def test_delivery_gaps_split_by_who_acts():
-    delivery = raw(changes_delivery=True)
+    delivery = raw(severity="P1", changes_delivery=True)
     records = [done(1, "h1", delivery)]
     finding = id_of(delivery)
     [gap] = review_gaps.delivery_gaps(records, "s1", "plan", "ACME-1")
     assert gap.hand == (
         f"{finding} changes what the story delivers; propose an answer with review apply ACME-1 resolve --stage plan"
-        f" --propose-accept {finding} or --propose-decline {finding} --reason TEXT"
+        f" --propose-accept {finding} or --propose-decline {finding} --reason TEXT --title TEXT"
     )
     assert gap.person == f"finding {finding} waits for the hand"
     proposal = Record(review.PROPOSAL, finding, "h1", "agent:review", {"reason": "r", "answer": review.ACCEPT})
@@ -59,13 +59,26 @@ def test_feature_gaps_need_the_current_target_at_any_count():
     assert gap.hand == "the feature review has not reviewed the current contract and stories; run a feature round"
 
 
-def test_a_left_open_p3_is_the_hands_to_resolve():
+def test_an_unsettled_delivery_p2_tells_the_hand_to_settle():
+    delivery = raw(changes_delivery=True)
+    [gap] = review_gaps.delivery_gaps([done(1, "h1", delivery)], "s1", "plan", "ACME-1")
+    assert gap.hand == f"{id_of(delivery)} is a P2 not yet settled; run settle apply ACME-1 --stage plan"
+
+
+def test_a_left_open_p3_tells_the_hand_to_settle():
     left = raw(severity="P3")
     records = [done(1, "h1", left, stage="branch"), done(2, "h2", stage="branch")]
     [gap] = review_gaps.left_open_gaps(records, "s1", "branch", "ACME-1")
-    assert "review apply ACME-1 resolve --stage branch --accept" in gap.hand
-    assert "--propose-decline" in gap.hand
+    assert gap.hand == f"{id_of(left, 'branch')} is a P3 not yet settled; run settle apply ACME-1 --stage branch"
     assert gap.person == f"finding {id_of(left, 'branch')} waits for the hand"
+
+
+def test_a_finding_the_agent_settled_is_never_left_open_or_undecided():
+    left, delivery = raw(severity="P3"), raw(summary="Ships later.", changes_delivery=True)
+    records = [done(1, "h1", left, delivery, stage="branch")]
+    records += settle.records(records, "s1:branch", records[0], "ann")
+    assert review_gaps.left_open(records, "s1", "branch") == []
+    assert review_gaps.undecided_delivery(records, "s1", "branch") == []
 
 
 def test_a_proposed_left_open_finding_waits_for_the_person():
@@ -117,7 +130,7 @@ def test_an_open_feature_p1_tells_the_captain_to_fix_or_propose():
     p1 = raw(severity="P1")
     records = [feature_round(1, "h1", p1)]
     [gap] = feature_gaps(records, "h1")
-    assert gap.hand.endswith(f"feature-review apply resolve --propose-decline {gap.id} --reason TEXT")
+    assert gap.hand.endswith(f"feature-review apply resolve --propose-decline {gap.id} --reason TEXT --title TEXT")
     proposal = asks.proposal_record(gap.id, records[0].version, "out of scope")
     [waiting] = feature_gaps([*records, proposal], "h1")
     assert waiting.hand.endswith(f"decide context finding p1 --finding {gap.id}")
@@ -156,3 +169,12 @@ def test_an_outcome_reads_back_from_its_data_and_a_mistyped_one_reads_as_nothing
     ]
     assert review_gaps.Outcome.read(found.data() | {"capped": "yes"}) is None
     assert review_gaps.Outcome.read({"reviewed": "h1"}) is None
+
+
+def test_a_grouped_product_choice_waits_for_the_person_on_its_head_alone():
+    choice = raw(changes_delivery=True, settle=raw()["settle"] | {"product_choice": True})
+    records = [done(1, "h1", choice, raw(lens="security", changes_delivery=True, same_as=0), stage="branch")]
+    records += settle.records(records, "s1:branch", records[0], "ann")
+    [gap] = review_gaps.delivery_gaps(records, "s1", "branch", "ACME-1")
+    assert gap.hand == f"{id_of(choice, 'branch')} waits for the person's decision"
+    assert review_gaps.left_open_gaps(records, "s1", "branch", "ACME-1") == []

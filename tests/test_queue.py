@@ -26,6 +26,7 @@ from deckhand import (
     review_gaps,
     sections,
     settings,
+    settle,
     signoff,
     spikes,
     stalls,
@@ -1033,3 +1034,21 @@ def test_an_untrusted_clone_is_one_needs_you_item_naming_its_folder(tmp_path: Pa
     ]
     accept = f"open claude in {widgets} once and accept"
     assert (found[0].ref, found[0].lines[1], found[0].next) == ("widgets", accept, [])
+
+
+def test_one_queue_item_per_group():
+    store = alpha()
+    choice = raw(severity="P1", settle=raw()["settle"] | {"product_choice": True, "answer": "Decline"})
+    latest = rounds(store, "branch", choice, raw(severity="P1", lens="security", same_as=0), count=1)
+    for item in latest.data["findings"]:
+        store.put_record("s1", asks.proposal_record(item["id"], latest.version, "out of scope"))
+    [item] = [i for i in waiting(store) if i.kind == review.DECISION]
+    assert item.next == [f"decide context finding ACME-1 --finding {latest.data['findings'][0]['group']}"]
+
+
+def test_a_settled_p3_never_reaches_the_queue():
+    store = alpha()
+    latest = rounds(store, "branch", raw(severity="P3"), count=1)
+    for record in settle.records(store.records("s1"), "s1:branch", latest, ME):
+        store.put_record("s1", record)
+    assert [i for i in waiting(store) if i.kind == review.DECISION] == []

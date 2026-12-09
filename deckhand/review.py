@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import difflib
 import json
-import os
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
-from pathlib import Path
 
+from deckhand import settle
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal
 
@@ -18,7 +16,6 @@ CAP_DECISION = "review-cap"
 PROCEED, REWORK = "Proceed", "Rework"
 DECLINE, ACCEPT = "Decline", "Accept"
 PERSON = "person:"
-TEXTS = "plans"
 CAP = 3
 DOUBTFUL = 0.5
 SEVERITIES = ("P1", "P2", "P3")
@@ -41,6 +38,7 @@ class Finding:
     touches: str = ""
     repo: str = ""
     same_as: int | None = None
+    settle: dict | None = None
 
 
 def finding_id(finding: Finding, stage: str) -> str:
@@ -88,6 +86,8 @@ def _finding(index: int, item: object) -> Finding:
     same_as = item.get("same_as")
     if same_as is not None and (not isinstance(same_as, int) or isinstance(same_as, bool) or not 0 <= same_as < index):
         raise bad("same_as", "must be the index of an earlier finding")
+    if item.get("settle") is not None and not isinstance(item["settle"], dict):
+        raise bad("settle", "must be an object")
     return Finding(
         **{field: item[field] for field in _TEXT},
         severity=item["severity"],
@@ -97,6 +97,7 @@ def _finding(index: int, item: object) -> Finding:
         changes_delivery=changes_delivery,
         touches=touches,
         same_as=same_as,
+        settle=item.get("settle"),
     )
 
 
@@ -124,6 +125,7 @@ def parse_findings(text: str, place: Place | None = None) -> list[Finding]:
         head = found[finding.same_as] if finding.same_as is not None else finding
         if (head.repo, head.path) != (finding.repo, finding.path):
             raise Refusal(f"finding {index}: same_as {finding.same_as} names another file; group only one file")
+    settle.check(found)
     return found
 
 
@@ -134,7 +136,7 @@ def ordered(findings: list[Finding]) -> list[Finding]:
     return [replace(findings[i], same_as=moved.get(findings[i].same_as)) for i in order]
 
 
-def _heads(findings: list[Finding]) -> list[int]:
+def heads(findings: list[Finding]) -> list[int]:
     heads = []
     for index, finding in enumerate(findings):
         while finding.same_as is not None:
@@ -144,7 +146,8 @@ def _heads(findings: list[Finding]) -> list[int]:
 
 
 def _saved(finding: Finding, id: str, group: str) -> dict:
-    return {k: v for k, v in asdict(finding).items() if k != "same_as"} | {"id": id, "group": group}
+    kept = {k: v for k, v in asdict(finding).items() if k != "same_as" and (k != "settle" or v is not None)}
+    return kept | {"id": id, "group": group}
 
 
 def round_record(
@@ -156,10 +159,10 @@ def round_record(
     head: str = "",
     carried: list[str] | None = None,
 ) -> Record:
-    ids, heads = [finding_id(f, stage) for f in findings], _heads(findings)
+    ids, roots = [finding_id(f, stage) for f in findings], heads(findings)
     data = {
         "target_hash": target_hash,
-        "findings": [_saved(f, ids[n], ids[heads[n]]) for n, f in enumerate(findings)],
+        "findings": [_saved(f, ids[n], ids[roots[n]]) for n, f in enumerate(findings)],
         "scoped": plan.scoped,
         "base_hash": plan.base_hash,
     }
@@ -183,8 +186,13 @@ def last(rounds: list[Record]) -> Record | None:
     return max(rounds, key=round_number) if rounds else None
 
 
+def decisions(records: list[Record]) -> dict[str, Record]:
+    by = (r for r in records if r.kind == DECISION and (r.author.startswith(PERSON) or r.author == settle.AUTHOR))
+    return {r.subject: r for r in by}
+
+
 def decided(records: list[Record]) -> dict[str, str]:
-    return {r.subject: r.data.get("answer") for r in records if r.kind == DECISION and r.author.startswith(PERSON)}
+    return {id: r.data.get("answer") for id, r in decisions(records).items()}
 
 
 def declined(records: list[Record]) -> set[str]:
@@ -205,7 +213,7 @@ def _fixed(rounds: list[Record], id: str) -> bool:
 def _unfixed(records: list[Record], prefix: str) -> list[dict]:
     answers = decided(records)
     rounds = rounds_of(records, prefix)
-    settled = waived(records, prefix)
+    settled = waived(records, prefix) | {id for id, r in decisions(records).items() if r.data.get("left_unfixed")}
     found: dict[str, dict] = {}
     for round in rounds:
         for item in round.data["findings"]:
@@ -291,10 +299,18 @@ def next_round(
         return Stop("cap")
     moved = bool(head and latest.data.get("head") and latest.data["head"] != head)
     if latest.data["target_hash"] == target_hash and not moved:
-        return Stop("unchanged") if open_p1(latest, excused) else Stop("clean")
+        if open_p1(latest, excused):
+            return Stop("unchanged")
+        return Stop("settled") if final(rounds, excused) else Stop("clean")
     if latest.data["target_hash"] == target_hash:
         return RoundPlan(len(rounds) + 1, scoped=True, base_hash=target_hash, carry=True)
     return RoundPlan(len(rounds) + 1, scoped=True, base_hash=latest.data["target_hash"])
+
+
+# Past the cap with no P1 open, a round's P2 and P3 accepts are left for sign-off instead of fixed.
+def final(rounds: list[Record], excused: set[str]) -> bool:
+    latest = last(rounds)
+    return latest is not None and len(rounds) >= CAP and not open_p1(latest, excused)
 
 
 def reviewed(record: Record) -> str:
@@ -365,30 +381,3 @@ def cleared(records: list[Record], story: str, stage: str, at: str) -> bool:
     prefix = f"{story}:{stage}"
     latest = last(counted(records, prefix)[0])
     return latest is not None and reviewed(latest) == at and not open_p1(latest, excused(records, prefix))
-
-
-def text_path(state: Path, subject: str, version: str) -> Path:
-    return state / TEXTS / subject / f"{version}.md"
-
-
-def save_text(state: Path, subject: str, version: str, text: str) -> Path:
-    path = text_path(state, subject, version)
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for folder in (state, state / TEXTS, path.parent):
-        folder.chmod(0o700)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(text.encode())
-    return path
-
-
-def saved_text(state: Path, subject: str, version: str) -> str | None:
-    try:
-        return text_path(state, subject, version).read_bytes().decode()
-    except (OSError, UnicodeDecodeError):
-        return None
-
-
-def text_diff(old: str, new: str) -> str:
-    lines = difflib.unified_diff(old.splitlines(True), new.splitlines(True), "reviewed", "revised")
-    return "".join(lines)

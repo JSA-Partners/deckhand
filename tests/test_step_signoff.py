@@ -19,6 +19,7 @@ from deckhand import (
     review,
     settings,
     signoff,
+    texts,
     versions,
     wakes,
 )
@@ -37,7 +38,7 @@ from tests import origin
 from tests.test_feature_approval import reapprove
 from tests.test_implplan import BASE, Git
 from tests.test_step_build import BRANCH, Shell, labeled, repo, state
-from tests.test_step_review import PLAN, TEAM, answer, checked, raw, record_round
+from tests.test_step_review import CHOICE, PLAN, TEAM, answer, checked, raw, record_round
 from tests.test_step_review import submit as submit_plan
 from tests.times import without_times
 
@@ -573,10 +574,10 @@ def test_sign_off_waits_for_the_person_on_a_delivery_finding(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
     store = ready(tmp_path, repo, state, capsys)
-    delivery = raw(changes_delivery=True)
+    delivery = raw(changes_delivery=True, settle=CHOICE)
     branch_round(store, delivery, n=2)
     [gap] = [g for g in signoff.gaps(store.records("s1"), "s1", "c2", "ACME-1") if g.id == _id(delivery)]
-    assert gap.hand.startswith(f"{_id(delivery)} changes what the story delivers; propose an answer")
+    assert gap.hand == f"{_id(delivery)} is a P2 not yet settled; run settle apply ACME-1 --stage branch"
     assert "decide" not in gap.hand
     store.put_record("s1", asks.proposal_record(_id(delivery), "v", "out of scope"))
     assert f"{_id(delivery)} waits for the person's decision" in gaps_at_head(store, repo)
@@ -717,7 +718,7 @@ def test_findings_screen_lists_the_open_findings_of_the_last_plan_round(
 
 def test_screen_3_prints_manifest_path(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
     store = ready(tmp_path, repo, state, capsys)
-    saved = review.text_path(state, "s1", "planhash")
+    saved = texts.path(state, "s1", "planhash")
     plan_round(store, "planhash", raw(path=str(saved), summary="Kept open."))
     lines = screen(store, repo, capsys, 3)
     [shown] = [line for line in lines if "Kept open." in line]
@@ -1065,7 +1066,7 @@ def test_the_overview_prints_hand_text_to_a_hand_and_person_text_to_the_person(
     hand = capsys.readouterr().out.splitlines()
     assert person != hand
     assert any("waits for the hand" in line for line in person)
-    assert any("review apply ACME-1 resolve --stage branch --accept" in line for line in hand)
+    assert any("settle apply ACME-1 --stage branch" in line for line in hand)
     for lines in (person, hand):
         assert lines[0] == "missing:"
         assert lines.index("missing:") < next(i for i, line in enumerate(lines) if line.startswith("sign-off for"))

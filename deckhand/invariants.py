@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from deckhand import asks, checks, claims, features, queue, review, signoff
+from deckhand import asks, checks, claims, features, queue, review, settle, signoff
 from deckhand.records import Record, epoch
 
 
@@ -80,12 +80,18 @@ def ready_only_signed_reviewed(history: History) -> list[str]:
     return found
 
 
+def _agent_decides(record: Record) -> bool:
+    if _by_person(record) or "answer" not in record.data:
+        return False
+    return "nonce" in record.data or (record.kind == review.DECISION and record.author != settle.AUTHOR)
+
+
 def person_only_decides(history: History) -> list[str]:
     return [
         f"{issue}: {r.kind} {r.subject} is a decision authored {r.author}"
         for issue, entries in history.items()
         for r in _records(entries)
-        if "nonce" in r.data and "answer" in r.data and not _by_person(r)
+        if _agent_decides(r)
     ]
 
 

@@ -56,6 +56,7 @@ from tests.test_feature_approval import approve_everything, mapped, reviewed, se
 from tests.test_implplan import manifest
 from tests.test_queue import alpha, started
 from tests.test_sections import sample
+from tests.test_step_review import CHOICE
 from tests.times import without_times
 
 P1 = create_id("ACME:Alpha", "feature")
@@ -1211,7 +1212,8 @@ def test_a_failed_mark_keeps_the_approval_drops_the_hold_and_the_owners_engine_m
 
 def branch_finding(store: FakeStore) -> str:
     item = {"lens": "correctness", "severity": "P2", "path": "a.py", "line": 1, "summary": "A hole."}
-    found = review.parse_findings(json.dumps([item | {"fix": "Fill it.", "evidence": "a.py:1", "confidence": 0.9}]))
+    item |= {"fix": "Fill it.", "evidence": "a.py:1", "confidence": 0.9, "settle": CHOICE | {"title": "A hole"}}
+    found = review.parse_findings(json.dumps([item]))
     store.put_record("s1", review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", found, "c1"))
     return review.finding_id(found[0], "branch")
 

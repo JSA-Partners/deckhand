@@ -35,10 +35,15 @@ def both(id: str, text: str) -> Gap:
     return Gap(id, text, text)
 
 
+# Every decision is written for the whole group, so its head stands for its members.
+def _head(item: dict) -> bool:
+    return item.get("group", item["id"]) == item["id"]
+
+
 def undecided_delivery(records: list[Record], story: str, stage: str) -> list[dict]:
     held, _ = counted(records, f"{story}:{stage}")
     settled = set(decided(records)) | waived(records, f"{story}:{stage}")
-    found = {f["id"]: f for r in held for f in r.data["findings"] if f.get("changes_delivery")}
+    found = {f["id"]: f for r in held for f in r.data["findings"] if f.get("changes_delivery") and _head(f)}
     return [f for id, f in found.items() if id not in settled]
 
 
@@ -49,13 +54,16 @@ def delivery_line(item: dict) -> str:
 def delivery_gaps(records: list[Record], story: str, stage: str, ref: str) -> list[Gap]:
     proposed = {r.subject for r in records if r.kind == PROPOSAL}
     found = []
-    for id in (f["id"] for f in undecided_delivery(records, story, stage)):
+    for item in undecided_delivery(records, story, stage):
+        id = item["id"]
         if id in proposed:
             hand = f"{id} waits for the person's decision"
+        elif item["severity"] != "P1":
+            hand = f"{id} is a {item['severity']} not yet settled; run settle apply {ref} --stage {stage}"
         else:
             hand = (
                 f"{id} changes what the story delivers; propose an answer with review apply {ref} resolve"
-                f" --stage {stage} --propose-accept {id} or --propose-decline {id} --reason TEXT"
+                f" --stage {stage} --propose-accept {id} or --propose-decline {id} --reason TEXT --title TEXT"
             )
         person = (
             f"finding {id} changes what the story delivers; decide it"
@@ -69,7 +77,7 @@ def delivery_gaps(records: list[Record], story: str, stage: str, ref: str) -> li
 def left_open(records: list[Record], story: str, stage: str) -> list[dict]:
     held, _ = counted(records, f"{story}:{stage}")
     settled = accepted(records) | set(decided(records))
-    found = {f["id"]: f for r in held for f in r.data["findings"]}
+    found = {f["id"]: f for r in held for f in r.data["findings"] if _head(f)}
     return [
         f for id, f in found.items() if f["severity"] != "P1" and not f.get("changes_delivery") and id not in settled
     ]
@@ -83,10 +91,7 @@ def left_open_gaps(records: list[Record], story: str, stage: str, ref: str) -> l
         if id in proposed:
             hand = f"{id} waits for the person's decision"
         else:
-            hand = (
-                f"{id} is a {f['severity']} left open; resolve it with review apply {ref} resolve --stage {stage}"
-                f" --accept {id}, or --propose-decline {id} --reason TEXT"
-            )
+            hand = f"{id} is a {f['severity']} not yet settled; run settle apply {ref} --stage {stage}"
         person = (
             f"finding {id} was left open by the hand; decide it"
             if id in proposed
@@ -193,7 +198,7 @@ def _p1_gap(found: Outcome, item: OpenP1, ref: str) -> Gap:
     else:
         hand = (
             f"{person}; fix it and review again, or propose declining it with feature-review apply resolve"
-            f" --propose-decline {id} --reason TEXT"
+            f" --propose-decline {id} --reason TEXT --title TEXT"
         )
     return Gap(id, hand, person, P1_KIND)
 
@@ -206,7 +211,8 @@ def _delivery_gap(item: Delivery, ref: str) -> Gap:
     else:
         hand = (
             f"{id} changes what the feature delivers; propose an answer with feature-review apply resolve"
-            f" --propose-accept {id} or --propose-decline {id} --reason TEXT"
+            f" --propose-accept {id} or --propose-decline {id} --reason TEXT --title TEXT, or settle a P2 or P3"
+            f" with settle apply {ref} --stage feature"
         )
         person = f"finding {id} changes what the feature delivers; it waits for a proposal"
     return Gap(id, hand, person)

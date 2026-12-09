@@ -68,7 +68,8 @@ def _finding_fields(records: list[Record], item: dict, finding: str) -> dict:
     if item.get("changes_delivery"):
         chat.append(review_gaps.delivery_line(item))
     proposal = asks.proposed(records, finding)
-    found: dict = {"name": str(item.get("title") or item.get("summary", "")), "detail": place, "chat": chat}
+    titles = [proposal.data.get("title") if proposal else "", (item.get("settle") or {}).get("title")]
+    found: dict = {"name": str(next(filter(None, titles), item.get("summary", ""))), "detail": place, "chat": chat}
     if proposal is None:
         return found
     chat.append(asks.proposal_line(proposal, queue.of_feature(records, finding)))

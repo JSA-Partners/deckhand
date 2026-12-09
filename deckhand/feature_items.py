@@ -120,6 +120,8 @@ def _findings(feature: Feature) -> list[queue.Item]:
     project, name = feature.project["id"], feature.project["name"]
     found = []
     for proposal in _feature_proposals(feature):
+        if not queue.is_head(records, proposal.subject):
+            continue
         lines = [name, *queue.finding_lines(records, proposal.subject)]
         next = [f"decide context finding {project} --finding {proposal.subject}"]
         found.append(queue.Item(review.DECISION, 1, name, name, proposal.at, 0, lines, next))

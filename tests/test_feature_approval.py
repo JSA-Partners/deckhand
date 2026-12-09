@@ -311,6 +311,7 @@ def test_feature_context_tells_the_captain_how_to_propose_a_delivery_finding(cap
     target = content_hash(approval.review_text(store, load(store)))
     item = {"lens": "scope", "severity": "P2", "path": "Contract", "line": 1, "summary": "Ships late."}
     item |= {"fix": "Say when.", "evidence": "Contract", "confidence": 0.9, "changes_delivery": True}
+    item["settle"] = {"answer": "Accept", "plannable": False, "product_choice": True, "title": "Say", "reason": "r"}
     found = review.parse_findings(json.dumps([item]))
     round = review.round_record(P1, "feature", review.RoundPlan(1, scoped=False, base_hash=""), target, found)
     for story in load(store).live:

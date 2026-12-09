@@ -17,6 +17,7 @@ from deckhand import (
     review,
     screens,
     signoff,
+    texts,
     tuicr,
     versions,
     wakes,
@@ -67,7 +68,7 @@ def _read(path: str) -> str:
 
 
 def _declined(records: list[Record]) -> list[dict]:
-    ids = review.declined(records)
+    ids = review.declined([r for r in records if r.author.startswith(review.PERSON)])
     found: dict[str, dict] = {}
     for record in records:
         if record.kind == review.KIND:
@@ -323,7 +324,7 @@ def _plan_open(records: list[Record], story: dict) -> tuple[list[str], list[dict
 
 
 def _manifest_path(item: dict) -> dict:
-    local = str(answers.state_dir() / review.TEXTS)
+    local = str(answers.state_dir() / texts.FOLDER)
     return item | {"path": PLAN_FILE} if str(item["path"]).startswith(local) else item
 
 

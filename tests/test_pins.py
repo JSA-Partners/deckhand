@@ -43,7 +43,8 @@ P1 = {
     "evidence": "a.py:1",
     "confidence": 0.9,
 }
-P2 = P1 | {"severity": "P2"}
+SETTLED = {"answer": "Accept", "plannable": False, "product_choice": True, "title": "A hole", "reason": "cheap"}
+P2 = P1 | {"severity": "P2", "settle": SETTLED}
 
 
 def test_question_pin_holds_the_records_options_in_order():
@@ -310,3 +311,16 @@ def test_a_second_pin_after_a_model_revision_refuses(
         pins.pin(store, "ACME", feature, signoff.SECOND, "ACME-1", [])
     reason = "checks at c2 ran another version of the model of ACME-1"
     assert refused.value.rule == f"ACME-1 has no current sign-off to second: {reason}"
+
+
+def test_a_finding_question_names_the_proposal_title():
+    store, _ = asked()
+    found = review.parse_findings(json.dumps([P1]))
+    round = review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", found, "c1")
+    store.put_record("s1", round)
+    [finding] = round.data["findings"]
+    proposal = asks.proposal_record(finding["id"], round.version, "out of scope", title="Empty cart check")
+    store.put_record("s1", proposal)
+    feature = features.open_feature(store, "ACME")
+    held = pins.pin(store, "ACME", feature, review.DECISION, "ACME-1", [], finding=finding["id"])
+    assert decisions.make_question(review.DECISION, held).text == "Fix empty cart check in a.py:1?"

@@ -15,6 +15,8 @@ from deckhand.records import Record, iso
 from deckhand.review import RoundPlan, Stop
 from deckhand.step import Refusal
 
+SETTLED = {"answer": "Accept", "plannable": False, "product_choice": False, "title": "Reorder", "reason": "cheap"}
+
 
 def raw(**over) -> dict:
     item = {
@@ -28,7 +30,10 @@ def raw(**over) -> dict:
         "confidence": 0.9,
         "reason": "the evidence holds",
     }
-    return item | over
+    found = item | over
+    if found.get("same_as") is None and "settle" not in found:
+        found["settle"] = SETTLED
+    return found
 
 
 def findings(*items: dict) -> list[review.Finding]:
@@ -70,10 +75,38 @@ def test_revision_after_a_clean_round_is_scoped():
 
 def test_a_commit_after_a_clean_third_round_gets_a_scoped_round():
     rounds = [done(1, "h1", raw(severity="P1")), done(2, "h2", raw(severity="P1")), done(3, "h3")]
-    assert review.next_round(rounds, "h3", set()) == Stop("clean")
     assert review.next_round(rounds, "h4", set()) == RoundPlan(4, scoped=True, base_hash="h3")
     assert review.cleared(rounds, "s1", "plan", "h3")
     assert not review.cleared(rounds, "s1", "plan", "h4")
+
+
+def test_a_round_past_the_cap_with_no_p1_is_final():
+    rounds = [done(1, "h1", raw(severity="P1")), done(2, "h2"), done(3, "h3", raw(severity="P3"))]
+    assert review.next_round(rounds, "h3", set()) == Stop("settled")
+
+
+def test_a_round_below_the_cap_with_no_p1_stops_clean():
+    rounds = [done(1, "h1"), done(2, "h2", raw(severity="P3"))]
+    assert review.next_round(rounds, "h2", set()) == Stop("clean")
+
+
+def test_a_changed_target_past_the_cap_is_reviewed_and_clears_its_new_head():
+    rounds = [done(n, f"t{n}", raw(severity="P3"), stage="branch", head=f"c{n}") for n in (1, 2, 3)]
+    assert review.next_round(rounds, "t3", set(), "c4") == RoundPlan(4, scoped=True, base_hash="t3", carry=True)
+    assert review.next_round(rounds, "t4", set(), "c4") == RoundPlan(4, scoped=True, base_hash="t3")
+    assert not review.cleared(rounds, "s1", "branch", "c4")
+    later = [*rounds, done(4, "t4", raw(severity="P3"), stage="branch", head="c4")]
+    assert review.next_round(later, "t4", set(), "c4") == Stop("settled")
+    assert review.cleared(later, "s1", "branch", "c4")
+
+
+def test_decided_counts_the_person_and_the_settler_and_no_other_agent():
+    found = [
+        Record(review.DECISION, "a", "v", "person:sess", {"answer": "Decline"}),
+        Record(review.DECISION, "b", "v", "agent:settler", {"answer": "Accept"}),
+        Record(review.DECISION, "c", "v", "agent:review", {"answer": "Accept"}),
+    ]
+    assert review.decided(found) == {"a": "Decline", "b": "Accept"}
 
 
 def test_declined_p1_is_not_accepted():
@@ -414,7 +447,7 @@ def grouped_round(*items: dict) -> Record:
 
 
 def head_id(item: dict) -> str:
-    return id_of(item | {"same_as": None})
+    return id_of(raw(**item | {"same_as": None}))
 
 
 def test_same_as_groups_findings_from_two_lenses():

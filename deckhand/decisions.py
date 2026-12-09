@@ -342,8 +342,12 @@ def decide(
     if pending.kind == signoff.KIND:
         _void_replaced(store, pending.stories[0], record)
     homes = pending.stories[:1] if pending.kind in shared.FEATURE_KINDS else pending.stories
+    group = [pending.subject]
+    if pending.kind == review.DECISION:
+        group = review.group(store.records(pending.stories[0]), pending.subject)
     for story in homes:
-        ops.ensure_record(store, story, record)
+        for subject in group:
+            ops.ensure_record(store, story, replace(record, subject=subject))
     if pending.kind == stalls.STALLED and answer == stalls.LEAVE:
         drafts.left(store, pending.stories[0], pending.version)
     if pending.stage == "feature" and pending.kind in (review.DECISION, review.CAP_DECISION):

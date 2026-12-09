@@ -158,6 +158,10 @@ def finding_lines(records: list[Record], finding: str) -> list[str]:
     return lines + ([asks.proposal_line(proposal, of_feature(records, finding))] if proposal else [])
 
 
+def is_head(records: list[Record], finding: str) -> bool:
+    return review.group(records, finding)[0] == finding
+
+
 def of_feature(records: list[Record], finding: str) -> bool:
     found = review.locate(records, finding)
     return found is not None and review.cap_prefix(found[0].subject).endswith(":feature")
@@ -166,7 +170,7 @@ def of_feature(records: list[Record], finding: str) -> bool:
 def _findings(story: dict, records: list[Record]) -> list[Item]:
     ref, found = story["identifier"], []
     for proposal in asks.open_proposals(records):
-        if of_feature(records, proposal.subject):
+        if of_feature(records, proposal.subject) or not is_head(records, proposal.subject):
             continue
         lines = finding_lines(records, proposal.subject)
         next = [f"decide context finding {ref} --finding {proposal.subject}"]

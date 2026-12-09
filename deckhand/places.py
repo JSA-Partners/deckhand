@@ -4,7 +4,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from deckhand import config, review
+from deckhand import config, review, texts
 
 PLAN, CHANGE = "plan", "change"
 
@@ -24,7 +24,7 @@ def placer(
 ) -> review.Place:
     known = {**(config.local().clones if clones is None else clones), **dict([home] if home else [])}
     roots = sorted(((label, clone.resolve()) for label, clone in known.items()), key=lambda root: -len(root[1].parts))
-    saved, folder = (CHANGE, state) if stage == "branch" else (PLAN, state / review.TEXTS)
+    saved, folder = (CHANGE, state) if stage == "branch" else (PLAN, state / texts.FOLDER)
 
     def place(raw: str) -> tuple[str, str] | None:
         if not os.path.isabs(raw):
