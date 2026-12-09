@@ -98,6 +98,18 @@ def test_an_unreadable_transcript_gives_no_words(tmp_path: Path):
     assert chat.said(str(tmp_path / "bad.jsonl")) == ""
 
 
+def test_malformed_rows_are_skipped_and_the_rest_still_read(tmp_path: Path):
+    odd = [
+        {"type": "user", "uuid": ["u"], "message": "text"},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "AskUserQuestion", "id": [1]}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": {"a": 1}}]}},
+        typed("Use a CI matrix", "u1") | {"message": None},
+    ]
+    path = write(tmp_path, [*odd, typed("for both", "u2")])
+    path.write_bytes(path.read_bytes() + b"\xff\xfe{\n" + b"[" * 100000 + b"\n")
+    assert chat.said(str(path)) == "for both"
+
+
 @pytest.mark.parametrize(("role", "kind", "want"), [("captain", "sign-off", "for both"), ("captain", "finding", "")])
 def test_offered_reads_the_kept_captain_transcript(monkeypatch, tmp_path: Path, role: str, kind: str, want: str):
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))

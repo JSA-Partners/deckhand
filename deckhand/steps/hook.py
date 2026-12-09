@@ -109,9 +109,9 @@ def _denied(hook_input: dict, state: Path) -> tuple[str | None, list[str]]:
 
 # The words are read again from the session that shows the dialog, and its path is kept for the next context.
 def _words_changed(hook_input: dict, carrying: list[decisions.Pending]) -> bool:
-    if not carrying:
+    path = hook_input.get("transcript_path")
+    if not carrying or not isinstance(path, str) or not path:
         return False
-    path = str(hook_input.get("transcript_path") or "")
     said = chat.said(path)
     if all(said == p.words for p in carrying):
         return False

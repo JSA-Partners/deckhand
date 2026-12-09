@@ -1141,3 +1141,12 @@ def test_the_ask_hook_ignores_chat_words_on_a_dialog_that_carries_none(monkeypat
     run(monkeypatch, ["ask"], payload)
     assert capsys.readouterr().out == ""
     assert answers.bound("toolu_1", tmp_path) == "abcd1234"
+
+
+def test_a_dialog_with_chat_words_and_no_transcript_path_is_not_denied(monkeypatch, tmp_path: Path, capsys):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    words_pending(tmp_path, "Use a CI matrix")
+    run(monkeypatch, ["ask"], asked("Sign off", ["Sign off", "Not yet"], "Sign off ACME-2?"))
+    assert capsys.readouterr().out == ""
+    assert answers.bound("toolu_1", tmp_path) == "abcd1234"

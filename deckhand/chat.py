@@ -17,13 +17,13 @@ def _rows(path: str) -> list[dict]:
         for line in handle:
             try:
                 row = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(row, dict):
                 continue
             # A transcript may record an entry twice, so a row counts once by its uuid.
             uuid = row.get("uuid")
-            if uuid is not None:
+            if isinstance(uuid, str):
                 if uuid in seen:
                     continue
                 seen.add(uuid)
@@ -31,8 +31,13 @@ def _rows(path: str) -> list[dict]:
     return found
 
 
+def _content(row: dict) -> object:
+    message = row.get("message")
+    return message.get("content") if isinstance(message, dict) else None
+
+
 def _blocks(row: dict) -> list[dict]:
-    content = (row.get("message") or {}).get("content")
+    content = _content(row)
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
 
 
@@ -42,14 +47,15 @@ def _asks(rows: list[dict]) -> set[str]:
         for row in rows
         if row.get("type") == "assistant"
         for b in _blocks(row)
-        if b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion"
+        if b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion" and isinstance(b.get("id"), str)
     }
 
 
 # A denied or dismissed dialog leaves an error result, so only an answered one ends the words.
 def _answered(row: dict, asks: set[str]) -> bool:
     return any(
-        b.get("type") == "tool_result" and b.get("tool_use_id") in asks and not b.get("is_error") for b in _blocks(row)
+        b.get("type") == "tool_result" and str(b.get("tool_use_id")) in asks and not b.get("is_error")
+        for b in _blocks(row)
     )
 
 
@@ -60,7 +66,7 @@ def _typed(row: dict) -> str | None:
         return None
     if row.get("isMeta") or row.get("isSidechain") or row.get("isCompactSummary"):
         return None
-    content = (row.get("message") or {}).get("content")
+    content = _content(row)
     if not isinstance(content, str) or not content.strip() or content.lstrip().startswith("<"):
         return None
     return content.strip()
@@ -79,7 +85,7 @@ def said(path: str) -> str:
             elif (text := _typed(row)) is not None:
                 words.append(text)
         return "\n".join(words)
-    except Exception:
+    except (OSError, ValueError, RecursionError):
         return ""
 
 
