@@ -17,9 +17,13 @@ that prevents the failure lowers the score.
 Score each finding from 0.0 to 1.0, where 1.0 means the evidence holds and the summary follows from
 it. Add a `confidence` number and a one-line `reason` to every finding.
 
-Keep every finding, unchanged except for those two fields, in the order received; `changes_delivery`
-and `touches` pass through as they are. Never drop, reword or reorder one. A low score is how a
-doubtful finding is folded, so a wrong low score costs a reader seconds and a deleted finding costs
-the finding.
+Two lenses can state one cause. Set `same_as` to the zero-based index, in the list as received, of
+an earlier finding whose fix is the same change; leave it null otherwise. Never merge findings on
+different files.
+
+Keep every finding, unchanged except for `confidence`, `reason` and `same_as`, in the order
+received; `changes_delivery` and `touches` pass through as they are. Never drop, reword or reorder
+one. A low score is how a doubtful finding is folded, so a wrong low score costs a reader seconds and
+a deleted finding costs the finding.
 
 Output the JSON list and nothing else. An empty list stays `[]`.

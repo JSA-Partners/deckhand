@@ -3,6 +3,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -22,6 +23,7 @@ CAP = 3
 DOUBTFUL = 0.5
 SEVERITIES = ("P1", "P2", "P3")
 _TEXT = ("lens", "path", "summary", "fix", "evidence")
+Place = Callable[[str], "tuple[str, str] | None"]
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,8 @@ class Finding:
     reason: str = ""
     changes_delivery: bool = False
     touches: str = ""
+    repo: str = ""
+    same_as: int | None = None
 
 
 def finding_id(finding: Finding, stage: str) -> str:
@@ -81,6 +85,9 @@ def _finding(index: int, item: object) -> Finding:
     changes_delivery = item.get("changes_delivery", False)
     if not isinstance(changes_delivery, bool):
         raise bad("changes_delivery", "must be true or false")
+    same_as = item.get("same_as")
+    if same_as is not None and (not isinstance(same_as, int) or isinstance(same_as, bool) or not 0 <= same_as < index):
+        raise bad("same_as", "must be the index of an earlier finding")
     return Finding(
         **{field: item[field] for field in _TEXT},
         severity=item["severity"],
@@ -89,21 +96,55 @@ def _finding(index: int, item: object) -> Finding:
         reason=reason,
         changes_delivery=changes_delivery,
         touches=touches,
+        same_as=same_as,
     )
 
 
-def parse_findings(text: str) -> list[Finding]:
+def _placed(index: int, finding: Finding, place: Place) -> Finding:
+    found = place(finding.path)
+    if found is None:
+        raise Refusal(
+            f"finding {index}: path {finding.path} is in no known clone, worktree or plan document;"
+            " give a path relative to the repository root"
+        )
+    return replace(finding, repo=found[0], path=found[1])
+
+
+def parse_findings(text: str, place: Place | None = None) -> list[Finding]:
     try:
         items = json.loads(text)
     except ValueError:
         raise Refusal("findings are not valid JSON") from None
     if not isinstance(items, list):
         raise Refusal("findings must be a JSON list")
-    return [_finding(index, item) for index, item in enumerate(items)]
+    found = [_finding(index, item) for index, item in enumerate(items)]
+    if place is not None:
+        found = [_placed(index, finding, place) for index, finding in enumerate(found)]
+    for index, finding in enumerate(found):
+        head = found[finding.same_as] if finding.same_as is not None else finding
+        if (head.repo, head.path) != (finding.repo, finding.path):
+            raise Refusal(f"finding {index}: same_as {finding.same_as} names another file; group only one file")
+    return found
 
 
+# The sort moves findings, so each same_as follows its finding to the new index.
 def ordered(findings: list[Finding]) -> list[Finding]:
-    return sorted(findings, key=lambda f: (f.confidence < DOUBTFUL, -f.confidence))
+    order = sorted(range(len(findings)), key=lambda i: (findings[i].confidence < DOUBTFUL, -findings[i].confidence))
+    moved = {old: new for new, old in enumerate(order)}
+    return [replace(findings[i], same_as=moved.get(findings[i].same_as)) for i in order]
+
+
+def _heads(findings: list[Finding]) -> list[int]:
+    heads = []
+    for index, finding in enumerate(findings):
+        while finding.same_as is not None:
+            index, finding = finding.same_as, findings[finding.same_as]
+        heads.append(index)
+    return heads
+
+
+def _saved(finding: Finding, id: str, group: str) -> dict:
+    return {k: v for k, v in asdict(finding).items() if k != "same_as"} | {"id": id, "group": group}
 
 
 def round_record(
@@ -115,9 +156,10 @@ def round_record(
     head: str = "",
     carried: list[str] | None = None,
 ) -> Record:
+    ids, heads = [finding_id(f, stage) for f in findings], _heads(findings)
     data = {
         "target_hash": target_hash,
-        "findings": [asdict(f) | {"id": finding_id(f, stage)} for f in findings],
+        "findings": [_saved(f, ids[n], ids[heads[n]]) for n, f in enumerate(findings)],
         "scoped": plan.scoped,
         "base_hash": plan.base_hash,
     }
@@ -197,6 +239,15 @@ def locate(records: list[Record], finding: str) -> tuple[Record, dict] | None:
                 if item["id"] == finding:
                     return round, item
     return None
+
+
+def group(records: list[Record], finding: str) -> list[str]:
+    found = locate(records, finding)
+    if found is None:
+        return [finding]
+    head = found[1].get("group", finding)
+    members = [item["id"] for item in found[0].data["findings"] if item.get("group", item["id"]) == head]
+    return sorted(members, key=lambda id: id != head)
 
 
 def open_findings(record: Record, declined: set[str]) -> list[dict]:

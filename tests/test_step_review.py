@@ -8,7 +8,19 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, approval, asks, claims, features, implplan, planning, review, review_gaps, versions
+from deckhand import (
+    answers,
+    approval,
+    asks,
+    claims,
+    features,
+    implplan,
+    planning,
+    review,
+    review_gaps,
+    versions,
+    wording,
+)
 from deckhand.features import FEATURE_LABEL
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -262,7 +274,7 @@ def test_person_decline_through_decide(tmp_path: Path, repo: Path, state: Path, 
     question = answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", finding_id(p1)], "Decline")
     assert [o["label"] for o in question["options"]] == ["Fix it", "Leave it"]
     assert "recommended" not in json.dumps(question).lower()
-    assert question["question"] == "Fix a step contradicts a criterion in plan.md:3?"
+    assert question["question"] == "Fix a step contradicts a criterion in widgets plan.md:3?"
     [decision] = [r for r in store.records("s1") if r.kind == review.DECISION]
     assert (decision.subject, decision.author, decision.data["answer"]) == (finding_id(p1), "person:sess", "Decline")
     assert shown(step, capsys, "s1", "--stage", "plan")["stop"] == "clean"
@@ -928,3 +940,42 @@ def test_a_plan_waits_until_the_hand_has_read_the_approval_change(
         rows.ack("hand-ACME-1", rows.pending("hand-ACME-1")[0].seq)
     submitted(store, tmp_path, repo, "s1")
     assert len(plans_of(store, "s1")) == 1
+
+
+def clones(tmp_path: Path, **found: Path) -> None:
+    lines = "".join(f'{label} = "{path}"\n' for label, path in found.items())
+    folder = tmp_path / "isolated-config"
+    folder.mkdir(exist_ok=True)
+    (folder / "config.toml").write_text(f"[clones]\n{lines}")
+
+
+def test_an_absolute_worktree_path_is_saved_relative_with_its_repo(tmp_path: Path, repo: Path):
+    store = planned(tmp_path, repo)
+    tree = tmp_path / "web" / ".worktrees" / "acme-1-queue"
+    (tree / ".git").parent.mkdir(parents=True)
+    (tree / ".git").write_text("gitdir: elsewhere\n")
+    clones(tmp_path, web=tmp_path / "web")
+    record_round(Review(store, Git(BASE), repo), tmp_path, raw(path=str(tree / "vite.config.ts")), raw(summary="b"))
+    [item, relative] = rounds(store)[0].data["findings"]
+    assert (item["repo"], item["path"]) == ("web", "vite.config.ts")
+    assert item["id"] == finding_id(raw(path="vite.config.ts"))
+    assert (relative["repo"], relative["path"]) == ("widgets", "plan.md")
+
+
+def test_a_path_outside_every_clone_is_refused_with_no_write(tmp_path: Path, repo: Path):
+    store = planned(tmp_path, repo)
+    with pytest.raises(Refusal, match="finding 0: path /elsewhere/a.py is in no known clone"):
+        record_round(Review(store, Git(BASE), repo), tmp_path, raw(path="/elsewhere/a.py"))
+    assert rounds(store) == []
+
+
+def test_a_plan_round_finding_on_the_plan_document_is_saved_as_the_plan(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = planned(tmp_path, repo)
+    step = Review(store, Git(BASE), repo)
+    target = shown(step, capsys, "s1", "--stage", "plan")["target"]
+    record_round(step, tmp_path, raw(path=target, line=2))
+    [item] = rounds(store)[0].data["findings"]
+    assert (item["repo"], item["path"]) == ("", "plan")
+    assert wording.where(item) == "the plan, line 2"

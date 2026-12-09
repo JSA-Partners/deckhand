@@ -7,6 +7,7 @@ from pathlib import Path
 from deckhand import answers, asks, claims, crew, features, git, implplan, inputs, lenses, ops, review, spec, versions
 from deckhand.approval import review_text, share_review
 from deckhand.checks import passing
+from deckhand.places import placer
 from deckhand.policy import ORIGIN, STAGES, Policy
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal, register, team_key
@@ -284,7 +285,10 @@ class Review(StoryStep):
                 f"the story's own change is unchanged at {target.head}, so this round carries the last round forward;"
                 " run apply round --target HASH without --findings"
             )
-        found = [] if plan.carry else review.parse_findings(_read(parsed.get("findings", "")))
+        at = subject.located
+        place = placer((at.policy.repository_label, at.clone) if at else None, subject.stage, answers.state_dir())
+        text = None if plan.carry else inputs.read(parsed.get("findings", ""), "--findings", USAGE)
+        found = [] if text is None else review.parse_findings(text, place)
         plan, owner = replace(plan, n=plan.n + cut), subject.prefix.split(":")[0]
         if plan.carry:
             record = review.carry_record(owner, subject.stage, plan, review.last(counted), target.head, target.hash)
@@ -339,10 +343,6 @@ class FeatureReview(Review):
 def _share(store: Store, subject: Subject) -> None:
     if subject.stage == FEATURE and subject.feature is not None:
         share_review(store, subject.feature, [r for s in subject.stories for r in store.records(s)])
-
-
-def _read(path: str) -> str:
-    return inputs.read(path, "--findings", USAGE)
 
 
 def _line(item: dict) -> str:

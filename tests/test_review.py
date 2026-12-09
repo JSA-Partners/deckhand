@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -9,6 +10,7 @@ from hypothesis import strategies as st
 
 from deckhand import invariants, review
 from deckhand.invariants import Entry
+from deckhand.places import placer
 from deckhand.records import Record, iso
 from deckhand.review import RoundPlan, Stop
 from deckhand.step import Refusal
@@ -405,3 +407,50 @@ def test_rounds_never_pass_the_cap_without_the_person(events: list[tuple]):
         counted, _ = review.counted(held, prefix)
         assert review.p1_rounds(counted, review.excused(held, prefix), review.proceeded(held, prefix)) <= review.CAP
     assert invariants.rounds_bounded({"s1": [Entry("f1", r) for r in records]}) == []
+
+
+def grouped_round(*items: dict) -> Record:
+    return review.round_record("s1", "plan", RoundPlan(1, False, ""), "h1", review.ordered(findings(*items)))
+
+
+def head_id(item: dict) -> str:
+    return id_of(item | {"same_as": None})
+
+
+def test_same_as_groups_findings_from_two_lenses():
+    red_team = raw(lens="red-team", summary="An empty cart is queued.", confidence=0.6)
+    input_shape = raw(lens="input-shape", summary="The cart may be empty.", confidence=0.95, same_as=0)
+    other = raw(summary="Another cause.", confidence=0.8)
+    records = [grouped_round(red_team, input_shape, other)]
+    red_team_id, input_shape_id = id_of(red_team), head_id(input_shape)
+    assert review.group(records, red_team_id) == [red_team_id, input_shape_id]
+    assert review.group(records, input_shape_id) == [red_team_id, input_shape_id]
+    assert review.group(records, id_of(other)) == [id_of(other)]
+    assert all("same_as" not in item for item in records[0].data["findings"])
+
+
+def test_same_as_follows_a_chain_to_the_first_finding():
+    first, second = raw(summary="first", confidence=0.4), raw(summary="second", same_as=0)
+    third = raw(summary="third", confidence=0.99, same_as=1)
+    records = [grouped_round(first, second, third)]
+    assert review.group(records, head_id(third)) == [id_of(first), head_id(third), head_id(second)]
+
+
+def test_same_as_on_another_path_is_refused():
+    with pytest.raises(Refusal, match="finding 1: same_as 0 names another file"):
+        findings(raw(), raw(path="src/b.py", same_as=0))
+
+
+@pytest.mark.parametrize("same_as", [1, 2, -1, True, "0"])
+def test_same_as_pointing_forward_is_refused(same_as):
+    with pytest.raises(Refusal, match="finding 1: same_as must be the index of an earlier finding"):
+        findings(raw(), raw(summary="second", same_as=same_as))
+
+
+def test_a_place_is_applied_before_the_id(tmp_path: Path):
+    absolute = raw(path=str(tmp_path / "web" / "src" / "a.ts"))
+    [found] = review.parse_findings(json.dumps([absolute]), placer(None, "plan", tmp_path, {"web": tmp_path / "web"}))
+    assert (found.repo, found.path) == ("web", "src/a.ts")
+    assert review.finding_id(found, "plan") == id_of(raw(path="src/a.ts"))
+    with pytest.raises(Refusal, match="finding 0: path .* is in no known clone"):
+        review.parse_findings(json.dumps([raw(path="/elsewhere/a.ts")]), placer(None, "plan", tmp_path, {}))
