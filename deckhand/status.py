@@ -2,18 +2,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from deckhand import fleet, standing
+from deckhand import fleet, queue, standing
+from deckhand.queue import Item
 from deckhand.records import content_hash
 from deckhand.step import Refusal
 from deckhand.store.state import LocalState
 
-if TYPE_CHECKING:
-    from deckhand.queue import Item
-
 SNAPSHOT = "snapshot"
-SHAPE = 2
+SHAPE = 3
+STATES = (queue.ASKS, queue.PLANNING, queue.WAITING)
 
 
 def item_key(item: Item) -> str:
@@ -23,7 +21,7 @@ def item_key(item: Item) -> str:
 def _item(item: Item) -> dict:
     keys = {"key": item_key(item), "kind": item.kind, "ref": item.ref, "title": item.title}
     found = keys | {"since": item.at or None, "next": item.next, "head": item.head or None, "lines": item.lines}
-    return found | {"put_off": item.put_off}
+    return found | {"put_off": item.put_off, "state": item.state}
 
 
 def _hands(sessions: list[fleet.Session], idle: frozenset[str], resuming: frozenset[str]) -> list[dict]:
@@ -102,7 +100,7 @@ def _item_ok(found: object) -> bool:
     if not isinstance(found, dict) or not all(isinstance(found.get(key), str) for key in ("key", "kind", "ref")):
         return False
     timed = found.get("since") is None or _when(found["since"])
-    held = isinstance(found.get("put_off", False), bool)
+    held = isinstance(found.get("put_off", False), bool) and found.get("state", queue.ASKS) in STATES
     return timed and held and _maybe(found.get("head"), str) and _strings(found.get("lines", []))
 
 

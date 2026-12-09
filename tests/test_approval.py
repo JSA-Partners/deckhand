@@ -87,3 +87,25 @@ def test_the_screen_shows_pre_mortem_and_facts_without_the_tail():
     screen = approval.screen(store, load(store))
     assert "# Pre-mortem\n\n1. the cache goes stale\n   Closed by: a version check\n\n# Facts\n\n1. " in screen
     assert "```" not in screen and "Drafted by an agent" not in screen
+
+
+def test_asking_gaps_hold_the_persons_decisions_and_spike_waits_the_spikes_facts_wait_on():
+    from tests.test_feature_approval import expect, reviewed
+    from tests.test_sections import saved, spike_fact
+
+    store = setup(unsaved=("Invariants",))
+    reviewed(store)
+    for story in ("s1", "s2"):
+        mapped(store, story)
+    expect(store, "s2", "receipts", "Send receipts by email")
+    saved(store, load(store), "Facts", spike_fact("CORS"))
+    feature = load(store)
+    assert approval.asking_gaps(store, "ACME", feature) == [
+        "ACME-2: decision item Send receipts by email is not decided"
+    ]
+    assert approval.spike_waits(store, feature) == ["CORS"]
+    assert approval.plain_gaps(store, "ACME", feature) == [
+        "the Invariants section is not saved",
+        "fact 1 is unverified: spike CORS has no answer yet",
+        "ACME-2: decision item Send receipts by email is not decided",
+    ]

@@ -97,6 +97,15 @@ def _needs(entry: Entry, now: float) -> Row:
     return Row(key, "needs", ref, title, kind, _ago(standing.text(item, "since"), now), detail)
 
 
+def _item_row(entry: Entry, now: float) -> Row:
+    item, ref = entry.item or {}, brief.clean(entry.ref)
+    lines = [brief.clean(line) for line in standing.strings(item, "lines")]
+    title = _clean(item, "title") or _clean(entry.story, "title")
+    detail = (*(("", line, "") for line in lines[1:]), *_hand_detail(entry.hand))
+    key = f"item:{_clean(item, 'key') or ref}"
+    return Row(key, "working", ref, title, lines[0] if lines else "", _ago(standing.text(item, "since"), now), detail)
+
+
 def _hand_row(entry: Entry, now: float) -> Row:
     hand, ref = entry.hand, brief.clean(entry.ref)
     label, since = _stage(entry.story)
@@ -142,6 +151,8 @@ def _done(entry: Entry, now: float) -> Row:
 def _row(entry: Entry, now: float, full: bool, g: Glyphs) -> Row:
     if entry.kind == standing.NEEDS:
         return _needs(entry, now)
+    if entry.item is not None:
+        return _item_row(entry, now)
     if entry.kind == standing.QUEUED:
         return _queued(entry, full)
     if entry.kind == standing.TEAM:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from deckhand import brief, fleet
+from deckhand import brief, fleet, standing
 from deckhand.records import epoch
 from deckhand.step import Refusal
 from deckhand.store import state
@@ -51,7 +51,14 @@ def notes(read: dict) -> tuple[tuple[str, str], ...]:
         budget = feature.get("budget")
         if feature.get("phase") == "planning" and isinstance(budget, dict) and budget.get("half"):
             found.append((HALF_KEY.format(project=budget["project"]), HALF.format(feature=budget["feature"])))
-    return tuple(found)
+    return tuple(found) + _fixed_outside(read)
+
+
+# An item the person fixes outside the session is said, never asked; it rings again once its wording changes.
+def _fixed_outside(read: dict) -> tuple[tuple[str, str], ...]:
+    held = [item for item in standing.needs(standing.dicts(read, "items")) if not item.get("next")]
+    said = [(standing.text(item, "key"), "; ".join(standing.strings(item, "lines"))) for item in held]
+    return tuple((f"{key}:{line}", f"deckhand: {line}") for key, line in said)
 
 
 # An interrupted turn fires no Stop hook, so a hold also lapses ten minutes after it was taken.

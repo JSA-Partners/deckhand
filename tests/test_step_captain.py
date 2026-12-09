@@ -419,7 +419,7 @@ def test_a_malformed_snapshot_reads_as_none_yet(state: Path, bad: dict, capsys: 
 
 def seeded(state: Path, **extra) -> None:
     found = {
-        "shape": 2,
+        "shape": 3,
         "written_at": iso(int(NOW * 1000)),
         "team": "ACME",
         "feature": "Alpha",
@@ -708,6 +708,43 @@ def test_a_stalled_draft_hand_is_the_item_the_captain_prints_under_its_count(
     later = datetime.fromisoformat(found[0].at).timestamp() + 10 * 60
     beat(later)
     printed = output([], capsys, clock=later)
-    assert "2 need you" in printed
+    assert "## ● ACME-1 needs you" in printed
     assert "next: decide context stalled ACME-1" in printed.splitlines()
     assert "being written" not in printed
+
+
+def feature_item(key: str, lines: list[str], next: list[str], state: str) -> dict:
+    since = iso(int((NOW - 60) * 1000))
+    found = {"key": key, "kind": "planning", "ref": "Alpha", "title": "Alpha", "since": since, "next": next}
+    return found | {"head": None, "lines": lines, "put_off": False, "state": state}
+
+
+WAIT = feature_item("k-wait", ["planning, waiting on the CORS spike"], [queue.FEATURE_SKILL], queue.WAITING)
+UNSAVED = ["planning", "the Invariants section is not saved"]
+PLAN = feature_item("k-plan", UNSAVED, [queue.FEATURE_SKILL], queue.PLANNING)
+POLICY = {**feature_item("k-policy", ["hooks are missing", queue.POLICY_LINE], [], queue.ASKS), "kind": queue.POLICY}
+
+
+def test_a_planning_item_is_still_the_captains_top_item(state: Path, capsys: pytest.CaptureFixture[str]):
+    seeded(answers.state_dir(), items=[WAIT, PLAN])
+    beat()
+    facts = json.loads(output(["--json"], capsys))
+    assert facts["top"]["key"] == PLAN["key"]
+    assert "nothing needs you" in facts["brief"]
+
+
+def test_a_wait_alone_is_never_the_captains_top_item(state: Path, capsys: pytest.CaptureFixture[str]):
+    seeded(answers.state_dir(), items=[WAIT])
+    beat()
+    assert json.loads(output(["--json"], capsys))["top"] is None
+
+
+def test_an_item_fixed_outside_the_session_is_said_once_and_never_asked(
+    state: Path, capsys: pytest.CaptureFixture[str]
+):
+    seeded(answers.state_dir(), items=[POLICY, PLAN])
+    beat()
+    shown = output([], capsys).splitlines()
+    assert "item: k-plan" in shown
+    assert shown[-1] == f"{captain.SAY} hooks are missing; {queue.POLICY_LINE}"
+    assert captain.SAY not in output([], capsys)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from deckhand import asks, crew, feature_items, features, fleet, queue, spikes, stalls
+from deckhand import asks, crew, feature_items, features, fleet, queue, review_gaps, spikes, stalls
 from deckhand.fleet import Fleet, Session
 from deckhand.records import iso
 from deckhand.store.fake import FakeStore
@@ -10,6 +10,7 @@ from tests.test_clock import started
 from tests.test_crew import BEA, CY, joined, owned
 from tests.test_feature_approval import expect, load, mapped, reviewed, setup
 from tests.test_queue import ME, QUESTION, Clock, alpha, asked, asked_spike, hand, kinds, spiked, waiting
+from tests.test_sections import saved, spike_fact
 from tests.test_step_build import state
 
 UNDECIDED = "ACME-2: decision item Send receipts by email is not decided"
@@ -77,7 +78,7 @@ def planning_lines(found: list[queue.Item]) -> list[str]:
 def test_a_planning_item_that_only_waits_on_a_draft_hand_tops_the_queue_while_the_hand_works():
     found = waiting(drafting("s1"), sessions=WORKING)
     assert kinds(found) == [("planning", 3, "Alpha")]
-    assert planning_lines(found) == [WRITING]
+    assert planning_lines(found) == ["planning", WRITING]
 
 
 def test_a_stalled_draft_hand_tops_the_planning_item_that_waits_on_it():
@@ -104,7 +105,7 @@ def test_a_stalled_draft_hand_behind_another_drafting_story_still_tops_the_plann
 def test_a_planning_gap_the_person_can_act_on_still_ranks_above_a_stalled_draft_hand():
     found = waiting(drafting("s1", unsaved=("Invariants",)), sessions=STOPPED)
     assert [i.kind for i in found] == ["planning", stalls.STALLED]
-    assert planning_lines(found) == ["the Invariants section is not saved"]
+    assert planning_lines(found) == ["planning", "the Invariants section is not saved"]
 
 
 SINCE = 1795000000000
@@ -171,3 +172,88 @@ def test_a_prompting_spike_is_never_also_stalled(state: Path):
         store, "ACME", feature, Fleet([session]), ({key: 1}, {}), frozenset({key}), frozenset(), crew.PLANS
     )
     assert [i.kind for i in found if i.ref == key] == [queue.PROMPT]
+
+
+def map_everything(store: FakeStore) -> None:
+    reviewed(store)
+    for story in ("s1", "s2"):
+        mapped(store, story)
+
+
+def planning_items(store: FakeStore) -> list[queue.Item]:
+    feature = load(store)
+    found = feature_items.items(store, "ACME", feature, Fleet([], ""), ({}, {}), frozenset(), frozenset(), crew.PLANS)
+    return [i for i in found if i.kind == "planning"]
+
+
+def test_a_feature_waiting_only_on_a_spike_is_waiting_not_needs_you():
+    store = setup()
+    map_everything(store)
+    saved(store, load(store), "Facts", spike_fact("CORS"))
+    found = planning_items(store)
+    assert [(i.kind, i.state, i.lines[0]) for i in found] == [
+        ("planning", queue.WAITING, "planning, waiting on the CORS spike")
+    ]
+
+
+def test_an_unsaved_section_is_the_captains_planning_not_needs_you():
+    store = setup(unsaved=("Invariants",))
+    map_everything(store)
+    [planning] = planning_items(store)
+    assert planning.state == queue.PLANNING
+    assert planning.lines == ["planning", "the Invariants section is not saved"]
+
+
+def test_an_open_decision_item_is_needs_you():
+    store = owned()
+    expect(store, "s2", "receipts", "Send receipts by email")
+    [item] = planning_items(store)
+    assert (item.state, item.lines) == (queue.ASKS, [UNDECIDED])
+
+
+def test_the_approval_item_is_needs_you():
+    store = setup()
+    map_everything(store)
+    [item] = planning_items(store)
+    assert (item.state, item.lines) == (queue.ASKS, [queue.READY])
+
+
+def test_a_lean_choice_left_open_is_needs_you():
+    store = setup()
+    map_everything(store)
+    mapped(store, "s1", algorithm=True)
+    [item] = planning_items(store)
+    assert (item.state, item.lines) == (queue.ASKS, ["ACME-1: whether to prove it in Lean is not decided"])
+
+
+def test_an_open_decision_item_tops_an_unsaved_section():
+    store = setup(unsaved=("Invariants",))
+    map_everything(store)
+    expect(store, "s2", "receipts", "Send receipts by email")
+    [item] = planning_items(store)
+    assert (item.state, item.lines) == (queue.ASKS, [UNDECIDED])
+
+
+def test_an_answered_spike_to_read_is_planning(state: Path):
+    store, project, key = spiked(state)
+    store.put_document(spikes.answer_id(project, key), project, f"Spike: {QUESTION}", "Yes.")
+    feature = features.open_feature(store, "ACME")
+    found = feature_items.items(store, "ACME", feature, Fleet([], ""), ({}, {}), frozenset(), frozenset(), crew.PLANS)
+    [item] = [i for i in found if i.kind == queue.SPIKE]
+    assert item.state == queue.PLANNING
+
+
+def test_a_planning_line_behind_a_hands_question_is_waiting():
+    store = drafting("s1")
+    asked(store, "s1")
+    found = waiting(store, sessions=WORKING)
+    [item] = [i for i in found if i.kind == "planning"]
+    assert (item.state, item.lines) == (queue.WAITING, ["ACME-1: its draft waits on its question item"])
+
+
+def test_a_feature_review_not_run_is_the_captains_planning_not_approval():
+    store = setup()
+    for story in ("s1", "s2"):
+        mapped(store, story)
+    [item] = planning_items(store)
+    assert (item.state, item.lines) == (queue.PLANNING, ["planning", review_gaps.NOT_RUN])

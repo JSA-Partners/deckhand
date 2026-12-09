@@ -230,7 +230,7 @@ def test_planning_items_shown_to_everyone():
     assert kinds(waiting(store, me=OTHER)) == [("planning", 3, "Alpha")]
     [item] = waiting(store, me=OTHER)
     assert item.next == ["/deckhand:feature"]
-    assert item.lines == ["ACME-1: the story map gives no tier; save the map again"]
+    assert item.lines == ["planning", "ACME-1: the story map gives no tier; save the map again"]
     assert item.at == "2026-11-16T00:00:00Z"
 
 

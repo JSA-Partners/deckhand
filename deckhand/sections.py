@@ -198,8 +198,13 @@ def _checked(name: str, body: str) -> dict | None:
 
 
 def gaps(store: Store, feature: Feature, stopped: set[str]) -> list[str]:
+    return [line for _, line in keyed_gaps(store, feature, stopped)]
+
+
+# A gap names the spike whose answer would close it, or "" when only the captain's work closes it.
+def keyed_gaps(store: Store, feature: Feature, stopped: set[str]) -> list[tuple[str, str]]:
     project = feature.project["id"]
-    found: list[str] = []
+    found: list[tuple[str, str]] = []
     answered: set[str] | None = None
     for name in STRUCTURED:
         body = planning.section(store, feature, name)
@@ -207,10 +212,10 @@ def gaps(store: Store, feature: Feature, stopped: set[str]) -> list[str]:
             continue
         held = _checked(name, body)
         if held is None:
-            found.append(UNCHECKED.format(name))
+            found.append(("", UNCHECKED.format(name)))
         elif name == "Pre-mortem":
             found += [
-                f"Pre-mortem item {n} is open: {f['failure']}"
+                ("", f"Pre-mortem item {n} is open: {f['failure']}")
                 for n, f in enumerate(held["failures"], 1)
                 if f["closed_by"] is None
             ]
@@ -222,9 +227,10 @@ def gaps(store: Store, feature: Feature, stopped: set[str]) -> list[str]:
                 if fact["verified_by"] is not None or key in answered:
                     continue
                 if key in stopped:
-                    found.append(f"fact {n} rested on spike {key}, which stopped unanswered; verify it another way")
+                    line = f"fact {n} rested on spike {key}, which stopped unanswered; verify it another way"
+                    found.append(("", line))
                 else:
-                    found.append(f"fact {n} is unverified: spike {key} has no answer yet")
+                    found.append((key, f"fact {n} is unverified: spike {key} has no answer yet"))
     return found
 
 

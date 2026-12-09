@@ -2,7 +2,23 @@ from __future__ import annotations
 
 import pytest
 
-from deckhand import board, brief, fleet, standing
+from deckhand import (
+    asks,
+    board,
+    brief,
+    chores,
+    clock,
+    close,
+    crew,
+    deadline,
+    fleet,
+    queue,
+    review,
+    signoff,
+    stalls,
+    standing,
+    timebox,
+)
 from tests.test_board import NOW, TODAY, at, item, sample, session, stage, story
 
 
@@ -256,3 +272,122 @@ def test_a_working_session_with_no_status_holds_no_slot_anywhere():
     filed = sample(items=[], hands=[{**filed_hand("hand-ACME-17", "ACME-17", "working"), "alive": False}])
     assert not standing.filed(filed)["ACME-17"].holds
     assert standing.filed(quiet())["ACME-15"].holds
+
+
+def queued(kind: str, line: str, next: list[str], state: str = queue.ASKS, ref: str = "Alpha") -> dict:
+    return {
+        "key": f"k-{kind}-{state}",
+        "kind": kind,
+        "ref": ref,
+        "title": ref,
+        "since": at(5),
+        "next": next,
+        "head": None,
+        "lines": [line],
+        "put_off": False,
+        "state": state,
+    }
+
+
+ASKS = {
+    "finding": (review.DECISION, "P1 security api.py:3 leaks a key", ["decide context finding ACME-15 --finding f1"]),
+    "review-cap": (review.DECISION, "three plan review rounds left a P1 open", ["decide context review-cap ACME-15"]),
+    "sign-off": (signoff.KIND, "ready to sign off at c2", ["/deckhand:signoff ACME-15"]),
+    "second-sign-off": (signoff.SECOND, "a second sign-off is due", ["decide context second-sign-off ACME-15"]),
+    "question": (asks.ANSWER, "Which queue?", ["decide context question q1 --story ACME-15"]),
+    "config-edit": (asks.EDIT, "ruff.toml: add a rule", ["decide context config-edit ACME-15 --item e1"]),
+    "prompt": (queue.PROMPT, "hand-ACME-15 waits on a permission prompt", ["decide context prompt id-a"]),
+    "stalled": (stalls.STALLED, "its hand has written nothing", ["decide context stalled ACME-15"]),
+    "after-merge": (chores.AFTER, "item 1: rotate the key", ["decide context after-merge ACME-15 --item 1"]),
+    "crew-join": (crew.JOIN, "Alpha is open to join", ["decide context crew-join p1"]),
+    "budget": ("planning", clock.UNSET, [queue.FEATURE_SKILL]),
+    "cut": (deadline.KIND, "Alpha is past its deadline", ["decide context cut p1"]),
+    "spike-box": (timebox.KIND, "spike k1 ran out its time box", ["decide context spike-box k1"]),
+    "close": (close.KIND, "Alpha is ready to release", ["decide context close p1"]),
+    "check-offer": (close.OFFER, "a check can join", ["decide context check-offer c1"]),
+    "policy": (queue.POLICY, "clone widgets has no hooks", []),
+    "decision item": ("planning", "ACME-2: decision item Send receipts by email is not decided", [queue.FEATURE_SKILL]),
+    "approval": ("planning", queue.READY, [queue.FEATURE_SKILL]),
+}
+WAITS = {
+    "waiting on a spike": ("planning", "planning, waiting on the CORS spike", [queue.FEATURE_SKILL], queue.WAITING),
+    "a spike to read": (
+        queue.SPIKE,
+        "spike answered, read it: CORS",
+        ["https://x", queue.FEATURE_SKILL],
+        queue.PLANNING,
+    ),
+    "a draft behind its hand": (
+        "planning",
+        "ACME-1: its draft waits on its question item",
+        [queue.FEATURE_SKILL],
+        queue.WAITING,
+    ),
+    "an unsaved section": ("planning", "planning", [queue.FEATURE_SKILL], queue.PLANNING),
+}
+
+
+def agree(status: dict, expected: int) -> None:
+    entries = standing.classify(status, {})
+    assert standing.counts(entries)[standing.NEEDS] == expected
+    assert brief.line(status, NOW, brief.ASCII).startswith("! 1 needs you" if expected else "* ")
+    assert ("nothing needs you" in brief.text(status, NOW, brief.ASCII)) is (not expected)
+    assert len(board.build(status, None, NOW, TODAY, brief.ASCII).sections[0].rows) == expected
+
+
+@pytest.mark.parametrize("source", ASKS.values(), ids=ASKS.keys())
+def test_needs_you_sources_agree(source: tuple[str, str, list[str]]):
+    agree(sample(items=[queued(*source)], hands=[]), 1)
+
+
+@pytest.mark.parametrize("source", WAITS.values(), ids=WAITS.keys())
+def test_waiting_states_are_not_needs_you(source: tuple[str, str, list[str], str]):
+    agree(sample(items=[queued(*source)], hands=[]), 0)
+
+
+def mixed() -> dict:
+    items = [
+        queued("finding", "P1 security api.py:3 leaks a key", ["decide context finding ACME-15 --finding f1"]),
+        queued("planning", "planning", [queue.FEATURE_SKILL], queue.PLANNING),
+        queued("planning", "planning, waiting on the CORS spike", [queue.FEATURE_SKILL], queue.WAITING, "Beta"),
+    ]
+    return sample(items=items, hands=[])
+
+
+def lines_of(text: str) -> list[str]:
+    return text.split("\n\n")
+
+
+def test_board_status_line_and_brief_agree_on_needs_you():
+    status = mixed()
+    found = board.build(status, None, NOW, TODAY, brief.ASCII)
+    assert len(found.sections[0].rows) == 1
+    assert brief.line(status, NOW, brief.ASCII).startswith("! 1 needs you")
+    assert lines_of(brief.text(status, NOW, brief.ASCII))[:2] == ["## ! Alpha needs you", "**finding** | waiting 5m"]
+
+
+def test_nothing_needs_you_while_only_planning_and_waiting_items_exist():
+    status = mixed() | {"items": mixed()["items"][1:]}
+    assert "nothing needs you" in brief.text(status, NOW, brief.ASCII)
+    assert board.build(status, None, NOW, TODAY, brief.ASCII).sections[0].rows == ()
+
+
+def test_a_planning_or_waiting_item_is_a_working_row_named_by_its_first_line():
+    found = board.build(mixed(), None, NOW, TODAY, brief.ASCII)
+    working = next(section for section in found.sections if section.name == standing.WORKING)
+    rows = [(row.ref, row.state, row.tone) for row in working.rows if row.key.startswith("item:")]
+    assert rows == [("Alpha", "planning", "working"), ("Beta", "planning, waiting on the CORS spike", "working")]
+
+
+def test_an_asks_item_tops_a_planning_item_and_a_wait_never_tops():
+    asks_item, planning, waiting = mixed()["items"]
+    assert standing.asked([waiting, planning, asks_item])["key"] == asks_item["key"]
+    assert standing.asked([waiting, planning])["key"] == planning["key"]
+    assert standing.asked([waiting]) is None
+
+
+def test_an_item_fixed_outside_the_session_is_never_the_top():
+    policy = queued(queue.POLICY, "clone widgets has no hooks", [])
+    planning = queued("planning", "planning", [queue.FEATURE_SKILL], queue.PLANNING)
+    assert standing.asked([policy, planning])["key"] == planning["key"]
+    assert standing.asked([policy]) is None

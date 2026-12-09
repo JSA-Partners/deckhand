@@ -37,6 +37,7 @@ REAPPROVE = "the plan changed since approval; approve it again"
 SIGNOFF_SKILL = "/deckhand:signoff"
 STAGES = ("plan", "branch")
 SPIKE, PROMPT = "spike", "prompt"
+ASKS, PLANNING, WAITING = "", "planning", "waiting"
 # Above the planning item, which stays until approval and would otherwise hide every spike item for good.
 SPIKE_RANK = 2
 POLICY = "policy"
@@ -61,6 +62,7 @@ class Item:
     next: list[str]
     head: str = ""
     put_off: bool = False
+    state: str = ASKS
 
 
 def policy_items(feature: Feature | None, clones: Mapping[str, Path], broken: Mapping[Path, str]) -> list[Item]:

@@ -14,7 +14,6 @@ from deckhand import (
     fleet,
     queue,
     review,
-    review_gaps,
     sections,
     spikes,
     stalls,
@@ -99,9 +98,12 @@ def _decisions(feature: Feature, at: str) -> list[queue.Item]:
     return [_planning_item(feature, gaps[0], at)] if gaps else []
 
 
-def _planning_item(feature: Feature, line: str, at: str, rank: int = 3) -> queue.Item:
+def _planning_item(
+    feature: Feature, line: str, at: str, rank: int = 3, state: str = queue.ASKS, gap: str = ""
+) -> queue.Item:
     name = feature.project["name"]
-    return queue.Item("planning", rank, name, name, at, 0, [line], [queue.FEATURE_SKILL])
+    lines = [line, gap] if gap else [line]
+    return queue.Item("planning", rank, name, name, at, 0, lines, [queue.FEATURE_SKILL], state=state)
 
 
 def _feature_records(feature: Feature) -> list[Record]:
@@ -137,28 +139,28 @@ def _cap(feature: Feature) -> list[queue.Item]:
 def _planning(store: Store, team: str, feature: Feature, at: str, asking: Mapping[str, str]) -> list[queue.Item]:
     if not features.replanning(feature):
         return []
-    held = approval.review_outcome(feature)
-    asked = {p.id for p in held.p1 if p.proposed or held.capped}
-    typed = approval.review_gap_list(store, feature)
-    shown = [g for g in typed if not (g.kind == review_gaps.P1_KIND and g.id in asked)]
-    plain = approval.plain_gaps(store, team, feature)
-    covered = len(shown) < len(typed)
-    found = [*plain, *(g.person for g in shown)] or (
-        [] if covered else [queue.REAPPROVE if feature.reapproval_due else queue.READY]
-    )
-    return [_waiting_on_hands(feature, found, at, asking)] if found else []
+    gaps = approval.split(store, team, feature)
+    if gaps.asking:
+        return [_planning_item(feature, gaps.asking[0], at)]
+    if gaps.planning:
+        return [_waiting_on_hands(feature, gaps.planning, at, asking)]
+    if gaps.waits:
+        return [_planning_item(feature, f"planning, waiting on the {gaps.waits[0]} spike", at, state=queue.WAITING)]
+    if gaps.covered:
+        return []
+    return [_planning_item(feature, queue.REAPPROVE if feature.reapproval_due else queue.READY, at)]
 
 
 # A draft hand that asks the person holds its planning line; the person answers the hand's item first.
 def _waiting_on_hands(feature: Feature, found: list[str], at: str, asking: Mapping[str, str]) -> queue.Item:
     held = {f"{ref}: {drafts.WRITING}": f"{ref}: its draft waits on its {kind} item" for ref, kind in asking.items()}
-    if not any(line in held for line in found):
-        return _planning_item(feature, found[0], at)
     actionable = [line for line in found if not line.endswith(f": {drafts.WRITING}")]
+    if not any(line in held for line in found):
+        return _planning_item(feature, "planning", at, state=queue.PLANNING, gap=found[0])
     if actionable:
-        return _planning_item(feature, actionable[0], at)
+        return _planning_item(feature, "planning", at, state=queue.PLANNING, gap=actionable[0])
     line = next(held[line] for line in found if line in held)
-    return _planning_item(feature, line, at, BEHIND_HAND)
+    return _planning_item(feature, line, at, BEHIND_HAND, queue.WAITING)
 
 
 def _spikes(
@@ -182,7 +184,9 @@ def _spikes(
         if key not in unread:
             continue
         lines, next = [f"spike answered, read it: {document['title']}"], [document["url"], queue.FEATURE_SKILL]
-        found.append(queue.Item(queue.SPIKE, queue.SPIKE_RANK, key, document["title"], document["at"], 0, lines, next))
+        title, when = document["title"], document["at"]
+        item = queue.Item(queue.SPIKE, queue.SPIKE_RANK, key, title, when, 0, lines, next, state=queue.PLANNING)
+        found.append(item)
     if feature.stories:
         return found
     boxes = timebox.held()
