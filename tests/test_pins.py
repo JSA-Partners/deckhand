@@ -50,7 +50,8 @@ def test_question_pin_holds_the_records_options_in_order():
     store, feature = asked()
     held = pins.pin(store, "ACME", feature, "question", QID, ["ACME-1"])
     assert (held.subject, held.options, held.stories) == (QID, ["Redis", "SQS"], ["s1"])
-    assert "Which queue?" in held.detail
+    assert (held.key, held.name, held.chat) == ("ACME-1", "Which queue?", ["Both fit."])
+    assert decisions.make_question("question", held).text == "ACME-1 asks: Which queue?"
 
 
 @pytest.mark.parametrize(
@@ -73,7 +74,7 @@ def test_config_edit_pin_takes_an_item_id_and_names_the_edit():
     item = record.subject.rpartition(":")[2]
     held = pins.pin(store, "ACME", feature, "config-edit", "ACME-1", [], item=item)
     assert held.subject == item
-    assert ".claude/settings.json" in held.detail and "allow gh pr list" in held.detail
+    assert held.chat == [".claude/settings.json: allow gh pr list", "why: the hand lists pull requests"]
     with pytest.raises(Refusal, match="config-edit needs --item ID"):
         pins.pin(store, "ACME", feature, "config-edit", "ACME-1", [])
     with pytest.raises(Refusal, match="no config edit 000000000000"):
@@ -129,7 +130,9 @@ def test_cap_pin_is_pinned_to_the_round_whatever_head_is_passed():
     for head in ("", "c3", "c9"):
         held = pins.pin(store, "ACME", feature, review.CAP_DECISION, "ACME-1", [], stage="branch", head=head)
         assert (held.subject, held.version) == (latest.subject, review.cap_version(latest))
-    assert "3 rounds left a P1 open, 1 P1 open at c3" in held.detail
+    assert held.chat == ["3 rounds left a P1 open; 1 P1 open at c3"]
+    question = decisions.make_question(review.CAP_DECISION, held)
+    assert question.text == "Three review rounds left a P1 open on ACME-1: go on to sign-off?"
 
 
 def test_cap_pin_refuses_off_the_cap_and_after_proceed():
@@ -159,38 +162,30 @@ def test_finding_pin_shows_what_the_finding_touches_and_the_proposal():
     store.put_record("s1", asks.proposal_record(finding["id"], round.version, "the spec allows it", review.ACCEPT))
     feature = features.open_feature(store, "ACME")
     held = pins.pin(store, "ACME", feature, review.DECISION, "ACME-1", [], finding=finding["id"])
-    assert held.detail == (
-        "P2 correctness a.py:1 A hole.; touches: Contract: ships the same day;"
-        " the hand proposes to accept it: the spec allows it"
-    )
+    assert held.chat == [
+        "A hole.",
+        "a.py:1",
+        "touches: Contract: ships the same day",
+        "the hand proposes to accept it: the spec allows it",
+    ]
+    question = decisions.make_question(review.DECISION, held)
+    assert question.text == "Fix A hole in a.py:1?"
+    assert question.options == ["Fix it (Recommended)", "Leave it"]
+    assert question.descriptions == ("the spec allows it", "the finding stays unfixed")
 
 
-def test_a_branch_finding_offers_the_plannable_options():
+@pytest.mark.parametrize("stage", ["plan", "branch"])
+def test_a_finding_offers_fix_or_leave_with_none_recommended_without_a_proposal(stage: str):
     store, _ = asked()
     found = review.parse_findings(json.dumps([P2]))
-    round = review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", found, "c1")
+    round = review.round_record("s1", stage, review.RoundPlan(1, False, ""), "hash1", found, "c1")
     store.put_record("s1", round)
     [finding] = round.data["findings"]
     feature = features.open_feature(store, "ACME")
     held = pins.pin(store, "ACME", feature, review.DECISION, "ACME-1", [], finding=finding["id"])
-    assert held.options == dialogs.FINDING_OPTIONS
+    assert (held.options, held.recommended) == ([], "")
     question = decisions.make_question(review.DECISION, held)
-    shown = as_tool_input(question)["questions"][0]["options"]
-    assert [o["label"] for o in shown] == dialogs.FINDING_OPTIONS
-    assert [o["description"] for o in shown] == dialogs.FINDING_DESCRIPTIONS
-
-
-def test_a_plan_finding_keeps_two_options():
-    store, _ = asked()
-    found = review.parse_findings(json.dumps([P2]))
-    round = review.round_record("s1", "plan", review.RoundPlan(1, False, ""), "hash1", found)
-    store.put_record("s1", round)
-    [finding] = round.data["findings"]
-    feature = features.open_feature(store, "ACME")
-    held = pins.pin(store, "ACME", feature, review.DECISION, "ACME-1", [], finding=finding["id"])
-    assert held.options == []
-    question = decisions.make_question(review.DECISION, held)
-    assert [o["label"] for o in as_tool_input(question)["questions"][0]["options"]] == [review.DECLINE, review.ACCEPT]
+    assert [o["label"] for o in as_tool_input(question)["questions"][0]["options"]] == [dialogs.FIX, dialogs.LEAVE]
 
 
 def test_feature_cap_pin_holds_every_live_story_and_takes_only_the_project():
@@ -238,7 +233,9 @@ def test_a_feature_finding_proposal_is_the_captains():
         store.put_record(story["id"], asks.proposal_record(finding["id"], round.version, "noise"))
     feature = features.open_feature(store, "ACME")
     held = pins.pin(store, "ACME", feature, review.DECISION, project, [], finding=finding["id"])
-    assert held.detail.endswith("; the captain proposes to decline it: noise")
+    assert held.chat[-1] == "the captain proposes to decline it: noise"
+    assert (held.recommended, held.reason) == (dialogs.LEAVE, "noise")
+    assert decisions.make_question(review.DECISION, held).options == ["Leave it (Recommended)", "Fix it"]
 
 
 def test_an_item_the_engine_handed_over_is_asked_with_three_choices():
@@ -251,10 +248,10 @@ def test_an_item_the_engine_handed_over_is_asked_with_three_choices():
     store.put_record("s1", replace(left, author="agent:engine"))
     feature = features.owning(store, "ACME", "ACME-1")
     shown = pins.pin(store, "ACME", feature, chores.AFTER, "ACME-1", [], item="1")
-    assert shown.detail == "item 1, rotate the key (its hand stopped after the merge)"
+    assert shown.chat == ["item 1: rotate the key", "why: its hand stopped after the merge"]
     question = decisions.make_question(chores.AFTER, shown)
-    assert question.text.startswith("What happens to this after-merge item of ACME-1 One: item 1, rotate the key")
-    assert question.options == ["Done", "Drop", "Make it a story"]
+    assert question.text == "Is after-merge item 1 of ACME-1 done?"
+    assert question.options == ["Done", "Drop", "Make a story"]
 
 
 def test_tuicr_pin_holds_the_review_commit_the_person_was_shown():
@@ -300,7 +297,9 @@ def test_a_sign_off_pin_after_a_model_revision_is_not_ready(
 ):
     store, feature = revised_after_sign_off(tmp_path, repo, state, capsys)
     held = pins.pin(store, "ACME", feature, signoff.KIND, "ACME-1", [], head="c2")
-    assert (held.detail, held.options) == ("head c2, not ready for sign-off", [signoff.NOT_YET, signoff.BACK])
+    assert held.options == [signoff.NOT_YET, signoff.BACK]
+    assert held.chat[0].startswith("head c2 is not ready for sign-off: ")
+    assert decisions.make_question(signoff.KIND, held).text == "Hold ACME-1 for a change from its hand?"
 
 
 def test_a_second_pin_after_a_model_revision_refuses(

@@ -7,7 +7,7 @@ import sys
 import time
 from collections.abc import Callable
 
-from deckhand import answers, board, brief, config, fleet, frame, git, launch, standing, status, watch
+from deckhand import answers, board, brief, config, fleet, frame, git, launch, signoff, standing, status, watch
 from deckhand.step import Refusal, register
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState, alive
@@ -22,6 +22,11 @@ END_DOWN = "Nothing is asked until the engine runs."
 END_UNREAD = "Nothing is asked until the engine has read Linear."
 PUT_OFF = "put off until the person gives words for it:"
 OUTDATED = f"the captain's settings are out of date; {brief.SETUP}, then restart the captain"
+
+
+def say_again(found: answers.Answer | None) -> None:
+    if found is not None and found.answer == signoff.LATER:
+        print(f"{SAY} {signoff.AGAIN}")
 
 
 def _parse(args: list[str]) -> dict:

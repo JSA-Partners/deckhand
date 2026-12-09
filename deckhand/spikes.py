@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 TITLE = "Spike: "
 FOLDER = "spikes"
 MAX_QUESTION = 200
+UNNAMED = "unnamed"
 
 
 def question_of(text: str) -> str:
@@ -54,6 +55,13 @@ def answered(store: Store, feature: Feature) -> list[dict]:
 
 def question_path(state: Path, key: str) -> Path:
     return state / FOLDER / f"{key}.md"
+
+
+def asked(state: Path, key: str) -> str:
+    try:
+        return question_path(state, key).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
 
 
 def keys(state: Path, project_id: str) -> set[str]:

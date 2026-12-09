@@ -2,22 +2,15 @@ from __future__ import annotations
 
 from collections import Counter
 
-from deckhand import cuts, dialogs, review, settings
+from deckhand import cuts, settings
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.store import Store
 
-FINDING_OPTIONS = dialogs.FINDING_OPTIONS
-FINDING_DESCRIPTIONS = dialogs.FINDING_DESCRIPTIONS
 PLANNABLE = "plannable"
 QUEUE_TIME = "queue-time"
 OWN_WORDS = "own words"
 _KINDS = frozenset({PLANNABLE, cuts.DISCOVERED_KIND})
-
-
-def base(label: str) -> tuple[str, bool]:
-    answer = review.ACCEPT if label.startswith(review.ACCEPT) else review.DECLINE
-    return answer, not label.endswith("not plannable")
 
 
 def mark(round: Record, item: dict, plannable: bool, by: str, author: str) -> Record:

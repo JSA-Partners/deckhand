@@ -49,11 +49,12 @@ HEADERS = {
     close.OFFER: "New check",
 }
 
+FIX, LEAVE, LEAN, MAKE_STORY = "Fix it", "Leave it", "Prove in Lean", "Make a story"
 SHOWN = {
-    "finding": {"Fix it": review.ACCEPT, "Leave it": review.DECLINE},
-    "lean": {"Prove in Lean": tiers.LEAN_ANSWER},
-    chores.AFTER: {"Make a story": chores.MAKE_STORY},
-    close.OFFER: {"Make a story": chores.MAKE_STORY},
+    "finding": {FIX: review.ACCEPT, LEAVE: review.DECLINE},
+    "lean": {LEAN: tiers.LEAN_ANSWER},
+    chores.AFTER: {MAKE_STORY: chores.MAKE_STORY},
+    close.OFFER: {MAKE_STORY: chores.MAKE_STORY},
 }
 
 
@@ -69,24 +70,16 @@ CUSTOMER_DESCRIPTIONS = [
     signoff.AGAIN,
 ]
 
-FINDING_OPTIONS = ["Accept, plannable", "Accept, not plannable", "Decline, plannable", "Decline, not plannable"]
-FINDING_DESCRIPTIONS = [
-    "the hand fixes it; planning could have caught it",
-    "the hand fixes it; planning could not have caught it",
-    "it stays unfixed; planning could have caught it",
-    "it stays unfixed; planning could not have caught it",
-]
-
 OPTIONS = {
     "feature-approval": ["Approve", "Change"],
     ITEM: ["Yes", "Change"],
-    "lean": [tiers.LEAN_ANSWER, tiers.NOT_NEEDED],
-    "finding": [review.DECLINE, review.ACCEPT],
+    "lean": [LEAN, tiers.NOT_NEEDED],
+    "finding": [FIX, LEAVE],
     review.CAP_DECISION: [review.PROCEED, review.REWORK],
     signoff.KIND: [signoff.SIGN, signoff.NOT_YET],
     signoff.SECOND: [signoff.SIGN, signoff.NOT_YET],
     signoff.IN_TUICR: [signoff.DONE, signoff.LATER],
-    chores.AFTER: [signoff.DONE, chores.DROP, chores.MAKE_STORY],
+    chores.AFTER: [signoff.DONE, chores.DROP, MAKE_STORY],
     asks.EDIT: asks.EDIT_OPTIONS,
     stalls.STALLED: [stalls.RESTART, stalls.LEAVE],
     queue.PROMPT: [signoff.DONE, signoff.LATER],
@@ -95,7 +88,7 @@ OPTIONS = {
     deadline.KIND: deadline.OPTIONS_DUE,
     timebox.KIND: timebox.OPTIONS,
     close.KIND: close.OPTIONS,
-    close.OFFER: close.OFFER_OPTIONS,
+    close.OFFER: [MAKE_STORY, close.NOT_NOW],
 }
 
 SIGN_OFF = {
@@ -109,7 +102,7 @@ BY_OPTION = {signoff.KIND: SIGN_OFF, deadline.KIND: CUT}
 DESCRIPTIONS = {
     ITEM: ["the draft is the answer", "type the answer in your own words"],
     "feature-approval": ["the feature moves to the build", "type what to change in your own words"],
-    "finding": ["the finding stays unfixed", "the hand fixes the finding"],
+    "finding": ["the hand fixes the finding", "the finding stays unfixed"],
     review.CAP_DECISION: [
         "carry on with those P1s open; every later change is still reviewed",
         "the hand reworks it and the rounds count again",
@@ -134,37 +127,13 @@ DESCRIPTIONS = {
     close.OFFER: close.OFFER_DESCRIPTIONS,
 }
 FEATURE_DESCRIPTIONS = {
-    "finding": ["the finding stays unfixed", "the captain fixes the finding"],
+    "finding": ["the captain fixes the finding", "the finding stays unfixed"],
     review.CAP_DECISION: [
         "carry on with those P1s open; every later change is still reviewed",
         "the captain reworks the feature and the rounds count again",
     ],
 }
 
-ASKS = {
-    "feature-approval": "Approve the feature",
-    "lean": "Is a Lean proof needed for",
-    "finding": "Decline or accept the review finding on",
-    review.CAP_DECISION: "Three review rounds left a P1 open. Proceed to the build or rework the plan for",
-    signoff.KIND: "Sign off",
-    signoff.SECOND: "Second sign-off on",
-    signoff.IN_TUICR: "Done in tuicr with",
-    chores.AFTER: "What happens to this after-merge item of",
-    asks.ANSWER: "A hand asks on",
-    asks.EDIT: "Make this change to Claude Code's own config for",
-    stalls.STALLED: "",
-    queue.PROMPT: "Done at the prompt of",
-    crew.JOIN: "Join",
-    clock.BUDGET: "Set the budget of",
-    deadline.KIND: deadline.ASK,
-    timebox.KIND: timebox.ASK,
-    close.KIND: close.ASK,
-    close.OFFER: close.OFFER_ASK,
-}
-STAGE_CAP = {
-    "branch": "Three review rounds left a P1 open. Proceed to sign-off or rework the branch for",
-    "feature": "Three review rounds left a P1 open. Proceed to approval or rework the feature",
-}
 RECORDED = (
     "lean",
     "finding",

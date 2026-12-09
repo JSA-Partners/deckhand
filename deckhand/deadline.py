@@ -22,7 +22,6 @@ DESCRIPTIONS = [
     "the open stories move to a new parked feature, planned again when picked",
     "nothing changes",
 ]
-ASK = "Cut or reshape the open stories of"
 RANK = 3
 
 
@@ -62,7 +61,7 @@ def pin(store: Store, team: str, feature: Feature, now: datetime) -> Pin:
 
     project, name = feature.project["id"], feature.project["name"]
     options = [] if _over(store, team, feature, now) is not None else OPTIONS_EARLY
-    return Pin(project, clock.stamp(now), [settings.issue_id(team)], "", name, [name], options)
+    return Pin(project, clock.stamp(now), [settings.issue_id(team)], "", name, [name], options, key=name)
 
 
 # A rerun of the same answer finds its own story-cut records and finishes what an earlier failure left.

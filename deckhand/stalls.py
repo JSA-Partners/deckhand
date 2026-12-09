@@ -1,7 +1,14 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, features, fleet, queue
+import json
+from typing import TYPE_CHECKING
+
+from deckhand import asks, chores, features, fleet, queue, sandbox, spikes
 from deckhand.records import Record
+
+if TYPE_CHECKING:
+    from deckhand.decisions import Pin
+    from deckhand.store.state import HandRow
 
 STALLED = "stalled"
 RESTART, LEAVE = "Restart", "Leave it stopped"
@@ -75,3 +82,39 @@ def items(
         lines = [STUCK]
     next = [f"decide context {STALLED} {story['identifier']}"]
     return [queue.story_item(STALLED, rank, story, start.at, lines, next)]
+
+
+def last_said(session_id: str) -> str:
+    said = ""
+    if not session_id:
+        return said
+    for path in (sandbox.claude_dir() / "projects").glob(f"*/{session_id}.jsonl"):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    said = _assistant_text(line) or said
+        except OSError:
+            continue
+    return said.strip()
+
+
+def _assistant_text(line: str) -> str:
+    try:
+        row = json.loads(line)
+    except ValueError:
+        return ""
+    if not isinstance(row, dict) or row.get("type") != "assistant":
+        return ""
+    content = (row.get("message") or {}).get("content") or []
+    if not isinstance(content, list):
+        return ""
+    return "\n".join(str(b.get("text", "")) for b in content if isinstance(b, dict) and b.get("type") == "text")
+
+
+def spike_pin(key: str, row: HandRow, asked: str) -> Pin:
+    from deckhand.decisions import Pin
+
+    said = last_said(row.session or "")
+    chat = [f"spike question: {asked}", *([f"its last message: {said}"] if said else [])]
+    version = f"{row.short or ''}:{row.restarts}"
+    return Pin(key, version, [], label=f"spike {key}", name=spikes.UNNAMED, chat=chat)

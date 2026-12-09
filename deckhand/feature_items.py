@@ -208,5 +208,6 @@ def _spikes(
             continue
         elif fleet.failed(session) or key in idle:
             lines = [f"{session.name} is {'idle' if key in idle else session.state} with no answer document"]
-            found.append(queue.Item(stalls.STALLED, queue.SPIKE_RANK, key, session.name, at, 0, lines, next))
+            asked = [f"decide context {stalls.STALLED} {key}", *next]
+            found.append(queue.Item(stalls.STALLED, queue.SPIKE_RANK, key, session.name, at, 0, lines, asked))
     return found

@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import pytest
+
+from deckhand import chores, deadline, decisions, dialogs, review, signoff, wording
+from deckhand.questions import MARK
+
+KEY = "TDW-2"
+FEATURE = "Tides"
+FINDING = {"repo": "api", "path": "server.go", "line": 54, "summary": "trailing JSON"}
+
+
+def story(**changes: Any) -> decisions.Pin:
+    label = f"{KEY} Tide tables"
+    held = {"subject": "s1", "version": "v1", "stories": ["s1"], "label": label, "story_labels": [label], "key": KEY}
+    return decisions.Pin(**held | changes)
+
+
+def feature(**changes: Any) -> decisions.Pin:
+    held = {"subject": "p1", "version": "v1", "stories": ["s1"], "label": FEATURE, "key": FEATURE}
+    return decisions.Pin(**held | changes)
+
+
+def spike(**changes: Any) -> decisions.Pin:
+    held = {"subject": "k1", "version": "v1", "stories": [], "label": "spike k1", "name": "cors"}
+    return decisions.Pin(**held | changes)
+
+
+def finding(**changes: Any) -> decisions.Pin:
+    return story(**{"subject": "f1", "name": "trailing JSON", "detail": wording.where(FINDING)} | changes)
+
+
+VARIANTS = {
+    "decision-item": ("decision-item", story(name="Accept heights from -10 m to 9000 m?", draft="-10 m to 9000 m")),
+    "decision-item, customer data": (
+        "decision-item",
+        story(name="Keep email addresses", options=list(dialogs.CUSTOMER_OPTIONS)),
+    ),
+    "lean": ("lean", story()),
+    "feature-approval": ("feature-approval", feature(detail=wording.stories_line(3, ["api", "web"]))),
+    "finding, proposes to decline": ("finding", finding(recommended=dialogs.LEAVE, reason="out of scope")),
+    "finding, proposes to accept": ("finding", finding(recommended=dialogs.FIX, reason="the spec allows it")),
+    "finding, feature stage": (
+        "finding",
+        feature(subject="f1", name="trailing JSON", detail="api server.go:54", stage="feature"),
+    ),
+    "review-cap, plan": (review.CAP_DECISION, story(subject="s1:plan:3")),
+    "review-cap, branch": (review.CAP_DECISION, story(subject="s1:branch:3")),
+    "review-cap, feature": (review.CAP_DECISION, feature(subject="p1:feature:3", stage="feature")),
+    "sign-off": (signoff.KIND, story()),
+    "sign-off, not ready": (signoff.KIND, story(options=[signoff.NOT_YET, signoff.BACK])),
+    "second-sign-off": (signoff.SECOND, story()),
+    "tuicr": (signoff.IN_TUICR, story()),
+    "after-merge": (chores.AFTER, story(subject="s1:2")),
+    "question": ("question", story(name="Which queue?", options=["Redis", "SQS"])),
+    "config-edit": ("config-edit", story()),
+    "stalled": ("stalled", story()),
+    "stalled, spike": ("stalled", spike()),
+    "prompt, story": ("prompt", story(stories=[])),
+    "prompt, spike": ("prompt", spike()),
+    "crew-join": ("crew-join", feature()),
+    "budget": ("budget", feature()),
+    "cut, past budget": (deadline.KIND, feature()),
+    "cut, early": (deadline.KIND, feature(options=deadline.OPTIONS_EARLY)),
+    "spike-box": ("spike-box", spike()),
+    "close": ("close", feature()),
+    "check-offer": ("check-offer", feature(subject="lens:security", name="lens:security")),
+}
+
+LINES = {
+    "decision-item": "Accept heights from -10 m to 9000 m?",
+    "decision-item, customer data": "Keep email addresses?",
+    "lean": "Prove the algorithm of TDW-2 in Lean?",
+    "feature-approval": "Approve Tides: 3 stories across api and web?",
+    "finding, proposes to decline": "Fix trailing JSON in api server.go:54?",
+    "finding, proposes to accept": "Fix trailing JSON in api server.go:54?",
+    "finding, feature stage": "Fix trailing JSON in api server.go:54?",
+    "review-cap, plan": "Three review rounds left a P1 open on TDW-2: go on to the build?",
+    "review-cap, branch": "Three review rounds left a P1 open on TDW-2: go on to sign-off?",
+    "review-cap, feature": "Three review rounds left a P1 open on Tides: go on to approval?",
+    "sign-off": "Sign off TDW-2?",
+    "sign-off, not ready": "Hold TDW-2 for a change from its hand?",
+    "second-sign-off": "Second sign-off on TDW-2?",
+    "tuicr": "Finished reviewing TDW-2 in tuicr?",
+    "after-merge": "Is after-merge item 2 of TDW-2 done?",
+    "question": "TDW-2 asks: Which queue?",
+    "config-edit": "Made the Claude Code config change TDW-2 asks for?",
+    "stalled": "Restart the hand of TDW-2, which has written nothing since it started?",
+    "stalled, spike": "Restart the cors spike, which has written nothing since it started?",
+    "prompt, story": "Answered the permission prompt in the session of TDW-2?",
+    "prompt, spike": "Answered the permission prompt of the cors spike?",
+    "crew-join": "Join Tides and start its unassigned stories?",
+    "budget": "Give Tides one week or two?",
+    "cut, past budget": "Tides is past its budget: cut or reshape its open stories?",
+    "cut, early": "Cut or reshape the open stories of Tides?",
+    "spike-box": "Give the cors spike another box?",
+    "close": "Read the close report of Tides?",
+    "check-offer": "Make a check for lens:security, seen in two features?",
+}
+
+OPTIONS = {
+    "finding, proposes to decline": ["Leave it (Recommended)", "Fix it"],
+    "finding, proposes to accept": ["Fix it (Recommended)", "Leave it"],
+    "finding, feature stage": ["Fix it", "Leave it"],
+    "lean": ["Prove in Lean", "Not needed"],
+    "after-merge": ["Done", "Drop", "Make a story"],
+    "check-offer": ["Make a story", "Not now"],
+    "cut, early": ["Cut", "Reshape", "Keep building"],
+    "sign-off, not ready": ["Not yet", "Back"],
+}
+
+
+def test_every_kind_has_a_variant():
+    assert {kind for kind, _ in VARIANTS.values()} == set(dialogs.KINDS)
+
+
+@pytest.mark.parametrize("kind, pin", VARIANTS.values(), ids=list(VARIANTS))
+def test_every_dialog_meets_the_rules(kind: str, pin: decisions.Pin):
+    q = decisions.make_question(kind, pin)
+    assert q.text.endswith("?") and len(q.text) <= wording.QUESTION_LIMIT and q.text.count("?") == 1
+    assert len(q.header) <= 12
+    assert 2 <= len(q.options) <= 4
+    assert all(1 <= len(o.removesuffix(MARK).split()) <= 3 for o in q.options)
+    assert not re.search(r"\||\\|`|\*\*|and \d+ more|/Users/|\.worktrees/|[0-9a-f]{12}", q.text)
+    assert all(o.endswith(MARK) is (i == 0 and bool(pin.recommended)) for i, o in enumerate(q.options))
+
+
+@pytest.mark.parametrize("variant", list(VARIANTS))
+def test_the_table_lines(variant: str):
+    kind, pin = VARIANTS[variant]
+    assert wording.question(kind, pin) == LINES[variant]
+
+
+@pytest.mark.parametrize("variant", list(OPTIONS))
+def test_the_table_options(variant: str):
+    kind, pin = VARIANTS[variant]
+    assert decisions.make_question(kind, pin).options == OPTIONS[variant]
+
+
+def test_the_recommended_option_carries_the_proposals_reason():
+    kind, pin = VARIANTS["finding, proposes to decline"]
+    assert decisions.make_question(kind, pin).descriptions == ("out of scope", "the hand fixes the finding")
+
+
+def test_a_long_feature_name_is_cut_at_a_word_with_no_marker():
+    name = "Tide tables for every harbor on the eastern seaboard with their datum corrections"
+    text = wording.question("feature-approval", feature(key=name, detail="3 stories across api and web"))
+    assert len(text) <= wording.QUESTION_LIMIT and "..." not in text and text.endswith("?")
+    assert text == "Approve Tide tables for every harbor on the: 3 stories across api and web?"
+
+
+def test_a_long_title_yields_before_the_path():
+    long = "trailing JSON after the closing brace of every webhook response body sent to partners"
+    text = wording.question("finding", finding(name=long))
+    assert text.endswith(" in api server.go:54?") and len(text) <= wording.QUESTION_LIMIT
+
+
+def test_a_deep_finding_path_keeps_its_last_two_parts_and_the_line():
+    deep = {"repo": "api", "path": "internal/platform/transport/http/v2/routes/handlers/server.go", "line": 54}
+    text = wording.question("finding", finding(detail=wording.where(deep)))
+    assert text == "Fix trailing JSON in api handlers/server.go:54?"
+
+
+def test_a_finding_title_loses_its_markup():
+    text = wording.question("finding", finding(name="`Decode` leaves | trailing **JSON**."))
+    assert text == "Fix Decode leaves trailing JSON in api server.go:54?"
+
+
+def test_a_finding_place_is_repo_path_line():
+    assert wording.where({"repo": "api", "path": "server.go", "line": 54}) == "api server.go:54"
+    assert wording.where({"path": "server.go", "line": 54}) == "server.go:54"
+    assert wording.where({"repo": "", "path": "plan", "line": 7}) == "the plan, line 7"
+
+
+def test_fit_keeps_whole_words_that_fit():
+    assert wording.fit("Tide tables for every harbor", 17) == "Tide tables for"
+    assert wording.fit("Tide tables", 40) == "Tide tables"
+
+
+@pytest.mark.parametrize(
+    "count, repos, line",
+    [
+        (1, ["api"], "1 story in api"),
+        (3, [], "3 stories"),
+        (3, ["api", "web", "cli"], "3 stories across api, web and cli"),
+        (5, ["a", "b", "c", "d"], "5 stories across 4 repositories"),
+    ],
+)
+def test_the_approval_story_count(count: int, repos: list[str], line: str):
+    assert wording.stories_line(count, repos) == line
+
+
+def test_the_chat_block_names_the_story_in_full_before_the_pins_lines():
+    assert wording.chat("sign-off", story(chat=["head c2"])) == ["TDW-2 Tide tables", "head c2"]
+    assert wording.chat("budget", feature()) == []

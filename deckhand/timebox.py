@@ -19,7 +19,6 @@ KIND = "spike-box"
 ANOTHER, STOP = "Another box", "Stop it"
 OPTIONS = [ANOTHER, STOP]
 DESCRIPTIONS = ["the spike runs for one more box", "the spike stops; a fact resting on it reads unverified"]
-ASK = "This spike ran past its box:"
 RANK = queue.SPIKE_RANK
 
 

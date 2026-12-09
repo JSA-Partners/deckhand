@@ -9,7 +9,6 @@ from pathlib import Path
 
 from deckhand import (
     answers,
-    approval,
     chores,
     claims,
     clock,
@@ -17,7 +16,10 @@ from deckhand import (
     crew,
     deadline,
     decisions,
+    dialogs,
     features,
+    fleet,
+    gaps,
     gh,
     git,
     learning,
@@ -29,9 +31,11 @@ from deckhand import (
     settings,
     signoff,
     spikes,
+    stalls,
     timebox,
     wakes,
     watch,
+    wording,
 )
 from deckhand.answers import Answer
 from deckhand.linear.client import LinearError
@@ -40,7 +44,7 @@ from deckhand.records import Record, iso
 from deckhand.ref import Ref
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import Located, StoryStep
-from deckhand.steps.captain import SAY
+from deckhand.steps.captain import say_again
 from deckhand.steps.signoff import Signoff
 from deckhand.store import Store, shared
 from deckhand.store.local import default_path
@@ -51,7 +55,7 @@ USAGE = (
     " the SUBJECT a feature id, a story or a decision item's text,"
     " finding takes a story or, for a feature finding, the feature id, and --finding ID,"
     " after-merge takes a story and --item N, question takes its id and one --story,"
-    " config-edit takes a story and --item ID, stalled takes a story,"
+    " config-edit takes a story and --item ID, stalled takes a story or a spike's key,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
     " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as,"
     " crew-join, budget, cut and close take the feature id, spike-box takes the spike's key,"
@@ -145,9 +149,13 @@ class Decide(StoryStep):
         if kind in (*PROJECT_KINDS, *CLOSE_KINDS):
             _no_flags(kind, parsed)
         if kind == queue.PROMPT:
-            self._ask(kind, _prompt_pin(subject), parsed["json"])
+            self._ask(kind, pins.prompt_pin(subject, USAGE, self._story_gap), parsed["json"])
             return
         store = self._store_for_run()
+        if kind == stalls.STALLED and not _a_ref(subject):
+            spikes.feature_of(store, team_key(parsed), self.viewer(), subject)
+            self._ask(kind, pins.stalled_spike(subject), parsed["json"])
+            return
         if kind == crew.JOIN:
             feature = features.of_project(store, team_key(parsed), subject)
             self._ask(kind, pins.join_pin(store, feature, self.viewer()), parsed["json"])
@@ -186,21 +194,32 @@ class Decide(StoryStep):
             at.head if at is not None and at.head else "",
         )
         if at is not None:
-            pin = replace(pin, screens=Signoff(runner=self._runner).screens(at, kind))
-        if kind == features.APPROVAL:
-            pin = replace(pin, screens=approval.summary(store, feature))
+            pin = replace(pin, chat=[*pin.chat, *Signoff(runner=self._runner).screens(at, kind).splitlines()])
         self._ask(kind, pin, parsed["json"], repo)
 
     def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
         question = decisions.make_question(kind, pin)
+        chat = wording.chat(kind, pin)
         shown = iso(int(self._now().timestamp() * 1000))
-        decisions.save_pending(question, pin, answers.state_dir(), repo, shown)
+        decisions.save_pending(question, replace(pin, chat=chat), answers.state_dir(), repo, shown)
         tool_input = as_tool_input(question)
         if as_json:
-            print(json.dumps({"nonce": question.nonce, "tool_input": tool_input}, indent=2))
+            print(json.dumps({"chat": chat, "nonce": question.nonce, "tool_input": tool_input}, indent=2))
             return
+        print("chat:")
+        for line in chat:
+            print(line)
         print(f"nonce: {question.nonce}")
         print(json.dumps(tool_input, indent=2))
+
+    # A story hand's last permission gap lives in Linear, so an unreachable store leaves only the attach line.
+    def _story_gap(self, ref: str) -> Record | None:
+        try:
+            store = self._store_for_run()
+            id = ops.issue_id_or_none(store, ref)
+            return gaps.latest(store.records(id)) if id else None
+        except (LinearError, Refusal):
+            return None
 
     # A repository gh cannot name leaves the sign-off unmirrored rather than unsigned.
     def _head(self, ref: str, team_key: str, named: bool) -> tuple[Located, str]:
@@ -226,11 +245,12 @@ class Decide(StoryStep):
         nonce = parsed["words"][0]
         state = answers.state_dir()
         pending = decisions.load_pending(nonce, state)
-        if pending.kind == queue.PROMPT:
-            found = _prompted(pending, state)
+        if pending.kind == queue.PROMPT or (pending.kind == stalls.STALLED and not pending.stories):
+            found = _prompted(pending, state) if pending.kind == queue.PROMPT else _spike_stall(pending, state)
             try:
                 by, _ = self._viewer()
-                _timed(self._store_for_run(), pending, found, found.answer == signoff.DONE, by, _team_or_none(parsed))
+                acted = found.answer in (signoff.DONE, stalls.RESTART, stalls.LEAVE)
+                _timed(self._store_for_run(), pending, found, acted, by, _team_or_none(parsed))
             except LinearError:
                 print(UNTIMED)
             return
@@ -253,7 +273,7 @@ class Decide(StoryStep):
         decisions.pending_path(nonce, state).unlink(missing_ok=True)
         found = answers.find(nonce, pending.question, state)
         print(f"done: answered {found.answer if found else ''}, no {pending.kind} recorded")
-        _again(found)
+        say_again(found)
 
 
 # A story finding names its story by REF, which is never a project id, so it asks Linear nothing.
@@ -303,12 +323,17 @@ def _where(pending: decisions.Pending) -> str:
     return f"{len(pending.stories)} stories"
 
 
-def _prompt_pin(short: str) -> decisions.Pin:
+def _spike_stall(pending: decisions.Pending, state: Path) -> Answer:
+    found = decisions.check(pending, state)
     with LocalState(default_path()) as rows:
-        hand = next((row for row in rows.hands().values() if row.short == short), None)
-    if hand is None:
-        raise Refusal(f"no hand runs as session {short}; {USAGE}")
-    return decisions.Pin(hand.name, short, [], f"claude attach {short}", hand.ref, [hand.ref])
+        if found.answer == stalls.RESTART:
+            rows.rearmed(fleet.spike_name(pending.subject))
+        elif found.answer == stalls.LEAVE:
+            key = timebox.ROW.format(key=pending.subject)
+            rows.put(key, (rows.get(key) or {}) | {"stopped": True})
+    decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
+    print(f"done: answered {found.answer} for the spike {pending.subject}")
+    return found
 
 
 # The engine posts the hand its nudge from this row once the prompt clears, since an interrupted turn runs no Stop hook.
@@ -319,13 +344,8 @@ def _prompted(pending: decisions.Pending, state: Path) -> Answer:
             rows.put(f"{wakes.PROMPTED}{pending.subject}", {"short": pending.version, "at": iso(int(found.at * 1000))})
     decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
     print(f"done: answered {found.answer} for {pending.label}")
-    _again(found)
+    say_again(found)
     return found
-
-
-def _again(found: Answer | None) -> None:
-    if found is not None and found.answer == signoff.LATER:
-        print(f"{SAY} {signoff.AGAIN}")
 
 
 def _team_or_none(parsed: dict) -> str:
@@ -360,13 +380,14 @@ def _project(store: Store, team: str, pending: decisions.Pending, by: str) -> st
 
 
 def _timed(store: Store, pending: decisions.Pending, found: Answer, recorded: bool, by: str, team: str) -> None:
+    shown = [dialogs.recorded(pending.kind, o) for o in pending.options]
     data = {
         "project": _project(store, team, pending, by),
         "kind": pending.kind,
         "subject": pending.subject,
         "shown": pending.shown_at,
         "answered": iso(int(found.at * 1000)),
-        "answer": found.answer if found.answer in pending.options else learning.OWN_WORDS,
+        "answer": found.answer if found.answer in shown else learning.OWN_WORDS,
         "recorded": recorded,
         "by": by,
     }

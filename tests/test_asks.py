@@ -197,3 +197,24 @@ def test_a_not_yet_wakes_the_hand_only_with_the_persons_words(kind: str):
     assert asks.wake_due([start, bare], "s1") is None
     worded = Record(kind, "s1", "v1", "person:s1", {"answer": "Not yet", "note": "Add a test."}, at=bare.at)
     assert asks.wake_due([start, worded], "s1") == worded
+
+
+def test_a_hand_question_over_64_characters_is_refused_naming_its_length():
+    long = "Should the order queue drop a message after five failed retries now?"
+    assert len(long) == 68
+    with pytest.raises(Refusal) as refusal:
+        asks.parse_question(question(question=long))
+    assert str(refusal.value) == f"the question is 68 characters; at most {asks.QUESTION_LIMIT}"
+
+
+@pytest.mark.parametrize("text", ["Use Redis.", "Redis? Or SQS?", "Which queue?\nThe order one?"])
+def test_a_hand_question_that_is_not_one_sentence_ending_in_a_question_mark_is_refused(text: str):
+    with pytest.raises(Refusal) as refusal:
+        asks.parse_question(question(question=text))
+    assert str(refusal.value) == "the question is not one sentence ending in ?"
+
+
+def test_a_hand_question_of_64_characters_fits_the_dialog_line():
+    asked = "Should the order queue drop a message after five failed retries?"
+    assert len(asked) == asks.QUESTION_LIMIT == 64
+    assert asks.parse_question(question(question=asked))["question"] == asked

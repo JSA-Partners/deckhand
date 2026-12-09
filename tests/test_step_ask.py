@@ -85,7 +85,7 @@ def test_person_answer_reaches_ask_context(tmp_path: Path, state: Path, capsys: 
     assert f"{QID} Which queue? open" in capsys.readouterr().out
     asked = decided(state, store, capsys, ["question", QID, "--story", "ACME-1"], "SQS")
     assert [o["label"] for o in asked["options"]] == ["Redis", "SQS"]
-    assert "Both fit." in asked["question"]
+    assert asked["question"] == "ACME-1 asks: Which queue?"
     [held] = listing(store, capsys)["questions"]
     assert held["answer"] == "SQS"
     [decision] = [r for r in store.records("s1") if r.kind == "question"]
@@ -118,7 +118,7 @@ def test_config_edit_request_awaits_person(tmp_path: Path, state: Path, capsys: 
     assert (held["id"], held["answer"]) == (item, None)
     asked = decided(state, store, capsys, ["config-edit", "ACME-1", "--item", item], "Done")
     assert [o["label"] for o in asked["options"]] == ["Done", "Not doing it"]
-    assert ".claude/settings.json" in asked["question"]
+    assert asked["question"] == "Made the Claude Code config change ACME-1 asks for?"
     [settled] = listing(store, capsys)["edits"]
     assert (settled["id"], settled["answer"], settled["path"]) == (item, "Done", EDIT["path"])
     assert len(store.records("s1")) == 3
@@ -160,3 +160,21 @@ def test_an_after_merge_hand_asks_once_the_next_feature_opens(tmp_path: Path):
     store = released(feature_store())
     Ask(store).apply(["ACME-1", "--file", filed(tmp_path, QUESTION), *TEAM])
     assert [r.kind for r in store.records("s1")] == [asks.QUESTION]
+
+
+def test_a_hand_question_over_64_characters_is_refused_with_no_write(tmp_path: Path):
+    store = feature_store()
+    long = "Should the order queue drop a message after five failed retries now?"
+    with pytest.raises(Refusal) as refusal:
+        Ask(store).apply(["ACME-1", "--file", filed(tmp_path, QUESTION | {"question": long}), *TEAM])
+    assert str(refusal.value) == "the question is 68 characters; at most 64"
+    assert puts(store) == []
+
+
+def test_ask_context_prints_the_question_limit(capsys: pytest.CaptureFixture[str]):
+    Ask(feature_store()).context(["ACME-1", *TEAM])
+    assert "question: one sentence ending in ?, at most 64 characters" in capsys.readouterr().out.splitlines()
+
+
+def test_ask_context_json_names_the_question_limit(capsys: pytest.CaptureFixture[str]):
+    assert listing(feature_store(), capsys)["limits"] == {"question": 64}

@@ -58,11 +58,19 @@ class Ask(StoryStep):
         if parsed["json"]:
             print(
                 json.dumps(
-                    {"story": story["identifier"], "shape": shape, "questions": questions, "edits": edits}, indent=2
+                    {
+                        "story": story["identifier"],
+                        "shape": shape,
+                        "limits": {"question": asks.QUESTION_LIMIT},
+                        "questions": questions,
+                        "edits": edits,
+                    },
+                    indent=2,
                 )
             )
             return
         print(f"ask {story['identifier']}: write a question as {json.dumps(asks.QUESTION_SHAPE)}")
+        print(f"question: {asks.QUESTION_RULE}")
         print(f"or a change to Claude Code's own config as {json.dumps(asks.EDIT_SHAPE)} with --edit")
         for held in questions:
             print(f"{held['id']} {held['question']} {_status(held['answer'])}")

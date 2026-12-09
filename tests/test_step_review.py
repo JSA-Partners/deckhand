@@ -260,9 +260,9 @@ def test_person_decline_through_decide(tmp_path: Path, repo: Path, state: Path, 
     p1 = raw(severity="P1")
     record_round(step, tmp_path, p1)
     question = answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", finding_id(p1)], "Decline")
-    assert [o["label"] for o in question["options"]] == ["Decline", "Accept"]
+    assert [o["label"] for o in question["options"]] == ["Fix it", "Leave it"]
     assert "recommended" not in json.dumps(question).lower()
-    assert "A step contradicts a criterion." in question["question"]
+    assert question["question"] == "Fix A step contradicts a criterion in plan.md:3?"
     [decision] = [r for r in store.records("s1") if r.kind == review.DECISION]
     assert (decision.subject, decision.author, decision.data["answer"]) == (finding_id(p1), "person:sess", "Decline")
     assert shown(step, capsys, "s1", "--stage", "plan")["stop"] == "clean"

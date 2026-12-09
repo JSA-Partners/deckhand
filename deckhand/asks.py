@@ -17,6 +17,8 @@ PROPOSAL = review.PROPOSAL
 HAND_START = "hand-start"
 WAKE = "wake"
 EDIT_OPTIONS = ["Done", "Not doing it"]
+QUESTION_LIMIT = 64
+QUESTION_RULE = f"one sentence ending in ?, at most {QUESTION_LIMIT} characters"
 QUESTION_SHAPE = {"question": "TEXT", "options": ["TWO TO FOUR OPTIONS"], "why": "TEXT"}
 EDIT_SHAPE = {"path": "PATH", "change": "TEXT", "why": "TEXT"}
 WAITING = (ANSWER, review.DECISION, review.CAP_DECISION, signoff.KIND, signoff.SECOND, EDIT)
@@ -46,8 +48,16 @@ def question_id(question: str) -> str:
     return content_hash(question)[:12]
 
 
+def _one_line(question: str) -> None:
+    if len(question) > QUESTION_LIMIT:
+        raise Refusal(f"the question is {len(question)} characters; at most {QUESTION_LIMIT}")
+    if not question.endswith("?") or question.count("?") != 1 or not question.isprintable():
+        raise Refusal("the question is not one sentence ending in ?")
+
+
 def parse_question(text: str) -> dict:
     found = _object(text, QUESTION_SHAPE)
+    _one_line(found["question"])
     options = found["options"]
     if not isinstance(options, list) or not all(isinstance(o, str) for o in options):
         raise Refusal("options must be a list of strings")

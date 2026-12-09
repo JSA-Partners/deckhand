@@ -477,7 +477,9 @@ def test_failed_spike_hand_is_stalled(state: Path):
     store, project, key = spiked(state)
     gone = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "failed", None, None)
     found = [i for i in waiting(store, me=OTHER, sessions=(gone,)) if i.kind == "stalled"]
-    assert [(i.rank, i.ref, i.next) for i in found] == [(2, key, ["claude attach id-s"])]
+    assert [(i.rank, i.ref, i.next) for i in found] == [
+        (2, key, [f"decide context stalled {key}", "claude attach id-s"])
+    ]
     working = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "working", "busy", None)
     assert [i for i in waiting(store, sessions=(working,)) if i.kind == "stalled"] == []
     assert [i for i in waiting(store, sessions=(gone,), note="the fleet read failed") if i.kind == "stalled"] == []

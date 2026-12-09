@@ -19,6 +19,7 @@ from deckhand import (
     decisions,
     dialogs,
     features,
+    fleet,
     implplan,
     learning,
     ops,
@@ -167,7 +168,7 @@ def test_not_needed_on_an_algorithm_story_is_recorded_through_decide(state: Path
     Decide(store).context(["lean", "ACME-2", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
-    assert [o["label"] for o in asked["options"]] == ["Prove it in Lean", "Not needed"]
+    assert [o["label"] for o in asked["options"]] == ["Prove in Lean", "Not needed"]
     record_answer(state, asked, "Not needed")
     Decide(store).apply([shown["nonce"], *TEAM])
     [record] = [r for r in store.records("s2") if r.kind == "lean"]
@@ -325,11 +326,12 @@ def test_questions_show_identifiers_titles_and_the_feature_name(state: Path, cap
     store = approved_ready()
     Decide(store).context(["feature-approval", P1, *TEAM, "--json"])
     text = json.loads(capsys.readouterr().out)["tool_input"]["questions"][0]["question"]
-    assert "Alpha" in text and "  ACME-1 Orders: " in text and "  ACME-2 Receipts: " in text
-    assert P1 not in text and "s1" not in text
+    assert text == "Approve Alpha: 2 stories in widgets?"
     Decide(algorithm(store, "s2")).context(["lean", "ACME-2", *TEAM, "--json"])
-    shown = json.loads(capsys.readouterr().out)["tool_input"]["questions"][0]
-    assert "ACME-2 Receipts" in shown["question"] and "s2" not in shown["question"]
+    printed = json.loads(capsys.readouterr().out)
+    shown = printed["tool_input"]["questions"][0]
+    assert shown["question"] == "Prove the algorithm of ACME-2 in Lean?"
+    assert printed["chat"] == ["ACME-2 Receipts"]
     assert all("s2" not in option["description"] for option in shown["options"])
 
 
@@ -382,8 +384,7 @@ def test_a_stalled_item_asks_through_decide(state: Path, capsys: pytest.CaptureF
     Decide(store).context(["stalled", "ACME-1", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
-    text = "ACME-1: its hand has written nothing since it last started. Restart it?"
-    assert asked["question"] == text
+    assert asked["question"] == "Restart the hand of ACME-1, which has written nothing since it started?"
     assert [o["label"] for o in asked["options"]] == ["Restart", "Leave it stopped"]
     record_answer(state, asked, "Leave it stopped")
     Decide(store).apply([shown["nonce"], *TEAM])
@@ -459,8 +460,8 @@ def test_review_cap_context_takes_the_feature_stage(state: Path, capsys: pytest.
     Decide(store).context(["review-cap", P1, "--stage", "feature", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
-    assert asked["question"].startswith("Three review rounds left a P1 open. Proceed to approval or rework the feature")
-    assert "Alpha: 3 rounds left a P1 open" in asked["question"]
+    assert asked["question"] == "Three review rounds left a P1 open on Alpha: go on to approval?"
+    assert shown["chat"][-1].startswith("3 rounds left a P1 open; 1 P1 open at ")
     assert [o["label"] for o in asked["options"]] == [review.PROCEED, review.REWORK]
     record_answer(state, asked, review.REWORK)
     Decide(store).apply([shown["nonce"], *TEAM])
@@ -513,8 +514,8 @@ def test_make_it_a_story_opens_a_parked_feature_named_for_the_chore(state: Path,
     Decide(store).context(["after-merge", "ACME-1", "--item", "1", *TEAM, "--json"])
     asked = json.loads(capsys.readouterr().out)
     question = asked["tool_input"]["questions"][0]
-    assert question["question"].startswith("What happens to this after-merge item of ACME-1 Orders")
-    record_answer(state, question, "Make it a story")
+    assert question["question"] == "Is after-merge item 1 of ACME-1 done?"
+    record_answer(state, question, "Make a story")
     store.fail_after_write(len(store.writes) + 1)
     with pytest.raises(WriteFailed):
         Decide(store).apply([asked["nonce"], *TEAM])
@@ -609,7 +610,8 @@ def test_done_on_a_hands_prompt_is_recorded_for_the_engine_with_no_open_feature(
     prompting_spike()
     shown = ask_prompt(capsys)
     asked = shown["tool_input"]["questions"][0]
-    assert "claude attach 1c8696c0" in asked["question"]
+    assert asked["question"] == "Answered the permission prompt of the unnamed spike?"
+    assert shown["chat"][-1] == "claude attach 1c8696c0"
     assert [o["label"] for o in asked["options"]] == ["Done", "Later"]
     record_answer(state, asked, "Done")
     Decide(FakeStore()).apply([shown["nonce"]])
@@ -845,7 +847,7 @@ def test_join_is_recorded_once_on_the_anchor_for_the_viewer(state: Path, capsys)
         ("Join", "you start its unassigned stories in build order"),
         ("Not now", "ask again when the plan changes"),
     ]
-    assert asked["question"] == "Join Alpha (stories ACME-1 Orders, ACME-2 Receipts)?"
+    assert asked["question"] == "Join Alpha and start its unassigned stories?"
     record_answer(state, asked, "Join")
     store.writes.clear()
     with pytest.raises(Refusal, match=f"^this answer joins Alpha for {BEA}; only {BEA} records it$"):
@@ -925,7 +927,7 @@ def test_the_budget_answer_sets_two_weeks_and_the_target_date(state: Path, capsy
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
     assert [o["label"] for o in asked["options"]] == ["One week", "Two weeks"]
-    assert asked["question"] == "Set the budget of Alpha?"
+    assert asked["question"] == "Give Alpha one week or two?"
     record_answer(state, asked, "Two weeks")
     store.writes.clear()
     Decide(store).apply([shown["nonce"], *TEAM])
@@ -1224,35 +1226,37 @@ def ask_finding(store: FakeStore, capsys, state: Path, answer: str, now: datetim
     return finding, shown["nonce"]
 
 
-def test_accept_plannable_records_accept_and_a_plannable_mark(state: Path, capsys):
+def test_fix_it_on_a_branch_finding_records_accept_and_times_the_shown_label(state: Path, capsys):
     store = feature_store()
-    finding, nonce = ask_finding(store, capsys, state, "Accept, plannable")
+    finding, nonce = ask_finding(store, capsys, state, "Fix it")
     assert store.writes == [
         ("put_record", "s1", "finding", finding),
-        ("put_record", "s1", learning.PLANNABLE, finding),
         ("put_record", "s1", learning.QUEUE_TIME, nonce),
     ]
-    [decided] = [r for r in store.records("s1") if r.kind == "finding"]
-    assert decided.data["answer"] == review.ACCEPT
-    [mark] = [r for r in store.records("s1") if r.kind == learning.PLANNABLE]
-    assert mark.data == {
-        "plannable": True,
-        "by": "viewer-1",
-        "lens": "correctness",
-        "severity": "P2",
-        "path": "a.py",
-        "line": 1,
-        "summary": "A hole.",
-    }
     assert review.decided(store.records("s1")) == {finding: review.ACCEPT}
+    [held] = [r for r in store.records("s1") if r.kind == learning.QUEUE_TIME]
+    assert held.data["answer"] == review.ACCEPT
 
 
-def test_decline_not_plannable_marks_the_finding_not_plannable(state: Path, capsys):
+def test_a_proposed_decline_is_asked_with_leave_it_recommended(state: Path, capsys):
     store = feature_store()
-    finding, _ = ask_finding(store, capsys, state, "Decline, not plannable")
-    assert review.declined(store.records("s1")) == {finding}
-    [mark] = [r for r in store.records("s1") if r.kind == learning.PLANNABLE]
-    assert mark.data["plannable"] is False
+    finding = branch_finding(store)
+    round = review.last(review.rounds_of(store.records("s1"), "s1:branch"))
+    store.put_record("s1", asks.proposal_record(finding, round.version, "out of scope"))
+    Decide(store).context(["finding", "ACME-1", "--finding", finding, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    asked = shown["tool_input"]["questions"][0]
+    assert (asked["header"], asked["question"]) == ("Finding", "Fix A hole in a.py:1?")
+    assert [(o["label"], o["description"]) for o in asked["options"]] == [
+        ("Leave it (Recommended)", "out of scope"),
+        ("Fix it", "the hand fixes the finding"),
+    ]
+    assert shown["chat"] == ["ACME-1 One", "A hole.", "a.py:1", "the hand proposes to decline it: out of scope"]
+    record_answer(state, asked, "Leave it")
+    Decide(store).apply([shown["nonce"], *TEAM])
+    assert review.decided(store.records("s1")) == {finding: review.DECLINE}
+    [decided] = [r for r in store.records("s1") if r.kind == "finding"]
+    assert "note" not in decided.data
 
 
 @pytest.mark.parametrize("answer", ["Prove it in Lean", "Not needed"])
@@ -1376,7 +1380,7 @@ def test_another_box_moves_the_end(state: Path, capsys):
         "the spike runs for one more box",
         "the spike stops; a fact resting on it reads unverified",
     ]
-    assert asked["question"] == "This spike ran past its box: spike k1?"
+    assert asked["question"] == "Give the unnamed spike another box?"
     record_answer(state, asked, "Another box")
     store.writes.clear()
     Decide(store).apply([shown["nonce"], *TEAM])
@@ -1450,7 +1454,7 @@ def test_make_it_a_story_parks_a_check_feature(state: Path, capsys):
     held = store.records(settings.issue_id("ACME"))
     assert [o.ref for o in close.offers(held, "viewer-1")] == ["missed:example"]
     question = ask(state, store, capsys, [close.OFFER, "missed:example"], close.MAKE)
-    assert question["question"].startswith("Seen in two features; make it a check: missed:example: seen in Past, Alpha")
+    assert question["question"] == "Make a check for missed:example, seen in two features?"
     id = create_id("ACME:check:missed:example", features.PURPOSE)
     made = store.project(id)
     assert made is not None
@@ -1471,12 +1475,14 @@ def test_done_clears_the_close_item_and_later_records_nothing(state: Path, capsy
     assert len([r for r in held if r.kind == close.KIND]) == 1 - left
 
 
-def test_the_close_question_carries_the_report_link(state: Path, capsys):
+def test_the_close_report_link_is_in_chat_before_its_question(state: Path, capsys):
     store = closed_alpha()
     [held] = [r for r in store.records(settings.issue_id("ACME")) if r.kind == close.CLOSED and r.subject == P1]
     assert held.data["url"]
-    question = ask(state, store, capsys, [close.KIND, P1], close.DONE)
-    assert question["question"].startswith(f"report: {held.data['url']}\n\nRead the close report of Alpha?")
+    Decide(store).context([close.KIND, P1, *TEAM, "--json"])
+    asked = json.loads(capsys.readouterr().out)
+    assert asked["chat"] == [f"report: {held.data['url']}"]
+    assert asked["tool_input"]["questions"][0]["question"] == "Read the close report of Alpha?"
 
 
 def test_a_spike_box_finds_its_feature_by_the_spikes_key(state: Path, capsys):
@@ -1526,3 +1532,67 @@ def test_an_approval_marks_nothing_when_a_section_changed_after_its_screen(state
     [approval] = [r for r in store.records("s1") if r.kind == features.APPROVAL]
     assert approval.version != features.of_project(store, "ACME", P1).version
     assert approved_names(store) == {planning.DRAFTED}
+
+
+def stalled_spike(state: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[FakeStore, str]:
+    from tests.test_queue import spiked
+
+    store, _, key = spiked(state)
+    with LocalState(default_path()) as rows:
+        rows.want(f"spike-{key}", key, "", "spike", f"/w/.worktrees/spike-{key}")
+        rows.adopt(f"spike-{key}", "id-s", "sid-s")
+        rows.restarted(f"spike-{key}")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    transcript = tmp_path / "claude" / "projects" / "-w" / "sid-s.jsonl"
+    transcript.parent.mkdir(parents=True)
+    said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Reading the CORS docs."}]}}
+    transcript.write_text(json.dumps(said) + "\n")
+    return store, key
+
+
+def stalled_items(store: FakeStore, key: str) -> list[queue.Item]:
+    from deckhand.policy import Policy
+    from tests.test_queue import OTHER
+
+    gone = fleet.Session("id-s", fleet.spike_name(key), "sid-s", "/w", "", "failed", None, None)
+    with LocalState(default_path()) as rows:
+        restarts = {row.ref: row.restarts for row in rows.hands().values()}
+    feature = features.open_feature(store, "ACME")
+    read = fleet.Fleet([gone])
+    found = queue.items(store, "ACME", feature, OTHER, read, lambda story: Policy("widgets"), restarts=restarts)
+    return [i for i in found if i.kind == stalls.STALLED]
+
+
+@pytest.mark.parametrize("choice", [stalls.RESTART, stalls.LEAVE])
+def test_a_stalled_spike_is_asked_with_its_last_message(state: Path, capsys, monkeypatch, tmp_path: Path, choice: str):
+    store, key = stalled_spike(state, monkeypatch, tmp_path)
+    [item] = stalled_items(store, key)
+    assert item.next[0] == f"decide context stalled {key}"
+    capsys.readouterr()
+    Decide(store).context(["stalled", key, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    asked = shown["tool_input"]["questions"][0]
+    assert asked["question"] == "Restart the unnamed spike, which has written nothing since it started?"
+    assert shown["chat"] == [
+        f"spike {key}",
+        "spike question: Does the queue keep order?",
+        "its last message: Reading the CORS docs.",
+    ]
+    record_answer(state, asked, choice)
+    Decide(store).apply([shown["nonce"], *TEAM])
+    with LocalState(default_path()) as rows:
+        assert rows.hands()[f"spike-{key}"].restarts == (0 if choice == stalls.RESTART else 1)
+        assert bool((rows.get(f"spike-box:{key}") or {}).get("stopped")) is (choice == stalls.LEAVE)
+    assert stalled_items(store, key) == []
+    assert not decisions.pending_path(shown["nonce"], state).exists()
+
+
+def test_decide_context_prints_the_chat_block_before_the_dialog(state: Path, capsys):
+    store = feature_store()
+    mapped_item(store)
+    capsys.readouterr()
+    Decide(store).context(["decision-item", "Greeting wording", "--story", "ACME-1", *TEAM])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:3] == ["chat:", "Greeting wording", "draft: 'Bonjour'"]
+    assert lines[3].startswith("nonce: ")
+    assert json.loads("\n".join(lines[4:]))["questions"][0]["question"] == "Greeting wording: 'Bonjour'?"

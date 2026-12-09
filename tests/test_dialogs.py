@@ -3,9 +3,10 @@ from __future__ import annotations
 from deckhand import deadline, dialogs, signoff
 
 
-def test_every_kind_has_an_ask_except_the_item_dialog():
-    assert dialogs.KINDS
-    assert [k for k in dialogs.KINDS if k != dialogs.ITEM and k not in dialogs.ASKS] == []
+def test_every_shown_label_is_an_option_of_its_kind():
+    assert dialogs.SHOWN
+    for kind, shown in dialogs.SHOWN.items():
+        assert set(shown) <= set(dialogs.OPTIONS[kind]), kind
 
 
 def test_every_kind_has_options_or_takes_them_from_the_pin():

@@ -451,7 +451,7 @@ def test_branch_cap_proceed_clears_the_branch_review(
     step = Decide(store, runner=Shell(), repo=repo)
     assert re.search("branch review has not stopped clean", gap_text(store))
     question = answer(state, step, capsys, ["review-cap", "ACME-1", "--stage", "branch"], "Proceed")
-    assert question["question"].startswith("Three review rounds left a P1 open. Proceed to sign-off")
+    assert question["question"] == "Three review rounds left a P1 open on ACME-1: go on to sign-off?"
     assert [r.subject for r in store.records("s1") if r.kind == review.CAP_DECISION] == ["s1:branch:3"]
     sign(store, repo, state, capsys)
     assert signoff.current(store.records("s1"), "s1", "c2")
@@ -474,10 +474,9 @@ def test_cap_question_skips_carry_rounds(tmp_path: Path, repo: Path, state: Path
     last = review.last(review.rounds_of(store.records("s1"), "s1:branch"))
     carry = review.RoundPlan(4, scoped=True, base_hash="hash3", carry=True)
     store.put_record("s1", review.carry_record("s1", "branch", carry, last, "c2"))
-    question = answer(
-        state, Decide(store, Shell(), repo), capsys, ["review-cap", "ACME-1", "--stage", "branch"], "Proceed"
-    )
-    assert "3 rounds left a P1 open, 1 P1 open at c2" in question["question"]
+    capsys.readouterr()
+    Decide(store, Shell(), repo).context(["review-cap", "ACME-1", "--stage", "branch", *TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["chat"][-1] == "3 rounds left a P1 open; 1 P1 open at c2"
 
 
 def test_findings_screen_folds_doubtful_and_shows_declines(
@@ -491,7 +490,7 @@ def test_findings_screen_folds_doubtful_and_shows_declines(
         Decide(store),
         capsys,
         ["finding", "ACME-1", "--finding", _id(raw(severity="P1", summary="Declined."))],
-        "Decline, not plannable",
+        "Leave it",
     )
     branch_round(store, doubtful, sure, n=2, head="c1")
     capsys.readouterr()
@@ -581,7 +580,7 @@ def test_sign_off_waits_for_the_person_on_a_delivery_finding(
     assert "decide" not in gap.hand
     store.put_record("s1", asks.proposal_record(_id(delivery), "v", "out of scope"))
     assert f"{_id(delivery)} waits for the person's decision" in gaps_at_head(store, repo)
-    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", _id(delivery)], "Decline, not plannable")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", _id(delivery)], "Leave it")
     sign(store, repo, state, capsys)
     assert signoff.current(store.records("s1"), "s1", "c2")
 
@@ -879,8 +878,8 @@ def test_every_open_finding_the_hand_left_blocks_sign_off_until_it_is_decided(
     ]
     assert not_ready_options(store, repo, capsys) == [signoff.NOT_YET, signoff.BACK]
     answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", plan_left], "Decline")
-    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[1]], "Decline, not plannable")
-    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[2]], "Accept, not plannable")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[1]], "Leave it")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[2]], "Fix it")
     assert overview(store, repo, capsys)["missing"] == ["the person has not signed off"]
 
 
@@ -1263,7 +1262,8 @@ def test_no_selected_hunk_needs_no_done_in_tuicr(
 def asked_text(store: FakeStore, shell: Shell, repo: Path, capsys: pytest.CaptureFixture[str], kind: str) -> str:
     capsys.readouterr()
     Decide(store, runner=shell, repo=repo).context([kind, "ACME-1", *TEAM, "--json"])
-    return json.loads(capsys.readouterr().out)["tool_input"]["questions"][0]["question"]
+    shown = json.loads(capsys.readouterr().out)
+    return "\n".join([*shown["chat"], shown["tool_input"]["questions"][0]["question"]])
 
 
 def test_the_tuicr_question_carries_screens_one_to_four_and_the_tuicr_command(
@@ -1313,7 +1313,7 @@ def test_a_clean_branch_round_says_nothing_found_under_its_numbered_screen(
     lines = asked_text(store, shell, repo, capsys, "tuicr").splitlines()
     at = lines.index("3. findings")
     assert lines[at + 1 : at + 3] == ["  branch round 2", "  Nothing found."]
-    assert lines[0] == "1. what changed"
+    assert "1. what changed" in lines
 
 
 def test_a_long_screen_is_folded_in_the_tuicr_question(

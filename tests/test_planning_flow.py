@@ -271,7 +271,8 @@ class SkillSession(Session):
         return self.run(*argv)
 
     def ask(self, kind: str, subject: str, answer: str, *extra: str) -> None:
-        first, _, rest = self.skill("decide", "context", kind, subject, *extra, *TEAM).partition("\n")
+        printed = self.skill("decide", "context", kind, subject, *extra, *TEAM)
+        first, _, rest = printed[printed.index("nonce: ") :].partition("\n")
         nonce, tool_input = first.removeprefix("nonce: "), json.loads(rest)
         ask = {"tool_use_id": f"toolu_{nonce}", "tool_input": tool_input}
         assert self.run("hook", "apply", "ask", stdin=json.dumps(ask)) == ""

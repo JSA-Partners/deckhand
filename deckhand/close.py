@@ -24,14 +24,11 @@ TITLE = "Close report"
 DONE, LATER = "Done", "Later"
 OPTIONS = [DONE, LATER]
 DESCRIPTIONS = ["the report is read", signoff.AGAIN]
-ASK = "Read the close report of"
 MAKE, NOT_NOW = chores.MAKE_STORY, "Not now"
-OFFER_OPTIONS = [MAKE, NOT_NOW]
 OFFER_DESCRIPTIONS = [
     "a parked feature makes it a lint rule, else a type, else a test, else a planning question, else a lens",
     "nothing changes; it is offered again when the class returns",
 ]
-OFFER_ASK = "Seen in two features; make it a check:"
 CHECKS = "a lint rule, else a type, else a test, else a planning question, else a lens"
 RANK = 3
 
@@ -315,9 +312,8 @@ def pin(team_records: Iterable[Record], team: str, feature: Feature, me: str) ->
         raise Refusal(f"{features.describe(feature.project)} has no close report yet")
     if me not in held.data.get("crew", []):
         raise Refusal(f"only the crew of {name} reads its close report")
-    url = str(held.data.get("url") or "")
-    link = f"report: {url}" if url else ""
-    return Pin(subject(project, me), held.version, [settings.issue_id(team)], "", name, [name], screens=link)
+    chat = [f"report: {held.data['url']}"] if held.data.get("url") else []
+    return Pin(subject(project, me), held.version, [settings.issue_id(team)], "", name, [name], key=name, chat=chat)
 
 
 def offer_pin(team_records: Iterable[Record], team: str, found: str) -> Pin:
@@ -326,7 +322,15 @@ def offer_pin(team_records: Iterable[Record], team: str, found: str) -> Pin:
     records = list(team_records)
     project = newest(records, found)
     names = ", ".join(str(r.data.get("name", "")) for r in _showing(records, found))
-    return Pin(found, project, [settings.issue_id(team)], f"seen in {names}", found, [found])
+    return Pin(
+        found,
+        project,
+        [settings.issue_id(team)],
+        label=found,
+        story_labels=[found],
+        name=found,
+        chat=[f"{found}, seen in {names}"],
+    )
 
 
 def make_check(store: Store, team: str, found: str, team_records: Iterable[Record]) -> str:

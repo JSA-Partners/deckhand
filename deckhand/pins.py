@@ -1,26 +1,38 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 from deckhand import (
+    answers,
     approval,
     asks,
     chores,
     crew,
     dialogs,
     features,
+    fleet,
+    launch,
     proof,
     queue,
     review,
+    review_gaps,
     signoff,
+    spikes,
     stalls,
     startable,
     timebox,
     versions,
+    wording,
 )
 from deckhand.decisions import Pin
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
+from deckhand.store.local import default_path
+from deckhand.store.state import LocalState
 
+CUSTOMER = "this is about customer data, so nothing is drafted; answer in your own words"
 ITEM_KINDS = {chores.AFTER: "N", asks.EDIT: "ID"}
 STORY_ARGUMENT = ("decision-item", asks.ANSWER)
 
@@ -39,11 +51,29 @@ def _feature_records(feature: features.Feature) -> list[Record]:
     return [r for s in feature.live for r in feature.records.get(s["id"], [])]
 
 
-def _feature_pin(feature: features.Feature, subject: str, version: str, detail: str) -> Pin:
-    labels = [_label(s) for s in feature.live]
-    return Pin(
-        subject, version, [s["id"] for s in feature.live], detail, feature.project["name"], labels, stage="feature"
-    )
+def _feature_pin(feature: features.Feature, subject: str, version: str, **found: Any) -> Pin:
+    labels, name = [_label(s) for s in feature.live], feature.project["name"]
+    stories = [s["id"] for s in feature.live]
+    return Pin(subject, version, stories, label=name, story_labels=labels, stage="feature", key=name, **found)
+
+
+def _story_pin(story: dict, subject: str, version: str, **found: Any) -> Pin:
+    label = _label(story)
+    return Pin(subject, version, [story["id"]], label=label, story_labels=[label], key=story["identifier"], **found)
+
+
+def _finding_fields(records: list[Record], item: dict, finding: str) -> dict:
+    place = wording.where(item)
+    chat = [str(item.get("summary", "")), place]
+    if item.get("changes_delivery"):
+        chat.append(review_gaps.delivery_line(item))
+    proposal = asks.proposed(records, finding)
+    found: dict = {"name": str(item.get("title") or item.get("summary", "")), "detail": place, "chat": chat}
+    if proposal is None:
+        return found
+    chat.append(asks.proposal_line(proposal, queue.of_feature(records, finding)))
+    shown = dialogs.FIX if asks.proposed_answer(proposal) == review.ACCEPT else dialogs.LEAVE
+    return found | {"recommended": shown, "reason": str(proposal.data.get("reason", ""))}
 
 
 def _finding_pin(store: Store, feature: features.Feature, ref: str, finding: str) -> Pin:
@@ -53,17 +83,17 @@ def _finding_pin(store: Store, feature: features.Feature, ref: str, finding: str
         found = review.locate(records, finding)
         if found is None or not found[0].subject.startswith(f"{project}:feature:"):
             raise Refusal(f"{finding} is not a finding of the feature review of {features.describe(feature.project)}")
-        return _feature_pin(feature, finding, found[0].version, "; ".join(queue.finding_lines(records, finding)))
+        return _feature_pin(feature, finding, found[0].version, **_finding_fields(records, found[1], finding))
     story = features.story(store, feature, ref)
-    found = review.locate(feature.records.get(story["id"], []), finding)
+    records = feature.records.get(story["id"], [])
+    found = review.locate(records, finding)
     if found is None:
         raise Refusal(f"{finding} is not a finding of any review round on {story['identifier']}")
-    round, _ = found
-    detail = "; ".join(queue.finding_lines(feature.records.get(story["id"], []), finding))
+    round, item = found
+    fields = _finding_fields(records, item, finding)
     if round.subject.startswith(f"{project}:feature:"):
-        return _feature_pin(feature, finding, round.version, detail)
-    options = dialogs.FINDING_OPTIONS if review.cap_prefix(round.subject).rpartition(":")[2] == "branch" else []
-    return Pin(finding, round.version, [story["id"]], detail, _label(story), [_label(story)], options)
+        return _feature_pin(feature, finding, round.version, **fields)
+    return _story_pin(story, finding, round.version, **fields)
 
 
 def _capped(records: list[Record], prefix: str, what: str) -> tuple[str, str, str]:
@@ -75,7 +105,7 @@ def _capped(records: list[Record], prefix: str, what: str) -> tuple[str, str, st
         raise Refusal(f"the {what} has not reached its cap with a P1 open")
     open_count = len(review.open_p1(latest, excused))
     at = review.reviewed(latest)[:12]
-    detail = f"{review.p1_rounds(held, excused, since)} rounds left a P1 open, {open_count} P1 open at {at}"
+    detail = f"{review.p1_rounds(held, excused, since)} rounds left a P1 open; {open_count} P1 open at {at}"
     return review.cap_subject(latest), review.cap_version(latest), detail
 
 
@@ -84,11 +114,12 @@ def _cap_pin(store: Store, feature: features.Feature, ref: str, stage: str) -> P
         if ref != feature.project["id"]:
             raise Refusal(f"{ref} is not the open feature; the open feature is {features.describe(feature.project)}")
         what = f"feature review of {feature.project['name']}"
-        return _feature_pin(feature, *_capped(_feature_records(feature), f"{ref}:feature", what))
+        subject, version, detail = _capped(_feature_records(feature), f"{ref}:feature", what)
+        return _feature_pin(feature, subject, version, chat=[detail])
     story = features.story(store, feature, ref)
     records = feature.records.get(story["id"], [])
     subject, version, detail = _capped(records, f"{story['id']}:{stage}", f"{stage} review of {story['identifier']}")
-    return Pin(subject, version, [story["id"]], detail, _label(story), [_label(story)])
+    return _story_pin(story, subject, version, chat=[detail])
 
 
 def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str) -> Pin:
@@ -97,13 +128,12 @@ def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str) -
     approved = proof.approved(store, feature, story)
     missing = [gap.person for gap in signoff.gaps(records, story["id"], head, story["identifier"], approved)]
     version = signoff.version_at(records, story["id"], head)
-    label = _label(story)
     if missing and version is None:
         raise Refusal(f"{story['identifier']} is not ready for sign-off: " + "; ".join(missing))
     if missing:
-        detail = f"head {head}, not ready for sign-off"
-        return Pin(story["id"], version, [story["id"]], detail, label, [label], [signoff.NOT_YET, signoff.BACK])
-    return Pin(story["id"], version, [story["id"]], f"head {head}", label, [label])
+        chat = [f"head {head} is not ready for sign-off: " + "; ".join(missing)]
+        return _story_pin(story, story["id"], version, chat=chat, options=[signoff.NOT_YET, signoff.BACK])
+    return _story_pin(story, story["id"], version, chat=[f"head {head}"])
 
 
 def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str) -> Pin:
@@ -114,8 +144,7 @@ def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str) -> 
     if not held.data.get("sha"):
         ref = story["identifier"]
         raise Refusal(f"no hunk of {ref} is selected for review at {head}, so tuicr has nothing to show")
-    label = _label(story)
-    return Pin(story["id"], held.data["sha"], [story["id"]], f"head {head}", label, [label])
+    return _story_pin(story, story["id"], held.data["sha"], chat=[f"head {head}"])
 
 
 def _second_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
@@ -129,8 +158,7 @@ def _second_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
             signoff.standing(records, story["id"], head, approved=approved) if held else "the person has not signed off"
         )
         raise Refusal(f"{story['identifier']} has no current sign-off to second: {reason}")
-    label = _label(story)
-    return Pin(story["id"], signoff.second_version(held), [story["id"]], f"head {head}", label, [label])
+    return _story_pin(story, story["id"], signoff.second_version(held), chat=[f"head {head}"])
 
 
 def _after_pin(store: Store, feature: features.Feature, ref: str, n: int) -> Pin:
@@ -142,9 +170,8 @@ def _after_pin(store: Store, feature: features.Feature, ref: str, n: int) -> Pin
     status, held = chores.after_status(records, story["id"], n, items[n - 1])
     if status != chores.FOR_PERSON or held is None:
         raise Refusal(f"item {n} of {story['identifier']} is not left for the person; it is {status}")
-    label = _label(story)
-    detail = f"item {n}, {items[n - 1]} ({held.data.get('why')})"
-    return Pin(held.subject, held.version, [story["id"]], detail, label, [label])
+    chat = [f"item {n}: {items[n - 1]}", f"why: {held.data.get('why')}"]
+    return _story_pin(story, held.subject, held.version, chat=chat)
 
 
 def _find(records: list[Record], kind: str, subject: str, what: str, ref: str) -> Record:
@@ -160,9 +187,8 @@ def _question_pin(store: Store, feature: features.Feature, ref: str, qid: str) -
     held = _find(records, asks.QUESTION, f"{story['id']}:{qid}", f"question {qid}", story["identifier"])
     if asks.answer_of(records, qid, asks.ANSWER):
         raise Refusal(f"question {qid} on {story['identifier']} is already answered")
-    detail = f"{held.data['question']} {held.data['why']}"
-    label = _label(story)
-    return Pin(qid, held.version, [story["id"]], detail, label, [label], held.data["options"])
+    data = held.data
+    return _story_pin(story, qid, held.version, name=data["question"], chat=[data["why"]], options=data["options"])
 
 
 def _edit_pin(store: Store, feature: features.Feature, ref: str, item: str) -> Pin:
@@ -172,9 +198,7 @@ def _edit_pin(store: Store, feature: features.Feature, ref: str, item: str) -> P
     if asks.answer_of(records, item, asks.EDIT):
         raise Refusal(f"config edit {item} on {story['identifier']} is already settled")
     data = held.data
-    detail = f"{data['path']}: {data['change']} ({data['why']})"
-    label = _label(story)
-    return Pin(item, held.version, [story["id"]], detail, label, [label])
+    return _story_pin(story, item, held.version, chat=[f"{data['path']}: {data['change']}", f"why: {data['why']}"])
 
 
 def _stalled_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
@@ -186,8 +210,8 @@ def _stalled_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
         raise Refusal(f"{story['identifier']} has no hand started")
     if stalls.stall_answer(records, launch) is not None:
         raise Refusal(f"the stop of {story['identifier']}'s hand since it last started is already settled")
-    detail = "its hand has written nothing since it last started. Restart it"
-    return Pin(story["id"], start.at, [story["id"]], detail, story["identifier"], [story["identifier"]])
+    chat = [f"the hand of {story['identifier']} has written nothing since it last started"]
+    return _story_pin(story, story["id"], start.at, chat=chat)
 
 
 def _box_pin(store: Store, feature: features.Feature, key: str) -> Pin:
@@ -197,7 +221,8 @@ def _box_pin(store: Store, feature: features.Feature, key: str) -> Pin:
         raise Refusal(f"no time box is recorded for spike {key}")
     if body.get("stopped"):
         raise Refusal(f"spike {key} is already stopped")
-    return Pin(key, f"{key}:{body['boxes']}", [], "", f"spike {key}", [])
+    asked = spikes.asked(answers.state_dir(), key)
+    return Pin(key, f"{key}:{body['boxes']}", [], label=f"spike {key}", name=spikes.UNNAMED, chat=[asked])
 
 
 # Checked before any feature is read, so a malformed call never falls back to guessing one.
@@ -267,13 +292,16 @@ def pin(
         version = versions.item_version(subject, draft)
         about_customers = all(subject in versions.customer_items(feature.records.get(s["id"], [])) for s in held)
         options = dialogs.CUSTOMER_OPTIONS if about_customers else []
-        return Pin(versions.item_subject(subject), version, ids, subject, "", labels, options, draft=draft)
+        chat = [subject, CUSTOMER if about_customers else f"draft: {draft}"]
+        subject_id = versions.item_subject(subject)
+        asked = subject if about_customers else f"{subject}: {draft}"
+        return Pin(subject_id, version, ids, subject, "", labels, options, draft, name=asked, chat=chat)
     if kind in versions.STORY_KINDS:
         story = features.story(store, feature, subject)
         if kind == "lean" and not versions.algorithm(feature.records.get(story["id"], []), story["id"]):
             raise Refusal(f"{story['identifier']} is not marked algorithm in the story map")
         version = versions.version_for(store, feature, kind, story["id"])
-        return Pin(story["id"], version, [story["id"]], "", _label(story), [_label(story)])
+        return _story_pin(story, story["id"], version)
     project = feature.project["id"]
     if subject != project:
         raise Refusal(f"{subject} is not the open feature; the open feature is {features.describe(feature.project)}")
@@ -288,7 +316,12 @@ def pin(
         first = features.anchor(store, feature)
         live = [first, *(s for s in live if s["id"] != first["id"])]
     version = versions.version_for(store, feature, kind, project)
-    return Pin(project, version, [s["id"] for s in live], "", feature.project["name"], [_label(s) for s in live])
+    name, ids, labels = feature.project["name"], [s["id"] for s in live], [_label(s) for s in live]
+    detail = ""
+    if kind == features.APPROVAL:
+        repos = sorted({r for s in live for r in versions.repositories(store, s)})
+        detail = wording.stories_line(len(live), repos)
+    return Pin(project, version, ids, detail, name, labels, key=name)
 
 
 def join_pin(store: Store, feature: features.Feature, me: str) -> Pin:
@@ -301,4 +334,32 @@ def join_pin(store: Store, feature: features.Feature, me: str) -> Pin:
     first = features.anchor(store, feature)
     live = [first, *(s for s in feature.live if s["id"] != first["id"])]
     ids, labels = [s["id"] for s in live], [_label(s) for s in live]
-    return Pin(crew.subject(feature, me), approval.version, ids, "", feature.project["name"], labels)
+    name = feature.project["name"]
+    return Pin(crew.subject(feature, me), approval.version, ids, label=name, story_labels=labels, key=name)
+
+
+def _gap_line(tool: object, command: object) -> str:
+    if not tool:
+        return ""
+    return f"{tool}: {command}" if command else str(tool)
+
+
+def prompt_pin(short: str, usage: str, story_gap: Callable[[str], Record | None]) -> Pin:
+    with LocalState(default_path()) as rows:
+        hand = next((row for row in rows.hands().values() if row.short == short), None)
+        spiked = hand is not None and hand.kind == launch.SPIKE
+        held = (rows.get(f"spike-gap:{hand.ref}") or [{}])[-1] if hand is not None and spiked else {}
+    if hand is None:
+        raise Refusal(f"no hand runs as session {short}; {usage}")
+    found = held if spiked else (story_gap(hand.ref) or Record("", "", "", "", {})).data
+    chat = [line for line in (_gap_line(found.get("tool"), found.get("command")), f"claude attach {short}") if line]
+    shown = {"name": spikes.UNNAMED} if spiked else {"key": hand.ref}
+    return Pin(hand.name, short, [], "", hand.ref, [hand.ref], chat=chat, **shown)
+
+
+def stalled_spike(key: str) -> Pin:
+    with LocalState(default_path()) as rows:
+        row = rows.hands().get(fleet.spike_name(key))
+    if row is None:
+        raise Refusal(f"no hand runs spike {key}")
+    return stalls.spike_pin(key, row, spikes.asked(answers.state_dir(), key))

@@ -92,8 +92,8 @@ def test_item_left_for_person_is_asked(state: Path, capsys: pytest.CaptureFixtur
     assert chores.after_merge_for_person(records, "s1") == [(2, CHORES[1], "the secret lives in the vault")]
     assert statuses(store, capsys) == ["open", "left for the person"]
     question = answer(state, Decide(store), capsys, ["after-merge", "ACME-1", "--item", "2"], "Drop")
-    assert [o["label"] for o in question["options"]] == ["Done", "Drop", "Make it a story"]
-    assert CHORES[1] in question["question"]
+    assert [o["label"] for o in question["options"]] == ["Done", "Drop", "Make a story"]
+    assert question["question"] == "Is after-merge item 2 of ACME-1 done?"
     assert capsys.readouterr().out == "done: answered Drop, no after-merge recorded\n"
     assert chores.after_merge_for_person(store.records("s1"), "s1") != []
     answer(state, Decide(store), capsys, ["after-merge", "ACME-1", "--item", "2"], "Done")
@@ -110,7 +110,7 @@ def test_after_context_shows_dropped_and_made_into_a_story(state: Path, capsys: 
     for item in ("1", "2"):
         After(store).apply(["ACME-1", "person", item, "--why", "it needs main", *TEAM])
     answer(state, Decide(store), capsys, ["after-merge", "ACME-1", "--item", "1"], "nobody reads that table")
-    answer(state, Decide(store), capsys, ["after-merge", "ACME-1", "--item", "2"], "Make it a story")
+    answer(state, Decide(store), capsys, ["after-merge", "ACME-1", "--item", "2"], "Make a story")
     found = listing(store, capsys)["items"]
     assert [(i["status"], i.get("note")) for i in found] == [
         ("dropped", "nobody reads that table"),
