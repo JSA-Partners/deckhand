@@ -168,6 +168,16 @@ CHOSEN = (
 )
 
 OWN_WORDS = {signoff.KIND: signoff.NOT_YET, signoff.SECOND: signoff.NOT_YET, chores.AFTER: chores.DROP}
+WORDS = {
+    signoff.KIND: signoff.NOT_YET,
+    signoff.SECOND: signoff.NOT_YET,
+    "feature-approval": "Change",
+    ITEM: "Change",
+    chores.AFTER: chores.DROP,
+    signoff.IN_TUICR: signoff.DONE,
+}
+WORDS_SENT = "sends what you said in chat, shown above"
+TUICR_SENT = "your tuicr comments and what you said in chat, shown above, go to the hand"
 MIRRORED = ("feature-approval", signoff.KIND, deadline.KIND)
 SIGN_OFF_LABELS = [signoff.SIGN, signoff.NOT_YET, signoff.BACK]
 

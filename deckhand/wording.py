@@ -160,4 +160,5 @@ LINES = {
 
 def chat(kind: str, pin: Pin) -> list[str]:
     named = [pin.label] if pin.label and pin.label not in (pin.key, pin.name) else []
-    return [*named, *pin.chat]
+    said = ["You said in chat:", *pin.words.splitlines()] if pin.words else []
+    return [*named, *pin.chat, *said]

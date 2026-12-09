@@ -37,6 +37,7 @@ from deckhand import (
     watch,
     wording,
 )
+from deckhand import chat as chats
 from deckhand.answers import Answer
 from deckhand.linear.client import LinearError
 from deckhand.questions import as_tool_input
@@ -198,6 +199,7 @@ class Decide(StoryStep):
         self._ask(kind, pin, parsed["json"], repo)
 
     def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
+        pin = replace(pin, words=chats.offered(kind))
         question = decisions.make_question(kind, pin)
         chat = wording.chat(kind, pin)
         shown = iso(int(self._now().timestamp() * 1000))

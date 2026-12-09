@@ -29,6 +29,8 @@ from deckhand.step import Refusal
 from deckhand.store import Store, shared
 
 PENDING = answers.PENDING
+# These kinds take free text as the answer itself rather than as a note beside an option.
+WORDS_ANSWER = (dialogs.ITEM, "feature-approval")
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,7 @@ class Pending:
     chat: list[str] = field(default_factory=list)
     recommended: str = ""
     reason: str = ""
+    words: str = ""
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,7 @@ class Pin:
     chat: list[str] = field(default_factory=list)
     recommended: str = ""
     reason: str = ""
+    words: str = ""
 
 
 def make_question(kind: str, pin: Pin) -> Question:
@@ -85,9 +89,17 @@ def make_question(kind: str, pin: Pin) -> Question:
         held = dialogs.CUSTOMER_DESCRIPTIONS
     by_option = dialogs.BY_OPTION.get(kind)
     descriptions = [by_option.get(o, "") for o in options] if by_option is not None else held
+    if pin.words and kind in dialogs.WORDS:
+        descriptions = _carrying(kind, options, list(descriptions or [""] * len(options)))
     text = wording.question(kind, pin)
     header = dialogs.HEADERS[kind]
     return build(kind, pin.label or pin.subject, text, options, descriptions, header, pin.recommended, pin.reason)
+
+
+def _carrying(kind: str, options: list[str], descriptions: list[str]) -> list[str]:
+    sent = dialogs.TUICR_SENT if kind == signoff.IN_TUICR else dialogs.WORDS_SENT
+    pairs = zip(options, descriptions, strict=False)
+    return [sent if o.removesuffix(MARK) == dialogs.WORDS[kind] else d for o, d in pairs]
 
 
 _PIN_FIELDS = tuple(f.name for f in fields(Pin))
@@ -290,6 +302,12 @@ def decide(
     found = check(pending, state)
     note = found.answer if in_own_words(pending, found.answer) else None
     answer = dialogs.OWN_WORDS[pending.kind] if note is not None else found.answer
+    # A bare option that carries chat words takes them as typed words, so typed words win.
+    if pending.words and found.answer == dialogs.WORDS.get(pending.kind):
+        if pending.kind in WORDS_ANSWER:
+            answer = pending.words
+        else:
+            note = pending.words
     if not _creates_record(pending, answer, note):
         return False
     if pending.kind == dialogs.ITEM and answer == "Yes" and pending.draft:

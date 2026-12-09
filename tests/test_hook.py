@@ -1075,3 +1075,69 @@ def test_unquoted_blanks_quoted_text_and_keeps_its_length():
     assert unquoted(command) == """git commit -m "fix: gh pr edit" && echo    """
     assert unquoted(command, double=True) == "git commit -m " + " " * len('"fix: gh pr edit"') + " && echo    "
     assert len(unquoted(command, double=True)) == len(command)
+
+
+def test_session_hook_keeps_the_captain_transcript_path(monkeypatch, tmp_path: Path):
+    from deckhand import chat
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+
+    class Quiet:
+        def context(self, args: list[str], tell: bool = True) -> None:
+            pass
+
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    start = {"hook_event_name": "SessionStart", "source": "resume", "session_id": "s", "transcript_path": "/t/s.jsonl"}
+    hook_with(monkeypatch, None, ["session"], start, Quiet())
+    with LocalState(default_path()) as rows:
+        assert rows.get(chat.TRANSCRIPT) == {"session_id": "s", "path": "/t/s.jsonl"}
+
+
+def words_pending(state: Path, words: str) -> None:
+    pending_for(state, "abcd1234", "Sign off ACME-2?", ["Sign off", "Not yet"])
+    path = state / "pending" / "abcd1234.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"kind": "sign-off", "words": words}))
+
+
+@pytest.mark.parametrize(("typed_words", "denied"), [("Use a CI matrix", False), ("Use a matrix job", True)])
+def test_the_ask_hook_denies_when_the_chat_words_changed(monkeypatch, tmp_path: Path, capsys, typed_words, denied):
+    from deckhand import chat
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+    from tests.test_chat import typed, write
+
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    words_pending(tmp_path, "Use a CI matrix")
+    transcript = write(tmp_path, [typed(typed_words, "u1")])
+    payload = asked("Sign off", ["Sign off", "Not yet"], "Sign off ACME-2?") | {
+        "session_id": "s2",
+        "transcript_path": str(transcript),
+    }
+    run(monkeypatch, ["ask"], payload)
+    out = capsys.readouterr().out
+    if denied:
+        decision = json.loads(out)["hookSpecificOutput"]
+        assert decision["permissionDecision"] == "deny"
+        assert decision["permissionDecisionReason"] == hook.WORDS_CHANGED
+        assert answers.bound("toolu_1", tmp_path) is None
+        with LocalState(default_path()) as rows:
+            assert rows.get(chat.TRANSCRIPT) == {"session_id": "s2", "path": str(transcript)}
+    else:
+        assert out == ""
+        assert answers.bound("toolu_1", tmp_path) == "abcd1234"
+
+
+def test_the_ask_hook_ignores_chat_words_on_a_dialog_that_carries_none(monkeypatch, tmp_path: Path, capsys):
+    from tests.test_chat import typed, write
+
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    pending_for(tmp_path, "abcd1234", "Q?", ["Wide", "Narrow"])
+    path = tmp_path / "pending" / "abcd1234.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"kind": "finding"}))
+    payload = asked("Finding", ["Wide", "Narrow"]) | {"transcript_path": str(write(tmp_path, [typed("hi", "u1")]))}
+    run(monkeypatch, ["ask"], payload)
+    assert capsys.readouterr().out == ""
+    assert answers.bound("toolu_1", tmp_path) == "abcd1234"

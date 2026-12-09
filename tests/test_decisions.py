@@ -637,3 +637,65 @@ def test_typed_text_naming_a_marked_option_is_that_option(tmp_path: Path, typed:
     decisions.save_pending(question, shown, tmp_path)
     answered(tmp_path, question, typed)
     assert decisions.check(decisions.load_pending(question.nonce, tmp_path), tmp_path).answer == review.DECLINE
+
+
+def ask_with_words(tmp_path: Path, kind: str, words: str):
+    shown = replace(item_pin() if kind == "decision-item" else pin(), words=words)
+    question = decisions.make_question(kind, shown)
+    decisions.save_pending(question, shown, tmp_path)
+    return question, decisions.load_pending(question.nonce, tmp_path)
+
+
+def test_a_bare_not_yet_with_chat_words_sends_them_to_the_hand(tmp_path: Path):
+    question, pending = ask_with_words(tmp_path, signoff.SECOND, "Use a CI matrix")
+    answered(tmp_path, question, signoff.NOT_YET)
+    store = store_with("s1")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    [record] = store.records("s1")
+    assert (record.data["answer"], record.data["note"]) == (signoff.NOT_YET, "Use a CI matrix")
+
+
+def test_typed_words_win_over_chat_words(tmp_path: Path):
+    question, pending = ask_with_words(tmp_path, signoff.SECOND, "Use a CI matrix")
+    answered(tmp_path, question, "Use a matrix job")
+    store = store_with("s1")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    [record] = store.records("s1")
+    assert record.data["note"] == "Use a matrix job"
+
+
+def test_a_bare_change_with_chat_words_answers_a_decision_item_with_them(tmp_path: Path):
+    question, pending = ask_with_words(tmp_path, "decision-item", "'Salut'")
+    answered(tmp_path, question, "Change")
+    store = store_with("s1")
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    [record] = store.records("s1")
+    assert record.data["answer"] == "'Salut'"
+    assert "note" not in record.data
+
+
+def test_a_bare_drop_with_chat_words_drops_the_item_with_them(tmp_path: Path):
+    shown = replace(pin(), subject="s1:1", words="Done by hand already")
+    question = decisions.make_question(chores.AFTER, shown)
+    decisions.save_pending(question, shown, tmp_path)
+    answered(tmp_path, question, chores.DROP)
+    store = store_with("s1")
+    assert decisions.decide(store, decisions.load_pending(question.nonce, tmp_path), tmp_path, "viewer-1") is True
+    [record] = store.records("s1")
+    assert (record.data["answer"], record.data["note"]) == (chores.DROP, "Done by hand already")
+
+
+@pytest.mark.parametrize(
+    ("kind", "option", "said"),
+    [
+        (signoff.SECOND, signoff.NOT_YET, dialogs.WORDS_SENT),
+        ("feature-approval", "Change", dialogs.WORDS_SENT),
+        (signoff.IN_TUICR, signoff.DONE, dialogs.TUICR_SENT),
+    ],
+)
+def test_the_option_that_carries_chat_words_says_so(kind: str, option: str, said: str):
+    shown = as_tool_input(decisions.make_question(kind, replace(pin(), words="Use a CI matrix")))
+    described = {o["label"]: o["description"] for o in shown["questions"][0]["options"]}
+    assert described[option] == said
+    plain = as_tool_input(decisions.make_question(kind, pin()))
+    assert said not in [o["description"] for o in plain["questions"][0]["options"]]

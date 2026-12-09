@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from deckhand import answers, decisions, dialogs, features, fleet, gaps, launch, ops, records, sandbox, spec
+from deckhand import answers, chat, decisions, dialogs, features, fleet, gaps, launch, ops, records, sandbox, spec
 from deckhand.step import hand_role, own_ref, register, team_key
 from deckhand.steps.build import StoryStep
 from deckhand.steps.captain import Captain
@@ -44,6 +44,7 @@ FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/de
 ANSWERS_SET = "a deckhand dialog is asked with no answers filled in; pass decide context's JSON unchanged"
 CHANGED = "{} differs from the pending question; pass decide context's JSON unchanged"
 UNPENDING = "no deckhand question is pending with this text; run decide context again"
+WORDS_CHANGED = "what you said in chat changed; run decide context again"
 NO_TOOL_USE_ID = "this Claude Code sends no tool_use_id to hooks; update Claude Code"
 POINTERS = {launch.STORY: spec.pointer, launch.DRAFT: spec.draft_pointer}
 USAGE = (
@@ -68,11 +69,11 @@ def _failed() -> bool:
 
 
 # Unreadable input still starts the captain, so it counts as a fresh start.
-def _source() -> object:
+def _start() -> dict:
     try:
-        return _read().get("source")
+        return _read()
     except ValueError:
-        return "startup"
+        return {"source": "startup"}
 
 
 # Every session runs this hook, so a dialog is deckhand's by a pending line, or in the captain by its chip.
@@ -80,6 +81,7 @@ def _denied(hook_input: dict, state: Path) -> tuple[str | None, list[str]]:
     tool_input = hook_input.get("tool_input") or {}
     captain = os.environ.get("DECKHAND_ROLE") == "captain"
     nonces: list[str] = []
+    exact_ones: list[decisions.Pending] = []
     differs: list[str] = []
     unpending = False
     for item in tool_input.get("questions") or []:
@@ -87,6 +89,7 @@ def _denied(hook_input: dict, state: Path) -> tuple[str | None, list[str]]:
         exact = next((p for p in same if decisions.changed(item, p) is None), None)
         if exact is not None:
             nonces.append(exact.nonce)
+            exact_ones.append(exact)
         elif same:
             differs.append(str(decisions.changed(item, same[0])))
         elif captain and item.get("header") in dialogs.HEADERS.values():
@@ -99,7 +102,21 @@ def _denied(hook_input: dict, state: Path) -> tuple[str | None, list[str]]:
         return UNPENDING, []
     if nonces and not answers.valid_tool_use_id(hook_input.get("tool_use_id")):
         return NO_TOOL_USE_ID, []
+    if captain and _words_changed(hook_input, [p for p in exact_ones if p.kind in dialogs.WORDS]):
+        return WORDS_CHANGED, []
     return None, nonces
+
+
+# The words are read again from the session that shows the dialog, and its path is kept for the next context.
+def _words_changed(hook_input: dict, carrying: list[decisions.Pending]) -> bool:
+    if not carrying:
+        return False
+    path = str(hook_input.get("transcript_path") or "")
+    said = chat.said(path)
+    if all(said == p.words for p in carrying):
+        return False
+    chat.keep(hook_input.get("session_id"), path)
+    return True
 
 
 def _ask(hook_input: dict) -> None:
@@ -289,9 +306,11 @@ class Hook(StoryStep):
             return
         if os.environ.get("DECKHAND_ROLE") != "captain":
             return
-        if _source() == "startup":
+        start = _start()
+        if start.get("source") == "startup":
             with LocalState(default_path()) as rows:
                 rows.drop(HOLD)
+        chat.keep(start.get("session_id"), start.get("transcript_path"))
         buffer = io.StringIO()
         # A hook's reminder is not read to the person, so only the captain's own context spends a note.
         with contextlib.redirect_stdout(buffer):

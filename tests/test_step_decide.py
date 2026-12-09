@@ -1625,3 +1625,26 @@ def test_a_stalled_spike_with_no_question_or_transcript_has_no_blank_chat_line(
     capsys.readouterr()
     Decide(store).context(["stalled", key, *TEAM, "--json"])
     assert json.loads(capsys.readouterr().out)["chat"] == [f"spike {key}"]
+
+
+def test_decide_context_shows_the_persons_chat_words_on_the_change_option(state: Path, capsys, monkeypatch):
+    from deckhand import chat
+    from tests.test_chat import typed, write
+
+    store = feature_store()
+    mapped_item(store)
+    capsys.readouterr()
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    state.mkdir(parents=True, exist_ok=True)
+    chat.keep("s", str(write(state, [typed("Say Salut", "u1")])))
+    Decide(store).context(["decision-item", "Greeting wording", "--story", "ACME-1", *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["chat"][-2:] == ["You said in chat:", "Say Salut"]
+    change = shown["tool_input"]["questions"][0]["options"][1]
+    assert change == {"label": "Change", "description": "sends what you said in chat, shown above"}
+    assert decisions.load_pending(shown["nonce"], state).words == "Say Salut"
+
+
+def test_decide_apply_takes_no_words_argument(state: Path):
+    with pytest.raises(Refusal, match="unknown argument --words"):
+        Decide(feature_store()).apply(["abcd1234", "--words", "x"])
