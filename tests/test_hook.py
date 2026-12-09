@@ -802,9 +802,11 @@ def test_a_spike_hands_permission_gap_is_kept_for_its_answer(monkeypatch, tmp_pa
     monkeypatch.delenv("DECKHAND_STORY", raising=False)
     hook_with(monkeypatch, Raising(), ["permission"], GAP)
     hook_with(monkeypatch, Raising(), ["permission"], GAP)
-    want = {"event": "PermissionDenied", "tool": "Bash", "command": "gh pr list", "reason": "not allowed"}
     with LocalState(default_path()) as rows:
-        assert rows.get("spike-gap:abc123") == [want, want]
+        held = rows.get("spike-gap:abc123") or []
+    want = {"event": "PermissionDenied", "tool": "Bash", "command": "gh pr list", "reason": "not allowed"}
+    assert [{k: v for k, v in g.items() if k != "at"} for g in held] == [want, want]
+    assert held[-1]["at"].endswith("Z")
 
 
 def test_the_bash_hook_command_exits_2_in_the_captain_role_when_deckhand_cannot_start(tmp_path: Path):

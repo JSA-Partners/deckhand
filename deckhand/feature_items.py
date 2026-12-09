@@ -24,6 +24,8 @@ from deckhand import (
 from deckhand.features import Feature, Phase
 from deckhand.records import Record
 from deckhand.store import Store
+from deckhand.store.local import default_path
+from deckhand.store.state import LocalState
 
 # Behind the hand's own item: a planning line that only waits on a hand is not one the person can act on.
 BEHIND_HAND = queue.POLICY_RANK
@@ -49,11 +51,43 @@ def items(
     if role == crew.CREWS:
         return _decisions(feature, at) + [i for i in planned if i.lines[0] in (queue.READY, queue.REAPPROVE)]
     cap = _cap(feature) if features.replanning(feature) else []
-    found = _findings(feature) + cap + planned
+    found = _findings(feature) + cap + planned + _gap_prompts(feature, read)
     if features.phase(feature) is Phase.BUILDING:
         return found
     restarts, failures = counts
     return found + _spikes(store, feature, read, restarts, failures, idle, quiet, now)
+
+
+def _gap_prompts(feature: Feature, read: fleet.Fleet) -> list[queue.Item]:
+    if read.note or not fleet.spikes(read.sessions):
+        return []
+    with LocalState(default_path()) as rows:
+        gaps = {key: rows.get(f"spike-gap:{key}") or [] for key in fleet.spikes(read.sessions)}
+    return spike_prompts(feature, read, gaps)
+
+
+def spike_prompts(feature: Feature, read: fleet.Fleet, gaps: Mapping[str, list[dict]]) -> list[queue.Item]:
+    asked = spikes.keys(answers.state_dir(), feature.project["id"])
+    found = []
+    for key, session in sorted(fleet.spikes(read.sessions).items()):
+        if key in asked and _prompting(session, gaps.get(key, [])):
+            wait = session.waiting_for if session.waiting_for not in (None, "permission") else "a permission prompt"
+            lines = [f"{session.name} waits on {wait}", f"claude attach {session.id}"]
+            ask = [f"decide context {queue.PROMPT} {session.id}"]
+            at = session.since or session.started_at
+            found.append(queue.Item(queue.PROMPT, queue.SPIKE_RANK, key, session.name, at, 0, lines, ask))
+    return found
+
+
+def _prompting(session: fleet.Session, held: list[dict]) -> bool:
+    if not fleet.alive(session):
+        return False
+    if session.waiting_for:
+        return True
+    if session.state != "blocked" or not held or held[-1].get("event") != "PermissionRequest":
+        return False
+    since = session.since or session.started_at
+    return bool(since) and datetime.fromisoformat(held[-1].get("at", "")) >= datetime.fromisoformat(since)
 
 
 def _decisions(feature: Feature, at: str) -> list[queue.Item]:
@@ -158,10 +192,8 @@ def _spikes(
         if key not in asked:
             continue
         if fleet.alive(session) and session.waiting_for:
-            lines = [f"{session.name} waits on {session.waiting_for}", *next]
-            ask = [f"decide context {queue.PROMPT} {session.id}"]
-            found.append(queue.Item(queue.PROMPT, queue.SPIKE_RANK, key, session.name, at, 0, lines, ask))
-        elif key in answered or key in held or key in quiet or restarts.get(key) == 0:
+            continue
+        if key in answered or key in held or key in quiet or restarts.get(key) == 0:
             continue
         elif key in idle and turns.failed_turn(failures.get(key, 0)):
             continue

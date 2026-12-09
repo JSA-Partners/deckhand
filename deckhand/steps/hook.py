@@ -7,10 +7,11 @@ import os
 import re
 import shlex
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from deckhand import answers, decisions, features, fleet, gaps, launch, ops, sandbox, spec
+from deckhand import answers, decisions, features, fleet, gaps, launch, ops, records, sandbox, spec
 from deckhand.questions import HEADER_PREFIX, RECOMMENDED, valid_nonce
 from deckhand.step import Refusal, hand_role, own_ref, register, team_key
 from deckhand.steps.build import StoryStep
@@ -326,7 +327,8 @@ class Hook(StoryStep):
         key = f"spike-gap:{os.environ['DECKHAND_SPIKE']}"
         with LocalState(default_path()) as rows:
             held = rows.get(key) or []
-            held.append({"event": event, "tool": tool, "command": command, "reason": reason})
+            at = records.iso(int(time.time() * 1000))
+            held.append({"event": event, "tool": tool, "command": command, "reason": reason, "at": at})
             rows.put(key, held)
 
     def _permission(self, hook_input: dict) -> None:

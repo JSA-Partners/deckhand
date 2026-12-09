@@ -1,12 +1,16 @@
 from __future__ import annotations
 
-from deckhand import asks, crew, feature_items, features, queue, stalls
-from deckhand.fleet import Fleet
+from pathlib import Path
+
+from deckhand import asks, crew, feature_items, features, fleet, queue, spikes, stalls
+from deckhand.fleet import Fleet, Session
+from deckhand.records import iso
 from deckhand.store.fake import FakeStore
 from tests.test_clock import started
 from tests.test_crew import BEA, CY, joined, owned
 from tests.test_feature_approval import expect, load, mapped, reviewed, setup
-from tests.test_queue import ME, Clock, asked, hand, kinds, waiting
+from tests.test_queue import ME, QUESTION, Clock, alpha, asked, asked_spike, hand, kinds, waiting
+from tests.test_step_build import state
 
 UNDECIDED = "ACME-2: decision item Send receipts by email is not decided"
 WRITING = "ACME-1: its draft is being written"
@@ -101,3 +105,44 @@ def test_a_planning_gap_the_person_can_act_on_still_ranks_above_a_stalled_draft_
     found = waiting(drafting("s1", unsaved=("Invariants",)), sessions=STOPPED)
     assert [i.kind for i in found] == ["planning", stalls.STALLED]
     assert planning_lines(found) == ["the Invariants section is not saved"]
+
+
+SINCE = 1795000000000
+__all__ = ["state"]
+
+
+def blocked_spike(state: Path, building: bool, waiting_for: str | None, gaps: list[dict] | None = None):
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+
+    store = alpha(planning=not building)
+    key = spikes.key(features.open_feature(store, "ACME").project["id"], QUESTION)
+    asked_spike(state, key)
+    if gaps is not None:
+        with LocalState(default_path()) as rows:
+            rows.put(f"spike-gap:{key}", gaps)
+    session = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(SINCE), "blocked", "waiting", waiting_for)
+    return key, waiting(store, sessions=(session,))
+
+
+def test_a_spike_blocked_on_a_prompt_is_needs_you_after_the_story_map_exists(state: Path):
+    key, found = blocked_spike(state, False, "permission")
+    [item] = [i for i in found if i.kind == queue.PROMPT]
+    assert item.ref == key and item.lines[-1] == "claude attach id-s"
+
+
+def test_a_spike_prompt_shows_while_the_feature_builds(state: Path):
+    key, found = blocked_spike(state, True, fleet.PERMISSION)
+    assert [i.kind for i in found if i.ref == key] == [queue.PROMPT]
+
+
+def test_a_blocked_spike_with_a_fresh_permission_gap_is_a_prompt_without_waiting_for(state: Path):
+    gap = {"event": "PermissionRequest", "tool": "Bash", "command": "ls", "reason": "", "at": iso(SINCE + 1000)}
+    key, found = blocked_spike(state, False, None, [gap])
+    assert [i.kind for i in found if i.ref == key] == [queue.PROMPT]
+
+
+def test_a_gap_older_than_the_spikes_turn_is_no_prompt(state: Path):
+    gap = {"event": "PermissionRequest", "tool": "Bash", "command": "ls", "reason": "", "at": iso(SINCE - 60000)}
+    _, found = blocked_spike(state, False, None, [gap])
+    assert [i for i in found if i.kind == queue.PROMPT] == []
