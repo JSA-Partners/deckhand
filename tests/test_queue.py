@@ -1020,3 +1020,14 @@ def test_a_spike_that_waits_or_idles_again_is_a_new_item(state: Path):
             found += [i for i in items if i.kind in ("prompt", "stalled")]
         first, second = found
         assert first.lines == second.lines and item_key(first) != item_key(second)
+
+
+def test_an_untrusted_clone_is_one_needs_you_item_naming_its_folder(tmp_path: Path):
+    widgets, gadgets = tmp_path / "widgets", tmp_path / "gadgets"
+    rows = {f"{queue.UNTRUSTED}{widgets}": {}, f"{queue.UNTRUSTED}{tmp_path / 'gone'}": {}}
+    found = queue.trust_items(rows, {"widgets": widgets, "gadgets": gadgets})
+    assert [(i.kind, i.state, i.lines[0]) for i in found] == [
+        ("trust", queue.ASKS, f"Claude Code does not trust {widgets} yet")
+    ]
+    accept = f"open claude in {widgets} once and accept"
+    assert (found[0].ref, found[0].lines[1], found[0].next) == ("widgets", accept, [])

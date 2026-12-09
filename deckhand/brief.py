@@ -30,6 +30,7 @@ ACTIONS = {
     "after-merge": "has an after-merge chore for you",
     "crew-join": "is open to join",
     "policy": "needs its repository policy fixed",
+    "trust": "needs Claude Code to trust its folder",
 }
 
 

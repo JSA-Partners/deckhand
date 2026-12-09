@@ -73,7 +73,8 @@ def _stories(facts: Facts) -> Stories | None:
     finished = frozenset(names[s["id"]] for s in live if features.finished(s))
     mine = frozenset(names[s["id"]] for s in live if s["assignee"] in (None, found.me))
     owing = frozenset(names[s["id"]] for feature in found.held for s in startable.owing(feature, found.me))
-    return Stories(finished, mine, frozenset(names.values()) | frozenset(facts.hands), owing)
+    spikes_done = frozenset(fleet.spike_name(key) for key in found.answered | timebox.stopped(facts.boxes))
+    return Stories(finished, mine, frozenset(names.values()) | frozenset(facts.hands), owing, spikes_done)
 
 
 class Engine:

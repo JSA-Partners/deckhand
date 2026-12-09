@@ -23,6 +23,7 @@ from deckhand import (
     merged,
     ops,
     planning,
+    queue,
     reassign,
     strays,
     wakes,
@@ -48,7 +49,7 @@ from deckhand.actions import (
     Withdraw,
 )
 from deckhand.linear.client import LinearError
-from deckhand.lines import Floor, Heard, Said, Waiting
+from deckhand.lines import START_RETRY, Floor, Heard, Said, Waiting
 from deckhand.policy import Policy
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -60,6 +61,9 @@ from deckhand.store.state import LocalState
 UNHEARD = "unheard"
 SETTLE = "merge-checked:"
 SETTLE_EVERY = timedelta(minutes=1)
+# Claude Code's own words when it refuses a start in a folder the person has not trusted.
+NOT_TRUSTED = "workspace not trusted"
+STARTS = "claude --bg"
 
 
 def unheard(state: LocalState) -> frozenset[int]:
@@ -86,6 +90,11 @@ def _clone_of(worktree: Path) -> Path:
     if found is None:
         raise Refusal(f"{worktree} is in no clone of {config.config_dir() / config.FILE}; it cannot resume")
     return found
+
+
+def _starting(name: str) -> str:
+    ref = fleet.ref_of(name)
+    return START_RETRY.format(f"the {ref} spike" if name.startswith(fleet.SPIKE) else ref)
 
 
 def _one_line(text: str) -> str:
@@ -131,6 +140,9 @@ class Acts:
         except Refusal as refusal:
             problem = refusal.rule
         except git.GitError as error:
+            # A start Claude Code refused is retried on its own, so its raw text would only alarm the person.
+            if isinstance(action, Launch | Resume) and error.command == STARTS:
+                return _starting(action.name)
             problem = f"{error.command} failed: {error.stderr_tail}"
         except LinearError as error:
             problem = f"{error.code}: {error.message}"
@@ -281,7 +293,7 @@ class Acts:
             if action.backup:
                 self._claims.fresh(action, story["id"], worktree)
         since = self._state.stamp()
-        output = git.call(command, worktree, self._runner)
+        output = self._start(action.clone, command, worktree)[0]
         if start is not None:
             ops.ensure_record(self._records, start.subject, start)
         if action.restart and row is not None and row.short:
@@ -289,6 +301,18 @@ class Acts:
         short = self._short(action.name, output)
         if short is not None:
             self._state.launched(action.name, short, since)
+
+    # The untrusted row is the one place a trust refusal is kept; deckhand never accepts trust itself.
+    def _start(self, clone: Path, argv: list[str], cwd: Path | None) -> tuple[str, str]:
+        key = f"{queue.UNTRUSTED}{clone}"
+        try:
+            found = git.streams(argv, cwd, self._runner)
+        except git.GitError as error:
+            if NOT_TRUSTED in error.stderr_tail.lower():
+                self._state.put(key, {})
+            raise
+        self._state.drop(key)
+        return found
 
     # A hand that cannot be stopped can never start again, so its restart is spent and it reaches the person.
     def _stop(self, action: Stop) -> None:
@@ -312,11 +336,12 @@ class Acts:
         if row is None:
             raise Refusal(f"{action.name} has no hand row, so it cannot be resumed")
         worktree = Path(row.cwd)
-        launch.check_hand(_clone_of(worktree), worktree, config.local(), _protected())
+        clone = _clone_of(worktree)
+        launch.check_hand(clone, worktree, config.local(), _protected())
         launch.make_hand_input(row.ref, row.kind)
         cwd = Path(action.cwd) if action.cwd else None
         since = self._state.stamp()
-        output, note = git.streams(launch.resume_argv(action.session, action.text), cwd, self._runner)
+        output, note = self._start(clone, launch.resume_argv(action.session, action.text), cwd)
         short = launch.backgrounded(output)[0]
         try:
             self._refuse_new(row.short, short, launch.backgrounded(note)[1] or launch.backgrounded(output)[1])

@@ -109,7 +109,8 @@ class Shown:
         previous = status.get(self._state)
         held = found.crewed or [found.feature]
         broken = {i.ref: i for f in held for i in queue.policy_items(f, good.local.clones, good.broken)}
-        waiting = queue.ranked([*broken.values(), *found.waiting])
+        untrusted = queue.trust_items(self._state.keyed(queue.UNTRUSTED), good.local.clones)
+        waiting = queue.ranked([*broken.values(), *untrusted, *found.waiting])
         at = iso(int(good.at * 1000))
         shown = status.snapshot(at, self._team, found.facts, waiting, read.sessions, found.me is None, idle, *slots)
         self._kept = {LIMITED: limit, FLOOR: self._lines.floor()}

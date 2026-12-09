@@ -44,6 +44,8 @@ POLICY = "policy"
 # Below every story's item, so a policy the person puts off never holds back work already in flight.
 POLICY_RANK = 5
 POLICY_LINE = "its stories do not start until it is fixed"
+TRUST = "trust"
+UNTRUSTED = "untrusted:"
 # Below everything, so a sign-off the person held with a bare Not yet never hides the items under it.
 WORDS_RANK = POLICY_RANK + 1
 
@@ -72,6 +74,19 @@ def policy_items(feature: Feature | None, clones: Mapping[str, Path], broken: Ma
         Item(POLICY, POLICY_RANK, label, f"clone {label}", "", 0, [broken[clones[label]], POLICY_LINE], [])
         for label in named
     ]
+
+
+# A clone Claude Code refused to start a hand in; only the person accepts its trust, outside deckhand.
+def trust_items(rows: Mapping[str, dict], clones: Mapping[str, Path]) -> list[Item]:
+    labels = {path: label for label, path in clones.items()}
+    found = []
+    for key in sorted(rows):
+        folder = Path(key.removeprefix(UNTRUSTED))
+        if folder not in labels:
+            continue
+        lines = [f"Claude Code does not trust {folder} yet", f"open claude in {folder} once and accept"]
+        found.append(Item(TRUST, POLICY_RANK, labels[folder], f"clone {labels[folder]}", "", 0, lines, []))
+    return found
 
 
 def story_item(kind: str, rank: int, story: dict, at: str, lines: list[str], next: list[str], head: str = "") -> Item:

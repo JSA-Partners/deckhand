@@ -640,7 +640,7 @@ def test_a_relaunch_after_progress_that_fails_is_retried(clone: Path, rows: Loca
     stopped_after_one_restart(loop)
     loop.store.put_record("s1", Record("note", "s1", "v1", HAND, {}))
     loop.world.fail.add(("claude", "--bg"))
-    assert loop.tick() == ["ACME-1: claude --bg failed: error: one; fatal: two"]
+    assert loop.tick() == ["ACME-1 starting, retrying"]
     loop.world.fail.clear()
     launched = loop.world.launches()
     assert loop.tick() == [None] and loop.world.launches() == launched + 1
@@ -720,7 +720,7 @@ def test_a_failed_resume_delivers_nothing_writes_nothing_and_counts_nothing(rows
     wanted(rows, held)
     start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
     line = acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(a_resume(held, start, restart=True))
-    assert line == "ACME-1: claude --bg failed: fatal: unable to access origin"
+    assert line == "ACME-1 starting, retrying"
     assert rows.pending()[0].delivered is None and kinds(db) == [] and rows.hands()[NAME].restarts == 0
 
 
@@ -1133,3 +1133,60 @@ def test_retire_merge_marks_the_record_once_linear_finishes_the_story(rows: Loca
     executor.run(RetireMerge("retire:ACME-1", "s1", "ACME-1"))
     assert [r.data.get("retired") for r in store.records("s1") if r.kind == "merged"] == [True]
     assert executor.run(RetireMerge("retire:ACME-1", "missing", "ACME-9")) is None
+
+
+NOT_TRUSTED = "Error: Workspace not trusted. Run claude in this folder and accept the trust dialog.\n"
+
+
+class Untrusted(Shell):
+    def __init__(self, *rows: dict, trusted: bool = False) -> None:
+        super().__init__(*rows)
+        self.trusted = trusted
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:2] == ["claude", "--bg"] and not self.trusted:
+            self.calls.append((argv, cwd))
+            return subprocess.CompletedProcess(argv, 1, "", NOT_TRUSTED)
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_a_failed_launch_says_starting_retrying_and_no_claude_text(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    heard = acts(rows, db, Shell(fail=(("claude", "--bg"),)), store).run(a_launch(store, clone))
+    assert heard == "ACME-1 starting, retrying" and "claude" not in heard
+
+
+def test_a_failed_spike_launch_names_the_spike(clone: Path, rows: LocalState, db: Path):
+    heard = acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(spike(clone))
+    assert heard == "the k1 spike starting, retrying"
+
+
+def test_a_failed_resume_says_starting_retrying(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
+    assert acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(a_resume(held)) == "ACME-1 starting, retrying"
+
+
+def test_an_untrusted_clone_writes_its_row_and_a_launch_that_lands_there_drops_it(
+    clone: Path, rows: LocalState, db: Path
+):
+    shell = Untrusted()
+    assert acts(rows, db, shell).run(spike(clone)) == "the k1 spike starting, retrying"
+    assert list(rows.keyed(queue.UNTRUSTED)) == [f"{queue.UNTRUSTED}{clone}"]
+    shell.trusted = True
+    assert acts(rows, db, shell).run(spike(clone)) is None
+    assert rows.keyed(queue.UNTRUSTED) == {}
+
+
+def test_the_trust_item_clears_when_a_resume_in_that_clone_lands(rows: LocalState, db: Path, held: Path, clone: Path):
+    wanted(rows, held)
+    shell = Untrusted(STOPPED)
+    assert acts(rows, db, shell).run(a_resume(held)) == "ACME-1 starting, retrying"
+    assert list(rows.keyed(queue.UNTRUSTED)) == [f"{queue.UNTRUSTED}{clone}"]
+    shell.trusted = True
+    assert acts(rows, db, shell).run(a_resume(held)) is None
+    assert rows.keyed(queue.UNTRUSTED) == {}
+
+
+def test_a_launch_failing_for_another_reason_writes_no_trust_row(clone: Path, rows: LocalState, db: Path):
+    acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(spike(clone))
+    assert rows.keyed(queue.UNTRUSTED) == {}

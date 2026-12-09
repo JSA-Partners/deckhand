@@ -25,6 +25,7 @@ from deckhand.retry import RETRY_AFTER, wait
 START, STOP, REMOVE, FINISHED_STOP = "start", "Stop", "Remove", "Stop:finished"
 SAID = "said"
 LAUNCH = f"{START}:Launch"
+START_RETRY = "{} starting, retrying"
 # A failed mirror clears when it lands, or when a good Linear read no longer has it due.
 # A flush backs off per issue inside the store.
 MIRRORS = (Attach.__name__, PutDocument.__name__, MarkApproved.__name__)
@@ -62,6 +63,7 @@ class Stories:
     mine: frozenset[str]
     wanted: frozenset[str]
     owing: frozenset[str] = frozenset()
+    spikes_done: frozenset[str] = frozenset()
 
 
 def _key(action: Action) -> tuple[str, str, str]:
@@ -210,6 +212,8 @@ def _settled(kind: str, name: str, stories: Stories, short: str = "") -> bool:
         return fleet.hand_name(short) not in stories.finished
     # A finished story that still owes its after-merge chores keeps its hand's launch failure.
     ended = name in stories.finished and name not in stories.owing
+    if name.startswith(fleet.SPIKE) and kind.startswith(START):
+        return name in stories.spikes_done
     if kind == LAUNCH:
         return name.startswith(fleet.HAND) and (ended or name not in stories.mine)
     if kind.startswith(START):
