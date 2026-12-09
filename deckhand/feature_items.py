@@ -51,11 +51,12 @@ def items(
     if role == crew.CREWS:
         return _decisions(feature, at) + [i for i in planned if i.lines[0] in (queue.READY, queue.REAPPROVE)]
     cap = _cap(feature) if features.replanning(feature) else []
-    found = _findings(feature) + cap + planned + _gap_prompts(feature, read)
+    prompts = _gap_prompts(feature, read)
+    found = _findings(feature) + cap + planned + prompts
     if features.phase(feature) is Phase.BUILDING:
         return found
     restarts, failures = counts
-    return found + _spikes(store, feature, read, restarts, failures, idle, quiet, now)
+    return found + _spikes(store, feature, read, restarts, failures, idle, quiet, now, {i.ref for i in prompts})
 
 
 def _gap_prompts(feature: Feature, read: fleet.Fleet) -> list[queue.Item]:
@@ -71,7 +72,9 @@ def spike_prompts(feature: Feature, read: fleet.Fleet, gaps: Mapping[str, list[d
     found = []
     for key, session in sorted(fleet.spikes(read.sessions).items()):
         if key in asked and _prompting(session, gaps.get(key, [])):
-            wait = session.waiting_for if session.waiting_for not in (None, "permission") else "a permission prompt"
+            wait = session.waiting_for
+            if wait in (None, "permission", fleet.PERMISSION):
+                wait = "a permission prompt"
             lines = [f"{session.name} waits on {wait}", f"claude attach {session.id}"]
             ask = [f"decide context {queue.PROMPT} {session.id}"]
             at = session.since or session.started_at
@@ -87,7 +90,8 @@ def _prompting(session: fleet.Session, held: list[dict]) -> bool:
     if session.state != "blocked" or not held or held[-1].get("event") != "PermissionRequest":
         return False
     since = session.since or session.started_at
-    return bool(since) and datetime.fromisoformat(held[-1].get("at", "")) >= datetime.fromisoformat(since)
+    at = held[-1].get("at")
+    return bool(since and at) and datetime.fromisoformat(at) >= datetime.fromisoformat(since)
 
 
 def _decisions(feature: Feature, at: str) -> list[queue.Item]:
@@ -166,6 +170,7 @@ def _spikes(
     idle: frozenset[str],
     quiet: frozenset[str],
     now: datetime | None,
+    prompted: set[str],
 ) -> list[queue.Item]:
     if feature.stories and features.phase(feature) is not Phase.PLANNING:
         return []
@@ -191,7 +196,7 @@ def _spikes(
         next, at = [f"claude attach {session.id}"], session.since or session.started_at
         if key not in asked:
             continue
-        if fleet.alive(session) and session.waiting_for:
+        if key in prompted:
             continue
         if key in answered or key in held or key in quiet or restarts.get(key) == 0:
             continue

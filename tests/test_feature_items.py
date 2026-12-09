@@ -9,7 +9,7 @@ from deckhand.store.fake import FakeStore
 from tests.test_clock import started
 from tests.test_crew import BEA, CY, joined, owned
 from tests.test_feature_approval import expect, load, mapped, reviewed, setup
-from tests.test_queue import ME, QUESTION, Clock, alpha, asked, asked_spike, hand, kinds, waiting
+from tests.test_queue import ME, QUESTION, Clock, alpha, asked, asked_spike, hand, kinds, spiked, waiting
 from tests.test_step_build import state
 
 UNDECIDED = "ACME-2: decision item Send receipts by email is not decided"
@@ -128,7 +128,10 @@ def blocked_spike(state: Path, building: bool, waiting_for: str | None, gaps: li
 def test_a_spike_blocked_on_a_prompt_is_needs_you_after_the_story_map_exists(state: Path):
     key, found = blocked_spike(state, False, "permission")
     [item] = [i for i in found if i.kind == queue.PROMPT]
-    assert item.ref == key and item.lines[-1] == "claude attach id-s"
+    assert item.ref == key and item.lines == [
+        f"{fleet.spike_name(key)} waits on a permission prompt",
+        "claude attach id-s",
+    ]
 
 
 def test_a_spike_prompt_shows_while_the_feature_builds(state: Path):
@@ -146,3 +149,25 @@ def test_a_gap_older_than_the_spikes_turn_is_no_prompt(state: Path):
     gap = {"event": "PermissionRequest", "tool": "Bash", "command": "ls", "reason": "", "at": iso(SINCE - 60000)}
     _, found = blocked_spike(state, False, None, [gap])
     assert [i for i in found if i.kind == queue.PROMPT] == []
+
+
+def test_a_gap_entry_without_a_time_is_no_prompt(state: Path):
+    gap = {"event": "PermissionRequest", "tool": "Bash", "command": "ls", "reason": ""}
+    _, found = blocked_spike(state, False, None, [gap])
+    assert [i for i in found if i.kind == queue.PROMPT] == []
+
+
+def test_a_prompting_spike_is_never_also_stalled(state: Path):
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+
+    gap = {"event": "PermissionRequest", "tool": "Bash", "command": "ls", "reason": "", "at": iso(SINCE + 1000)}
+    store, _, key = spiked(state)
+    feature = features.open_feature(store, "ACME")
+    with LocalState(default_path()) as rows:
+        rows.put(f"spike-gap:{key}", [gap])
+    session = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(SINCE), "blocked", "waiting", None)
+    found = feature_items.items(
+        store, "ACME", feature, Fleet([session]), ({key: 1}, {}), frozenset({key}), frozenset(), crew.PLANS
+    )
+    assert [i.kind for i in found if i.ref == key] == [queue.PROMPT]
