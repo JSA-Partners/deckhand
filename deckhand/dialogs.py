@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from deckhand import asks, chores, clock, close, crew, deadline, queue, review, signoff, stalls, tiers, timebox
+from deckhand.questions import MARK
 
 ITEM = "decision-item"
 
@@ -25,6 +26,41 @@ KINDS = (
     close.KIND,
     close.OFFER,
 )
+
+HEADERS = {
+    ITEM: "Decision",
+    "lean": "Lean proof",
+    "feature-approval": "Approve",
+    "finding": "Finding",
+    review.CAP_DECISION: "Review cap",
+    signoff.KIND: "Sign off",
+    signoff.SECOND: "2nd sign-off",
+    signoff.IN_TUICR: "tuicr",
+    chores.AFTER: "After merge",
+    asks.ANSWER: "Question",
+    asks.EDIT: "Config edit",
+    stalls.STALLED: "Stalled",
+    queue.PROMPT: "Prompt",
+    crew.JOIN: "Join",
+    clock.BUDGET: "Budget",
+    deadline.KIND: "Deadline",
+    timebox.KIND: "Time box",
+    close.KIND: "Close",
+    close.OFFER: "New check",
+}
+
+SHOWN = {
+    "finding": {"Fix it": review.ACCEPT, "Leave it": review.DECLINE},
+    "lean": {"Prove in Lean": tiers.LEAN_ANSWER},
+    chores.AFTER: {"Make a story": chores.MAKE_STORY},
+    close.OFFER: {"Make a story": chores.MAKE_STORY},
+}
+
+
+def recorded(kind: str, label: str) -> str:
+    plain = label.removesuffix(MARK)
+    return SHOWN.get(kind, {}).get(plain, plain)
+
 
 PIN_OPTIONS = (ITEM, "finding", asks.ANSWER, signoff.KIND, deadline.KIND)
 CUSTOMER_OPTIONS = ["Discuss first", "Later"]

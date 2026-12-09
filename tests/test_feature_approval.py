@@ -370,9 +370,11 @@ def test_feature_approval_through_the_dialog_reaches_building(state: Path, capsy
     step.context(["feature-approval", P1, *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
+    answers.bind(f"toolu_{shown['nonce']}", shown["nonce"], state)
     answers.record(
         {
             "session_id": "sess",
+            "tool_use_id": f"toolu_{shown['nonce']}",
             "tool_response": {
                 "questions": [asked],
                 "answers": {asked["question"]: "Approve"},

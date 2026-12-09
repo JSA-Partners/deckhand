@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -96,9 +95,12 @@ def released(store: FakeStore) -> FakeStore:
 
 
 def record_answer(state: Path, asked: dict, answer: str) -> None:
+    nonce = decisions.asked(asked["question"], state)[0].nonce
+    answers.bind(f"toolu_{nonce}", nonce, state)
     answers.record(
         {
             "session_id": "sess",
+            "tool_use_id": f"toolu_{nonce}",
             "tool_response": {
                 "questions": [asked],
                 "answers": {asked["question"]: answer},
@@ -119,10 +121,12 @@ def test_pending_question_round_trips_through_context_and_apply(state: Path, cap
     shown = json.loads(capsys.readouterr().out)
     nonce = shown["nonce"]
     asked = shown["tool_input"]["questions"][0]
-    assert asked["header"] == f"dh {nonce}"
+    assert asked["header"] == "Approve"
+    answers.bind(f"toolu_{nonce}", nonce, state)
     answers.record(
         {
             "session_id": "sess",
+            "tool_use_id": f"toolu_{nonce}",
             "tool_response": {
                 "questions": [asked],
                 "answers": {asked["question"]: "Approve"},
@@ -181,7 +185,7 @@ def ask_item(store: FakeStore, capsys, answer: str, state: Path) -> None:
     Decide(store).context(["decision-item", "Greeting wording", "--story", "ACME-1", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
-    assert asked["question"].startswith("Greeting wording: 'Bonjour'? [")
+    assert asked["question"] == "Greeting wording: 'Bonjour'?"
     assert [o["label"] for o in asked["options"]] == ["Yes", "Change"]
     record_answer(state, asked, answer)
     Decide(store).apply([shown["nonce"], *TEAM])
@@ -379,7 +383,7 @@ def test_a_stalled_item_asks_through_decide(state: Path, capsys: pytest.CaptureF
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
     text = "ACME-1: its hand has written nothing since it last started. Restart it?"
-    assert asked["question"].startswith(text + " [")
+    assert asked["question"] == text
     assert [o["label"] for o in asked["options"]] == ["Restart", "Leave it stopped"]
     record_answer(state, asked, "Leave it stopped")
     Decide(store).apply([shown["nonce"], *TEAM])
@@ -841,7 +845,7 @@ def test_join_is_recorded_once_on_the_anchor_for_the_viewer(state: Path, capsys)
         ("Join", "you start its unassigned stories in build order"),
         ("Not now", "ask again when the plan changes"),
     ]
-    assert re.fullmatch(r"Join Alpha \(stories ACME-1 Orders, ACME-2 Receipts\)\? \[[0-9a-f]{12}\]", asked["question"])
+    assert asked["question"] == "Join Alpha (stories ACME-1 Orders, ACME-2 Receipts)?"
     record_answer(state, asked, "Join")
     store.writes.clear()
     with pytest.raises(Refusal, match=f"^this answer joins Alpha for {BEA}; only {BEA} records it$"):
@@ -921,7 +925,7 @@ def test_the_budget_answer_sets_two_weeks_and_the_target_date(state: Path, capsy
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
     assert [o["label"] for o in asked["options"]] == ["One week", "Two weeks"]
-    assert asked["question"].startswith("Set the budget of Alpha? [")
+    assert asked["question"] == "Set the budget of Alpha?"
     record_answer(state, asked, "Two weeks")
     store.writes.clear()
     Decide(store).apply([shown["nonce"], *TEAM])
@@ -1372,7 +1376,7 @@ def test_another_box_moves_the_end(state: Path, capsys):
         "the spike runs for one more box",
         "the spike stops; a fact resting on it reads unverified",
     ]
-    assert asked["question"].startswith("This spike ran past its box: spike k1? [")
+    assert asked["question"] == "This spike ran past its box: spike k1?"
     record_answer(state, asked, "Another box")
     store.writes.clear()
     Decide(store).apply([shown["nonce"], *TEAM])

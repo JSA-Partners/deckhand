@@ -131,10 +131,9 @@ def answer(state: Path, step: Decide, capsys: pytest.CaptureFixture[str], args: 
     step.context([*args, *TEAM, "--json"])
     asked = json.loads(capsys.readouterr().out)
     question = asked["tool_input"]["questions"][0]
-    answers.record(
-        {"session_id": "sess", "tool_response": {"questions": [question], "answers": {question["question"]: choice}}},
-        state,
-    )
+    answers.bind(f"toolu_{asked['nonce']}", asked["nonce"], state)
+    picked = {"questions": [question], "answers": {question["question"]: choice}}
+    answers.record({"session_id": "sess", "tool_use_id": f"toolu_{asked['nonce']}", "tool_response": picked}, state)
     step.apply([asked["nonce"], *TEAM])
     return question
 

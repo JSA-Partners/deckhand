@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, chores, decisions, dialogs, review, signoff
+from deckhand import answers, chores, decisions, dialogs, review, signoff, tiers
 from deckhand.features import FEATURE_LABEL
 from deckhand.questions import as_tool_input
 from deckhand.step import Refusal
@@ -33,8 +32,13 @@ def ask(tmp_path: Path, kind: str = "feature-approval", stories: list[str] | Non
 
 def answered(tmp_path: Path, question, answer: str, session: str = "sess", **changes) -> None:
     shown = {**as_tool_input(question)["questions"][0], **changes}
+    answers.bind(f"toolu_{question.nonce}", question.nonce, tmp_path)
     answers.record(
-        {"session_id": session, "tool_response": {"questions": [shown], "answers": {question.text: answer}}},
+        {
+            "session_id": session,
+            "tool_use_id": f"toolu_{question.nonce}",
+            "tool_response": {"questions": [shown], "answers": {question.text: answer}},
+        },
         tmp_path,
     )
 
@@ -204,19 +208,16 @@ def edit_pending(tmp_path: Path, nonce: str, **changes) -> decisions.Pending:
 
 
 @pytest.mark.parametrize(
-    "changes",
+    ("kind", "answer", "changes"),
     [
-        {"stories": ["s1", "s2"]},
-        {"version": "v2"},
-        {"subject": "Other"},
-        {"detail": "Other item"},
-        {"label": "Other"},
-        {"story_labels": ["ACME-9 Other"]},
+        ("feature-approval", "Approve", {"detail": "Other item"}),
+        ("feature-approval", "Approve", {"label": "Other"}),
+        ("crew-join", "Join", {"story_labels": ["ACME-9 Other"]}),
     ],
 )
-def test_pending_edited_after_the_answer_is_refused(tmp_path: Path, changes: dict):
-    question, _ = ask(tmp_path)
-    answered(tmp_path, question, "Approve")
+def test_pending_edited_after_the_answer_is_refused(tmp_path: Path, kind: str, answer: str, changes: dict):
+    question, _ = ask(tmp_path, kind)
+    answered(tmp_path, question, answer)
     pending = edit_pending(tmp_path, question.nonce, **changes)
     store = store_with("s1", "s2")
     with pytest.raises(Refusal, match="differs from the question the person saw"):
@@ -227,36 +228,28 @@ def test_pending_edited_after_the_answer_is_refused(tmp_path: Path, changes: dic
 def test_the_approval_question_leaves_the_stories_to_its_story_map():
     shown = decisions.Pin("p1", "v1", ["u1"], label="Alpha", story_labels=["ACME-1 Orders"], screens="6. story map")
     question = decisions.make_question("feature-approval", shown)
-    assert re.fullmatch(r"6\. story map\n\nApprove the feature Alpha\? \[[0-9a-f]{12}\]", question.text)
+    assert question.text == "6. story map\n\nApprove the feature Alpha?"
 
 
 def test_question_text_states_story_labels_not_ids():
     shown = decisions.Pin("p1", "v1", ["u1", "u2"], label="Alpha", story_labels=["ACME-1 Orders", "ACME-2 Receipts"])
     question = decisions.make_question("crew-join", shown)
-    assert re.fullmatch(r"Join Alpha \(stories ACME-1 Orders, ACME-2 Receipts\)\? \[[0-9a-f]{12}\]", question.text)
-    assert decisions.make_question("crew-join", replace(shown, version="v2")).text != question.text
+    assert question.text == "Join Alpha (stories ACME-1 Orders, ACME-2 Receipts)?"
     assert not any(id in question.text for id in ("p1", "u1", "u2"))
     assert question.text.isascii()
-    assert (
-        decisions.make_question(
-            "feature-approval", decisions.Pin("p1", "v1", ["u1", "u3"], label="Alpha", story_labels=shown.story_labels)
-        ).text
-        != question.text
-    )
 
 
-def test_question_text_shows_no_hash_but_its_check_tag():
+def test_question_text_shows_no_hash_or_check_tag():
     label = "ACME-9 Dialog check story"
     shown = decisions.Pin("s9", "v1", ["s9"], "head c2", label, [label])
-    text = decisions.make_question("sign-off", shown).text
-    assert re.fullmatch(r"Sign off ACME-9 Dialog check story: head c2\? \[[0-9a-f]{12}\]", text)
+    assert decisions.make_question("sign-off", shown).text == "Sign off ACME-9 Dialog check story: head c2?"
 
 
 def test_answer_marked_copied_refuses(tmp_path: Path):
     question, pending = ask(tmp_path, "decision-item")
     row = {
         "session_id": "s",
-        "header": question.header,
+        "nonce": question.nonce,
         "question": question.text,
         "answer": "x" * 25,
         "copied": True,
@@ -274,7 +267,7 @@ def test_answer_marked_copied_refuses(tmp_path: Path):
 def test_a_decision_item_is_asked_with_its_draft(tmp_path: Path):
     question, _ = ask(tmp_path, "decision-item")
     [asked] = as_tool_input(question)["questions"]
-    assert re.fullmatch(r"Greeting wording: 'Bonjour'\? \[[0-9a-f]{12}\]", asked["question"])
+    assert asked["question"] == "Greeting wording: 'Bonjour'?"
     assert [o["label"] for o in asked["options"]] == ["Yes", "Change"]
     assert not any("recommended" in o["label"] + o["description"] for o in asked["options"])
     assert "type" in asked["options"][1]["description"]
@@ -316,10 +309,8 @@ def ask_customer(tmp_path: Path):
 def test_a_customer_data_item_is_asked_without_a_draft(tmp_path: Path):
     question, _ = ask_customer(tmp_path)
     [asked] = as_tool_input(question)["questions"]
-    assert re.fullmatch(
-        r"Keep email addresses\? Answer in your own words; this is about customer data, so nothing is drafted"
-        r" \[[0-9a-f]{12}\]",
-        asked["question"],
+    assert asked["question"] == (
+        "Keep email addresses? Answer in your own words; this is about customer data, so nothing is drafted"
     )
     assert [o["label"] for o in asked["options"]] == ["Discuss first", "Later"]
     assert [o["description"] for o in asked["options"]] == dialogs.CUSTOMER_DESCRIPTIONS
@@ -631,3 +622,27 @@ def test_an_answer_that_replaces_a_not_yet_voids_nothing(tmp_path: Path):
     sign_at(tmp_path, store, "c1", "ann", "Not yet, rename the file")
     sign_at(tmp_path, store, "c2", "ann")
     assert voids(store) == []
+
+
+def shown_as(tmp_path: Path, question, labels: list[str]):
+    pending = edit_pending(tmp_path, question.nonce, options=labels, descriptions=[""] * len(labels))
+    options = [{"label": label, "description": ""} for label in labels]
+    return pending, options
+
+
+def test_a_marked_label_is_recorded_as_its_value(tmp_path: Path):
+    question, pending = ask_after(tmp_path)
+    pending, options = shown_as(tmp_path, question, ["Make a story (Recommended)", "Done", "Drop"])
+    answered(tmp_path, question, "Make a story (Recommended)", options=options)
+    store = store_with("s1")
+    assert decisions.check(pending, tmp_path).answer == chores.MAKE_STORY
+    assert decisions.decide(store, pending, tmp_path, "viewer-1") is True
+    [record] = store.records("s1")
+    assert record.data["answer"] == chores.MAKE_STORY and "note" not in record.data
+
+
+def test_a_shown_lean_label_is_recorded_as_its_value(tmp_path: Path):
+    question, pending = ask(tmp_path, "lean")
+    pending, options = shown_as(tmp_path, question, ["Prove in Lean", "Not needed"])
+    answered(tmp_path, question, "prove in lean", options=options)
+    assert decisions.check(pending, tmp_path).answer == tiers.LEAN_ANSWER
