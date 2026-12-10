@@ -164,3 +164,15 @@ def test_the_decisions_a_story_carries_are_named_with_its_purpose():
 
 def test_no_pull_request_leaves_no_link_line():
     assert not any(line.startswith("Pull request") for line in lines(checked(), url=""))
+
+
+def clean_round() -> Record:
+    return review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", [], "c2")
+
+
+def test_a_clean_branch_round_says_nothing_found():
+    assert "branch review: Nothing found." in lines(checked(), clean_round())
+
+
+def test_no_branch_round_says_nothing_of_findings():
+    assert not any(line.startswith("branch review") for line in lines(checked()))

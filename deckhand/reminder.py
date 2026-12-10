@@ -71,7 +71,8 @@ def _settled(records: list[Record], story: str) -> list[tuple[str, dict, str]]:
 def _digest(records: list[Record], story: str) -> list[str]:
     found = _settled(records, story)
     if not found:
-        return []
+        last = review.last(review.counted(records, f"{story}:branch")[0])
+        return [f"branch review: {screens.NOTHING}"] if last is not None and not last.data.get("findings") else []
     counts = {how: sum(f[0] == how for f in found) for how in (ACCEPTED, DECLINED, LEFT_OPEN)}
     head = f"{len(found)} settled by the agent: {counts[ACCEPTED]} accepted, {counts[DECLINED]} declined"
     head += f", {counts[LEFT_OPEN]} left open" if counts[LEFT_OPEN] else ""
