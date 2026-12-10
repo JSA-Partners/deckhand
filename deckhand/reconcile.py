@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -63,6 +63,8 @@ class Facts:
     configured: bool = True
     outbox: int = 0
     boxes: Mapping[str, dict] = field(default_factory=dict)
+    # Read only where a held change could lift, so a tick runs git for few worktrees.
+    heads: Callable[[Path], str | None] = lambda worktree: None
 
 
 @dataclass

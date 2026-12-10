@@ -92,7 +92,7 @@ def _turn_began(row: HandRow | None) -> float | None:
     return max((epoch(at) for at in (row.turn_started, row.resumed) if at), default=None) if row else None
 
 
-# A hand woken for a change that then stops at the same head had nothing to change, so sign-off is asked there again.
+# A hand woken for a change that stops cleanly at the same head, asking nothing, had nothing to change.
 def changes_ended(tick: _Tick, feature: Feature) -> list[Action]:
     found: list[Action] = []
     for story in feature.live:
@@ -110,9 +110,16 @@ def changes_ended(tick: _Tick, feature: Feature) -> list[Action]:
             if held is None or not signoff.held_for_change(held, head, records):
                 continue
             woken = [r.at for r in records if r.kind == asks.WAKE and r.at > held.at]
-            if woken and turn > epoch(min(woken)):
+            if woken and turn > epoch(min(woken)) and _stopped_clean(tick, story, records, row, head):
                 found.append(Leave(name, story["id"], (signoff.change_ended(story["id"], held, head),)))
     return found
+
+
+def _stopped_clean(tick: _Tick, story: dict, records: list[Record], row: HandRow, head: str) -> bool:
+    session = tick.alive(row.name)
+    if row.turn_failures or (session is not None and session.waiting_for):
+        return False
+    return not stalls.waiting(story, records, False) and tick.facts.heads(Path(row.cwd)) == head
 
 
 FAILURE_NUDGES = 2

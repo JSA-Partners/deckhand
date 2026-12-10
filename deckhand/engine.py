@@ -248,6 +248,7 @@ class Engine:
             asked=_asked(self._reading),
             prompted=self._state.keyed(wakes.PROMPTED),
             boxes=timebox.read(self._state),
+            heads=lambda worktree: git.known_head(worktree, self._runner),
             launching=claiming.launching(self._state),
             outbox=good.stores("app").waiting() if good is not None and good.stores is not None else 0,
         )

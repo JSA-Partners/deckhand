@@ -34,6 +34,11 @@ def test_head_reads_rev_parse() -> None:
     assert fake.calls == [(["git", "rev-parse", "HEAD"], WT, None)]
 
 
+def test_a_head_that_cannot_be_read_is_unknown() -> None:
+    assert git.known_head(WT, Fake((0, "abc123\n", ""))) == "abc123"
+    assert git.known_head(WT, Fake((128, "", "fatal: not a git repository"))) is None
+
+
 def test_dirty_reads_porcelain_status() -> None:
     fake = Fake((0, " M a.py\n", ""), (0, "", ""))
     assert git.dirty(WT, fake) is True

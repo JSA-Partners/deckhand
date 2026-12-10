@@ -1665,3 +1665,14 @@ def test_a_hand_that_fails_to_start_three_times_reaches_the_snapshot_as_needs_yo
     [item] = [i for i in rig.shown()["items"] if i["kind"] == starts.KIND]
     assert (item["ref"], item["state"]) == ("ACME-1", queue.ASKS)
     assert item["lines"][0] == "ACME-1 failed to start 3 times: Error: Invalid API key"
+
+
+def test_reconcile_reads_a_worktree_head_through_the_engines_runner(rig: Rig, monkeypatch: pytest.MonkeyPatch):
+    seen: list[Facts] = []
+    real = engine.reconcile
+    monkeypatch.setattr(engine, "reconcile", lambda facts, store: seen.append(facts) or real(facts, store))
+    shell = Shell()
+    rig.engine = Engine("ACME", rig.state, rig.fleets, rig.linear, rig.worker, rig.clock, 42, shell)
+    rig.ready()
+    assert seen[-1].heads(Path("/w/acme-1")) is None
+    assert (["git", "rev-parse", "HEAD"], Path("/w/acme-1")) in shell.calls
