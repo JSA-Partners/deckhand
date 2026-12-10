@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
-from deckhand import brief
+from deckhand import answers, brief, feature_items, features, fleet, status, timebox
+from deckhand.fleet import Fleet, Session
 from deckhand.linear.meter import clock
+from deckhand.queue import Item
 from deckhand.records import iso
+from tests.test_queue import put_off_at, spiked
 from tests.test_reading import teammate_feature
+from tests.test_status import FACTS
 
 
 @pytest.mark.parametrize(
@@ -344,3 +350,16 @@ def test_the_floor_takes_only_the_place_of_nothing_needs_you():
     assert brief.line(limited, NOW, brief.UNICODE) == f"● 1 needs you · ACME-2 · limited until {clock(until)}"
     short = held([item("A-2", "spike", None)], floor=FLOOR)
     assert brief.line(short, NOW, brief.UNICODE) == "● 1 needs you · spike A-2 · update Claude Code"
+
+
+def test_a_prompt_answered_later_gives_the_top_to_the_box_of_the_same_spike():
+    store, _, key = spiked(answers.state_dir())
+    waits = Session("id-s", fleet.spike_name(key), "sid", "/w", at(30), "blocked", "busy", fleet.PERMISSION)
+    put_off_at("id-s", iso(int((NOW - 60) * 1000)))
+    feature = features.open_feature(store, "ACME")
+    asked = feature_items.spike_prompts(feature, Fleet([waits]), {}, datetime.fromtimestamp(NOW, UTC))
+    box = Item(timebox.KIND, timebox.RANK, key, "the spike", at(5), 0, ["ran past its box"], ["decide context x"])
+    shown = status.snapshot(at(0), "ACME", FACTS, [*asked, box], [waits])
+    found = lines(brief.text(shown, NOW, brief.UNICODE))
+    assert found[0].startswith("## ● 2 need you")
+    assert found[1].startswith(f"**{timebox.KIND}** ")

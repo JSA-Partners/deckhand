@@ -311,6 +311,7 @@ def test_feature_context_tells_the_captain_how_to_propose_a_delivery_finding(cap
     target = content_hash(approval.review_text(store, load(store)))
     item = {"lens": "scope", "severity": "P2", "path": "Contract", "line": 1, "summary": "Ships late."}
     item |= {"fix": "Say when.", "evidence": "Contract", "confidence": 0.9, "changes_delivery": True}
+    item["settle"] = {"answer": "Accept", "plannable": False, "product_choice": True, "title": "Say", "reason": "r"}
     found = review.parse_findings(json.dumps([item]))
     round = review.round_record(P1, "feature", review.RoundPlan(1, scoped=False, base_hash=""), target, found)
     for story in load(store).live:
@@ -370,9 +371,11 @@ def test_feature_approval_through_the_dialog_reaches_building(state: Path, capsy
     step.context(["feature-approval", P1, *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
+    answers.bind(f"toolu_{shown['nonce']}", shown["nonce"], state)
     answers.record(
         {
             "session_id": "sess",
+            "tool_use_id": f"toolu_{shown['nonce']}",
             "tool_response": {
                 "questions": [asked],
                 "answers": {asked["question"]: "Approve"},
@@ -382,6 +385,7 @@ def test_feature_approval_through_the_dialog_reaches_building(state: Path, capsy
     )
     step.apply([shown["nonce"], *TEAM])
     assert features.phase(load(store)) is Phase.BUILDING
+    assert asked["question"] == "Approve Alpha: 2 stories in widgets?"
 
 
 def test_a_changed_draft_is_asked_again():

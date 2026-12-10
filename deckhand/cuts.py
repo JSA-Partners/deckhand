@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from deckhand import asks, claims, features, fleet, ops, settings
+from deckhand import asks, claims, clock, features, fleet, ops, settings
 from deckhand.actions import ClosePull, Stop
 from deckhand.features import Feature
 from deckhand.records import Record, epoch
@@ -88,11 +88,11 @@ def note(store: Store, team: str, feature: Feature, story: dict, cause: str, by:
 
 
 # A feature left with no Done story has nothing to release, so it leaves every read and its documents stay.
-def retire(store: Store, feature: Feature) -> None:
+def retire(store: Store, team: str, feature: Feature) -> None:
     project = store.project(feature.project["id"])
     if project is None or any(features.done(s) for s in features.viewed(store, project["id"])):
         return
-    ops.ensure_project_dates(store, project["id"], None, None)
+    clock.stop(store, team, project)
     if features.FEATURE_LABEL in project["labels"]:
         labels = sorted(set(project["labels"]) - {features.FEATURE_LABEL})
         store.set_project_labels(project["id"], labels)
@@ -103,7 +103,7 @@ def cut(store: Store, team: str, feature: Feature, cause: str, by: str, nonce: s
     for story in held:
         note(store, team, feature, story, cause, by, nonce, **why)
         drop(store, story)
-    retire(store, feature)
+    retire(store, team, feature)
     return held
 
 
@@ -125,7 +125,7 @@ def reshape(store: Store, team: str, feature: Feature, by: str, nonce: str) -> t
         note(store, team, feature, story, "reshaped", by, nonce, into=into)
         ops.ensure_record(store, story["id"], Record(RESHAPED, into, nonce, AUTHOR, {"from": project, "by": by}))
         store.set_issue_project(story["id"], into)
-    retire(store, feature)
+    retire(store, team, feature)
     return into, held
 
 

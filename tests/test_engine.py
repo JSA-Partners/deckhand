@@ -28,6 +28,7 @@ from deckhand import (
     signoff,
     spikes,
     stalls,
+    starts,
     status,
     upgrade,
     versions,
@@ -57,6 +58,8 @@ from deckhand.linear.client import LinearError, Unauthorized
 from deckhand.lines import Floor
 from deckhand.linker import Linked
 from deckhand.ops import create_id
+from deckhand.reading import Reading
+from deckhand.reconcile import Facts
 from deckhand.records import Record, iso
 from deckhand.retry import RETRY_AFTER
 from deckhand.step import Refusal
@@ -79,7 +82,7 @@ from tests.test_mirror import signed as mirror_signed
 from tests.test_queue import asked, started
 from tests.test_step_after import CHORES
 from tests.test_step_decide import record_answer
-from tests.test_step_hand import building, clone, configure, state
+from tests.test_step_hand import ME, building, clone, configure, state
 from tests.test_step_stories import setup as empty_feature
 from tests.test_upgrade import five_x_clone, installed
 from tests.test_upgrade import named as upgrade_named
@@ -988,7 +991,7 @@ def test_a_stopped_hand_of_a_reassigned_story_is_never_resumed_for_its_mail(clon
     rig.state.post("wake:s1:n1", NAME, asks.ANSWER, "Redis")
     rig.store.assign("s1", "someone-else")
     rig.ready()
-    fail_every_submitted(rig, 300, "ACME-1: claude --bg failed: busy", NAME)
+    fail_every_submitted(rig, 300, "ACME-1 starting, retrying", NAME)
     assert [a for a in rig.worker.submitted if isinstance(a, Resume)] == []
 
 
@@ -1628,3 +1631,48 @@ def test_a_restarted_engine_drops_the_floor_its_last_run_left(clone: Path):
     rig.linear.value = Linked(stores=None, reading=None, at=rig.clock(), error="network: Linear is unreachable")
     rig.step()
     assert rig.shown()["stale_since"] is not None and rig.shown()["floor"] is None
+
+
+def test_the_settled_stories_name_every_spike_hand_answered_or_stopped():
+    store = building()
+    current = features.current(store, "ACME")
+    assert current is not None
+    held = Reading("ACME", current, ME, [], {}, [], crewed=[current], answered=frozenset({"k1"}))
+    boxes = {"k2": {"stopped": True}, "k3": {"stopped": False}}
+    found = engine._stories(Facts(0.0, 0.0, fleet.Fleet([]), {}, [], held, 1, boxes=boxes))
+    assert found is not None and found.spikes_done == {fleet.spike_name("k1"), fleet.spike_name("k2")}
+
+
+def test_an_untrusted_clone_reaches_the_snapshot_and_leaves_once_its_row_is_dropped(rig: Rig, clone: Path):
+    rig.ready()
+    with LocalState(default_path()) as acted:
+        acted.put(f"{queue.UNTRUSTED}{clone}", {})
+    rig.step()
+    [item] = [i for i in rig.shown()["items"] if i["kind"] == queue.TRUST]
+    assert (item["ref"], item["lines"][0]) == ("widgets", f"Claude Code does not trust {clone} yet")
+    with LocalState(default_path()) as acted:
+        acted.drop(f"{queue.UNTRUSTED}{clone}")
+    rig.step()
+    assert queue.TRUST not in rig.kinds()
+
+
+def test_a_hand_that_fails_to_start_three_times_reaches_the_snapshot_as_needs_you(rig: Rig):
+    rig.ready()
+    with LocalState(default_path()) as acted:
+        acted.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, "/w/acme-1")
+        acted.put(f"{starts.FAILED}hand-ACME-1", {"count": 3, "line": "Error: Invalid API key", "label": "ACME-1"})
+    rig.step()
+    [item] = [i for i in rig.shown()["items"] if i["kind"] == starts.KIND]
+    assert (item["ref"], item["state"]) == ("ACME-1", queue.ASKS)
+    assert item["lines"][0] == "ACME-1 failed to start 3 times: Error: Invalid API key"
+
+
+def test_reconcile_reads_a_worktree_head_through_the_engines_runner(rig: Rig, monkeypatch: pytest.MonkeyPatch):
+    seen: list[Facts] = []
+    real = engine.reconcile
+    monkeypatch.setattr(engine, "reconcile", lambda facts, store: seen.append(facts) or real(facts, store))
+    shell = Shell()
+    rig.engine = Engine("ACME", rig.state, rig.fleets, rig.linear, rig.worker, rig.clock, 42, shell)
+    rig.ready()
+    assert seen[-1].heads(Path("/w/acme-1")) is None
+    assert (["git", "rev-parse", "HEAD"], Path("/w/acme-1")) in shell.calls

@@ -3,32 +3,35 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 from deckhand import (
     answers,
     approval,
     chores,
+    claims,
     crew,
     deadline,
     dialogs,
     drafts,
     features,
-    learning,
     ops,
     review,
     signoff,
     stalls,
     versions,
+    wording,
 )
 from deckhand.answers import Answer
-from deckhand.questions import Question, as_tool_input, build
-from deckhand.records import Record, content_hash
+from deckhand.questions import MARK, Question, as_tool_input, build, valid_nonce
+from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
 
-PENDING = "pending"
+PENDING = answers.PENDING
+# These kinds take free text as the answer itself rather than as a note beside an option.
+WORDS_ANSWER = (dialogs.ITEM, "feature-approval")
 
 
 @dataclass(frozen=True)
@@ -47,8 +50,14 @@ class Pending:
     draft: str = ""
     stage: str = ""
     repo: str = ""
-    screens: str = ""
     shown_at: str = ""
+    key: str = ""
+    name: str = ""
+    chat: list[str] = field(default_factory=list)
+    recommended: str = ""
+    reason: str = ""
+    words: str = ""
+    item: str = ""
 
 
 @dataclass(frozen=True)
@@ -62,7 +71,13 @@ class Pin:
     options: list[str] = field(default_factory=list)
     draft: str = ""
     stage: str = ""
-    screens: str = ""
+    key: str = ""
+    name: str = ""
+    chat: list[str] = field(default_factory=list)
+    recommended: str = ""
+    reason: str = ""
+    words: str = ""
+    item: str = ""
 
 
 def make_question(kind: str, pin: Pin) -> Question:
@@ -73,53 +88,45 @@ def make_question(kind: str, pin: Pin) -> Question:
     options = (pin.options or dialogs.OPTIONS.get(kind, [])) if kind in dialogs.PIN_OPTIONS else dialogs.OPTIONS[kind]
     featured = dialogs.FEATURE_DESCRIPTIONS.get(kind) if pin.stage == "feature" else None
     held = featured or dialogs.DESCRIPTIONS.get(kind)
+    if kind in dialogs.EACH:
+        held = [dialogs.EACH[kind]] * len(options)
     if kind == dialogs.ITEM and options == dialogs.CUSTOMER_OPTIONS:
         held = dialogs.CUSTOMER_DESCRIPTIONS
-    if kind == "finding" and options == dialogs.FINDING_OPTIONS:
-        held = dialogs.FINDING_DESCRIPTIONS
     by_option = dialogs.BY_OPTION.get(kind)
     descriptions = [by_option.get(o, "") for o in options] if by_option is not None else held
-    return build(kind, pin.label or pin.subject, question_text(kind, pin), options, descriptions)
+    if pin.words and kind == signoff.IN_TUICR:
+        options, descriptions = dialogs.TUICR_WORDS, dialogs.tuicr_words(pin.words)
+    elif pin.words and kind in dialogs.WORDS:
+        descriptions = _carrying(kind, options, list(descriptions or [""] * len(options)))
+    text = wording.question(kind, pin)
+    header = dialogs.HEADERS[kind]
+    return build(kind, pin.label or pin.subject, text, options, descriptions, header, pin.recommended, pin.reason)
 
 
-def question_text(kind: str, pin: Pin) -> str:
-    fields = {"kind": kind, **asdict(pin)}
-    check = content_hash(json.dumps(fields, sort_keys=True))[:12]
-    if kind == dialogs.ITEM and pin.options == dialogs.CUSTOMER_OPTIONS:
-        return f"{pin.detail}? Answer in your own words; this is about customer data, so nothing is drafted [{check}]"
-    if kind == dialogs.ITEM:
-        return f"{pin.detail}: {pin.draft}? [{check}]"
-    stage = review.cap_prefix(pin.subject).rpartition(":")[2] if kind == review.CAP_DECISION else ""
-    ask = dialogs.STAGE_CAP.get(stage, dialogs.ASKS[kind])
-    shown = " ".join(part for part in (ask, pin.label) if part)
-    if pin.detail:
-        shown += f": {pin.detail}"
-    stories = pin.story_labels or pin.stories
-    if stories and stories != [pin.label]:
-        shown += f" (stories {', '.join(stories)})"
-    asked = f"{shown.rstrip('?')}? [{check}]"
-    return f"{pin.screens}\n\n{asked}" if pin.screens else asked
+def _carrying(kind: str, options: list[str], descriptions: list[str]) -> list[str]:
+    pairs = zip(options, descriptions, strict=False)
+    return [dialogs.WORDS_SENT if o.removesuffix(MARK) == dialogs.WORDS[kind] else d for o, d in pairs]
+
+
+_PIN_FIELDS = tuple(f.name for f in fields(Pin))
+_NAMED = ("subject", "version", "stories", "options")
 
 
 def save_pending(question: Question, pin: Pin, state: Path, repo: str = "", shown_at: str = "") -> None:
     descriptions = [o["description"] for o in as_tool_input(question)["questions"][0]["options"]]
+    held = {name: getattr(pin, name) for name in _PIN_FIELDS if name not in _NAMED}
     pending = Pending(
-        question.nonce,
-        question.kind,
-        pin.subject,
-        pin.version,
-        pin.stories,
-        question.text,
-        question.options,
-        descriptions,
-        pin.detail,
-        pin.label,
-        pin.story_labels,
-        pin.draft,
-        pin.stage,
-        repo,
-        pin.screens,
-        shown_at,
+        nonce=question.nonce,
+        kind=question.kind,
+        subject=pin.subject,
+        version=pin.version,
+        stories=pin.stories,
+        question=question.text,
+        options=question.options,
+        descriptions=descriptions,
+        repo=repo,
+        shown_at=shown_at,
+        **held,
     )
     folder = state / PENDING
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -141,6 +148,38 @@ def load_pending(nonce: str, state: Path) -> Pending:
         raise Refusal(f"no pending question for {nonce}") from None
     except (ValueError, TypeError):
         raise Refusal(f"the pending question for {nonce} is unreadable") from None
+
+
+# A dismissed dialog leaves its pending file, so the newest pending question with this line is the one asked.
+def asked(question: str, state: Path) -> list[Pending]:
+    found = []
+    for path in (state / PENDING).glob("*.json"):
+        if not valid_nonce(path.stem):
+            continue
+        try:
+            pending = load_pending(path.stem, state)
+            at = path.stat().st_mtime_ns
+        except (Refusal, OSError):
+            continue
+        if pending.question == question:
+            found.append((at, pending))
+    return [pending for _, pending in sorted(found, key=lambda f: f[0], reverse=True)]
+
+
+def changed(item: dict, pending: Pending) -> str | None:
+    if item.get("question") != pending.question:
+        return "the question line"
+    options = item.get("options") or []
+    for n in range(max(len(options), len(pending.options))):
+        shown = options[n] if n < len(options) and isinstance(options[n], dict) else {}
+        if n >= len(pending.options) or shown.get("label") != pending.options[n]:
+            return f"option {n + 1} label"
+        said = pending.descriptions[n] if n < len(pending.descriptions) else ""
+        if (shown.get("description") or "") != said:
+            return f"option {n + 1} description"
+    if item.get("multiSelect") is not False:
+        return "multiSelect"
+    return None
 
 
 def _creates_record(pending: Pending, answer: str, note: str | None) -> bool:
@@ -166,9 +205,20 @@ def _saw_the_options(pending: Pending, found: Answer) -> bool:
 
 
 def in_own_words(pending: Pending, answer: str) -> bool:
-    if pending.kind not in dialogs.OWN_WORDS or not answer.strip() or answer in pending.options:
+    picked = [*pending.options, *(dialogs.recorded(pending.kind, o) for o in pending.options)]
+    if pending.kind not in dialogs.OWN_WORDS or not answer.strip() or answer in picked:
         return False
-    return not answers.only_labels(answer, [*dialogs.SIGN_OFF_LABELS, *pending.options])
+    return not answers.only_labels(answer, [*dialogs.SIGN_OFF_LABELS, *picked])
+
+
+# Typed text that names an option, as shown, without its mark or as its recorded value, is that option.
+def _as_shown(pending: Pending, answer: str) -> str:
+    said = answer.strip().casefold()
+    for option in pending.options:
+        named = (option, option.removesuffix(MARK), dialogs.recorded(pending.kind, option))
+        if said in (n.casefold() for n in named):
+            return option
+    return answer
 
 
 def check(pending: Pending, state: Path) -> Answer:
@@ -177,19 +227,8 @@ def check(pending: Pending, state: Path) -> Answer:
         raise Refusal(f"no recorded answer for {pending.nonce} in {state / answers.FILE}")
     own = pending.options != dialogs.OPTIONS.get(pending.kind)
     options = pending.options if pending.kind in dialogs.PIN_OPTIONS and own else []
-    pin = Pin(
-        pending.subject,
-        pending.version,
-        pending.stories,
-        pending.detail,
-        pending.label,
-        pending.story_labels,
-        options,
-        pending.draft,
-        pending.stage,
-        pending.screens,
-    )
-    asked = question_text(pending.kind, pin)
+    held = {name: getattr(pending, name) for name in _PIN_FIELDS if name != "options"}
+    asked = wording.question(pending.kind, Pin(**held, options=options))
     if pending.question != asked:
         raise Refusal(f"the pending question for {pending.nonce} differs from the question the person saw")
     if not _saw_the_options(pending, found):
@@ -198,13 +237,14 @@ def check(pending: Pending, state: Path) -> Answer:
         raise Refusal(f"the answer to {pending.nonce} was recorded in a hand session; ask the person again")
     if found.copied:
         raise Refusal(f"the answer for {pending.nonce} is copied from recent agent output")
-    said = found.answer.strip().casefold()
-    found = replace(found, answer=next((o for o in pending.options if o.casefold() == said), found.answer))
+    found = replace(found, answer=_as_shown(pending, found.answer))
     chosen = pending.kind in dialogs.CHOSEN and found.answer not in pending.options
     if chosen and not in_own_words(pending, found.answer):
         raise Refusal(f"the answer for {pending.nonce} is not one of {', '.join(pending.options)}")
     if found.answer in pending.descriptions:
         raise Refusal(f"the answer for {pending.nonce} is an option description, not a choice")
+    if found.answer in pending.options:
+        found = replace(found, answer=dialogs.recorded(pending.kind, found.answer))
     return found
 
 
@@ -232,6 +272,21 @@ def _void_replaced(store: Store, story: str, record: Record) -> None:
     else:
         return
     ops.ensure_record(store, story, signoff.void_record(story, held, reason, cause, "agent:signoff"))
+
+
+# A change asked in tuicr or in chat is a Not yet at the reviewed head, so sign-off waits for the hand's next one.
+def change_request(store: Store, pending: Pending, by: str, session: str, note: str) -> Record:
+    _owner_signs(store, pending, by)
+    story = pending.stories[0]
+    records = store.records(story)
+    built = versions.held(records, signoff.TUICR, story)
+    head = built.data.get("head") if built is not None and built.data.get("sha") == pending.version else None
+    version = signoff.version_at(records, story, head) if isinstance(head, str) else None
+    if version is None:
+        raise Refusal(f"the tuicr review of {pending.key or story} is no longer current; run decide context again")
+    data = {"answer": signoff.NOT_YET, "note": note, "question": pending.question, "nonce": pending.nonce, "by": by}
+    stamp = {"via": answers.role()} | claims.stamp(records)
+    return Record(signoff.KIND, story, version, f"person:{session}", data | stamp)
 
 
 def _another_signs(store: Store, pending: Pending, by: str) -> None:
@@ -268,10 +323,15 @@ def decide(
     found = check(pending, state)
     note = found.answer if in_own_words(pending, found.answer) else None
     answer = dialogs.OWN_WORDS[pending.kind] if note is not None else found.answer
-    marked: tuple[Record, dict, bool] | None = None
-    if pending.kind == "finding" and answer in learning.FINDING_OPTIONS:
-        answer, plannable = learning.base(answer)
-        marked = (*_located(store, pending), plannable)
+    # A bare option that carries chat words takes them as typed words, so typed words win.
+    if pending.words and found.answer == dialogs.WORDS.get(pending.kind):
+        if pending.kind in WORDS_ANSWER:
+            answer = pending.words
+        else:
+            note = pending.words
+    # Words sent from tuicr still finish the tuicr review, so sign-off is offered once the change ends.
+    if pending.kind == signoff.IN_TUICR and answer == signoff.SEND_WORDS:
+        answer = signoff.DONE
     if not _creates_record(pending, answer, note):
         return False
     if pending.kind == dialogs.ITEM and answer == "Yes" and pending.draft:
@@ -306,23 +366,17 @@ def decide(
     if pending.kind == signoff.KIND:
         _void_replaced(store, pending.stories[0], record)
     homes = pending.stories[:1] if pending.kind in shared.FEATURE_KINDS else pending.stories
+    group = [pending.subject]
+    if pending.kind == review.DECISION:
+        group = review.group(store.records(pending.stories[0]), pending.subject)
     for story in homes:
-        ops.ensure_record(store, story, record)
-    if marked is not None:
-        round, item, plannable = marked
-        ops.ensure_record(store, pending.stories[0], learning.mark(round, item, plannable, by, record.author))
+        for subject in group:
+            ops.ensure_record(store, story, replace(record, subject=subject))
     if pending.kind == stalls.STALLED and answer == stalls.LEAVE:
         drafts.left(store, pending.stories[0], pending.version)
     if pending.stage == "feature" and pending.kind in (review.DECISION, review.CAP_DECISION):
         _share_review(store, pending)
     return True
-
-
-def _located(store: Store, pending: Pending) -> tuple[Record, dict]:
-    found = review.locate(store.records(pending.stories[0]), pending.subject)
-    if found is None:
-        raise Refusal(f"{pending.subject} is not a finding of any review round on {pending.label}")
-    return found
 
 
 def _share_review(store: Store, pending: Pending) -> None:

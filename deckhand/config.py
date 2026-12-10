@@ -8,7 +8,7 @@ from pathlib import Path
 from deckhand.step import Refusal, read_toml
 
 FILE = "config.toml"
-KEYS = frozenset({"clones", "slot_cap", "team_key", "sandbox_write", "sandbox_read", "teams", "operator"})
+KEYS = frozenset({"clones", "slot_cap", "team_key", "sandbox_write", "sandbox_read", "teams", "operator", "source"})
 OPERATOR = re.compile(r"[a-z][a-z0-9-]{0,31}")
 
 
@@ -42,6 +42,7 @@ class LocalConfig:
     sandbox_read: list[str] = field(default_factory=list)
     teams: dict[str, str] = field(default_factory=dict)
     operator: str = ""
+    source: Path | None = None
 
     @classmethod
     def load(cls, path: Path) -> LocalConfig:
@@ -80,6 +81,9 @@ class LocalConfig:
         operator = table.get("operator", "")
         if not isinstance(operator, str) or (operator and not OPERATOR.fullmatch(operator)):
             raise Refusal(f"{path}: operator must be a lowercase slug of at most 32 characters")
+        source = table.get("source")
+        if source is not None and (not isinstance(source, str) or not source.strip()):
+            raise Refusal(f"{path}: source must be a path string")
         return cls(
             clones={label: Path(clone).expanduser() for label, clone in clones.items()},
             slot_cap=slot_cap,
@@ -88,4 +92,5 @@ class LocalConfig:
             sandbox_read=sandbox_read,
             teams=teams,
             operator=operator,
+            source=Path(source).expanduser() if source else None,
         )

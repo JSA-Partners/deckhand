@@ -25,6 +25,7 @@ def project(node: dict[str, Any]) -> dict[str, Any]:
         "id": node["id"],
         "name": node["name"],
         "description": node["description"],
+        "url": node["url"],
         "lead": node["lead"]["id"] if node["lead"] else None,
         "lead_name": node["lead"]["name"] if node["lead"] else None,
         "start_date": node["startDate"],

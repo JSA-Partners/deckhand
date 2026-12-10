@@ -156,6 +156,40 @@ def test_expected_drafts_read_the_stub_objects():
     assert versions.drafts(records) == {"Greeting": "Bonjour"}
 
 
+def test_an_item_reads_its_ask_name_and_why_or_falls_back_to_its_text():
+    height = {
+        "item": "Height range",
+        "draft": "-10 m to 9000 m",
+        "ask": "Accept heights?",
+        "name": "Heights",
+        "why": "W",
+    }
+    stub = {"decisions": [height, {"item": "Greeting", "draft": "Bonjour"}, "stray"]}
+    records = [Record("stub", "k", "1", versions.MAP_AUTHOR, stub)]
+    assert versions.item_text(records, "Height range") == versions.ItemText("Accept heights?", "Heights", "W")
+    assert versions.item_text(records, "Greeting") == versions.ItemText("Greeting", "Greeting", "")
+    assert versions.item_text([], "Gone") == versions.ItemText("Gone", "Gone", "")
+
+
+def test_an_approval_stays_current_when_an_items_ask_name_or_why_is_added_or_reworded():
+    from tests.test_feature_approval import approve_everything, decided, load
+    from tests.test_feature_approval import setup as approvable
+
+    store = approvable()
+    old = {"unknowns": [], "new_here": [], "decisions": [{"item": "Greeting", "draft": "Bonjour"}], "after_merge": []}
+    store.put_record("s1", Record("stub", "s1", "1", versions.MAP_AUTHOR, old))
+    decided(store, "decision-item", "Greeting", "Bonjour", ["s1"])
+    approve_everything(store)
+    feature = load(store)
+    assert feature.approval is not None and versions.current(store, feature, feature.approval)
+    for said in ({"ask": "Greet in French?", "name": "Greeting", "why": "Lyon."}, {"ask": "Say Bonjour?"}):
+        item = {"item": "Greeting", "draft": "Bonjour"} | said
+        store.put_record("s1", Record("stub", "s1", "1", versions.MAP_AUTHOR, old | {"decisions": [item]}))
+        feature = load(store)
+        assert feature.approval is not None and versions.current(store, feature, feature.approval)
+        assert versions.CHANGED not in versions.approved(store, feature)
+
+
 def test_the_same_map_saved_again_keeps_the_lean_decision():
     store = setup()
     tiered(store, "multi_step", "a -> b")

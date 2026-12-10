@@ -2,16 +2,21 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from deckhand.questions import HEADER_PREFIX, valid_nonce
+from deckhand.questions import valid_nonce
 from deckhand.step import Refusal
 
 FILE = "answers.jsonl"
+ASKED = "asked"
+PENDING = "pending"
+TOOL_USE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+UNBOUND = "deckhand: hook answer found no deckhand binding for tool_use_id {}, so the answer is not recorded"
 
 
 def state_dir() -> Path:
@@ -74,26 +79,91 @@ def role() -> str:
     return os.environ.get("DECKHAND_ROLE") or "plain"
 
 
+def _private_folder(folder: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    folder.chmod(0o700)
+
+
+def valid_tool_use_id(tool_use_id: object) -> bool:
+    return isinstance(tool_use_id, str) and TOOL_USE_ID.fullmatch(tool_use_id) is not None
+
+
+def bind(tool_use_id: str, nonce: str, state: Path) -> None:
+    check_nonce(nonce)
+    if not valid_tool_use_id(tool_use_id):
+        raise Refusal(f"{tool_use_id!r} is not a tool_use_id deckhand can keep as a file name")
+    if nonce in bindings(tool_use_id, state):
+        return
+    _private_folder(state)
+    _private_folder(state / ASKED)
+    fd = os.open(state / ASKED / tool_use_id, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        handle.write(nonce + "\n")
+
+
+def bindings(tool_use_id: object, state: Path) -> list[str]:
+    if not valid_tool_use_id(tool_use_id):
+        return []
+    try:
+        text = (state / ASKED / str(tool_use_id)).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return [line for line in text.splitlines() if valid_nonce(line)]
+
+
+def bound(tool_use_id: str, state: Path) -> str | None:
+    return next(iter(bindings(tool_use_id, state)), None)
+
+
+def _pending_question(path: Path) -> str | None:
+    try:
+        question = json.loads(path.read_text(encoding="utf-8")).get("question")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return question if isinstance(question, str) else None
+
+
+def _pending_questions(state: Path) -> set[str]:
+    try:
+        paths = list((state / PENDING).glob("*.json"))
+    except OSError:
+        return set()
+    return {q for q in map(_pending_question, paths) if q is not None}
+
+
+# A tool call may ask several dialogs at once; each binds its own nonce, and a question line is unique within one call.
+def _nonces_by_question(tool_use_id: object, state: Path) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for nonce in bindings(tool_use_id, state):
+        question = _pending_question(state / PENDING / f"{nonce}.json")
+        if question is not None:
+            found.setdefault(question, nonce)
+    return found
+
+
 def record(hook_input: dict, state: Path) -> None:
     response = hook_input.get("tool_response") or {}
     given = response.get("answers") or {}
+    tool_use_id = hook_input.get("tool_use_id", "")
+    nonces = _nonces_by_question(tool_use_id, state)
     rows = []
+    unbound = False
     for item in response.get("questions") or []:
-        header = item.get("header", "")
-        if not header.startswith(HEADER_PREFIX):
-            continue
-        if not valid_nonce(header[len(HEADER_PREFIX) :]):
-            print("deckhand: hook answer ignored a deckhand header with a malformed nonce", file=sys.stderr)
-            continue
         question = item.get("question", "")
         if question not in given:
+            continue
+        nonce = nonces.get(question)
+        if nonce is None:
+            unbound = unbound or question in _pending_questions(state)
             continue
         rows.append(
             {
                 "at": time.time(),
                 "session_id": hook_input.get("session_id", ""),
-                "tool_use_id": hook_input.get("tool_use_id", ""),
-                "header": header,
+                "tool_use_id": tool_use_id,
+                "nonce": nonce,
+                "header": item.get("header", ""),
                 "question": question,
                 "answer": given[question],
                 "copied": _is_copied(item, str(given[question]), hook_input),
@@ -104,10 +174,11 @@ def record(hook_input: dict, state: Path) -> None:
                 "role": role(),
             }
         )
+    if unbound:
+        print(UNBOUND.format(tool_use_id if valid_tool_use_id(tool_use_id) else "(none)"), file=sys.stderr)
     if not rows:
         return
-    state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    state.chmod(0o700)
+    _private_folder(state)
     fd = os.open(state / FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(fd, "a", encoding="utf-8") as handle:
         os.fchmod(handle.fileno(), 0o600)
@@ -136,7 +207,7 @@ def find(nonce: str, question: str, state: Path) -> Answer | None:
             row = json.loads(line)
         except ValueError:
             continue
-        if row.get("header") == f"{HEADER_PREFIX}{nonce}":
+        if row.get("nonce") == nonce:
             if row.get("question") != question:
                 raise Refusal(f"the recorded question for {nonce} differs from the one asked")
             return Answer(

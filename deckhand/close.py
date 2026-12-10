@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from deckhand import chores, clock, crew, cuts, features, ops, review, settings
+from deckhand import chores, clock, crew, cuts, features, ops, review, settings, signoff
 from deckhand.features import Feature, Phase
 from deckhand.records import Record, epoch
 from deckhand.step import Refusal
@@ -23,15 +23,12 @@ PURPOSE = "close-report"
 TITLE = "Close report"
 DONE, LATER = "Done", "Later"
 OPTIONS = [DONE, LATER]
-DESCRIPTIONS = ["the report is read", "nothing is recorded; you are asked again"]
-ASK = "Read the close report of"
+DESCRIPTIONS = ["the report is read", signoff.AGAIN]
 MAKE, NOT_NOW = chores.MAKE_STORY, "Not now"
-OFFER_OPTIONS = [MAKE, NOT_NOW]
 OFFER_DESCRIPTIONS = [
-    "a parked feature makes it a lint rule, else a type, else a test, else a planning question, else a lens",
+    "the check becomes its own parked feature, planned later as a lint rule, type, test, question or lens",
     "nothing changes; it is offered again when the class returns",
 ]
-OFFER_ASK = "Seen in two features; make it a check:"
 CHECKS = "a lint rule, else a type, else a test, else a planning question, else a lens"
 RANK = 3
 
@@ -197,7 +194,7 @@ def report(store: Store, team: str, feature: Feature, team_records: Iterable[Rec
 # A stale read can send the close again, so a feature already closed is left as it is.
 def write(store: Store, team: str, feature: Feature, now: datetime) -> None:
     if not any(features.done(s) for s in feature.live):
-        cuts.retire(store, feature)
+        cuts.retire(store, team, feature)
         return
     home, project = settings.issue_id(team), feature.project["id"]
     held = store.records(home)
@@ -315,7 +312,8 @@ def pin(team_records: Iterable[Record], team: str, feature: Feature, me: str) ->
         raise Refusal(f"{features.describe(feature.project)} has no close report yet")
     if me not in held.data.get("crew", []):
         raise Refusal(f"only the crew of {name} reads its close report")
-    return Pin(subject(project, me), held.version, [settings.issue_id(team)], "", name, [name])
+    chat = [f"report: {held.data['url']}"] if held.data.get("url") else []
+    return Pin(subject(project, me), held.version, [settings.issue_id(team)], "", name, [name], key=name, chat=chat)
 
 
 def offer_pin(team_records: Iterable[Record], team: str, found: str) -> Pin:
@@ -324,7 +322,15 @@ def offer_pin(team_records: Iterable[Record], team: str, found: str) -> Pin:
     records = list(team_records)
     project = newest(records, found)
     names = ", ".join(str(r.data.get("name", "")) for r in _showing(records, found))
-    return Pin(found, project, [settings.issue_id(team)], f"seen in {names}", found, [found])
+    return Pin(
+        found,
+        project,
+        [settings.issue_id(team)],
+        label=found,
+        story_labels=[found],
+        name=found,
+        chat=[f"{found}, seen in {names}"],
+    )
 
 
 def make_check(store: Store, team: str, found: str, team_records: Iterable[Record]) -> str:

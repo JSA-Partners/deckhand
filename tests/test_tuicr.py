@@ -334,3 +334,8 @@ def test_detached_head_is_refused(story: tuple[Path, Path]) -> None:
     sh("git", "checkout", "-q", "--detach", cwd=work)
     with pytest.raises(Refusal, match="detached"):
         tuicr.review_commit(work, "main", hunks)
+
+
+def test_a_comment_line_names_its_place_when_it_has_one():
+    assert tuicr.comment_line({"location": "src/a.py:1", "content": "Rename this."}) == "src/a.py:1: Rename this."
+    assert tuicr.comment_line({"content": "Use a matrix job"}) == "Use a matrix job"

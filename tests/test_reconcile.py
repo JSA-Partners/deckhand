@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +28,7 @@ from deckhand import (
     reassign,
     review_gaps,
     settings,
+    signoff,
     spikes,
     stalls,
     wakes,
@@ -1960,3 +1962,89 @@ def test_a_story_with_no_hand_row_gets_no_approval_post(clone: Path):
     store = relean(ready_with_an_algorithm_story())
     sessions = (row("ACME-1", "working", "busy"), row("ACME-2", "working", "busy"))
     assert [a for a in reconcile(facts(store, *sessions, cap=2), store) if isinstance(a, Post)] == []
+
+
+def change_asked(store: FakeStore) -> Record:
+    from tests.test_queue import summarized
+
+    store.assign("s1", ME)
+    started(store)
+    summarized(store, "s1", "c2")
+    records = store.records("s1")
+    version = signoff.version_at(records, "s1", "c2")
+    data = {"answer": signoff.NOT_YET, "note": "Use a matrix job", "nonce": "n9", "by": ME}
+    store.put_record("s1", Record(signoff.KIND, "s1", str(version), "person:sess", data))
+    store.put_record("s1", Record(asks.WAKE, "s1", "n9", HAND, {"decision": signoff.KIND}))
+    return next(r for r in store.records("s1") if r.kind == signoff.KIND)
+
+
+def headed(head: str | None) -> Callable[[Path], str | None]:
+    return lambda worktree: head
+
+
+CHANGE_TURN = {"turn_started": AFTER, "turn_ended": "2999-01-01T00:00:01.000Z"}
+
+
+def lifted(store: FakeStore, head: str | None, session: dict | None = None, hand: HandRow | None = None) -> list:
+    hands = (hand or held(**CHANGE_TURN),)
+    return leaves(reconcile(facts(store, session or row("ACME-1", "idle"), hands=hands, heads=headed(head)), store))
+
+
+def leaves(found: list[Action]) -> list[Action]:
+    return [action for action in found if isinstance(action, Leave)]
+
+
+def test_a_hand_that_stops_after_its_change_wake_at_the_same_head_ends_the_change(clone: Path):
+    store = alone()
+    asked_for = change_asked(store)
+    turn = {"turn_started": AFTER, "turn_ended": "2999-01-01T00:00:01.000Z"}
+    found = reconcile(facts(store, row("ACME-1", "idle"), hands=(held(**turn),), heads=headed("c2")), store)
+    assert leaves(found) == [Leave("hand-ACME-1", "s1", (signoff.change_ended("s1", asked_for, "c2"),))]
+
+
+def test_a_hand_resumed_for_its_change_wake_that_stops_ends_the_change(clone: Path):
+    store = alone()
+    asked_for = change_asked(store)
+    turn = {"turn_started": BEFORE, "resumed": AFTER, "turn_ended": "2999-01-01T00:00:01.000Z"}
+    found = reconcile(facts(store, row("ACME-1", "idle"), hands=(held(**turn),), heads=headed("c2")), store)
+    assert leaves(found) == [Leave("hand-ACME-1", "s1", (signoff.change_ended("s1", asked_for, "c2"),))]
+
+
+def test_a_turn_from_before_the_change_wake_leaves_the_change_held(clone: Path):
+    store = alone()
+    change_asked(store)
+    turn = {"turn_started": BEFORE, "turn_ended": "2000-01-01T00:00:01.000Z"}
+    assert leaves(reconcile(facts(store, row("ACME-1", "idle"), hands=(held(**turn),)), store)) == []
+
+
+def test_a_hand_that_stops_on_a_question_keeps_the_change_held(clone: Path):
+    store = alone()
+    change_asked(store)
+    found = {"question": "Which runner should the matrix use?", "options": ["Linux", "Both"], "why": "Cost."}
+    store.put_record("s1", asks.question_record("s1", found))
+    assert lifted(store, "c2") == []
+
+
+def test_a_hand_waiting_on_a_prompt_keeps_the_change_held(clone: Path):
+    store = alone()
+    change_asked(store)
+    waiting = row("ACME-1", "idle", "idle") | {"waitingFor": fleet.PERMISSION}
+    assert lifted(store, "c2", waiting) == []
+
+
+def test_a_failed_turn_keeps_the_change_held(clone: Path):
+    store = alone()
+    change_asked(store)
+    assert lifted(store, "c2", hand=held(**CHANGE_TURN, turn_failures=1)) == []
+
+
+def test_a_head_moved_past_the_summary_keeps_the_change_held(clone: Path):
+    store = alone()
+    change_asked(store)
+    assert lifted(store, "c3") == []
+
+
+def test_an_unknown_head_keeps_the_change_held(clone: Path):
+    store = alone()
+    change_asked(store)
+    assert lifted(store, None) == []

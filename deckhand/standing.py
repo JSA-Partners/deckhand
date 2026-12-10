@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from deckhand import fleet
+from deckhand import fleet, queue
 
 DONE = "Done"
 DRIFT = "{} merged on GitHub; Linear still shows {}, which is Linear's to move"
@@ -55,9 +55,18 @@ def dicts(found: object, key: str) -> list[dict]:
     return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
 
 
-# A sign-off held with a bare Not yet still needs the person, but is asked again only once a head or words change it.
-def asked(items: list[dict]) -> dict | None:
-    return next((item for item in items if item.get("put_off") is not True), None)
+def needs(items: list[dict]) -> list[dict]:
+    return [item for item in items if text(item, "state") == queue.ASKS]
+
+
+# A sign-off held with a bare Not yet is asked again only once a head or words change it.
+# An item with no next line is fixed outside the session, so it is said in chat and never asked.
+# A held item was put off in a dialog and comes back with the person's next message.
+def asked(items: list[dict], held: frozenset[str] = frozenset()) -> dict | None:
+    waiting = (item for item in needs(items) if item.get("put_off") is not True and item.get("next"))
+    ready = (item for item in waiting if text(item, "key") not in held)
+    planning = (item for item in items if text(item, "state") == queue.PLANNING)
+    return next(ready, None) or next(planning, None)
 
 
 def strings(found: object, key: str) -> list[str]:
@@ -120,7 +129,10 @@ def started(story: dict) -> bool:
     return bool(name) and name not in NOT_STARTED
 
 
+# Once a story's draft is in and no story hand has started, a hand that holds no slot is its finished draft hand.
 def _story(story: dict, hand: Hand | None) -> str:
+    if hand is not None and not hand.holds and story.get("drafted") is True:
+        hand = None
     if hand is not None and (hand.holds or story.get("mine") is not False):
         return WORKING if hand.holds else STOPPED
     if story.get("mine") is False:
@@ -134,9 +146,9 @@ def classify(status: dict, hands: dict[str, Hand], today: float | None = None) -
     by_ref = {text(s, "ref"): s for s in stories}
     waiting = {text(i, "ref") for i in items}
     found = {kind: [] for kind in ORDER}
-    found[NEEDS] = [
-        Entry(NEEDS, text(i, "ref"), by_ref.get(text(i, "ref"), {}), i, hands.get(text(i, "ref"))) for i in items
-    ]
+    for i in items:
+        kind = NEEDS if text(i, "state") == queue.ASKS else WORKING
+        found[kind].append(Entry(kind, text(i, "ref"), by_ref.get(text(i, "ref"), {}), i, hands.get(text(i, "ref"))))
     for story in [*stories, *dicts(status, "team_stories")]:
         ref, hand = text(story, "ref"), hands.get(text(story, "ref"))
         if text(story, "state") == DONE:

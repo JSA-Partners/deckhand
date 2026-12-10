@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from deckhand import board, brief, fleet, frame
+from deckhand import answers, board, brief, fleet, frame, spikes
 from deckhand.fleet import Fleet
 from deckhand.records import iso
 from tests.test_reading import teammate_feature
@@ -276,9 +276,10 @@ def test_midnight_is_local():
 
 def test_only_spikes_join_working_without_a_story_and_foreign_hands_stay_off():
     spike = fleet.Session("s9", "spike-k1", "sid-s9", "/w", at(4), "working", "busy", None)
+    spikes.save_name(answers.state_dir(), "k1", "CORS")
     rows = section(shown(sessions=[*LIVE, session("z9", "OTHER-9"), spike]), "working")
     assert [row.split()[1] for row in rows] == ["ACME-15", "ACME-17", "k1"]
-    assert rows[-1].split()[2] == "spike"
+    assert rows[-1].split()[2:4] == ["CORS", "spike"]
     files = sample()
     files["hands"] += [{"name": "hand-OTHER-9", "ref": "OTHER-9", "state": "working"}]
     files["hands"] += [{"name": "spike-k2", "ref": "k2", "state": "working"}]

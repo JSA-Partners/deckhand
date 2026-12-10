@@ -26,6 +26,7 @@ def _branch_name(team: str, number: int, title: str) -> str:
 
 
 DOCUMENT_URL = "https://linear.invalid/document/"
+PROJECT_URL = "https://linear.invalid/project/"
 ISSUE_URL = "https://linear.invalid/issue/"
 
 
@@ -341,6 +342,7 @@ class FakeStore(Store):
             "target_date": None,
             "sort_order": 0.0,
             "labels": sorted(labels or []),
+            "url": f"{PROJECT_URL}{id}",
         }
         self._wrote("create_project", id)
         return id

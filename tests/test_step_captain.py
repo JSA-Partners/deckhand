@@ -5,6 +5,7 @@ import json
 import sqlite3
 import sys
 import tempfile
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -43,6 +44,7 @@ from tests.test_queue import SUMMARY, alpha, asked, summarized
 from tests.test_queue import started as hand_started
 from tests.test_stalls import stalled_items, stop_answered
 from tests.test_status import AT, FACTS, write
+from tests.test_status import snapshot as status_snapshot
 from tests.test_step_hand import ME, building, clone, state
 
 __all__ = ["clone", "state"]
@@ -138,24 +140,29 @@ def test_captain_context_with_a_stale_heartbeat_withholds_every_item(clone: Path
     store = owned()
     asked(store, "s1")
     engine_wrote(store)
-    assert output([], capsys, clock=NOW + STALE_AFTER + 1) == "engine: not running\n"
+    assert output([], capsys, clock=NOW + STALE_AFTER + 1) == f"engine: not running\n{captain.END} {captain.END_DOWN}\n"
     assert json.loads(output(["--json"], capsys, clock=NOW + STALE_AFTER + 1)) == {
         "engine": "engine: not running",
         "brief": None,
         "top": None,
         "put_off": [],
         "cycle": [],
+        "end": captain.END_DOWN,
         "settings": None,
     }
 
 
 def test_captain_context_without_a_heartbeat_says_the_engine_is_not_running(state: Path, capsys):
-    assert output([], capsys) == "engine: not running\n"
+    assert output([], capsys) == f"engine: not running\n{captain.END} {captain.END_DOWN}\n"
 
 
 def test_a_running_engine_with_no_snapshot_yet_says_so(state: Path, capsys: pytest.CaptureFixture[str]):
     beat()
-    assert output([], capsys).splitlines() == ["engine: running", "the engine has not read Linear yet"]
+    assert output([], capsys).splitlines() == [
+        "engine: running",
+        "the engine has not read Linear yet",
+        f"{captain.END} {captain.END_UNREAD}",
+    ]
 
 
 def test_the_brief_when_one_waits(clone: Path, capsys: pytest.CaptureFixture[str]):
@@ -188,6 +195,7 @@ def test_the_brief_when_nothing_waits(clone: Path, capsys: pytest.CaptureFixture
         "◐ 0 working · ○ 2 queued · nothing needs you · slots 0/1 · Alpha day 1 of 7",
         "",
         "engine: running",
+        "end the turn with: Nothing needs you.",
     ]
 
 
@@ -264,10 +272,17 @@ def test_a_bare_not_yet_is_not_asked_again_at_its_head_but_still_needs_you(
     facts = json.loads(output(["--json"], capsys))
     assert (facts["top"], facts["put_off"]) == (None, ["/deckhand:signoff ACME-1"])
     assert facts["brief"].startswith("## ● ACME-1 needs you")
+    assert facts["end"] == "1 needs you: sign-off ACME-1."
     summarized(store, "s1", "c3")
     engine_wrote(store)
     facts = json.loads(output(["--json"], capsys))
     assert (facts["top"]["next"], facts["put_off"]) == (["/deckhand:signoff ACME-1"], [])
+
+
+def test_a_prompt_answered_later_is_not_listed_as_waiting_for_words():
+    later = queue.Item(queue.PROMPT, 2, "ACME-1", "Orders", AT, 0, ["hand-ACME-1 waits"], ["decide context prompt x"])
+    shown = status_snapshot([replace(later, put_off=True)])
+    assert captain._facts(shown, True, NOW)["put_off"] == []
 
 
 def test_words_for_a_held_sign_off_leave_nothing_put_off(clone: Path, capsys: pytest.CaptureFixture[str]):
@@ -370,6 +385,12 @@ def test_a_claude_code_below_the_floor_is_said_once_and_never_an_all_clear(
     assert f"no hand can start: {FLOOR}" in shown.split("\n\n")
     assert "nothing needs you" not in shown
     assert shown.splitlines()[-1] == f"{captain.SAY} no hand can start: {FLOOR}"
+    asked(store, "s1")
+    engine_wrote(store)
+    with LocalState(default_path()) as rows:
+        rows.put(status.SNAPSHOT, status.get(rows) | {"floor": FLOOR})
+    ended = json.loads(output(["--json"], capsys))["end"]
+    assert ended == f"1 needs you: question ACME-1; no hand can start: {FLOOR}."
     assert captain.SAY not in output([], capsys)
 
 
@@ -379,6 +400,7 @@ def test_board_refuses_arguments_it_cannot_combine(state: Path):
             Captain(Shell(), clock=lambda: NOW).context(args)
 
 
+DOWN = f"engine: not running\n{captain.END} {captain.END_DOWN}\n"
 BAD_FILES = [
     {"shape": 1},
     {"written_at": "garbage"},
@@ -396,12 +418,16 @@ def test_a_malformed_snapshot_reads_as_none_yet(state: Path, bad: dict, capsys: 
     else:
         seeded(answers.state_dir(), **bad)
     beat()
-    assert output([], capsys).splitlines() == ["engine: running", "the engine has not read Linear yet"]
+    assert output([], capsys).splitlines() == [
+        "engine: running",
+        "the engine has not read Linear yet",
+        f"{captain.END} {captain.END_UNREAD}",
+    ]
 
 
 def seeded(state: Path, **extra) -> None:
     found = {
-        "shape": 2,
+        "shape": 3,
         "written_at": iso(int(NOW * 1000)),
         "team": "ACME",
         "feature": "Alpha",
@@ -602,7 +628,7 @@ def written() -> dict:
 
 def test_captain_settings_this_version_writes_add_no_line(state: Path, capsys: pytest.CaptureFixture[str]):
     installed(written())
-    assert output([], capsys) == "engine: not running\n"
+    assert output([], capsys) == DOWN
 
 
 @pytest.mark.parametrize("setup_temp", ["sandbox", "other"])
@@ -614,7 +640,7 @@ def test_captain_settings_written_under_another_temp_folder_add_no_line(
     monkeypatch.setattr(tempfile, "tempdir", str(launch.sandbox_tmp()[0] if setup_temp == "sandbox" else other))
     installed(written())
     monkeypatch.setattr(tempfile, "tempdir", None)
-    assert output([], capsys) == "engine: not running\n"
+    assert output([], capsys) == DOWN
 
 
 @pytest.mark.parametrize("settings", [{"permissions": {"allow": ["Read"]}}, "{not json"])
@@ -622,7 +648,7 @@ def test_out_of_date_captain_settings_say_to_run_setup(
     state: Path, settings: dict | str, capsys: pytest.CaptureFixture[str]
 ):
     installed(settings)
-    assert output([], capsys) == f"engine: not running\n{captain.OUTDATED}\n"
+    assert output([], capsys) == f"engine: not running\n{captain.OUTDATED}\n{captain.END} {captain.END_DOWN}\n"
     assert "/deckhand:setup" in captain.OUTDATED
 
 
@@ -640,12 +666,12 @@ def test_an_unreadable_install_file_still_prints_the_captain_context(
     capsys.readouterr()
     assert cli.main(["captain", "context"]) == 0
     out = capsys.readouterr().out
-    assert out == "engine: not running\n"
+    assert out == DOWN
     assert "could not be read" not in out
 
 
 def test_no_installed_captain_settings_add_no_line(state: Path, capsys: pytest.CaptureFixture[str]):
-    assert output([], capsys) == "engine: not running\n"
+    assert output([], capsys) == DOWN
 
 
 def test_a_released_feature_past_its_deadline_shows_no_deadline(clone: Path, capsys: pytest.CaptureFixture[str]):
@@ -690,6 +716,43 @@ def test_a_stalled_draft_hand_is_the_item_the_captain_prints_under_its_count(
     later = datetime.fromisoformat(found[0].at).timestamp() + 10 * 60
     beat(later)
     printed = output([], capsys, clock=later)
-    assert "2 need you" in printed
+    assert "## ● ACME-1 needs you" in printed
     assert "next: decide context stalled ACME-1" in printed.splitlines()
     assert "being written" not in printed
+
+
+def feature_item(key: str, lines: list[str], next: list[str], state: str) -> dict:
+    since = iso(int((NOW - 60) * 1000))
+    found = {"key": key, "kind": "planning", "ref": "Alpha", "title": "Alpha", "since": since, "next": next}
+    return found | {"head": None, "lines": lines, "put_off": False, "state": state}
+
+
+WAIT = feature_item("k-wait", ["planning, waiting on the CORS spike"], [queue.FEATURE_SKILL], queue.WAITING)
+UNSAVED = ["planning", "the Invariants section is not saved"]
+PLAN = feature_item("k-plan", UNSAVED, [queue.FEATURE_SKILL], queue.PLANNING)
+POLICY = {**feature_item("k-policy", ["hooks are missing", queue.POLICY_LINE], [], queue.ASKS), "kind": queue.POLICY}
+
+
+def test_a_planning_item_is_still_the_captains_top_item(state: Path, capsys: pytest.CaptureFixture[str]):
+    seeded(answers.state_dir(), items=[WAIT, PLAN])
+    beat()
+    facts = json.loads(output(["--json"], capsys))
+    assert facts["top"]["key"] == PLAN["key"]
+    assert "nothing needs you" in facts["brief"]
+
+
+def test_a_wait_alone_is_never_the_captains_top_item(state: Path, capsys: pytest.CaptureFixture[str]):
+    seeded(answers.state_dir(), items=[WAIT])
+    beat()
+    assert json.loads(output(["--json"], capsys))["top"] is None
+
+
+def test_an_item_fixed_outside_the_session_is_said_once_and_never_asked(
+    state: Path, capsys: pytest.CaptureFixture[str]
+):
+    seeded(answers.state_dir(), items=[POLICY, PLAN])
+    beat()
+    shown = output([], capsys).splitlines()
+    assert "item: k-plan" in shown
+    assert shown[-1] == f"{captain.SAY} hooks are missing; {queue.POLICY_LINE}"
+    assert captain.SAY not in output([], capsys)

@@ -19,6 +19,7 @@ from deckhand.steps.commit import Commit
 from deckhand.steps.decide import Decide
 from deckhand.steps.implplan import ImplPlan
 from deckhand.steps.review import Review
+from deckhand.steps.settle import Settle
 from deckhand.steps.stories import map_records
 from deckhand.store.fake import FakeStore
 from tests import origin
@@ -27,6 +28,7 @@ from tests.test_clock import started
 from tests.test_feature_approval import approve_everything, decided, mapped, reapprove, setup
 from tests.test_implplan import BASE, Git, manifest
 from tests.test_step_review import (
+    CHOICE,
     PLAN,
     TEAM,
     answer,
@@ -465,17 +467,14 @@ def test_push_waits_for_the_person_on_a_delivery_finding(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
     store = labeled(tmp_path, repo)
-    delivery = raw(changes_delivery=True)
+    delivery = raw(changes_delivery=True, settle=CHOICE)
     record_round(Review(store, Git(BASE), repo), tmp_path, delivery)
     shell = Shell()
     found = finding_id(delivery)
-    with pytest.raises(Refusal, match=f"{found} changes what the story delivers; propose an answer") as refused:
+    with pytest.raises(Refusal, match=f"{found} is a P2 not yet settled; run settle apply ACME-1") as refused:
         push(store, shell, repo)
-    assert "review apply ACME-1 resolve --stage plan --propose-accept" in str(refused.value)
     assert "decide" not in str(refused.value)
-    Review(store, Git(BASE), repo).apply(
-        ["s1", "resolve", "--stage", "plan", *TEAM, "--propose-decline", found, "--reason", "out of scope"]
-    )
+    Settle(store, Git(BASE), repo).apply(["s1", "--stage", "plan", *TEAM])
     with pytest.raises(Refusal, match=f"{found} waits for the person's decision"):
         push(store, shell, repo)
     assert shell.ran("git", "push") == []

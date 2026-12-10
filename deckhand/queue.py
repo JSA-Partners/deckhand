@@ -15,6 +15,7 @@ from deckhand import (
     fleet,
     gaps,
     order,
+    places,
     proof,
     review,
     review_gaps,
@@ -37,12 +38,15 @@ REAPPROVE = "the plan changed since approval; approve it again"
 SIGNOFF_SKILL = "/deckhand:signoff"
 STAGES = ("plan", "branch")
 SPIKE, PROMPT = "spike", "prompt"
+ASKS, PLANNING, WAITING = "", "planning", "waiting"
 # Above the planning item, which stays until approval and would otherwise hide every spike item for good.
 SPIKE_RANK = 2
 POLICY = "policy"
 # Below every story's item, so a policy the person puts off never holds back work already in flight.
 POLICY_RANK = 5
 POLICY_LINE = "its stories do not start until it is fixed"
+TRUST = "trust"
+UNTRUSTED = "untrusted:"
 # Below everything, so a sign-off the person held with a bare Not yet never hides the items under it.
 WORDS_RANK = POLICY_RANK + 1
 
@@ -61,6 +65,7 @@ class Item:
     next: list[str]
     head: str = ""
     put_off: bool = False
+    state: str = ASKS
 
 
 def policy_items(feature: Feature | None, clones: Mapping[str, Path], broken: Mapping[Path, str]) -> list[Item]:
@@ -72,9 +77,28 @@ def policy_items(feature: Feature | None, clones: Mapping[str, Path], broken: Ma
     ]
 
 
+# A clone Claude Code refused to start a hand in; only the person accepts its trust, outside deckhand.
+def trust_items(rows: Mapping[str, dict], clones: Mapping[str, Path]) -> list[Item]:
+    labels = {path: label for label, path in clones.items()}
+    found = []
+    for key in sorted(rows):
+        folder = Path(key.removeprefix(UNTRUSTED))
+        if folder not in labels:
+            continue
+        lines = [f"Claude Code does not trust {folder} yet", f"open claude in {folder} once and accept"]
+        found.append(Item(TRUST, POLICY_RANK, labels[folder], f"clone {labels[folder]}", "", 0, lines, []))
+    return found
+
+
 def story_item(kind: str, rank: int, story: dict, at: str, lines: list[str], next: list[str], head: str = "") -> Item:
     first = f"{story['identifier']} {story['title']}"
     return Item(kind, rank, story["identifier"], story["title"], at, 0, [first, *lines], next, head)
+
+
+# The hand works on a change the person asked for, so the story waits on it rather than on the person.
+def _changing(story: dict, held: Record, head: str) -> Item:
+    line = f"{story['identifier']} waits on its hand's change"
+    return Item(held.kind, WORDS_RANK, story["identifier"], story["title"], held.at, 0, [line], [], head, state=WAITING)
 
 
 def _signoff(story: dict, records: list[Record], approved: Approved) -> list[Item]:
@@ -84,13 +108,15 @@ def _signoff(story: dict, records: list[Record], approved: Approved) -> list[Ite
     sign = versions.held(records, signoff.KIND, story["id"])
     if summary is None or version is None:
         return []
+    if signoff.held_for_change(sign, head, records):
+        return [_changing(story, sign, head)]
     next = [f"{SIGNOFF_SKILL} {story['identifier']}"]
     void = signoff.resign_due(records, story["id"], head)
     if void is not None:
         again = "sign again once they pass, or send it back"
         line = f"the sign-off at {head[:12]} is void: {void.data.get('reason')}; {again}"
         return [story_item(signoff.KIND, 0, story, void.at, [line], next, head)]
-    if sign is not None and sign.version == version:
+    if sign is not None and sign.version == version and not signoff.lifted(records, sign):
         words = story_item(signoff.KIND, WORDS_RANK, story, sign.at, [signoff.WORDS], next, head)
         return [replace(words, put_off=True)] if signoff.wants_words(sign) else []
     ready = [story_item(signoff.KIND, 0, story, summary.at, [f"ready to sign off at {head[:12]}"], next, head)]
@@ -117,7 +143,10 @@ def _second(store: Store, feature: Feature, story: dict, policy_for: Callable[[d
         return []
     head = signoff.signed_head(sign)
     held = versions.held(records, signoff.SECOND, story["id"])
-    words = held is not None and held.version == signoff.second_version(sign) and signoff.wants_words(held)
+    held = held if held is not None and held.version == signoff.second_version(sign) else None
+    if signoff.held_for_change(held, head, records):
+        return [_changing(story, held, head)]
+    words = held is not None and signoff.wants_words(held)
     due = f"signed off at {head[:12]} by {story['assignee_name']}; a second sign-off is due"
     lines = [signoff.WORDS if words else due]
     next = [f"decide context second-sign-off {story['identifier']}"]
@@ -130,7 +159,9 @@ def finding_line(records: list[Record], finding: str) -> tuple[str, str]:
     if found is None:
         return "", f"finding {finding}"
     round, item = found
-    return round.at, f"{item['severity']} {item['lens']} {item['path']}:{item['line']} {item['summary']}"
+    label, path = places.shown(str(item["path"]))
+    place = f"{label} {path}" if label else path
+    return round.at, f"{item['severity']} {item['lens']} {place}:{item['line']} {item['summary']}"
 
 
 def finding_lines(records: list[Record], finding: str) -> list[str]:
@@ -141,6 +172,10 @@ def finding_lines(records: list[Record], finding: str) -> list[str]:
     return lines + ([asks.proposal_line(proposal, of_feature(records, finding))] if proposal else [])
 
 
+def is_head(records: list[Record], finding: str) -> bool:
+    return review.group(records, finding)[0] == finding
+
+
 def of_feature(records: list[Record], finding: str) -> bool:
     found = review.locate(records, finding)
     return found is not None and review.cap_prefix(found[0].subject).endswith(":feature")
@@ -149,7 +184,7 @@ def of_feature(records: list[Record], finding: str) -> bool:
 def _findings(story: dict, records: list[Record]) -> list[Item]:
     ref, found = story["identifier"], []
     for proposal in asks.open_proposals(records):
-        if of_feature(records, proposal.subject):
+        if of_feature(records, proposal.subject) or not is_head(records, proposal.subject):
             continue
         lines = finding_lines(records, proposal.subject)
         next = [f"decide context finding {ref} --finding {proposal.subject}"]
@@ -170,7 +205,7 @@ def _cap(story: dict, records: list[Record], stage: str) -> list[Item]:
     latest = capped(records, f"{story['id']}:{stage}")
     if latest is None:
         return []
-    lines = [f"three {stage} review rounds left a P1 open"]
+    lines = [f"{review.CAP} {stage} review rounds left a P1 open"]
     next = [f"decide context review-cap {story['identifier']} --stage {stage}"]
     return [story_item(review.DECISION, 1, story, latest.at, lines, next)]
 
@@ -205,7 +240,9 @@ def _edits(story: dict, records: list[Record], rank: int) -> list[Item]:
     return found
 
 
-def _prompt(story: dict, records: list[Record], session: fleet.Session | None, rank: int) -> list[Item]:
+def _prompt(
+    story: dict, records: list[Record], session: fleet.Session | None, rank: int, now: float | None = None
+) -> list[Item]:
     if session is None or not fleet.alive(session) or not session.waiting_for:
         return []
     gap = gaps.latest(records) if session.waiting_for == fleet.PERMISSION else None
@@ -215,7 +252,8 @@ def _prompt(story: dict, records: list[Record], session: fleet.Session | None, r
     seen = [at for at in (gap.at if gap is not None else "", session.since) if at]
     at = max(seen, key=epoch, default=session.started_at)
     lines.append(f"claude attach {session.id}")
-    return [story_item(PROMPT, rank, story, at, lines, [f"decide context {PROMPT} {session.id}"])]
+    item = story_item(PROMPT, rank, story, at, lines, [f"decide context {PROMPT} {session.id}"])
+    return [replace(item, put_off=fleet.put_off(session, at, now))]
 
 
 def approved_of(store: Store, feature: Feature, story: dict) -> Approved:
@@ -325,7 +363,7 @@ def _feature_items(
                 second = second_due(store, feature, story, policy_for) is not None
                 drafting = not building and not features.done(story) or features.needs_draft(feature, story)
                 launch = DRAFT_HAND if drafting else STORY_HAND
-                found += _prompt(story, records, session, rank)
+                found += _prompt(story, records, session, rank, now.timestamp() if now is not None else None)
                 ref = story["identifier"]
                 if ref not in quiet:
                     turn = (restarts.get(ref), ref in idle, failures.get(ref, 0))
@@ -334,7 +372,7 @@ def _feature_items(
             found += _second(store, feature, story, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found]
     asking: dict[str, str] = {}
-    for item in ranked([i for i in found if not i.put_off]):
+    for item in ranked([i for i in found if not i.put_off and i.state == ASKS]):
         asking.setdefault(item.ref, item.kind)
     role = crew.role(feature, me)
     found += feature_items.items(store, team, feature, read, counts, idle, quiet, role, now, asking)

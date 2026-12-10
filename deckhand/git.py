@@ -123,6 +123,13 @@ def head(worktree: Path, runner: Runner = run) -> str:
     return call(["git", "rev-parse", "HEAD"], worktree, runner).strip()
 
 
+def known_head(worktree: Path, runner: Runner = run) -> str | None:
+    try:
+        return head(worktree, runner) or None
+    except GitError:
+        return None
+
+
 def dirty(worktree: Path, runner: Runner = run) -> bool:
     return bool(changed(worktree, runner))
 

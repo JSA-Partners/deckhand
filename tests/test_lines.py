@@ -240,3 +240,24 @@ def test_a_clock_stepped_back_brings_the_floor_check_back_to_now():
     assert lines.recheck(5000.0)
     lines.rewind(100.0)
     assert lines.recheck(100.0 + RETRY_AFTER)
+
+
+def spike() -> Launch:
+    return Launch("spike-k1", "k1", "spike", Path("/clone"), None, "viewer-1")
+
+
+def test_a_spike_launch_failure_clears_once_the_spike_is_answered():
+    lines = Lines()
+    lines.heard(spike(), "the k1 spike starting, retrying", 100.0)
+    stories = Stories(frozenset(), frozenset(), frozenset())
+    lines.settle(fleet.Fleet([]), stories)
+    assert lines.newest() == "the k1 spike starting, retrying"
+    lines.settle(fleet.Fleet([]), replace(stories, spikes_done=frozenset({"spike-k1"})))
+    assert (lines.newest(), lines.backoff()) == ("", {})
+
+
+def test_a_spike_launch_failure_clears_once_a_retry_lands():
+    lines = Lines()
+    lines.heard(spike(), "the k1 spike starting, retrying", 100.0)
+    lines.heard(spike(), None, 160.0)
+    assert (lines.newest(), lines.backoff()) == ("", {})

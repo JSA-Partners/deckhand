@@ -62,7 +62,9 @@ def test_before_the_deadline_the_dialog_offers_keep_building():
         assert [o["label"] for o in asked["options"]] == options
         described = dict(zip(deadline.OPTIONS_EARLY, deadline.DESCRIPTIONS, strict=True))
         assert [o["description"] for o in asked["options"]] == [described[o] for o in options]
-        assert asked["question"].startswith("Cut or reshape the open stories of Alpha? [")
+        early = "Cut or reshape the open stories of Alpha?"
+        over = "Alpha is past its budget: cut or reshape its open stories?"
+        assert asked["question"] == (early if options == deadline.OPTIONS_EARLY else over)
 
 
 def test_a_story_merged_on_github_while_linear_lags_is_neither_counted_open_nor_cut():

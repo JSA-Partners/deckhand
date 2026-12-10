@@ -7,7 +7,23 @@ import sys
 import time
 from collections.abc import Callable
 
-from deckhand import answers, board, brief, config, fleet, frame, git, launch, standing, status, watch
+from deckhand import (
+    answers,
+    board,
+    brief,
+    chat,
+    config,
+    fleet,
+    frame,
+    git,
+    later,
+    launch,
+    queue,
+    signoff,
+    standing,
+    status,
+    watch,
+)
 from deckhand.step import Refusal, register
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState, alive
@@ -17,8 +33,16 @@ FLAGS = ("--json", "--line", "--color", "--board", "--no-color")
 RUNNING, STOPPED = "engine: running", "engine: not running"
 UNREAD = "the engine has not read Linear yet"
 SAY = "say once:"
+END = "end the turn with:"
+END_DOWN = "Nothing is asked until the engine runs."
+END_UNREAD = "Nothing is asked until the engine has read Linear."
 PUT_OFF = "put off until the person gives words for it:"
 OUTDATED = f"the captain's settings are out of date; {brief.SETUP}, then restart the captain"
+
+
+def say_again(found: answers.Answer | None, rule: str = signoff.AGAIN) -> None:
+    if found is not None and found.answer == signoff.LATER:
+        print(f"{SAY} {rule}")
 
 
 def _parse(args: list[str]) -> dict:
@@ -41,10 +65,10 @@ def _parse(args: list[str]) -> dict:
     return found
 
 
-def _read() -> tuple[dict | None, float | None]:
+def _read() -> tuple[dict | None, float | None, frozenset[str]]:
     with LocalState(default_path()) as rows:
         beat = rows.heartbeat()
-        return status.get(rows), beat[1] if beat is not None else None
+        return status.get(rows), beat[1] if beat is not None else None, later.held(rows)
 
 
 @register("captain")
@@ -64,8 +88,10 @@ class Captain:
             self._board(not parsed["no-color"] and brief.colored(os.environ))
             return
         now = self._clock()
-        shown, beat = _read()
-        facts = _facts(shown, alive(beat, now), now) | {"settings": _outdated()}
+        if chat.captain():
+            later.dismissed(answers.state_dir(), now)
+        shown, beat, held = _read()
+        facts = _facts(shown, alive(beat, now), now, held) | {"settings": _outdated()}
         if parsed["json"]:
             print(json.dumps(facts, indent=2))
             return
@@ -117,16 +143,19 @@ def _encoding() -> str | None:
 
 
 # A frozen snapshot would ask an answered item again, so a stopped engine shows no item.
-def _facts(shown: dict | None, running: bool, now: float) -> dict:
+def _facts(shown: dict | None, running: bool, now: float, held: frozenset[str] = frozenset()) -> dict:
     facts: dict = {"engine": RUNNING if running else STOPPED, "brief": None, "top": None, "put_off": []}
-    facts["cycle"] = []
+    facts["cycle"], facts["end"] = [], END_UNREAD if running else END_DOWN
     if not running or shown is None:
         return facts
     items = shown["items"]
     facts["brief"] = brief.text(shown, now, brief.glyphs(_encoding()))
-    top = standing.asked(items)
+    facts["end"] = brief.closing(shown, now)
+    top = standing.asked(items, held)
     facts["top"] = {"key": top["key"], "lines": top["lines"], "next": top["next"]} if top else None
-    facts["put_off"] = [command for item in items if item.get("put_off") is True for command in item["next"]]
+    # A prompt answered Later waits on its hand, not on the person's words.
+    worded = [item for item in items if item.get("put_off") is True and item.get("kind") != queue.PROMPT]
+    facts["put_off"] = [command for item in worded for command in item["next"]]
     facts["cycle"] = shown.get("cycle", [])
     return facts
 
@@ -165,3 +194,5 @@ def _print(facts: dict) -> None:
         print(status.cycle_line(facts["cycle"]))
     if facts["settings"]:
         print(facts["settings"])
+    if facts["end"]:
+        print(f"{END} {facts['end']}")

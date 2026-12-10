@@ -26,6 +26,7 @@ from deckhand import (
     review_gaps,
     sections,
     settings,
+    settle,
     signoff,
     spikes,
     stalls,
@@ -36,14 +37,17 @@ from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.records import HAND, Record, content_hash, iso
 from deckhand.status import item_key
+from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
-from deckhand.store.state import HandRow
+from deckhand.store.local import default_path
+from deckhand.store.state import HandRow, LocalState
 from deckhand.summary import ChangeSummary, ToCheck
 from tests.test_chores import opened_next, released
 from tests.test_clock import budgeted
 from tests.test_clock import started as clocked
 from tests.test_feature_approval import P1, approve_everything, approved_while_drafting, reapprove, setup
 from tests.test_implplan import manifest
+from tests.test_review import done, id_of
 from tests.test_sections import sample
 from tests.test_step_after import CHORES
 from tests.test_step_build import repo, state
@@ -75,10 +79,13 @@ def alpha(planning: bool = False) -> FakeStore:
     return store
 
 
-def waiting(store: FakeStore, me: str = ME, sessions: tuple = (), note: str = "", second: bool = False):
+def waiting(
+    store: FakeStore, me: str = ME, sessions: tuple = (), note: str = "", second: bool = False, now: float | None = None
+):
     feature = features.open_feature(store, "ACME")
     policy = Policy("widgets", second_signoff=second)
-    return queue.items(store, "ACME", feature, me, Fleet(list(sessions), note), lambda story: policy)
+    read, when = Fleet(list(sessions), note), datetime.fromtimestamp(now, UTC) if now is not None else None
+    return queue.items(store, "ACME", feature, me, read, lambda story: policy, now=when)
 
 
 def kinds(items: list[queue.Item]) -> list[tuple[str, int, str]]:
@@ -230,7 +237,7 @@ def test_planning_items_shown_to_everyone():
     assert kinds(waiting(store, me=OTHER)) == [("planning", 3, "Alpha")]
     [item] = waiting(store, me=OTHER)
     assert item.next == ["/deckhand:feature"]
-    assert item.lines == ["ACME-1: the story map gives no tier; save the map again"]
+    assert item.lines == ["planning", "ACME-1: the story map gives no tier; save the map again"]
     assert item.at == "2026-11-16T00:00:00Z"
 
 
@@ -359,6 +366,51 @@ def test_a_bare_second_not_yet_asks_the_second_signer_for_words(
     )
 
 
+def test_a_second_not_yet_with_words_waits_on_the_hand_not_the_second_signer(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    held = signoff.signed(store.records("s1"), "s1")
+    assert held is not None
+    data = {"answer": signoff.NOT_YET, "note": "The refund path needs a test.", "by": OTHER}
+    store.put_record("s1", Record(signoff.SECOND, "s1", signoff.second_version(held), "person:s2", data))
+    [item] = waiting(store, me=OTHER, second=True)
+    assert (item.state, item.lines[0], item.next) == (queue.WAITING, "ACME-1 waits on its hand's change", [])
+
+
+def test_a_change_asked_in_tuicr_holds_sign_off_at_its_head_through_a_new_summary(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_step_signoff import ONE_HUNK, asked, in_tuicr, reviewing, summarize, summary
+
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    summarize(store, tmp_path, repo, summary(where="src/a.py:1"), ONE_HUNK)
+    with pytest.raises(Refusal, match="^ACME-1 waits on a change you asked for"):
+        asked(store, shell, repo, capsys, "sign-off")
+    [held] = [i for i in waiting(store) if i.kind == signoff.KIND]
+    assert (held.state, held.lines[0], held.next) == (queue.WAITING, "ACME-1 waits on its hand's change", [])
+
+
+def test_a_change_its_hand_ended_at_the_same_head_asks_sign_off_again(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_step_signoff import asked, in_tuicr, reviewing
+
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    held = signoff.signed(store.records("s1"), "s1")
+    assert held is not None
+    store.put_record("s1", signoff.change_ended("s1", held, "c2"))
+    [item] = [i for i in waiting(store) if i.kind == signoff.KIND]
+    assert (item.state, item.lines[1]) == (queue.ASKS, "ready to sign off at c2")
+    shown = asked(store, shell, repo, capsys, "sign-off")
+    assert shown["tool_input"]["questions"][0]["options"][0]["label"] == "Sign off"
+    told = "ACME-1's hand stopped at this head without a change. You had asked:"
+    assert shown["chat"] == [told, "src/a.py:1: Rename this."]
+
+
 def signed_at_c2(store: FakeStore, nonce: str = "n1") -> Record:
     version = signoff.version("c2", SUMMARY)
     data = {"answer": "Sign off", "nonce": nonce, "by": ME}
@@ -420,7 +472,7 @@ def test_input_needed_on_a_spike_is_an_item_too(state: Path):
     asking = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "idle", "idle", "input needed")
     found = [i for i in waiting(store, me=OTHER, sessions=(asking,)) if i.kind == "prompt"]
     assert [(i.ref, i.lines, i.next) for i in found] == [
-        (key, [f"{fleet.spike_name(key)} waits on input needed", "claude attach id-s"], ["decide context prompt id-s"])
+        (key, ["the unnamed spike waits on input needed", "claude attach id-s"], ["decide context prompt id-s"])
     ]
 
 
@@ -477,7 +529,9 @@ def test_failed_spike_hand_is_stalled(state: Path):
     store, project, key = spiked(state)
     gone = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "failed", None, None)
     found = [i for i in waiting(store, me=OTHER, sessions=(gone,)) if i.kind == "stalled"]
-    assert [(i.rank, i.ref, i.next) for i in found] == [(2, key, ["claude attach id-s"])]
+    assert [(i.rank, i.ref, i.next) for i in found] == [
+        (2, key, [f"decide context stalled {key}", "claude attach id-s"])
+    ]
     working = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "working", "busy", None)
     assert [i for i in waiting(store, sessions=(working,)) if i.kind == "stalled"] == []
     assert [i for i in waiting(store, sessions=(gone,), note="the fleet read failed") if i.kind == "stalled"] == []
@@ -498,7 +552,7 @@ def test_its_second_stop_gives_a_stalled_item(state: Path):
     store, project, key = spiked(state)
     gone = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "failed", None, None)
     assert spike_items(store, gone, 0) == []
-    assert spike_items(store, gone, 1) == [("stalled", key, [f"{gone.name} is failed with no answer document"])]
+    assert spike_items(store, gone, 1) == [("stalled", key, ["the unnamed spike is failed with no answer document"])]
     assert spike_items(store, gone, 1, quiet=frozenset({key})) == []
 
 
@@ -507,7 +561,7 @@ def test_a_blocked_idle_spike_after_its_nudge_gives_a_stalled_item(state: Path):
     blocked = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "idle", None)
     assert spike_items(store, blocked, 1) == []
     assert spike_items(store, blocked, 0, frozenset({key})) == []
-    found = [("stalled", key, [f"{blocked.name} is idle with no answer document"])]
+    found = [("stalled", key, ["the unnamed spike is idle with no answer document"])]
     assert spike_items(store, blocked, 1, frozenset({key})) == found
     answer(store, project, key)
     assert spike_items(store, blocked, 1, frozenset({key})) == []
@@ -517,7 +571,7 @@ def test_a_dead_spike_with_a_failed_turn_and_a_spent_restart_reaches_the_person(
     store, project, key = spiked(state)
     for status in ("failed", "stopped"):
         dead = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), status, None, None)
-        found = [("stalled", key, [f"{dead.name} is {status} with no answer document"])]
+        found = [("stalled", key, [f"the unnamed spike is {status} with no answer document"])]
         assert spike_items(store, dead, 1, failures={key: 1}) == found
 
 
@@ -607,7 +661,7 @@ def test_branch_cap_waits_for_the_person_until_proceed_whatever_the_checked_head
     store.put_record("s1", Record("checks", "s1", "h4", "agent:checks", {"head": "h4", "passed": True}))
     [item] = waiting(store)
     assert (item.kind, item.rank, item.at) == ("finding", 1, latest.at)
-    assert item.lines[1:] == ["three branch review rounds left a P1 open"]
+    assert item.lines[1:] == ["3 branch review rounds left a P1 open"]
     assert item.next == ["decide context review-cap ACME-1 --stage branch"]
     proceed(store, "branch", latest)
     assert waiting(store) == []
@@ -645,7 +699,7 @@ def test_finding_that_changes_delivery_waits_for_the_hands_proposal():
     assert item.lines[1:] == [
         f"P2 correctness plan.md:3 {finding['summary']}",
         "touches: Contract: ships the same day",
-        "the hand proposes to accept it: the spec allows it",
+        "the hand proposes to fix it: the spec allows it",
     ]
 
 
@@ -658,7 +712,7 @@ def test_a_delivery_finding_without_touches_says_it_changes_the_delivery():
     [item] = waiting(store)
     assert item.lines[2:] == [
         "it changes what the story delivers",
-        "the hand proposes to accept it: in scope after all",
+        "the hand proposes to fix it: in scope after all",
     ]
 
 
@@ -668,7 +722,7 @@ def test_a_decline_proposal_on_a_plain_finding_claims_no_scope_change():
     [finding] = latest.data["findings"]
     store.put_record("s1", asks.proposal_record(finding["id"], latest.version, "noise"))
     [item] = waiting(store)
-    assert item.lines[2:] == ["the hand proposes to decline it: noise"]
+    assert item.lines[2:] == ["the hand proposes to leave it: noise"]
 
 
 def test_prompt_shows_the_latest_gap():
@@ -688,6 +742,73 @@ def test_spike_hand_on_a_prompt_is_shown(state: Path):
     )
     found = [i for i in waiting(store, me=OTHER, sessions=(blocked,)) if i.kind == "prompt"]
     assert [(i.rank, i.ref, i.next) for i in found] == [(2, key, ["decide context prompt id-s"])]
+
+
+def put_off_at(session: str, at: str) -> None:
+    with LocalState(default_path()) as rows:
+        rows.put(f"{fleet.LATER}{session}", {"at": at})
+
+
+LATER_AT = 1795000150.0
+
+
+def prompts(found: list[queue.Item]) -> list[queue.Item]:
+    return [i for i in found if i.kind == "prompt"]
+
+
+def blocked_hand(since: float = 1795000100.0) -> Session:
+    blocked = hand("ACME-1", "blocked", "waiting", fleet.PERMISSION, iso(1795000000000))
+    return replace(blocked, since=iso(int(since * 1000)))
+
+
+def test_a_prompt_answered_later_is_put_off_until_its_hand_waits_again():
+    store = alpha()
+    put_off_at("id-ACME-1", iso(int(LATER_AT * 1000)))
+    [item] = prompts(waiting(store, sessions=(blocked_hand(),), now=LATER_AT + 60))
+    assert item.put_off is True
+    [again] = prompts(waiting(store, sessions=(blocked_hand(LATER_AT + 30),), now=LATER_AT + 60))
+    assert again.put_off is False
+
+
+def test_a_prompt_answered_later_is_asked_again_once_its_time_runs_out():
+    store = alpha()
+    put_off_at("id-ACME-1", iso(int(LATER_AT * 1000)))
+    [item] = prompts(waiting(store, sessions=(blocked_hand(),), now=LATER_AT + fleet.LATER_FOR + 1))
+    assert item.put_off is False
+
+
+def test_a_new_permission_gap_under_the_same_wait_asks_again():
+    store = alpha()
+    store.put_record("s1", gaps.record("s1", "PermissionRequest", "Bash", "npm test", "not allowed"))
+    [gap] = [r for r in store.records("s1") if r.kind == gaps.KIND]
+    asked = datetime.fromisoformat(gap.at).timestamp()
+    put_off_at("id-ACME-1", iso(int((asked - 30) * 1000)))
+    [item] = prompts(waiting(store, sessions=(blocked_hand(asked - 60),), now=asked + 60))
+    assert item.put_off is False
+
+
+def test_a_spike_prompt_answered_later_is_put_off(state: Path):
+    store, project, key = spiked(state)
+    blocked = Session(
+        "id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "waiting", fleet.PERMISSION
+    )
+    put_off_at("id-s", iso(1795000050000))
+    [item] = prompts(waiting(store, me=OTHER, sessions=(blocked,), now=1795000060.0))
+    assert item.put_off is True
+    [late] = prompts(waiting(store, me=OTHER, sessions=(blocked,), now=1795000050.0 + fleet.LATER_FOR + 1))
+    assert late.put_off is False
+
+
+def test_a_new_spike_gap_under_the_same_wait_asks_again(state: Path):
+    store, project, key = spiked(state)
+    blocked = Session(
+        "id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "waiting", fleet.PERMISSION
+    )
+    put_off_at("id-s", iso(1795000050000))
+    with LocalState(default_path()) as rows:
+        rows.put(f"spike-gap:{key}", [{"event": "PermissionRequest", "at": iso(1795000055000)}])
+    [item] = prompts(waiting(store, me=OTHER, sessions=(blocked,), now=1795000060.0))
+    assert item.put_off is False
 
 
 def test_a_broken_clone_is_one_item_for_the_clones_its_stories_use(tmp_path: Path):
@@ -828,7 +949,7 @@ def test_three_capped_feature_rounds_make_a_cap_item():
     capped_rounds(store)
     project = features.open_feature(store, "ACME").project["id"]
     [item] = [i for i in waiting(store) if i.kind == review.DECISION]
-    assert (item.rank, item.ref, item.lines) == (1, "Alpha", ["three feature review rounds left a P1 open"])
+    assert (item.rank, item.ref, item.lines) == (1, "Alpha", ["3 feature review rounds left a P1 open"])
     assert item.next == [f"decide context review-cap {project} --stage feature"]
 
 
@@ -1020,3 +1141,41 @@ def test_a_spike_that_waits_or_idles_again_is_a_new_item(state: Path):
             found += [i for i in items if i.kind in ("prompt", "stalled")]
         first, second = found
         assert first.lines == second.lines and item_key(first) != item_key(second)
+
+
+def test_an_untrusted_clone_is_one_needs_you_item_naming_its_folder(tmp_path: Path):
+    widgets, gadgets = tmp_path / "widgets", tmp_path / "gadgets"
+    rows = {f"{queue.UNTRUSTED}{widgets}": {}, f"{queue.UNTRUSTED}{tmp_path / 'gone'}": {}}
+    found = queue.trust_items(rows, {"widgets": widgets, "gadgets": gadgets})
+    assert [(i.kind, i.state, i.lines[0]) for i in found] == [
+        ("trust", queue.ASKS, f"Claude Code does not trust {widgets} yet")
+    ]
+    accept = f"open claude in {widgets} once and accept"
+    assert (found[0].ref, found[0].lines[1], found[0].next) == ("widgets", accept, [])
+
+
+def test_one_queue_item_per_group():
+    store = alpha()
+    choice = raw(severity="P1", settle=raw()["settle"] | {"product_choice": True, "answer": "Decline"})
+    latest = rounds(store, "branch", choice, raw(severity="P1", lens="security", same_as=0), count=1)
+    for item in latest.data["findings"]:
+        store.put_record("s1", asks.proposal_record(item["id"], latest.version, "out of scope"))
+    [item] = [i for i in waiting(store) if i.kind == review.DECISION]
+    assert item.next == [f"decide context finding ACME-1 --finding {latest.data['findings'][0]['group']}"]
+
+
+def test_a_settled_p3_never_reaches_the_queue():
+    store = alpha()
+    latest = rounds(store, "branch", raw(severity="P3"), count=1)
+    for record in settle.records(store.records("s1"), "s1:branch", latest, ME):
+        store.put_record("s1", record)
+    assert [i for i in waiting(store) if i.kind == review.DECISION] == []
+
+
+def test_an_old_finding_with_a_worktree_path_is_listed_relative_to_its_root(tmp_path: Path):
+    tree = tmp_path / "web" / ".worktrees" / "acme-1"
+    (tree / ".git").mkdir(parents=True)
+    held = raw(path=str(tree / "src" / "a.py"), line=3, summary="The total skips tax.", fix="Add it.")
+    records = [done(1, "h1", held, stage="branch")]
+    _, line = queue.finding_line(records, id_of(held, "branch"))
+    assert line == "P2 correctness src/a.py:3 The total skips tax."

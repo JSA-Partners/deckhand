@@ -627,7 +627,22 @@ def test_parse_returns_every_flag(tmp_path: Path):
         "policies": {},
         "features_in_progress": 2,
         "second_signoff": False,
+        "source": None,
     }
+
+
+def test_setup_records_the_source_clone_and_keeps_it(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
+    source = tmp_path / "deckhand"
+    source.mkdir()
+    make(FakeLinear("ACME")).apply(["--team-key", "ACME", "--source", str(source)])
+    make(FakeLinear("ACME")).apply(ARGS)
+    assert LocalConfig.load(config_dir / "config.toml").source == source
+
+
+def test_setup_refuses_a_source_that_is_not_a_directory(tmp_path: Path):
+    with pytest.raises(Refusal, match="--source PATH needs a directory"):
+        setup_step._parse([*ARGS, "--source", str(tmp_path / "absent")])
 
 
 def test_statusline_apply_installs_without_linear(places: Places, capsys: pytest.CaptureFixture[str]):

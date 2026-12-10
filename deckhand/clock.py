@@ -151,7 +151,7 @@ def budget_pin(team: str, feature: features.Feature, now: datetime) -> Pin:
 
     settable(feature)
     name = feature.project["name"]
-    return Pin(feature.project["id"], stamp(now), [settings.issue_id(team)], "", name, [name])
+    return Pin(feature.project["id"], stamp(now), [settings.issue_id(team)], "", name, [name], key=name)
 
 
 def set_weeks(store: Store, team: str, project: dict, weeks: int) -> dict:

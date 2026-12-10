@@ -197,3 +197,70 @@ def test_a_not_yet_wakes_the_hand_only_with_the_persons_words(kind: str):
     assert asks.wake_due([start, bare], "s1") is None
     worded = Record(kind, "s1", "v1", "person:s1", {"answer": "Not yet", "note": "Add a test."}, at=bare.at)
     assert asks.wake_due([start, worded], "s1") == worded
+
+
+def test_a_hand_question_over_64_characters_is_refused_naming_its_length():
+    long = "Should the order queue drop a message after five failed retries now?"
+    assert len(long) == 68
+    with pytest.raises(Refusal) as refusal:
+        asks.parse_question(question(question=long))
+    assert str(refusal.value) == f"the question is 68 characters; at most {asks.QUESTION_LIMIT}"
+
+
+@pytest.mark.parametrize("text", ["Use Redis.", "Redis? Or SQS?", "Which queue?\nThe order one?"])
+def test_a_hand_question_that_is_not_one_sentence_ending_in_a_question_mark_is_refused(text: str):
+    with pytest.raises(Refusal) as refusal:
+        asks.parse_question(question(question=text))
+    assert str(refusal.value) == "the question is not one sentence ending in ?"
+
+
+def test_a_hand_question_of_64_characters_fits_the_dialog_line():
+    asked = "Should the order queue drop a message after five failed retries?"
+    assert len(asked) == asks.QUESTION_LIMIT == 64
+    assert asks.parse_question(question(question=asked))["question"] == asked
+
+
+def settled_round(severity: str) -> Record:
+    item = {"lens": "correctness", "severity": severity, "path": "a.py", "line": 1, "summary": "Late."}
+    item |= {"fix": "f", "evidence": "e", "confidence": 0.9}
+    item["settle"] = {"answer": "Accept", "plannable": False, "product_choice": False, "title": "t", "reason": "r"}
+    found = review.parse_findings(json.dumps([item]))
+    return review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "h1", found, "c1")
+
+
+def test_a_resolution_on_a_p2_is_refused_toward_settle():
+    round = settled_round("P2")
+    finding = round.data["findings"][0]["id"]
+    with pytest.raises(Refusal) as refusal:
+        asks.resolutions([round], "s1:branch", [finding], [], "", "ACME-1 branch", "ACME-1")
+    assert str(refusal.value) == (
+        f"{finding}: the agent settles P2 and P3 at round save; run settle apply ACME-1 --stage branch"
+    )
+
+
+def test_only_the_persons_decision_closes_a_p1():
+    round = settled_round("P1")
+    finding = round.data["findings"][0]["id"]
+    settled = Record(review.DECISION, finding, "h1", "agent:settler", {"answer": "Accept"})
+    found = asks.resolutions([round, settled], "s1:branch", [finding], [], "", "ACME-1 branch", "ACME-1")
+    assert [r.kind for r in found] == [review.HAND_ACCEPT]
+    person = Record(review.DECISION, finding, "h1", "person:pat", {"answer": "Decline"})
+    with pytest.raises(Refusal, match="already decided: the person decided Decline"):
+        asks.resolutions([round, person], "s1:branch", [finding], [], "", "ACME-1 branch", "ACME-1")
+
+
+def test_an_agent_decision_closes_its_proposal():
+    proposal = asks.proposal_record("f1", "v1", "noise")
+    settled = Record(review.DECISION, "f1", "v1", "agent:settler", {"answer": "Decline"})
+    assert asks.open_proposals([proposal, settled]) == []
+
+
+def test_a_resolution_on_a_grouped_member_names_its_head():
+    item = {"lens": "correctness", "severity": "P1", "path": "a.py", "line": 1, "summary": "Late."}
+    item |= {"fix": "f", "evidence": "e", "confidence": 0.9}
+    found = review.parse_findings(json.dumps([item, item | {"lens": "security", "same_as": 0}]))
+    round = review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "h1", found, "c1")
+    head, member = (f["id"] for f in round.data["findings"])
+    with pytest.raises(Refusal) as refusal:
+        asks.resolutions([round], "s1:branch", [], [(member, "Decline")], "r", "ACME-1 branch", "ACME-1", "T")
+    assert str(refusal.value) == f"{member} is grouped under {head}; resolve {head}, which decides the group"

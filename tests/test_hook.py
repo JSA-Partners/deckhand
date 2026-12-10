@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from deckhand import answers, cli
+from deckhand.steps import hook
 from deckhand.store.state import HandRow
 
 
@@ -17,169 +19,177 @@ def run(monkeypatch: pytest.MonkeyPatch, args: list[str], payload: object) -> in
     return cli.main(["hook", "apply", *args])
 
 
-def asked(header: str, labels: list[str]) -> dict:
+def asked(header: str, labels: list[str], question: str = "Q?", tool_use_id: str | None = "toolu_1") -> dict:
+    options = [{"label": x, "description": ""} for x in labels]
+    item = {"question": question, "header": header, "options": options, "multiSelect": False}
+    payload: dict = {"tool_name": "AskUserQuestion", "tool_input": {"questions": [item]}}
+    if tool_use_id is not None:
+        payload["tool_use_id"] = tool_use_id
+    return payload
+
+
+def pending_for(state: Path, nonce: str, question: str, options: list[str], at: int = 0) -> None:
+    folder = state / "pending"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{nonce}.json"
+    fields = {"nonce": nonce, "kind": "tuicr", "subject": "s", "version": "v", "stories": ["s1"]}
+    fields |= {"question": question, "options": options, "descriptions": [""] * len(options)}
+    path.write_text(json.dumps(fields))
+    if at:
+        os.utime(path, ns=(at, at))
+
+
+def reason(capsys) -> str:
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert out["hookEventName"] == "PreToolUse" and out["permissionDecision"] == "deny"
+    return out["permissionDecisionReason"]
+
+
+def answered(labels_and_answers: list[tuple[str, str]], tool_use_id: str = "toolu_1") -> dict:
     return {
-        "tool_name": "AskUserQuestion",
-        "tool_input": {"questions": [{"question": "Q?", "header": header, "options": [{"label": x} for x in labels]}]},
-    }
-
-
-def test_hook_answer_records(monkeypatch, tmp_path: Path):
-    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
-    payload = {
         "session_id": "s",
-        "tool_use_id": "t",
-        "tool_response": {"questions": [{"question": "Q?", "header": "dh abcd1234"}], "answers": {"Q?": "A"}},
+        "tool_use_id": tool_use_id,
+        "tool_response": {
+            "questions": [{"question": q, "header": "tuicr"} for q, _ in labels_and_answers],
+            "answers": dict(labels_and_answers),
+        },
     }
-    assert run(monkeypatch, ["answer"], payload) == 0
+
+
+def test_hook_answer_records_a_bound_dialog(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    pending_for(tmp_path, "abcd1234", "Q?", ["Wide", "Narrow"])
+    assert run(monkeypatch, ["ask"], asked("tuicr", ["Wide", "Narrow"])) == 0
+    assert run(monkeypatch, ["answer"], answered([("Q?", "A")])) == 0
     assert answers.find("abcd1234", "Q?", tmp_path).answer == "A"
 
 
 def test_hook_answer_never_fails_the_session(monkeypatch, tmp_path: Path, capsys):
-    blocker = tmp_path / "file"
-    blocker.write_text("")
-    monkeypatch.setenv("DECKHAND_STATE_DIR", str(blocker / "state"))
-    payload = {
-        "tool_response": {
-            "questions": [{"question": "SECRET?", "header": "dh abcd1234"}],
-            "answers": {"SECRET?": "hunter2"},
-        }
-    }
-    assert run(monkeypatch, ["answer"], payload) == 0
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    pending_for(tmp_path, "abcd1234", "SECRET?", ["Wide", "Narrow"])
+    answers.bind("toolu_1", "abcd1234", tmp_path)
+    (tmp_path / answers.FILE).mkdir()
+    assert run(monkeypatch, ["answer"], answered([("SECRET?", "hunter2")])) == 0
     err = capsys.readouterr().err
     assert len(err.splitlines()) == 1
     assert "hunter2" not in err and "SECRET" not in err
     assert run(monkeypatch, ["answer"], "not json") == 0
 
 
-def test_hook_ask_denies_recommended_in_deckhand_questions(monkeypatch, capsys):
-    assert run(monkeypatch, ["ask"], asked("dh abcd1234", ["Wide (Recommended)", "Narrow"])) == 0
-    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
-    assert out["hookEventName"] == "PreToolUse"
-    assert out["permissionDecision"] == "deny"
-    assert out["permissionDecisionReason"]
-
-
-def test_hook_ask_allows_clean_deckhand_question(monkeypatch, tmp_path: Path, capsys):
+def test_the_ask_hook_binds_a_matching_dialog_to_its_pending_nonce(monkeypatch, tmp_path: Path, capsys):
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
     pending_for(tmp_path, "abcd1234", "Q?", ["Wide", "Narrow"])
-    assert run(monkeypatch, ["ask"], asked("dh abcd1234", ["Wide", "Narrow"])) == 0
+    assert run(monkeypatch, ["ask"], asked("tuicr", ["Wide", "Narrow"])) == 0
     assert capsys.readouterr().out == ""
+    assert answers.bound("toolu_1", tmp_path) == "abcd1234"
 
 
-def test_hook_ask_ignores_other_questions(monkeypatch, capsys):
-    assert run(monkeypatch, ["ask"], asked("Scope", ["Wide (Recommended)"])) == 0
+def test_the_ask_hook_binds_the_newest_pending_question_of_the_same_line(monkeypatch, tmp_path: Path, capsys):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    pending_for(tmp_path, "aaaa1111", "Q?", ["Done", "Later"], at=1_000_000_000_000_000_000)
+    pending_for(tmp_path, "bbbb2222", "Q?", ["Done", "Later"], at=2_000_000_000_000_000_000)
+    assert run(monkeypatch, ["ask"], asked("tuicr", ["Done", "Later"])) == 0
     assert capsys.readouterr().out == ""
+    assert answers.bound("toolu_1", tmp_path) == "bbbb2222"
 
 
-def pending_for(state: Path, nonce: str, question: str, options: list[str]) -> None:
-    folder = state / "pending"
-    folder.mkdir(parents=True)
-    (folder / f"{nonce}.json").write_text(
-        json.dumps(
-            {
-                "nonce": nonce,
-                "kind": "feature-approval",
-                "subject": "s",
-                "version": "v",
-                "stories": ["s1"],
-                "question": question,
-                "options": options,
-                "descriptions": [],
-            }
-        )
-    )
-
-
-def test_hook_ask_denies_deckhand_question_without_pending(monkeypatch, tmp_path: Path, capsys):
-    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
-    assert run(monkeypatch, ["ask"], asked("dh abcd1234", ["Wide", "Narrow"])) == 0
-    assert json.loads(capsys.readouterr().out)["hookSpecificOutput"]["permissionDecision"] == "deny"
-
-
-@pytest.mark.parametrize("question,labels", [("Other?", ["Wide", "Narrow"]), ("Q?", ["Wide", "Wider"])])
-def test_hook_ask_denies_a_question_that_differs_from_pending(monkeypatch, tmp_path: Path, capsys, question, labels):
-    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
-    pending_for(tmp_path, "abcd1234", question, ["Wide", "Narrow"])
-    assert run(monkeypatch, ["ask"], asked("dh abcd1234", labels)) == 0
-    assert json.loads(capsys.readouterr().out)["hookSpecificOutput"]["permissionDecision"] == "deny"
-
-
-def test_hook_ask_allows_the_pending_question(monkeypatch, tmp_path: Path, capsys):
+def test_the_ask_hook_names_the_changed_option_label(monkeypatch, tmp_path: Path, capsys):
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
     pending_for(tmp_path, "abcd1234", "Q?", ["Wide", "Narrow"])
-    assert run(monkeypatch, ["ask"], asked("dh abcd1234", ["Wide", "Narrow"])) == 0
-    assert capsys.readouterr().out == ""
+    assert run(monkeypatch, ["ask"], asked("tuicr", ["Wide", "Wider"])) == 0
+    assert reason(capsys) == "option 2 label differs from the pending question; pass decide context's JSON unchanged"
+    assert answers.bound("toolu_1", tmp_path) is None
 
 
-def test_hook_ask_ignores_a_malformed_nonce_with_one_stderr_line(monkeypatch, tmp_path: Path, capsys):
+def test_the_ask_hook_names_a_missing_option(monkeypatch, tmp_path: Path, capsys):
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
-    (tmp_path / "x.json").write_text("{}")
-    assert run(monkeypatch, ["ask"], asked("dh ../x", ["Wide", "Narrow"])) == 0
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert len(captured.err.splitlines()) == 1
+    pending_for(tmp_path, "abcd1234", "Q?", ["Wide", "Narrow"])
+    assert run(monkeypatch, ["ask"], asked("tuicr", ["Wide"])) == 0
+    assert reason(capsys) == hook.CHANGED.format("option 2 label")
 
 
-def deny(capsys) -> bool:
-    out = capsys.readouterr().out
-    return bool(out) and json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
-
-
-@pytest.mark.parametrize(
-    "option",
-    [
-        {"label": "Wide", "description": "The wider scope (Recommended)"},
-        {"label": "Wide", "description": "Recommended for most teams"},
-        {"label": "Recommended", "description": "contract: s"},
-    ],
-)
-def test_hook_ask_denies_recommended_in_a_label_or_description(monkeypatch, tmp_path: Path, capsys, option):
+def test_the_ask_hook_names_the_changed_option_description(monkeypatch, tmp_path: Path, capsys):
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
-    pending_for(tmp_path, "abcd1234", "Q?", [option["label"], "Narrow"])
-    payload = asked("dh abcd1234", [option["label"], "Narrow"])
-    payload["tool_input"]["questions"][0]["options"][0] = option
+    pending_for(tmp_path, "abcd1234", "Q?", ["Wide", "Narrow"])
+    payload = asked("tuicr", ["Wide", "Narrow"])
+    payload["tool_input"]["questions"][0]["options"][0]["description"] = "the wider scope (Recommended)"
     assert run(monkeypatch, ["ask"], payload) == 0
-    assert deny(capsys)
+    assert reason(capsys) == hook.CHANGED.format("option 1 description")
 
 
-def test_hook_ask_denies_a_deckhand_question_that_carries_answers(monkeypatch, tmp_path: Path, capsys):
+def test_the_ask_hook_names_multi_select(monkeypatch, tmp_path: Path, capsys):
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
     pending_for(tmp_path, "abcd1234", "Q?", ["Wide", "Narrow"])
-    payload = asked("dh abcd1234", ["Wide", "Narrow"])
+    payload = asked("tuicr", ["Wide", "Narrow"])
+    payload["tool_input"]["questions"][0]["multiSelect"] = True
+    assert run(monkeypatch, ["ask"], payload) == 0
+    assert reason(capsys) == hook.CHANGED.format("multiSelect")
+
+
+def test_the_ask_hook_names_answers_filled_in(monkeypatch, tmp_path: Path, capsys):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    pending_for(tmp_path, "abcd1234", "Q?", ["Wide", "Narrow"])
+    payload = asked("tuicr", ["Wide", "Narrow"])
     payload["tool_input"]["answers"] = {"Q?": "Wide"}
     assert run(monkeypatch, ["ask"], payload) == 0
-    assert deny(capsys)
+    assert reason(capsys) == hook.ANSWERS_SET
+    assert answers.bound("toolu_1", tmp_path) is None
 
 
-def test_recommended_in_a_fixed_description_still_denies(monkeypatch, tmp_path: Path, capsys):
+def test_the_ask_hook_denies_an_input_with_no_tool_use_id(monkeypatch, tmp_path: Path, capsys):
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
-    pending_for(tmp_path, "abcd1234", "Q?", ["Approve", "Not yet"])
-    options = [{"label": "Approve", "description": "ACME-1: recommended"}, {"label": "Not yet"}]
-    payload = asked("dh abcd1234", [])
-    payload["tool_input"]["questions"][0]["options"] = options
-    assert run(monkeypatch, ["ask"], payload) == 0
-    assert deny(capsys)
+    pending_for(tmp_path, "abcd1234", "Q?", ["Wide", "Narrow"])
+    assert run(monkeypatch, ["ask"], asked("tuicr", ["Wide", "Narrow"], tool_use_id=None)) == 0
+    assert reason(capsys) == "this Claude Code sends no tool_use_id to hooks; update Claude Code"
 
 
-def test_a_captain_brainstorm_dialog_with_a_recommended_option_is_denied(monkeypatch, capsys):
-    monkeypatch.setenv("DECKHAND_ROLE", "captain")
-    assert run(monkeypatch, ["ask"], asked("Scope", ["Wide (Recommended)", "Narrow"])) == 0
-    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
-    assert out["permissionDecision"] == "deny"
-    assert out["permissionDecisionReason"] == "Mark no option as recommended in any dialog the captain shows."
-
-
-def test_a_captain_brainstorm_dialog_without_a_recommended_option_passes(monkeypatch, capsys):
-    monkeypatch.setenv("DECKHAND_ROLE", "captain")
-    assert run(monkeypatch, ["ask"], asked("Scope", ["Wide", "Narrow"])) == 0
-    assert capsys.readouterr().out == ""
-
-
-def test_a_plain_session_dialog_with_a_recommended_option_passes(monkeypatch, capsys):
+def test_a_foreign_dialog_headed_question_passes_in_a_plain_session(monkeypatch, tmp_path: Path, capsys):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
     monkeypatch.delenv("DECKHAND_ROLE", raising=False)
+    pending_for(tmp_path, "abcd1234", "Q?", ["Wide", "Narrow"])
+    payload = asked("Question", ["Wide (Recommended)", "Narrow"], question="Which scope?")
+    assert run(monkeypatch, ["ask"], payload) == 0
+    assert capsys.readouterr().out == ""
+    assert answers.bound("toolu_1", tmp_path) is None
+
+
+def test_a_captain_dialog_with_a_deckhand_chip_and_no_pending_question_says_rerun_context(
+    monkeypatch, tmp_path: Path, capsys
+):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    assert run(monkeypatch, ["ask"], asked("tuicr", ["Done", "Later"], question="Finished in tuicr?")) == 0
+    assert reason(capsys) == hook.UNPENDING
+
+
+def test_a_captain_brainstorm_dialog_with_a_recommended_option_passes(monkeypatch, tmp_path: Path, capsys):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
     assert run(monkeypatch, ["ask"], asked("Scope", ["Wide (Recommended)", "Narrow"])) == 0
     assert capsys.readouterr().out == ""
+
+
+def test_two_deckhand_dialogs_in_one_call_each_bind(monkeypatch, tmp_path: Path, capsys):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    pending_for(tmp_path, "aaaa1111", "One?", ["Done", "Later"])
+    pending_for(tmp_path, "bbbb2222", "Two?", ["Done", "Later"])
+    payload = asked("tuicr", ["Done", "Later"], question="One?")
+    payload["tool_input"]["questions"].append(
+        asked("tuicr", ["Done", "Later"], question="Two?")["tool_input"]["questions"][0]
+    )
+    assert run(monkeypatch, ["ask"], payload) == 0
+    assert capsys.readouterr().out == ""
+    assert run(monkeypatch, ["answer"], answered([("Two?", "Later"), ("One?", "Done")])) == 0
+    assert answers.find("aaaa1111", "One?", tmp_path).answer == "Done"
+    assert answers.find("bbbb2222", "Two?", tmp_path).answer == "Later"
+
+
+def test_an_answer_with_no_binding_is_not_recorded(monkeypatch, tmp_path: Path, capsys):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    pending_for(tmp_path, "abcd1234", "Q?", ["Done", "Later"])
+    assert run(monkeypatch, ["answer"], answered([("Q?", "Done")], tool_use_id="toolu_9")) == 0
+    assert answers.find("abcd1234", "Q?", tmp_path) is None
+    assert capsys.readouterr().err.splitlines() == [answers.UNBOUND.format("toolu_9")]
 
 
 def hook_with(monkeypatch: pytest.MonkeyPatch, store, args: list[str], payload: object, captain=None) -> int:
@@ -206,7 +216,7 @@ def test_session_hook_prints_captain_context_only_for_captain(monkeypatch, capsy
     engine_wrote(owned())
     Captain(clock=lambda: NOW).context([])
     want = capsys.readouterr().out
-    assert want.splitlines()[-1] == "engine: running"
+    assert want.splitlines()[-2:] == ["engine: running", "end the turn with: Nothing needs you."]
     store = owned()
     monkeypatch.setenv("DECKHAND_ROLE", "captain")
     hook_with(monkeypatch, store, ["session"], {"hook_event_name": "SessionStart"}, Captain(clock=lambda: NOW))
@@ -527,7 +537,7 @@ def test_hook_start_writes_turn_started_in_the_hand_role_only(monkeypatch, tmp_p
     from deckhand.step import hand_may_apply
 
     assert turn_marked(tmp_path / "hand", monkeypatch, "hand", "start").turn_started is not None
-    assert turn_marked(tmp_path / "other", monkeypatch, role, "start").turn_started is None
+    assert turn_marked(tmp_path / "other", monkeypatch, role, "start", "{}").turn_started is None
     out = capsys.readouterr()
     assert (out.out, out.err) == ("", "")
     monkeypatch.setenv("DECKHAND_ROLE", "hand")
@@ -777,13 +787,11 @@ def test_per_turn_hooks_start_nothing_outside_a_deckhand_role(tmp_path, event):
     assert not argv.exists()
 
 
-@pytest.mark.parametrize("role,starts", [("hand", True), ("captain", False)])
-def test_a_typed_prompt_starts_deckhand_only_for_a_hand(tmp_path, role, starts):
+@pytest.mark.parametrize("role", ["hand", "captain"])
+def test_a_typed_prompt_starts_deckhand_for_a_hand_and_the_captain(tmp_path, role):
     argv = tmp_path / "argv"
     run_hook(tmp_path, "UserPromptSubmit", None, role, f"#!/bin/sh\necho \"$@\" >> '{argv}'\n")
-    assert argv.exists() == starts
-    if starts:
-        assert argv.read_text() == "hook apply start\n"
+    assert argv.read_text() == "hook apply start\n"
 
 
 @pytest.mark.parametrize("event", ["UserPromptSubmit", "Stop", "StopFailure"])
@@ -802,9 +810,11 @@ def test_a_spike_hands_permission_gap_is_kept_for_its_answer(monkeypatch, tmp_pa
     monkeypatch.delenv("DECKHAND_STORY", raising=False)
     hook_with(monkeypatch, Raising(), ["permission"], GAP)
     hook_with(monkeypatch, Raising(), ["permission"], GAP)
-    want = {"event": "PermissionDenied", "tool": "Bash", "command": "gh pr list", "reason": "not allowed"}
     with LocalState(default_path()) as rows:
-        assert rows.get("spike-gap:abc123") == [want, want]
+        held = rows.get("spike-gap:abc123") or []
+    want = {"event": "PermissionDenied", "tool": "Bash", "command": "gh pr list", "reason": "not allowed"}
+    assert [{k: v for k, v in g.items() if k != "at"} for g in held] == [want, want]
+    assert held[-1]["at"].endswith("Z")
 
 
 def test_the_bash_hook_command_exits_2_in_the_captain_role_when_deckhand_cannot_start(tmp_path: Path):
@@ -1054,3 +1064,87 @@ def test_a_hand_launched_without_its_worktree_named_is_left_to_the_prompt(monkey
     monkeypatch.delenv("DECKHAND_WORKTREE")
     assert run(monkeypatch, ["bash"], hand_bash(SPIKE_TESTS.format(w=worktree), worktree)) == 0
     assert capsys.readouterr().out == ""
+
+
+def test_unquoted_blanks_quoted_text_and_keeps_its_length():
+    from deckhand.steps.hook import unquoted
+
+    command = """git commit -m "fix: gh pr edit" && echo 'x'"""
+    assert unquoted(command) == """git commit -m "fix: gh pr edit" && echo    """
+    assert unquoted(command, double=True) == "git commit -m " + " " * len('"fix: gh pr edit"') + " && echo    "
+    assert len(unquoted(command, double=True)) == len(command)
+
+
+def test_session_hook_keeps_the_captain_transcript_path(monkeypatch, tmp_path: Path):
+    from deckhand import chat
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+
+    class Quiet:
+        def context(self, args: list[str], tell: bool = True) -> None:
+            pass
+
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    start = {"hook_event_name": "SessionStart", "source": "resume", "session_id": "s", "transcript_path": "/t/s.jsonl"}
+    hook_with(monkeypatch, None, ["session"], start, Quiet())
+    with LocalState(default_path()) as rows:
+        assert rows.get(chat.TRANSCRIPT) == {"session_id": "s", "path": "/t/s.jsonl"}
+
+
+def words_pending(state: Path, words: str) -> None:
+    pending_for(state, "abcd1234", "Sign off ACME-2?", ["Sign off", "Not yet"])
+    path = state / "pending" / "abcd1234.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"kind": "sign-off", "words": words}))
+
+
+@pytest.mark.parametrize(("typed_words", "denied"), [("Use a CI matrix", False), ("Use a matrix job", True)])
+def test_the_ask_hook_denies_when_the_chat_words_changed(monkeypatch, tmp_path: Path, capsys, typed_words, denied):
+    from deckhand import chat
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+    from tests.test_chat import typed, write
+
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    words_pending(tmp_path, "Use a CI matrix")
+    transcript = write(tmp_path, [typed(typed_words, "u1")])
+    payload = asked("Sign off", ["Sign off", "Not yet"], "Sign off ACME-2?") | {
+        "session_id": "s2",
+        "transcript_path": str(transcript),
+    }
+    run(monkeypatch, ["ask"], payload)
+    out = capsys.readouterr().out
+    if denied:
+        decision = json.loads(out)["hookSpecificOutput"]
+        assert decision["permissionDecision"] == "deny"
+        assert decision["permissionDecisionReason"] == hook.WORDS_CHANGED
+        assert answers.bound("toolu_1", tmp_path) is None
+        with LocalState(default_path()) as rows:
+            assert rows.get(chat.TRANSCRIPT) == {"session_id": "s2", "path": str(transcript)}
+    else:
+        assert out == ""
+        assert answers.bound("toolu_1", tmp_path) == "abcd1234"
+
+
+def test_the_ask_hook_ignores_chat_words_on_a_dialog_that_carries_none(monkeypatch, tmp_path: Path, capsys):
+    from tests.test_chat import typed, write
+
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    pending_for(tmp_path, "abcd1234", "Q?", ["Wide", "Narrow"])
+    path = tmp_path / "pending" / "abcd1234.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"kind": "finding"}))
+    payload = asked("Finding", ["Wide", "Narrow"]) | {"transcript_path": str(write(tmp_path, [typed("hi", "u1")]))}
+    run(monkeypatch, ["ask"], payload)
+    assert capsys.readouterr().out == ""
+    assert answers.bound("toolu_1", tmp_path) == "abcd1234"
+
+
+def test_a_dialog_with_chat_words_and_no_transcript_path_is_not_denied(monkeypatch, tmp_path: Path, capsys):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    words_pending(tmp_path, "Use a CI matrix")
+    run(monkeypatch, ["ask"], asked("Sign off", ["Sign off", "Not yet"], "Sign off ACME-2?"))
+    assert capsys.readouterr().out == ""
+    assert answers.bound("toolu_1", tmp_path) == "abcd1234"

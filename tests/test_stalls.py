@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -259,7 +260,7 @@ def test_a_bare_not_yet_keeps_the_sign_off_with_the_person_and_never_stalls_the_
     sign(store, repo, state, capsys, "Split the migration out.")
     woken = asks.wake_due(store.records("s1"), "s1")
     assert woken is not None and woken.data["note"] == "Split the migration out."
-    assert waiting(store) == []
+    assert [i.state for i in waiting(store)] == [queue.WAITING]
 
 
 def revised(store: FakeStore) -> None:
@@ -402,3 +403,13 @@ def test_an_idle_hand_whose_model_was_revised_before_the_sign_off_gets_the_nudge
     assert nudged() == []
     revised(store)
     assert nudged() == [wakes.NUDGE]
+
+
+def test_last_said_skips_a_transcript_row_whose_message_is_not_an_object(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    transcript = tmp_path / "projects" / "-w" / "sid.jsonl"
+    transcript.parent.mkdir(parents=True)
+    said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Done reading."}]}}
+    rows = [said, {"type": "assistant", "message": "text"}, {"type": "assistant", "message": None}]
+    transcript.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    assert stalls.last_said("sid") == "Done reading."

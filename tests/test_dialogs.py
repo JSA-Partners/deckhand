@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from deckhand import deadline, dialogs, signoff
+from deckhand import close, deadline, dialogs, signoff
 
 
-def test_every_kind_has_an_ask_except_the_item_dialog():
-    assert dialogs.KINDS
-    assert [k for k in dialogs.KINDS if k != dialogs.ITEM and k not in dialogs.ASKS] == []
+def test_every_shown_label_is_an_option_of_its_kind():
+    assert dialogs.SHOWN
+    for kind, shown in dialogs.SHOWN.items():
+        assert set(shown) <= set(dialogs.OPTIONS[kind]), kind
 
 
 def test_every_kind_has_options_or_takes_them_from_the_pin():
@@ -45,3 +46,14 @@ def test_an_own_words_or_positive_kind_is_a_kind():
 
 def test_no_retired_kind_remains():
     assert {"quiz", "sitting", "tier", "state-chart", "contract", "invariants"}.isdisjoint(dialogs.KINDS)
+
+
+def test_make_a_story_on_a_check_offer_names_the_parked_feature_in_one_clause():
+    made = dict(zip(dialogs.OPTIONS[close.OFFER], dialogs.DESCRIPTIONS[close.OFFER], strict=True))
+    said = made[dialogs.MAKE_STORY]
+    assert said.startswith("the check becomes its own parked feature")
+    assert "else" not in said and ";" not in said
+
+
+def test_quoted_chat_words_carry_no_markup_or_inner_double_quote():
+    assert dialogs.tuicr_words('Use `a` "matrix" | job')[1] == "sends \"Use a 'matrix' job\" with your tuicr comments"

@@ -1,6 +1,6 @@
 ---
 name: confidence
-description: "Scores every review finding from 0.0 to 1.0 and returns the findings as JSON."
+description: "Scores every review finding from 0.0 to 1.0, groups and settles them, and returns the findings as JSON."
 model: opus
 effort: high
 tools: Read, Grep, Glob
@@ -17,9 +17,19 @@ that prevents the failure lowers the score.
 Score each finding from 0.0 to 1.0, where 1.0 means the evidence holds and the summary follows from
 it. Add a `confidence` number and a one-line `reason` to every finding.
 
-Keep every finding, unchanged except for those two fields, in the order received; `changes_delivery`
-and `touches` pass through as they are. Never drop, reword or reorder one. A low score is how a
-doubtful finding is folded, so a wrong low score costs a reader seconds and a deleted finding costs
-the finding.
+Two lenses can state one cause. Set `same_as` to the zero-based index, in the list as received, of
+an earlier finding whose fix is the same change; leave it null otherwise. Never merge findings on
+different files.
+
+On each finding whose `same_as` is null, add `settle` in the shape the message gives. Accept when
+the fix is worth making in this story; Decline with the reason when it is not. A product choice is a
+fix that changes what the story delivers against the Contract in the approved spec; a reviewer's
+`changes_delivery` is a hint, not the answer. Plannable means the plan could have caught it.
+A P1 is declined only as a product choice. Settling never changes the score.
+
+Keep every finding, unchanged except for `confidence`, `reason`, `same_as` and `settle`, in the order
+received; `changes_delivery` and `touches` pass through as they are. Never drop, reword or reorder
+one. A low score is how a doubtful finding is folded, so a wrong low score costs a reader seconds and
+a deleted finding costs the finding.
 
 Output the JSON list and nothing else. An empty list stays `[]`.

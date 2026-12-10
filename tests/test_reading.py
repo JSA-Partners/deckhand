@@ -16,6 +16,7 @@ from deckhand import (
     frame,
     git,
     implplan,
+    planning,
     reading,
     settings,
     signoff,
@@ -33,7 +34,7 @@ from deckhand.store.fake import FakeStore
 from tests.origin import publish
 from tests.test_chores import opened_next, released
 from tests.test_crew import joined
-from tests.test_feature_approval import P1, approve_everything, setup
+from tests.test_feature_approval import P1, approve_everything, load, setup
 from tests.test_implplan import manifest
 from tests.test_queue import ME, Clock, alpha, hand, started
 from tests.test_read_budget import Serve, engine_read, linear, queries
@@ -69,7 +70,7 @@ def read(
 def story(ref: str, title: str, since: str) -> dict:
     stage = {"name": "planning", "round": None, "since": since}
     found = {"ref": ref, "title": title, "state": "Backlog", "owner": None, "mine": True, "blocked_by": []}
-    return found | {"stage": stage, "completed_at": None, "draft": None}
+    return found | {"stage": stage, "completed_at": None, "draft": None, "drafted": True, "approved": True}
 
 
 def test_read_returns_the_building_facts():
@@ -94,6 +95,13 @@ def test_read_returns_the_building_facts():
         "chores": 0,
         "me": ME,
     }
+
+
+def test_a_plan_changed_after_approval_reads_unapproved_until_approved_again():
+    store = building()
+    planning.save_section(store, load(store), "Contract", "POST /orders returns 202.", False)
+    assert load(store).reapproval_due
+    assert [row["approved"] for row in read(store).facts["order"]] == [False, False]
 
 
 def test_read_without_a_personal_key_has_no_queue_and_says_why():

@@ -27,7 +27,13 @@ from tests.test_step_feature import Git
 TEAM: list[str] = []
 NOW = datetime(2026, 11, 20, 9, 15, tzinfo=UTC)
 ITEM = "Keep orders in one table"
-DECISION = {"item": ITEM, "draft": "Yes"}
+DECISION = {
+    "item": ITEM,
+    "draft": "Yes",
+    "ask": "Keep orders in one table?",
+    "name": "One orders table",
+    "why": "One table keeps the joins simple.",
+}
 
 
 def written(section: str) -> str:
@@ -75,9 +81,12 @@ class Session:
     def decide(self, kind: str, subject: str, answer: str, *extra: str) -> None:
         shown = json.loads(self.run("decide", "context", kind, subject, *extra, *TEAM, "--json"))
         asked = shown["tool_input"]["questions"][0]
+        tool_use_id = f"toolu_{shown['nonce']}"
+        ask = {"tool_use_id": tool_use_id, "tool_input": shown["tool_input"]}
+        assert self.run("hook", "apply", "ask", stdin=json.dumps(ask)) == ""
         hook = {
             "session_id": "sess",
-            "tool_use_id": "tool",
+            "tool_use_id": tool_use_id,
             "tool_response": {
                 "questions": [asked],
                 "answers": {asked["question"]: answer},
@@ -268,13 +277,15 @@ class SkillSession(Session):
         return self.run(*argv)
 
     def ask(self, kind: str, subject: str, answer: str, *extra: str) -> None:
-        first, _, rest = self.skill("decide", "context", kind, subject, *extra, *TEAM).partition("\n")
+        printed = self.skill("decide", "context", kind, subject, *extra, *TEAM)
+        first, _, rest = printed[printed.index("nonce: ") :].partition("\n")
         nonce, tool_input = first.removeprefix("nonce: "), json.loads(rest)
-        assert self.run("hook", "apply", "ask", stdin=json.dumps({"tool_input": tool_input})) == ""
+        ask = {"tool_use_id": f"toolu_{nonce}", "tool_input": tool_input}
+        assert self.run("hook", "apply", "ask", stdin=json.dumps(ask)) == ""
         asked = tool_input["questions"][0]
         hook = {
             "session_id": "sess",
-            "tool_use_id": "tool",
+            "tool_use_id": f"toolu_{nonce}",
             "tool_response": {"questions": [asked], "answers": {asked["question"]: answer}},
         }
         self.run("hook", "apply", "answer", stdin=json.dumps(hook))

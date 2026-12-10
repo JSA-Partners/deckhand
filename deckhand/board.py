@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from deckhand import brief, fleet, standing
+from deckhand import answers, brief, fleet, spikes, standing
 from deckhand.brief import Glyphs
 from deckhand.standing import Entry, Hand
 from deckhand.status import chores_line
@@ -97,10 +97,21 @@ def _needs(entry: Entry, now: float) -> Row:
     return Row(key, "needs", ref, title, kind, _ago(standing.text(item, "since"), now), detail)
 
 
+def _item_row(entry: Entry, now: float) -> Row:
+    item, ref = entry.item or {}, brief.clean(entry.ref)
+    lines = [brief.clean(line) for line in standing.strings(item, "lines")]
+    title = _clean(item, "title") or _clean(entry.story, "title")
+    detail = (*(("", line, "") for line in lines[1:]), *_hand_detail(entry.hand))
+    key = f"item:{_clean(item, 'key') or ref}"
+    return Row(key, "working", ref, title, lines[0] if lines else "", _ago(standing.text(item, "since"), now), detail)
+
+
 def _hand_row(entry: Entry, now: float) -> Row:
     hand, ref = entry.hand, brief.clean(entry.ref)
     label, since = _stage(entry.story)
-    title = _clean(entry.story, "title") or ("spike" if hand and hand.spike else "")
+    title = _clean(entry.story, "title") or (
+        f"{spikes.name(answers.state_dir(), ref)} spike" if hand and hand.spike else ""
+    )
     if entry.kind == standing.WORKING and hand is not None:
         own = "resuming" if hand.resuming else brief.clean(hand.status)
         state = ", ".join(part for part in (label, "" if own == "busy" else own) if part)
@@ -114,7 +125,8 @@ def _hand_row(entry: Entry, now: float) -> Row:
 def _queued(entry: Entry, full: bool) -> Row:
     story, ref = entry.story, brief.clean(entry.ref)
     blockers = [brief.clean(b) for b in standing.strings(story, "blocked_by")]
-    state = f"blocked by {', '.join(blockers)}" if blockers else "waits for a slot" if full else "ready"
+    waiting = "waits for approval" if story.get("approved") is False else "waits for a slot" if full else "ready"
+    state = f"blocked by {', '.join(blockers)}" if blockers else waiting
     label, _ = _stage(story)
     detail = (("owner", _clean(story, "owner") or "unassigned", ""),) + ((("stage", label, ""),) if label else ())
     return Row(f"story:{ref}", "queued", ref, _clean(story, "title"), state, "", detail)
@@ -141,6 +153,8 @@ def _done(entry: Entry, now: float) -> Row:
 def _row(entry: Entry, now: float, full: bool, g: Glyphs) -> Row:
     if entry.kind == standing.NEEDS:
         return _needs(entry, now)
+    if entry.item is not None:
+        return _item_row(entry, now)
     if entry.kind == standing.QUEUED:
         return _queued(entry, full)
     if entry.kind == standing.TEAM:

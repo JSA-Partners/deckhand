@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from deckhand import brief, fleet
+from deckhand import brief, fleet, standing
 from deckhand.records import epoch
 from deckhand.step import Refusal
 from deckhand.store import state
 
 QUEUE = "deckhand: something needs the person"
+PLANNING = "deckhand: planning work waits for the captain"
 STOPPED = "deckhand: the engine stopped"
 RUNNING = "deckhand: the engine is running"
 MAIL = "deckhand: a message waits"
@@ -51,7 +52,14 @@ def notes(read: dict) -> tuple[tuple[str, str], ...]:
         budget = feature.get("budget")
         if feature.get("phase") == "planning" and isinstance(budget, dict) and budget.get("half"):
             found.append((HALF_KEY.format(project=budget["project"]), HALF.format(feature=budget["feature"])))
-    return tuple(found)
+    return tuple(found) + _fixed_outside(read)
+
+
+# An item the person fixes outside the session is said, never asked; it rings again once its wording changes.
+def _fixed_outside(read: dict) -> tuple[tuple[str, str], ...]:
+    held = [item for item in standing.needs(standing.dicts(read, "items")) if not item.get("next")]
+    said = [(standing.text(item, "key"), "; ".join(standing.strings(item, "lines"))) for item in held]
+    return tuple((f"{key}:{line}", f"deckhand: {line}") for key, line in said)
 
 
 # An interrupted turn fires no Stop hook, so a hold also lapses ten minutes after it was taken.
@@ -66,6 +74,7 @@ def _fresh(heard: tuple[str, ...], found: tuple[tuple[str, str], ...], held: boo
 
 # The captain withholds every item while the engine is down, so an item still on top rings when it returns.
 # A top of None is a snapshot that could not be read: it neither rings nor clears what was shown.
+# A top that is the captain's own planning rings as its work, never as something the person must do.
 # spikes and drafts pair a key with its ring line; while held, only a key not seen before rings.
 # A note rings once under its key, held or not, and its key stays said.
 def captain(
@@ -78,6 +87,7 @@ def captain(
     spikes: tuple[tuple[str, str], ...] = (),
     drafts: tuple[tuple[str, str], ...] = (),
     notes: tuple[tuple[str, str], ...] = (),
+    planning: bool = False,
 ) -> tuple[Seen, list[str]]:
     if now - seen.at > state.SLEEP_GAP:
         return replace(seen, at=now), []
@@ -91,7 +101,7 @@ def captain(
     if top == "":
         shown = ""
     elif top is not None and top != shown and not held:
-        lines.append(QUEUE)
+        lines.append(PLANNING if planning else QUEUE)
         shown = top
     heard, drafted = seen.spikes, seen.drafts
     if top is not None:

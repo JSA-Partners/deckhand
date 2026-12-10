@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import stat
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from deckhand import board, brief, fleet, stage, status
+from deckhand import board, brief, fleet, queue, stage, status
 from deckhand.fleet import Session
 from deckhand.queue import Item
 from deckhand.step import Refusal
@@ -56,7 +57,7 @@ def test_snapshot_shape():
     spike = session(fleet.spike_name("0123456789ab"))
     found = snapshot([question("q1")], [hand, spike])
     assert found == {
-        "shape": 2,
+        "shape": 3,
         "written_at": AT,
         "team": "ACME",
         "feature": "Alpha",
@@ -75,6 +76,7 @@ def test_snapshot_shape():
                 "head": None,
                 "lines": ["ACME-1 Orders"],
                 "put_off": False,
+                "state": queue.ASKS,
             }
         ],
         "stories": [ROW],
@@ -152,6 +154,27 @@ def put(state: Path, body: object) -> None:
 @pytest.mark.parametrize("content", [[], {"shape": 0}, {}])
 def test_read_is_none_unless_a_current_shape(tmp_path: Path, content: object):
     put(tmp_path, content)
+    assert status.read(tmp_path) is None
+
+
+def test_a_shape_two_snapshot_reads_as_unknown(tmp_path: Path):
+    found = snapshot([question("q1")])
+    old = found | {"shape": 2, "items": [{k: v for k, v in i.items() if k != "state"} for i in found["items"]]}
+    put(tmp_path, old)
+    assert status.read(tmp_path) is None
+
+
+def test_a_snapshot_item_carries_its_state(tmp_path: Path):
+    planning = replace(question("q1"), state=queue.PLANNING)
+    write(tmp_path, snapshot([planning]))
+    assert status.read(tmp_path)["items"][0]["state"] == queue.PLANNING
+
+
+@pytest.mark.parametrize("state", ["asks", 3, None])
+def test_read_is_none_when_an_item_state_is_unknown(tmp_path: Path, state: object):
+    found = snapshot([question("q1")])
+    found["items"][0]["state"] = state
+    put(tmp_path, found)
     assert status.read(tmp_path) is None
 
 

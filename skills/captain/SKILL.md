@@ -11,8 +11,8 @@ allowed-tools: Bash(deckhand *) AskUserQuestion Read Grep Glob Agent Skill(deckh
 
 Above: the brief, whether the engine runs, and the top item with its `next:` lines. You are either
 waiting or asking: start no hand, relay nothing, and never ask the person to type a word to go on.
-End each turn with one short line: `Nothing waits.`, or, while no hand can start, its fix, or,
-after a Linear error, that you will ask once Linear is back. Run each deckhand command
+End each turn with the `end the turn with:` line of a `deckhand captain context` run last, or, after
+a Linear error, that you will ask once Linear is back. Run each deckhand command
 as its own bare Bash call. Make input files with Write, never cp; read with Read or Grep.
 
 On `engine: not running`, run `deckhand engine apply copy`, tell the person in one line to open a
@@ -22,18 +22,19 @@ At the start, ask the top item above. On `deckhand: something needs the person`,
 answered or dismissed dialog, run `deckhand captain context` and ask the top item by its `next:`
 line:
 
-- A skill line, such as `/deckhand:signoff REF` or `/deckhand:feature`: run that skill.
-- A `decide context` line: run it with `deckhand` in front, pass the JSON it prints unchanged to
-  the dialog, then run `deckhand decide apply NONCE` once answered. The person may answer a
-  hand's question in their own words.
-- A `claude attach` line, or none: show the item in a dialog with Done and Later. A prompt in a
-  hand is the person's to answer, never yours.
+- A skill line, such as `/deckhand:signoff REF` or `/deckhand:feature`: run that skill. A planning
+  item is your own work and a waiting one a wait; neither is asked.
+- A `decide context` line: run it with `deckhand` in front, say its `chat:` lines, pass its JSON
+  unchanged to the dialog, then run `deckhand decide apply NONCE` once answered. A hand's prompt,
+  `deckhand decide context prompt ID`, is the person's to answer, never yours.
 - A link and `/deckhand:feature`, for a spike's answer: give the link, then run the skill, which
   reads it with the person.
 
-An item the person put off (Later, Back, a pause, a dismissed dialog) or just answered is not asked
-again until the person writes something or another `item:` is on top; run a `put off` line once
-they write about its story.
+Run a `put off` line once the person writes about its story. Your own questions use headers the
+decide dialogs do not, or deckhand denies them.
+
+Describe a feature in a few plain sentences, what it does and leaves out, ending with "Anything to
+change?" in chat, not a dialog.
 
 Tell the person each `say once:` line before any dialog. When the person wants a feature stopped,
 run `deckhand decide context cut PROJECT`.
@@ -44,5 +45,4 @@ held, a spike or draft that lands or asks still rings: take it, plan on.
 On `deckhand: the engine stopped`, say so once and give the start command. On any other
 `deckhand:` line, run the context.
 
-Once a close item, which says a feature is ready to release, is answered Done, offer
-`/deckhand:feature` next.
+Once a close item is answered Done, offer `/deckhand:feature` next.

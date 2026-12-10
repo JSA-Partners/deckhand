@@ -196,6 +196,13 @@ def test_operator_defaults_to_empty_and_reads_a_slug(tmp_path):
     assert LocalConfig.load(write_config(tmp_path, 'operator = "ana-2"\n')).operator == "ana-2"
 
 
+def test_source_names_the_deckhand_clone(tmp_path):
+    assert LocalConfig.load(write_config(tmp_path, "slot_cap = 1\n")).source is None
+    assert LocalConfig.load(write_config(tmp_path, 'source = "~/deckhand"\n')).source == Path("~/deckhand").expanduser()
+    with pytest.raises(Refusal, match="source must be a path string"):
+        LocalConfig.load(write_config(tmp_path, "source = 1\n"))
+
+
 @pytest.mark.parametrize("value", ['"Ana"', '"2ana"', '"ana.b"', '"ana b"', f'"a{"b" * 32}"', "7"])
 def test_operator_must_be_a_lowercase_slug(tmp_path, value):
     path = write_config(tmp_path, f"operator = {value}\n")

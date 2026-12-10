@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, clock, close, crew, deadline, queue, review, signoff, stalls, tiers, timebox
+import re
+
+from deckhand import asks, chores, clock, close, crew, deadline, fleet, queue, review, signoff, stalls, tiers, timebox
+from deckhand.questions import MARK
 
 ITEM = "decision-item"
 
@@ -26,31 +29,59 @@ KINDS = (
     close.OFFER,
 )
 
+HEADERS = {
+    ITEM: "Decision",
+    "lean": "Lean proof",
+    "feature-approval": "Approve",
+    "finding": "Finding",
+    review.CAP_DECISION: "Review cap",
+    signoff.KIND: "Sign off",
+    signoff.SECOND: "2nd sign-off",
+    signoff.IN_TUICR: "tuicr",
+    chores.AFTER: "After merge",
+    asks.ANSWER: "Question",
+    asks.EDIT: "Config edit",
+    stalls.STALLED: "Stalled",
+    queue.PROMPT: "Prompt",
+    crew.JOIN: "Join",
+    clock.BUDGET: "Budget",
+    deadline.KIND: "Deadline",
+    timebox.KIND: "Time box",
+    close.KIND: "Close",
+    close.OFFER: "New check",
+}
+
+FIX, LEAVE, LEAN, MAKE_STORY = "Fix it", "Leave it", "Prove in Lean", "Make a story"
+SHOWN = {
+    "finding": {FIX: review.ACCEPT, LEAVE: review.DECLINE},
+    "lean": {LEAN: tiers.LEAN_ANSWER},
+    chores.AFTER: {MAKE_STORY: chores.MAKE_STORY},
+    close.OFFER: {MAKE_STORY: chores.MAKE_STORY},
+}
+
+
+def recorded(kind: str, label: str) -> str:
+    plain = label.removesuffix(MARK)
+    return SHOWN.get(kind, {}).get(plain, plain)
+
+
 PIN_OPTIONS = (ITEM, "finding", asks.ANSWER, signoff.KIND, deadline.KIND)
 CUSTOMER_OPTIONS = ["Discuss first", "Later"]
 CUSTOMER_DESCRIPTIONS = [
     "nothing is recorded; talk it through, then answer in your own words",
-    "nothing is recorded; you are asked again",
-]
-
-FINDING_OPTIONS = ["Accept, plannable", "Accept, not plannable", "Decline, plannable", "Decline, not plannable"]
-FINDING_DESCRIPTIONS = [
-    "the hand fixes it; planning could have caught it",
-    "the hand fixes it; planning could not have caught it",
-    "it stays unfixed; planning could have caught it",
-    "it stays unfixed; planning could not have caught it",
+    signoff.AGAIN,
 ]
 
 OPTIONS = {
     "feature-approval": ["Approve", "Change"],
     ITEM: ["Yes", "Change"],
-    "lean": [tiers.LEAN_ANSWER, tiers.NOT_NEEDED],
-    "finding": [review.DECLINE, review.ACCEPT],
+    "lean": [LEAN, tiers.NOT_NEEDED],
+    "finding": [FIX, LEAVE],
     review.CAP_DECISION: [review.PROCEED, review.REWORK],
     signoff.KIND: [signoff.SIGN, signoff.NOT_YET],
     signoff.SECOND: [signoff.SIGN, signoff.NOT_YET],
     signoff.IN_TUICR: [signoff.DONE, signoff.LATER],
-    chores.AFTER: [signoff.DONE, chores.DROP, chores.MAKE_STORY],
+    chores.AFTER: [signoff.DONE, chores.DROP, MAKE_STORY],
     asks.EDIT: asks.EDIT_OPTIONS,
     stalls.STALLED: [stalls.RESTART, stalls.LEAVE],
     queue.PROMPT: [signoff.DONE, signoff.LATER],
@@ -59,7 +90,7 @@ OPTIONS = {
     deadline.KIND: deadline.OPTIONS_DUE,
     timebox.KIND: timebox.OPTIONS,
     close.KIND: close.OPTIONS,
-    close.OFFER: close.OFFER_OPTIONS,
+    close.OFFER: [MAKE_STORY, close.NOT_NOW],
 }
 
 SIGN_OFF = {
@@ -72,8 +103,12 @@ BY_OPTION = {signoff.KIND: SIGN_OFF, deadline.KIND: CUT}
 
 DESCRIPTIONS = {
     ITEM: ["the draft is the answer", "type the answer in your own words"],
+    "lean": [
+        "the hand proves the algorithm in Lean and adds a property-based test",
+        "no Lean proof; the story's usual checks still run",
+    ],
     "feature-approval": ["the feature moves to the build", "type what to change in your own words"],
-    "finding": ["the finding stays unfixed", "the hand fixes the finding"],
+    "finding": ["the hand fixes the finding", "the finding stays unfixed"],
     review.CAP_DECISION: [
         "carry on with those P1s open; every later change is still reviewed",
         "the hand reworks it and the rounds count again",
@@ -82,7 +117,7 @@ DESCRIPTIONS = {
         "the hand merges it, pinned to the signed head",
         "type what to change; the story waits for a new sign-off",
     ],
-    signoff.IN_TUICR: ["your tuicr comments are read now", "nothing is recorded; you are asked again"],
+    signoff.IN_TUICR: ["your tuicr comments are read now", signoff.AGAIN],
     chores.AFTER: [
         "the item is done",
         "type why instead of picking this; the item is dropped with your words",
@@ -90,45 +125,26 @@ DESCRIPTIONS = {
     ],
     asks.EDIT: ["you made the change", "the hand carries on without it"],
     stalls.STALLED: ["the hand is woken, or started again if it stopped", "the hand is stopped"],
-    queue.PROMPT: ["you answered its prompt; the hand is woken once it clears", "you are asked again later"],
+    queue.PROMPT: [
+        "you answered its prompt; the hand is woken once it clears",
+        f"put off for {int(fleet.LATER_FOR // 60)} minutes, or until its hand asks something new",
+    ],
     crew.JOIN: crew.DESCRIPTIONS,
     clock.BUDGET: clock.DESCRIPTIONS,
     timebox.KIND: timebox.DESCRIPTIONS,
     close.KIND: close.DESCRIPTIONS,
     close.OFFER: close.OFFER_DESCRIPTIONS,
 }
+# A hand's question carries its own options, so each one gets the same description.
+EACH = {asks.ANSWER: "sent to the hand as its answer"}
 FEATURE_DESCRIPTIONS = {
-    "finding": ["the finding stays unfixed", "the captain fixes the finding"],
+    "finding": ["the captain fixes the finding", "the finding stays unfixed"],
     review.CAP_DECISION: [
         "carry on with those P1s open; every later change is still reviewed",
         "the captain reworks the feature and the rounds count again",
     ],
 }
 
-ASKS = {
-    "feature-approval": "Approve the feature",
-    "lean": "Is a Lean proof needed for",
-    "finding": "Decline or accept the review finding on",
-    review.CAP_DECISION: "Three review rounds left a P1 open. Proceed to the build or rework the plan for",
-    signoff.KIND: "Sign off",
-    signoff.SECOND: "Second sign-off on",
-    signoff.IN_TUICR: "Done in tuicr with",
-    chores.AFTER: "What happens to this after-merge item of",
-    asks.ANSWER: "A hand asks on",
-    asks.EDIT: "Make this change to Claude Code's own config for",
-    stalls.STALLED: "",
-    queue.PROMPT: "Done at the prompt of",
-    crew.JOIN: "Join",
-    clock.BUDGET: "Set the budget of",
-    deadline.KIND: deadline.ASK,
-    timebox.KIND: timebox.ASK,
-    close.KIND: close.ASK,
-    close.OFFER: close.OFFER_ASK,
-}
-STAGE_CAP = {
-    "branch": "Three review rounds left a P1 open. Proceed to sign-off or rework the branch for",
-    "feature": "Three review rounds left a P1 open. Proceed to approval or rework the feature",
-}
 RECORDED = (
     "lean",
     "finding",
@@ -163,6 +179,30 @@ CHOSEN = (
 )
 
 OWN_WORDS = {signoff.KIND: signoff.NOT_YET, signoff.SECOND: signoff.NOT_YET, chores.AFTER: chores.DROP}
+WORDS = {
+    signoff.KIND: signoff.NOT_YET,
+    signoff.SECOND: signoff.NOT_YET,
+    "feature-approval": "Change",
+    ITEM: "Change",
+    chores.AFTER: chores.DROP,
+    signoff.IN_TUICR: signoff.SEND_WORDS,
+}
+WORDS_SENT = "sends what you said in chat, shown above"
+QUOTED = 64
+# With chat words, tuicr offers them as their own option, so Done alone never sends them.
+TUICR_WORDS = [signoff.DONE, signoff.SEND_WORDS, signoff.LATER]
+
+
+def tuicr_words(words: str) -> list[str]:
+    said = " ".join(re.sub(r"[`|\\*]+", "", words).replace('"', "'").split())
+    cut = said if len(said) <= QUOTED else said[: QUOTED + 1].rsplit(" ", 1)[0].rstrip(".,;:") + "..."
+    return [
+        "your tuicr comments are read now; what you said in chat is not sent",
+        f'sends "{cut}" with your tuicr comments',
+        DESCRIPTIONS[signoff.IN_TUICR][1],
+    ]
+
+
 MIRRORED = ("feature-approval", signoff.KIND, deadline.KIND)
 SIGN_OFF_LABELS = [signoff.SIGN, signoff.NOT_YET, signoff.BACK]
 

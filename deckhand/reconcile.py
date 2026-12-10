@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -63,6 +63,8 @@ class Facts:
     configured: bool = True
     outbox: int = 0
     boxes: Mapping[str, dict] = field(default_factory=dict)
+    # Read only where a held change could lift, so a tick runs git for few worktrees.
+    heads: Callable[[Path], str | None] = lambda worktree: None
 
 
 @dataclass
@@ -131,7 +133,7 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         found += stopped + left
         found += turns.answered(tick) + turns.never_started(tick)
         for feature in reading.worked:
-            found += turns.finished(tick, feature) + turns.answers(tick, feature)
+            found += turns.finished(tick, feature) + turns.answers(tick, feature) + turns.changes_ended(tick, feature)
             found += turns.nudges(tick, store, feature) + turns.sync(tick, feature) + turns.approvals(tick, feature)
         for chore in reading.chores:
             found += turns.finished(tick, chore) + turns.answers(tick, chore) + turns.nudges(tick, store, chore)

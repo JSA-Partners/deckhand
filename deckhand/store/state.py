@@ -173,6 +173,9 @@ class LocalState:
     def restarted(self, name: str) -> None:
         self._update("UPDATE hands SET restarts = restarts + 1 WHERE name = ?", (name,))
 
+    def rearmed(self, name: str) -> None:
+        self._update("UPDATE hands SET restarts = 0 WHERE name = ?", (name,))
+
     def adopt(self, name: str, short: str, session: str) -> None:
         self._update("UPDATE hands SET short = ?, session = ? WHERE name = ?", (short, session, name))
 

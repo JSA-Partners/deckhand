@@ -112,6 +112,7 @@ class FakeGraphQL:
             "id": project["id"],
             "name": project["name"],
             "description": project["description"],
+            "url": project["url"],
             "lead": {"id": project["lead"], "name": project["lead_name"]} if project["lead"] else None,
             "startDate": project["start_date"],
             "targetDate": project["target_date"],

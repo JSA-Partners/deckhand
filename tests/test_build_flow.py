@@ -27,7 +27,7 @@ __all__ = ["repo", "state"]
 
 
 class World(Gh, Diffing):
-    def __call__(self, argv, cwd=None, stdin=None):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
         if argv[:3] == ["gh", "pr", "create"]:
             self.created = True
             self.argvs.append(argv)
@@ -188,7 +188,7 @@ def test_an_identical_diff_at_a_new_head_carries_the_review_forward(
     assert carried.data["findings"] == first.data["findings"] and len(first.data["findings"]) == 1
     assert shown(step, capsys, "s1", "--stage", "branch")["stop"] == "clean"
     left = finding_id(raw(severity="P2"), "branch")
-    answer(hand.state, hand.decide(), capsys, ["finding", "ACME-1", "--finding", left], "Decline, not plannable")
+    answer(hand.state, hand.decide(), capsys, ["finding", "ACME-1", "--finding", left], "Leave it")
     hand.signed_at_head()
     hand.world.pr_head = "c3"
     hand.merge()

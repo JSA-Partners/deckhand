@@ -4,9 +4,27 @@ import json
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from deckhand import answers, asks, claims, crew, features, git, implplan, inputs, lenses, ops, review, spec, versions
+from deckhand import (
+    answers,
+    asks,
+    claims,
+    crew,
+    features,
+    git,
+    implplan,
+    inputs,
+    lenses,
+    ops,
+    review,
+    review_facts,
+    settle,
+    spec,
+    texts,
+    versions,
+)
 from deckhand.approval import review_text, share_review
 from deckhand.checks import passing
+from deckhand.places import placer
 from deckhand.policy import ORIGIN, STAGES, Policy
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal, register, team_key
@@ -17,34 +35,25 @@ USAGE = (
     "review takes REF, --stage plan|branch and [--team-key KEY], feature-review [--team-key KEY] [--project ID] alone;"
     " context takes"
     " --json; apply takes round --findings FINDINGS.json --target HASH (the target_hash context printed),"
-    " round --target HASH alone when context stops at carry, or resolve with --accept ID, --propose-accept ID or"
-    " --propose-decline ID (repeat each), and one --reason TEXT that covers every proposal in the call"
+    " round --target HASH alone when context stops at carry, or resolve on a P1 or a finding a gap line names"
+    " with --accept ID (repeat it), or one"
+    " --propose-accept ID or --propose-decline ID with --reason TEXT and --title TEXT, at most"
+    f" {settle.TITLE_LIMIT} characters"
 )
 PROPOSING = {"--propose-accept": review.ACCEPT, "--propose-decline": review.DECLINE}
 FEATURE = "feature"
 ACTIONS = ("round", "resolve")
-STOPS = {
-    "unchanged": "the target is unchanged since the last round; nothing to review",
-    "clean": "the last round holds no accepted P1; the review is done",
-    "cap": "three rounds left a P1 open; the person decides whether to proceed or rework",
-    "proceeded": "the person chose Proceed at the cap and no other P1 is open; the review is done",
-    "checks": "checks have not passed at this commit; run them first",
-    "carry": "the story's own change is unchanged at a new head; record apply round --target HASH with no"
-    " --findings, which carries the last round forward without reviewers",
-}
 
 
-def _parse(args: list[str]) -> dict:
+def parse(args: list[str]) -> dict:
     found: dict = {"words": [], "accept": [], "decline": [], "propose": [], "json": False}
     rest = iter(args)
     for arg in rest:
         if arg == "--json":
             found["json"] = True
         elif arg == "--reason" and "reason" in found:
-            raise Refusal(
-                "one --reason covers every proposal in the call; put proposals with different reasons in separate calls"
-            )
-        elif arg in ("--team-key", "--project", "--stage", "--findings", "--target", "--reason"):
+            raise Refusal("one --reason covers the one proposal in the call; propose each finding in its own call")
+        elif arg in ("--team-key", "--project", "--stage", "--findings", "--target", "--reason", "--title"):
             found[arg[2:].replace("-", "_")] = next(rest, "")
         elif arg in ("--accept", "--decline"):
             found[arg[2:]].append(next(rest, ""))
@@ -78,14 +87,6 @@ class Target:
     base: str = ""
 
 
-def _status(item: dict, declined: set[str], waived: set[str], accepted: set[str]) -> str:
-    if item["id"] in declined:
-        return "declined by the person"
-    if item["id"] in waived:
-        return "waived by the person"
-    return "accepted" if item["id"] in accepted else "open"
-
-
 @register("review")
 class Review(StoryStep):
     stage_fixed: str | None = None
@@ -93,11 +94,14 @@ class Review(StoryStep):
     def _subject(self, parsed: dict) -> Subject:
         if self.stage_fixed != FEATURE:
             return self._story_subject(parsed)
+        if parsed["words"]:
+            raise Refusal(f"feature-review takes no story REF; {USAGE}")
+        return self._feature_subject(parsed)
+
+    def _feature_subject(self, parsed: dict) -> Subject:
         me = claims.here(self._stores.person)
         feature = crew.planned(self._store_for_run(), team_key(parsed), me, parsed.get("project", ""))
         current = features.phase(feature)
-        if parsed["words"]:
-            raise Refusal(f"feature-review takes no story REF; {USAGE}")
         if not features.replanning(feature):
             raise Refusal(f"{features.describe(feature.project)} is {current.value}; the feature review is over")
         if not feature.live:
@@ -139,7 +143,7 @@ class Review(StoryStep):
             plan = implplan.held(subject.records, subject.story) if subject.story is not None else None
             if plan is None:
                 raise Refusal(f"{subject.label} has no implementation plan saved")
-            text = review.saved_text(state, subject.stories[0], plan.version)
+            text = texts.saved(state, subject.stories[0], plan.version)
             if text is None:
                 document = store.document(ops.create_id(subject.stories[0], implplan.PURPOSE))
                 body = document["body"] if document else ""
@@ -163,10 +167,10 @@ class Review(StoryStep):
                 return git.changed_since(repo, last.data["head"], target.base, self._runner), ""
             except git.GitError:
                 return None, "the last reviewed commit is gone or does not merge with the base; review the whole diff"
-        old = review.saved_text(answers.state_dir(), subject.prefix.split(":")[0], last.data["target_hash"])
+        old = texts.saved(answers.state_dir(), subject.prefix.split(":")[0], last.data["target_hash"])
         if old is None or target.text is None:
             return None, "the previously reviewed text is not on this machine; review the whole text"
-        return review.text_diff(old, target.text), ""
+        return texts.diff(old, target.text), ""
 
     def _due(
         self, subject: Subject, target: Target, repo: Path
@@ -203,7 +207,7 @@ class Review(StoryStep):
             raise Refusal(f"{subject.label} has no passing checks at this commit; run checks apply {subject.label}")
 
     def context(self, args: list[str]) -> None:
-        parsed = _parse(args)
+        parsed = parse(args)
         subject = self._subject(parsed)
         store, clone = self._store_for_run(), self._clone_of(subject)
         repo = self._worktree(subject, clone)
@@ -219,7 +223,8 @@ class Review(StoryStep):
         facts |= {"note": target.note, "spec": None}
         if isinstance(plan, review.Stop):
             held = review.last(counted)
-            proceeded = held is not None and bool(review.open_p1(held, declined)) and plan.reason == "clean"
+            done = plan.reason in ("clean", "settled")
+            proceeded = held is not None and bool(review.open_p1(held, declined)) and done
             facts["stop"] = "proceeded" if proceeded else plan.reason
         elif plan.carry:
             facts |= {"stop": "carry", "round": plan.n + cut}
@@ -236,11 +241,11 @@ class Review(StoryStep):
                 key, text = content_hash(diff), diff
             owner = subject.prefix.split(":")[0]
             if text is not None:
-                facts["target"] = str(review.save_text(answers.state_dir(), owner, key, text))
+                facts["target"] = str(texts.save(answers.state_dir(), owner, key, text))
             if subject.stage != FEATURE:
                 approved = spec.text(spec.gather(store, subject.feature, subject.story))
                 name = "spec-" + content_hash(approved)[:12]
-                facts["spec"] = str(review.save_text(answers.state_dir(), owner, name, approved))
+                facts["spec"] = str(texts.save(answers.state_dir(), owner, name, approved))
         facts["carried"] = []
         if isinstance(plan, review.RoundPlan) and plan.scoped and not plan.carry:
             facts["carried"] = [
@@ -250,15 +255,19 @@ class Review(StoryStep):
         facts["last_round"] = None
         if last is not None:
             waived = excused - declined
-            items = [item | {"status": _status(item, declined, waived, accepted)} for item in last.data["findings"]]
+            by_agent = {id for id, r in review.decisions(subject.records).items() if r.author == settle.AUTHOR}
+            items = last.data["findings"]
+            items = [
+                item | {"status": review_facts.status(item, declined, waived, accepted, by_agent)} for item in items
+            ]
             facts["last_round"] = {"n": review.round_number(last), "findings": items}
         if parsed["json"]:
             print(json.dumps(facts, indent=2))
             return
-        _print(facts)
+        print("\n".join(review_facts.lines(facts)))
 
     def apply(self, args: list[str]) -> None:
-        parsed = _parse(args)
+        parsed = parse(args)
         words = parsed["words"]
         action = words.pop(1 if self.stage_fixed is None and len(words) > 1 else 0) if words else ""
         if action not in ACTIONS:
@@ -278,30 +287,35 @@ class Review(StoryStep):
             raise Refusal(f"the target changed since context; run context again and review {target.hash}")
         plan, _, _ = self._due(subject, target, repo)
         if isinstance(plan, review.Stop):
-            raise Refusal(f"no review round is due: {plan.reason}, {STOPS[plan.reason]}")
+            raise Refusal(f"no review round is due: {plan.reason}, {review_facts.STOPS[plan.reason]}")
         if plan.carry and parsed.get("findings"):
             raise Refusal(
                 f"the story's own change is unchanged at {target.head}, so this round carries the last round forward;"
                 " run apply round --target HASH without --findings"
             )
-        found = [] if plan.carry else review.parse_findings(_read(parsed.get("findings", "")))
+        at = subject.located
+        place = placer((at.policy.repository_label, at.clone) if at else None, subject.stage, answers.state_dir())
+        text = None if plan.carry else inputs.read(parsed.get("findings", ""), "--findings", USAGE)
+        found = [] if text is None else review.parse_findings(text, place)
         plan, owner = replace(plan, n=plan.n + cut), subject.prefix.split(":")[0]
         if plan.carry:
             record = review.carry_record(owner, subject.stage, plan, review.last(counted), target.head, target.hash)
         else:
             carried = [f["id"] for f in review.carried(subject.records, subject.prefix)] if plan.scoped else []
-            ordered = review.ordered(found)
+            ordered = review.ordered(review.saved_repos(found, subject.records, subject.stage))
             record = review.round_record(owner, subject.stage, plan, target.hash, ordered, target.head, carried)
         if subject.story is not None:
             planned = implplan.stamp(subject.feature, subject.story) if subject.stage == "plan" else {}
             record = replace(record, data=record.data | claims.stamp(subject.records) | planned)
         for story in subject.stories:
             ops.ensure_record(store, story, record)
-        _share(store, subject)
+        share(store, subject)
         held = record.data["findings"]
         p1 = sum(f["severity"] == "P1" for f in held)
         what = "carried the last round forward as" if plan.carry else "recorded"
         print(f"done: {what} round {plan.n} of {subject.label} {subject.stage}, {len(held)} findings, {p1} P1")
+        if held and not plan.carry:
+            print(f"next: settle apply {ref_of(subject)} --stage {subject.stage}")
 
     def _writable(self, parsed: dict) -> Subject:
         subject = self._subject(parsed)
@@ -319,12 +333,13 @@ class Review(StoryStep):
         if parsed["propose"] and not parsed.get("reason", "").strip():
             raise Refusal(f"a proposal needs --reason TEXT; {USAGE}")
         reason, where = parsed.get("reason", "").strip(), f"{subject.label} {subject.stage}"
-        found = asks.resolutions(subject.records, subject.prefix, parsed["accept"], parsed["propose"], reason, where)
+        chosen = (parsed["accept"], parsed["propose"], reason, where, ref_of(subject), parsed.get("title", "").strip())
+        found = asks.resolutions(subject.records, subject.prefix, *chosen)
         store = self._store_for_run()
         for record in found:
             for story in subject.stories:
                 ops.ensure_record(store, story, record)
-        _share(store, subject)
+        share(store, subject)
         print(
             f"done: accepted {len(parsed['accept'])} and proposed {len(parsed['propose'])} findings"
             f" on {subject.label} {subject.stage}"
@@ -336,59 +351,10 @@ class FeatureReview(Review):
     stage_fixed = FEATURE
 
 
-def _share(store: Store, subject: Subject) -> None:
+def ref_of(subject: Subject) -> str:
+    return subject.prefix.split(":")[0] if subject.stage == FEATURE else subject.label
+
+
+def share(store: Store, subject: Subject) -> None:
     if subject.stage == FEATURE and subject.feature is not None:
         share_review(store, subject.feature, [r for s in subject.stories for r in store.records(s)])
-
-
-def _read(path: str) -> str:
-    return inputs.read(path, "--findings", USAGE)
-
-
-def _line(item: dict) -> str:
-    flag = ", changes delivery" if item.get("changes_delivery") else ""
-    return f"- {item['severity']} {item['id']} {item['lens']} {item['path']}:{item['line']} {item['summary']}" + (
-        f" ({item['status']}{flag})"
-    )
-
-
-def _print(facts: dict) -> None:
-    head = f"review {facts['subject']} {facts['stage']}"
-    if facts["stop"]:
-        print(f"{head}: stop, {facts['stop']}: {STOPS[facts['stop']]}")
-        print(f"target_hash: {facts['target_hash']}")
-    else:
-        scope = "scoped to the revision" if facts["scoped"] else "the whole target"
-        print(f"{head}: round {facts['round']}, {scope}")
-        print(f"target_hash: {facts['target_hash']}")
-        print("lenses:")
-        for lens in facts["lenses"]:
-            print(f"- {lens['name']}: {lens['path']}")
-        if facts["target"]:
-            print(f"target: {facts['target']}")
-        if facts["spec"]:
-            print(f"spec: {facts['spec']}")
-    if facts["carried"]:
-        print("open P1s and accepted findings not yet fixed; re-report each the diff does not fix, with the same")
-        print("lens, path, line and summary so the id is kept:")
-        for item in facts["carried"]:
-            print(f"- {item['id']} {item['lens']} {item['path']}:{item['line']} {item['summary']}")
-    if facts["note"]:
-        print(f"note: {facts['note']}")
-    if facts["diff"] is not None:
-        print("diff:")
-        print(facts["diff"], end="" if facts["diff"].endswith("\n") else "\n")
-    last = facts["last_round"]
-    if last is None:
-        return
-    print(f"last round {last['n']}:")
-    sure = [f for f in last["findings"] if f["confidence"] >= review.DOUBTFUL]
-    doubtful = [f for f in last["findings"] if f["confidence"] < review.DOUBTFUL]
-    if not last["findings"]:
-        print("Nothing found.")
-    for item in sure:
-        print(_line(item))
-    if doubtful:
-        print("doubtful:")
-        for item in doubtful:
-            print(_line(item))

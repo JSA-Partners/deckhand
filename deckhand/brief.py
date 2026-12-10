@@ -28,10 +28,10 @@ ACTIONS = {
     "prompt": "waits on a permission prompt",
     "stalled": "has a stalled hand",
     "after-merge": "has an after-merge chore for you",
-    "planning": "needs planning",
     "crew-join": "is open to join",
-    "spike": "has a spike answer to read",
     "policy": "needs its repository policy fixed",
+    "trust": "needs Claude Code to trust its folder",
+    "start": "has a hand that keeps failing to start",
 }
 
 
@@ -127,7 +127,7 @@ def _heading(items: list[dict], now: float, g: Glyphs) -> str:
 
 
 def _top(items: list[dict], stories: list[dict], now: float, g: Glyphs) -> str:
-    top = standing.asked(items)
+    top = standing.asked(items) or next((i for i in items if i.get("put_off") is not True), None)
     if top is None:
         return f"{items[0]['kind']} {clean(items[0]['ref'])} put off; give words"
     line = f"**{top['kind']}**" + (f" {clean(top['ref'])}" if len(items) > 1 else "")
@@ -193,7 +193,7 @@ def _quiet(status: dict, now: float, g: Glyphs) -> str:
     parts = [f"{g.working} {tally[standing.WORKING]} working"]
     parts += [f"{g.stopped} {stopped} stopped"] if stopped else []
     parts.append(f"{g.queued} {tally[standing.QUEUED]} queued")
-    if not status["items"] and not unknown(status) and not floor(status):
+    if not standing.needs(status["items"]) and not unknown(status) and not floor(status):
         parts.append(nothing(elapsed(status["written_at"], now), bool(status.get("stale_since"))))
     parts.append(f"slots {status['slots']['used']}/{status['slots']['cap']}")
     budget = status.get("budget")
@@ -213,7 +213,7 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
     if status is not None and floor(status):
         blocks.append(floor(status))
     if status is not None:
-        items = status["items"]
+        items = standing.needs(status["items"])
         if items:
             blocks += [_heading(items, now, g), _top(items, status["stories"], now, g)]
         blocks.append(_quiet(status, now, g))
@@ -226,12 +226,26 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
     return "\n\n".join("\\" + block if block[:1] in MARKERS and block[1:2] == " " else block for block in blocks)
 
 
+# The captain ends its turn with this line, counted from the items the board and the status line count.
+def closing(status: dict, now: float) -> str:
+    items = standing.needs(standing.dicts(status, "items"))
+    if unknown(status):
+        found = UNKNOWN
+    elif items:
+        named = ", ".join(f"{clean(standing.text(i, 'kind'))} {clean(standing.text(i, 'ref'))}" for i in items)
+        found = f"{len(items)} {'needs' if len(items) == 1 else 'need'} you: {named}"
+        found += f"; {floor(status)}" if floor(status) else ""
+    else:
+        found = floor(status) or nothing(elapsed(status["written_at"], now), bool(status.get("stale_since")))
+    return f"{found[:1].upper()}{found[1:]}."
+
+
 def colored(env: Mapping[str, str]) -> bool:
     return not env.get("NO_COLOR") and env.get("TERM") != "dumb"
 
 
 def _line_parts(status: dict, now: float, g: Glyphs, entries: list[standing.Entry] | None) -> tuple[str, str]:
-    items = standing.dicts(status, "items")
+    items = standing.needs(standing.dicts(status, "items"))
     if not items:
         entries = standing.classify(status, standing.filed(status)) if entries is None else entries
         working = standing.counts(entries)[standing.WORKING]
@@ -256,7 +270,7 @@ def segment(
     if unknown(status):
         return g.needs, f"{UNKNOWN_LINE}{g.sep}{SETUP}", "needs"
     head, tail = _line_parts(status, now, g, entries)
-    items = standing.dicts(status, "items")
+    items = standing.needs(standing.dicts(status, "items"))
     glyph, tone = (g.needs, "needs") if items else (g.working, "working")
     if paused and limited is not None:
         limit = f"limited until {clock(limited)}"

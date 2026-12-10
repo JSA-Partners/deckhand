@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import (
+    answers,
     asks,
     chores,
     claims,
@@ -26,7 +27,9 @@ from deckhand import (
     review_gaps,
     sandbox,
     settings,
+    spikes,
     stalls,
+    starts,
     wakes,
 )
 from deckhand.actions import (
@@ -68,6 +71,7 @@ from tests.test_feature_approval import P1
 from tests.test_mirror import CONTRACT, named
 from tests.test_reconcile import story
 from tests.test_shared import PROJECT, STORY, A, Flaky, approval, creates, legacy, team
+from tests.test_starts import BAD_KEY
 from tests.test_step_hand import ME, building, clone, state
 
 __all__ = ["clone", "state"]
@@ -640,7 +644,7 @@ def test_a_relaunch_after_progress_that_fails_is_retried(clone: Path, rows: Loca
     stopped_after_one_restart(loop)
     loop.store.put_record("s1", Record("note", "s1", "v1", HAND, {}))
     loop.world.fail.add(("claude", "--bg"))
-    assert loop.tick() == ["ACME-1: claude --bg failed: error: one; fatal: two"]
+    assert loop.tick() == ["ACME-1 starting, retrying"]
     loop.world.fail.clear()
     launched = loop.world.launches()
     assert loop.tick() == [None] and loop.world.launches() == launched + 1
@@ -720,7 +724,7 @@ def test_a_failed_resume_delivers_nothing_writes_nothing_and_counts_nothing(rows
     wanted(rows, held)
     start = Record(asks.HAND_START, "s1", "", HAND, {"kind": queue.STORY_HAND, "session": NAME})
     line = acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(a_resume(held, start, restart=True))
-    assert line == "ACME-1: claude --bg failed: fatal: unable to access origin"
+    assert line == "ACME-1 starting, retrying"
     assert rows.pending()[0].delivered is None and kinds(db) == [] and rows.hands()[NAME].restarts == 0
 
 
@@ -1040,7 +1044,14 @@ def test_close_of_a_feature_with_no_done_story_retires_it(rows: LocalState, db: 
     store.writes.clear()
     executor = Acts(rows, LocalRecords(db), lambda: store, Shell(), now=lambda: datetime(2026, 11, 20, tzinfo=UTC))
     assert executor.run(Close(P1, "ACME", features.of_project(store, "ACME", P1))) is None
-    assert store.writes == [("set_project_dates", P1, None, None), ("set_project_labels", P1, [])]
+    home = settings.issue_id("ACME")
+    assert store.writes == [
+        ("create_issue", home),
+        ("cancel_issue", home),
+        ("put_record", home, "clock", P1),
+        ("set_project_dates", P1, None, None),
+        ("set_project_labels", P1, []),
+    ]
     assert features.team_features(store, "ACME") == []
 
 
@@ -1126,3 +1137,105 @@ def test_retire_merge_marks_the_record_once_linear_finishes_the_story(rows: Loca
     executor.run(RetireMerge("retire:ACME-1", "s1", "ACME-1"))
     assert [r.data.get("retired") for r in store.records("s1") if r.kind == "merged"] == [True]
     assert executor.run(RetireMerge("retire:ACME-1", "missing", "ACME-9")) is None
+
+
+NOT_TRUSTED = "Error: Workspace not trusted. Run claude in this folder and accept the trust dialog.\n"
+
+
+class Untrusted(Shell):
+    def __init__(self, *rows: dict, trusted: bool = False) -> None:
+        super().__init__(*rows)
+        self.trusted = trusted
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:2] == ["claude", "--bg"] and not self.trusted:
+            self.calls.append((argv, cwd))
+            return subprocess.CompletedProcess(argv, 1, "", NOT_TRUSTED)
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_a_failed_launch_says_starting_retrying_and_no_claude_text(clone: Path, rows: LocalState, db: Path):
+    store = building()
+    heard = acts(rows, db, Shell(fail=(("claude", "--bg"),)), store).run(a_launch(store, clone))
+    assert heard == "ACME-1 starting, retrying" and "claude" not in heard
+
+
+def test_a_failed_spike_launch_names_the_spike(clone: Path, rows: LocalState, db: Path):
+    heard = acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(spike(clone))
+    assert heard == "the unnamed spike starting, retrying"
+    spikes.save_name(answers.state_dir(), "k1", "CORS")
+    heard = acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(spike(clone))
+    assert heard == "the CORS spike starting, retrying"
+
+
+def test_a_failed_resume_says_starting_retrying(rows: LocalState, db: Path, held: Path):
+    wanted(rows, held)
+    assert acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(a_resume(held)) == "ACME-1 starting, retrying"
+
+
+def test_an_untrusted_clone_writes_its_row_and_a_launch_that_lands_there_drops_it(
+    clone: Path, rows: LocalState, db: Path
+):
+    shell = Untrusted()
+    assert acts(rows, db, shell).run(spike(clone)) == "the unnamed spike starting, retrying"
+    assert list(rows.keyed(queue.UNTRUSTED)) == [f"{queue.UNTRUSTED}{clone}"]
+    shell.trusted = True
+    assert acts(rows, db, shell).run(spike(clone)) is None
+    assert rows.keyed(queue.UNTRUSTED) == {}
+
+
+def test_the_trust_item_clears_when_a_resume_in_that_clone_lands(rows: LocalState, db: Path, held: Path, clone: Path):
+    wanted(rows, held)
+    shell = Untrusted(STOPPED)
+    assert acts(rows, db, shell).run(a_resume(held)) == "ACME-1 starting, retrying"
+    assert list(rows.keyed(queue.UNTRUSTED)) == [f"{queue.UNTRUSTED}{clone}"]
+    shell.trusted = True
+    assert acts(rows, db, shell).run(a_resume(held)) is None
+    assert rows.keyed(queue.UNTRUSTED) == {}
+
+
+class BadKey(Shell):
+    def __init__(self, *rows: dict) -> None:
+        super().__init__(*rows)
+        self.good = False
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:2] == ["claude", "--bg"] and not self.good:
+            self.calls.append((argv, cwd))
+            return subprocess.CompletedProcess(argv, 1, "", BAD_KEY)
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_three_failed_starts_ask_the_person_with_the_error_until_a_start_lands(
+    clone: Path, rows: LocalState, db: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-0123456789")
+    shell = BadKey()
+    for _ in range(2):
+        assert acts(rows, db, shell).run(spike(clone)) == "the unnamed spike starting, retrying"
+    assert starts.items(rows.keyed(starts.FAILED), rows.hands()) == []
+    acts(rows, db, shell).run(spike(clone))
+    [item] = starts.items(rows.keyed(starts.FAILED), rows.hands())
+    assert item.lines[0] == "the unnamed spike failed to start 3 times: Error: Invalid API key [redacted]"
+    shell.good = True
+    assert acts(rows, db, shell).run(spike(clone)) is None
+    assert rows.keyed(starts.FAILED) == {}
+
+
+def test_a_session_adopted_after_failed_starts_clears_its_failed_item(clone: Path, rows: LocalState, db: Path):
+    for _ in range(3):
+        acts(rows, db, BadKey()).run(spike(clone))
+    [name] = [key.removeprefix(starts.FAILED) for key in rows.keyed(starts.FAILED)]
+    assert acts(rows, db, BadKey()).run(Adopt(name, "n3w", "sid-new")) is None
+    assert rows.keyed(starts.FAILED) == {}
+
+
+def test_an_untrusted_start_is_left_to_its_trust_item(clone: Path, rows: LocalState, db: Path):
+    for _ in range(3):
+        acts(rows, db, Untrusted()).run(spike(clone))
+    assert rows.keyed(starts.FAILED) == {}
+
+
+def test_a_launch_failing_for_another_reason_writes_no_trust_row(clone: Path, rows: LocalState, db: Path):
+    acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(spike(clone))
+    assert rows.keyed(queue.UNTRUSTED) == {}

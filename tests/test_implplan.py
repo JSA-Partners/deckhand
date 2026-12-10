@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import claims, implplan, review
+from deckhand import claims, implplan, texts
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.implplan import USAGE, ImplPlan
@@ -117,7 +117,7 @@ def test_plan_saved_with_manifest_record(tmp_path: Path, repo: Path):
     assert record.subject == "s1"
     assert record.data == manifest(after_merge=["drop the old queue"]) | {"owner": None}
     assert record.version == implplan.version((tmp_path / "plan.md").read_bytes(), record.data)
-    assert review.saved_text(tmp_path / "state", "s1", record.version) == "# Plan\n\n- [ ] one\n"
+    assert texts.saved(tmp_path / "state", "s1", record.version) == "# Plan\n\n- [ ] one\n"
     assert ["git", "merge-base", "HEAD", "origin/HEAD"] in git.argvs
     assert ["git", "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", "base1"] in git.argvs
 

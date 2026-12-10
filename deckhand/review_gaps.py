@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass
 
+from deckhand import settle
 from deckhand.records import Record, content_hash
 from deckhand.review import (
-    PROPOSAL,
+    CAP,
     accepted,
     at_cap,
     cap_answers,
@@ -13,9 +14,11 @@ from deckhand.review import (
     decided,
     declined,
     excused,
+    group,
     last,
     open_p1,
     proceeded,
+    proposed_heads,
     reviewed,
     round_number,
     rounds_of,
@@ -35,10 +38,15 @@ def both(id: str, text: str) -> Gap:
     return Gap(id, text, text)
 
 
+# Every decision is written for the whole group, so its head in the newest round stands for its members.
+def _heads(records: list[Record], found: dict[str, dict]) -> dict[str, dict]:
+    return {id: f for id, f in found.items() if group(records, id)[0] == id}
+
+
 def undecided_delivery(records: list[Record], story: str, stage: str) -> list[dict]:
     held, _ = counted(records, f"{story}:{stage}")
     settled = set(decided(records)) | waived(records, f"{story}:{stage}")
-    found = {f["id"]: f for r in held for f in r.data["findings"] if f.get("changes_delivery")}
+    found = _heads(records, {f["id"]: f for r in held for f in r.data["findings"] if f.get("changes_delivery")})
     return [f for id, f in found.items() if id not in settled]
 
 
@@ -47,15 +55,18 @@ def delivery_line(item: dict) -> str:
 
 
 def delivery_gaps(records: list[Record], story: str, stage: str, ref: str) -> list[Gap]:
-    proposed = {r.subject for r in records if r.kind == PROPOSAL}
+    proposed = proposed_heads(records)
     found = []
-    for id in (f["id"] for f in undecided_delivery(records, story, stage)):
+    for item in undecided_delivery(records, story, stage):
+        id = item["id"]
         if id in proposed:
             hand = f"{id} waits for the person's decision"
+        elif settle.by_agent(item):
+            hand = f"{id} is a {item['severity']} not yet settled; run settle apply {ref} --stage {stage}"
         else:
             hand = (
                 f"{id} changes what the story delivers; propose an answer with review apply {ref} resolve"
-                f" --stage {stage} --propose-accept {id} or --propose-decline {id} --reason TEXT"
+                f" --stage {stage} --propose-accept {id} or --propose-decline {id} --reason TEXT --title TEXT"
             )
         person = (
             f"finding {id} changes what the story delivers; decide it"
@@ -69,23 +80,25 @@ def delivery_gaps(records: list[Record], story: str, stage: str, ref: str) -> li
 def left_open(records: list[Record], story: str, stage: str) -> list[dict]:
     held, _ = counted(records, f"{story}:{stage}")
     settled = accepted(records) | set(decided(records))
-    found = {f["id"]: f for r in held for f in r.data["findings"]}
+    found = _heads(records, {f["id"]: f for r in held for f in r.data["findings"]})
     return [
         f for id, f in found.items() if f["severity"] != "P1" and not f.get("changes_delivery") and id not in settled
     ]
 
 
 def left_open_gaps(records: list[Record], story: str, stage: str, ref: str) -> list[Gap]:
-    proposed = {r.subject for r in records if r.kind == PROPOSAL}
+    proposed = proposed_heads(records)
     found = []
     for f in left_open(records, story, stage):
         id = f["id"]
         if id in proposed:
             hand = f"{id} waits for the person's decision"
+        elif settle.by_agent(f):
+            hand = f"{id} is a {f['severity']} not yet settled; run settle apply {ref} --stage {stage}"
         else:
             hand = (
-                f"{id} is a {f['severity']} left open; resolve it with review apply {ref} resolve --stage {stage}"
-                f" --accept {id}, or --propose-decline {id} --reason TEXT"
+                f"{id} is a {f['severity']} saved before settling; resolve it with review apply {ref} resolve"
+                f" --stage {stage} --accept {id}, or --propose-decline {id} --reason TEXT --title TEXT"
             )
         person = (
             f"finding {id} was left open by the hand; decide it"
@@ -157,7 +170,7 @@ def outcome(project: str, records: list[Record]) -> Outcome:
         return Outcome("")
     held, excusing = counted(records, prefix)[0], excused(records, prefix)
     settled = set(decided(records))
-    proposed = {r.subject for r in records if r.kind == PROPOSAL}
+    proposed = proposed_heads(records)
     p1 = tuple(
         OpenP1(f["id"], f["summary"], f["id"] in proposed - settled, f["id"] in settled)
         for f in open_p1(latest, excusing)
@@ -187,13 +200,13 @@ def _p1_gap(found: Outcome, item: OpenP1, ref: str) -> Gap:
     if item.proposed:
         hand = f"{person}; it waits for the person: decide context finding {ref} --finding {id}"
     elif found.capped:
-        hand = f"{person}; three rounds left a P1 open: decide context review-cap {ref} --stage feature"
+        hand = f"{person}; {CAP} rounds left a P1 open: decide context review-cap {ref} --stage feature"
     elif item.settled:
         hand = f"{person}; fix it and review again"
     else:
         hand = (
             f"{person}; fix it and review again, or propose declining it with feature-review apply resolve"
-            f" --propose-decline {id} --reason TEXT"
+            f" --propose-decline {id} --reason TEXT --title TEXT"
         )
     return Gap(id, hand, person, P1_KIND)
 
@@ -206,7 +219,8 @@ def _delivery_gap(item: Delivery, ref: str) -> Gap:
     else:
         hand = (
             f"{id} changes what the feature delivers; propose an answer with feature-review apply resolve"
-            f" --propose-accept {id} or --propose-decline {id} --reason TEXT"
+            f" --propose-accept {id} or --propose-decline {id} --reason TEXT --title TEXT, or settle a P2 or P3"
+            f" with settle apply {ref} --stage feature"
         )
         person = f"finding {id} changes what the feature delivers; it waits for a proposal"
     return Gap(id, hand, person)

@@ -341,7 +341,8 @@ def _signed(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]) -> t
     asked = json.loads(capsys.readouterr().out)
     question = asked["tool_input"]["questions"][0]
     picked = {"questions": [question], "answers": {question["question"]: "Sign off"}}
-    answers.record({"session_id": "sess", "tool_response": picked}, state)
+    answers.bind(f"toolu_{asked['nonce']}", asked["nonce"], state)
+    answers.record({"session_id": "sess", "tool_use_id": f"toolu_{asked['nonce']}", "tool_response": picked}, state)
     return store, lambda: Decide(None, runner=BuildShell(), repo=repo).apply([asked["nonce"], *TEAM])
 
 

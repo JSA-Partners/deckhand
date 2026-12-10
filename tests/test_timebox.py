@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import approval, crew, feature_items, features, fleet, queue, spikes, timebox
+from deckhand import answers, approval, crew, feature_items, features, fleet, queue, spikes, timebox
 from deckhand.fleet import Fleet, Session
 from deckhand.records import iso
 from deckhand.step import Refusal
@@ -47,11 +47,13 @@ def test_a_spike_past_its_box_is_an_item_for_the_owner_only(tmp_path: Path):
     state = tmp_path / "isolated-state"
     store, _, key = spiked(state)
     put(key)
+    spikes.save_name(answers.state_dir(), key, "Queue order")
     end = ASKED + timedelta(minutes=120)
     assert due(store, crew.PLANS, end - timedelta(seconds=1)) == []
     [item] = due(store, crew.PLANS, end)
     assert (item.kind, item.rank, item.ref, item.at) == ("spike-box", 2, key, stamp(end))
-    assert item.lines == [f"spike {key} ran past its 120-minute box: {QUESTION}"]
+    assert item.title == "the Queue order spike"
+    assert item.lines == [f"the Queue order spike ran past its 120-minute box: {QUESTION}"]
     assert item.next == [f"decide context spike-box {key}"]
     assert due(store, crew.CREWS, end) == []
     put(key, boxes=2)
@@ -136,9 +138,12 @@ def test_a_stop_is_made_once_for_a_live_session():
     assert (stop.name, stop.short, stop.why, stop.say, stop.seqs) == ("spike-k1", "id-s", line, line, ())
     assert timebox.stops(rows, {"k1": dead}) == []
     assert timebox.stops({"k2": box()}, {"k1": live}) == []
+    spikes.save_name(answers.state_dir(), "k1", "Queue order")
+    [stop] = timebox.stops(rows, {"k1": live})
+    assert stop.say == "the Queue order spike was stopped at its box; a fact resting on it reads unverified"
 
 
-def test_box_prompt_and_stall_items_end_at_the_story_map(tmp_path: Path):
+def test_box_and_stall_items_end_at_the_story_map_but_a_prompt_stays(tmp_path: Path):
     store, project, key = spiked(tmp_path / "isolated-state")
     gone = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "failed", None, None)
     asking = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "idle", "idle", "input needed")
@@ -155,4 +160,12 @@ def test_box_prompt_and_stall_items_end_at_the_story_map(tmp_path: Path):
     late = ASKED + timedelta(hours=3)
     assert (kinds(gone, ASKED), kinds(asking, ASKED), kinds(gone, late)) == (["stalled"], ["prompt"], ["spike-box"])
     store.create_issue("s9", "ACME", "Orders", "Outcome.", project, [])
-    assert (kinds(gone, ASKED), kinds(asking, ASKED), kinds(gone, late)) == ([], [], [])
+    assert (kinds(gone, ASKED), kinds(asking, ASKED), kinds(gone, late)) == ([], ["prompt"], [])
+
+
+def test_the_end_of_a_box_counts_every_box():
+    assert timebox.end(box()) == ASKED + timedelta(minutes=120)
+    assert timebox.end(box(minutes=30, boxes=3)) == ASKED + timedelta(minutes=90)
+    assert timebox.end(box() | {"asked_at": "2026-12-01T09:00:00"}) is None
+    assert timebox.end(box() | {"asked_at": "not a time"}) is None
+    assert timebox.end({"minutes": "120", "boxes": 1, "asked_at": stamp(ASKED)}) is None

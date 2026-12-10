@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deckhand import approval, claims, features, inputs, ops, planning, queue, spec, versions
+from deckhand import approval, claims, features, inputs, ops, planning, queue, spec, startable, versions
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import StoryStep
@@ -113,7 +113,9 @@ class Draft(StoryStep):
     def _take(self, store: Store, feature: features.Feature, story: dict) -> None:
         held = store.document(ops.create_id(story["id"], PURPOSE))
         if held is None:
-            raise Refusal(f"{story['identifier']} has no draft to take")
+            why = startable.why_not_drafted(store, feature, story)
+            shown = f": {why}" if why and not why.endswith("is already drafted") else ""
+            raise Refusal(f"{story['identifier']} has no draft to take{shown}")
         if any(r.kind == queue.DROPPED_DRAFT for r in feature.records.get(story["id"], [])):
             raise Refusal(f"{story['identifier']} dropped its draft; its description is the story map's text")
         ops.ensure_issue_text(store, story["id"], story["title"], held["body"])

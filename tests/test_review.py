@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -9,9 +10,12 @@ from hypothesis import strategies as st
 
 from deckhand import invariants, review
 from deckhand.invariants import Entry
+from deckhand.places import placer
 from deckhand.records import Record, iso
 from deckhand.review import RoundPlan, Stop
 from deckhand.step import Refusal
+
+SETTLED = {"answer": "Accept", "plannable": False, "product_choice": False, "title": "Reorder", "reason": "cheap"}
 
 
 def raw(**over) -> dict:
@@ -26,7 +30,10 @@ def raw(**over) -> dict:
         "confidence": 0.9,
         "reason": "the evidence holds",
     }
-    return item | over
+    found = item | over
+    if found.get("same_as") is None and "settle" not in found:
+        found["settle"] = SETTLED
+    return found
 
 
 def findings(*items: dict) -> list[review.Finding]:
@@ -68,10 +75,38 @@ def test_revision_after_a_clean_round_is_scoped():
 
 def test_a_commit_after_a_clean_third_round_gets_a_scoped_round():
     rounds = [done(1, "h1", raw(severity="P1")), done(2, "h2", raw(severity="P1")), done(3, "h3")]
-    assert review.next_round(rounds, "h3", set()) == Stop("clean")
     assert review.next_round(rounds, "h4", set()) == RoundPlan(4, scoped=True, base_hash="h3")
     assert review.cleared(rounds, "s1", "plan", "h3")
     assert not review.cleared(rounds, "s1", "plan", "h4")
+
+
+def test_a_round_past_the_cap_with_no_p1_is_final():
+    rounds = [done(1, "h1", raw(severity="P1")), done(2, "h2"), done(3, "h3", raw(severity="P3"))]
+    assert review.next_round(rounds, "h3", set()) == Stop("settled")
+
+
+def test_a_round_below_the_cap_with_no_p1_stops_clean():
+    rounds = [done(1, "h1"), done(2, "h2", raw(severity="P3"))]
+    assert review.next_round(rounds, "h2", set()) == Stop("clean")
+
+
+def test_a_changed_target_past_the_cap_is_reviewed_and_clears_its_new_head():
+    rounds = [done(n, f"t{n}", raw(severity="P3"), stage="branch", head=f"c{n}") for n in (1, 2, 3)]
+    assert review.next_round(rounds, "t3", set(), "c4") == RoundPlan(4, scoped=True, base_hash="t3", carry=True)
+    assert review.next_round(rounds, "t4", set(), "c4") == RoundPlan(4, scoped=True, base_hash="t3")
+    assert not review.cleared(rounds, "s1", "branch", "c4")
+    later = [*rounds, done(4, "t4", raw(severity="P3"), stage="branch", head="c4")]
+    assert review.next_round(later, "t4", set(), "c4") == Stop("settled")
+    assert review.cleared(later, "s1", "branch", "c4")
+
+
+def test_decided_counts_the_person_and_the_settler_and_no_other_agent():
+    found = [
+        Record(review.DECISION, "a", "v", "person:sess", {"answer": "Decline"}),
+        Record(review.DECISION, "b", "v", "agent:settler", {"answer": "Accept"}),
+        Record(review.DECISION, "c", "v", "agent:review", {"answer": "Accept"}),
+    ]
+    assert review.decided(found) == {"a": "Decline", "b": "Accept"}
 
 
 def test_declined_p1_is_not_accepted():
@@ -405,3 +440,59 @@ def test_rounds_never_pass_the_cap_without_the_person(events: list[tuple]):
         counted, _ = review.counted(held, prefix)
         assert review.p1_rounds(counted, review.excused(held, prefix), review.proceeded(held, prefix)) <= review.CAP
     assert invariants.rounds_bounded({"s1": [Entry("f1", r) for r in records]}) == []
+
+
+def grouped_round(*items: dict) -> Record:
+    return review.round_record("s1", "plan", RoundPlan(1, False, ""), "h1", review.ordered(findings(*items)))
+
+
+def head_id(item: dict) -> str:
+    return id_of(raw(**item | {"same_as": None}))
+
+
+def test_same_as_groups_findings_from_two_lenses():
+    red_team = raw(lens="red-team", summary="An empty cart is queued.", confidence=0.6)
+    input_shape = raw(lens="input-shape", summary="The cart may be empty.", confidence=0.95, same_as=0)
+    other = raw(summary="Another cause.", confidence=0.8)
+    records = [grouped_round(red_team, input_shape, other)]
+    red_team_id, input_shape_id = id_of(red_team), head_id(input_shape)
+    assert review.group(records, red_team_id) == [input_shape_id, red_team_id]
+    assert review.group(records, input_shape_id) == [input_shape_id, red_team_id]
+    assert review.group(records, id_of(other)) == [id_of(other)]
+    assert all("same_as" not in item for item in records[0].data["findings"])
+
+
+def test_same_as_follows_a_chain_to_the_first_finding():
+    first, second = raw(summary="first", confidence=0.4), raw(summary="second", same_as=0)
+    third = raw(summary="third", confidence=0.99, same_as=1)
+    records = [grouped_round(first, second, third)]
+    assert review.group(records, head_id(third)) == [head_id(third), head_id(second), id_of(first)]
+
+
+def test_same_as_on_another_path_is_refused():
+    with pytest.raises(Refusal, match="finding 1: same_as 0 names another file"):
+        findings(raw(), raw(path="src/b.py", same_as=0))
+
+
+@pytest.mark.parametrize("same_as", [1, 2, -1, True, "0"])
+def test_same_as_pointing_forward_is_refused(same_as):
+    with pytest.raises(Refusal, match="finding 1: same_as must be the index of an earlier finding"):
+        findings(raw(), raw(summary="second", same_as=same_as))
+
+
+def test_a_place_is_applied_before_the_id(tmp_path: Path):
+    absolute = raw(path=str(tmp_path / "web" / "src" / "a.ts"))
+    [found] = review.parse_findings(json.dumps([absolute]), placer(None, "plan", tmp_path, {"web": tmp_path / "web"}))
+    assert (found.repo, found.path) == ("web", "src/a.ts")
+    assert review.finding_id(found, "plan") == id_of(raw(path="src/a.ts"))
+    with pytest.raises(Refusal, match="finding 0: path .* is in no known clone"):
+        review.parse_findings(json.dumps([raw(path="/elsewhere/a.ts")]), placer(None, "plan", tmp_path, {}))
+
+
+def test_an_agent_decline_never_excuses_the_same_finding_raised_as_a_p1():
+    p1 = raw(severity="P1")
+    rounds = [done(1, "h1", p1)]
+    agent = Record(review.DECISION, id_of(p1), "h1", "agent:settler", {"answer": "Decline"})
+    assert review.open_p1(rounds[0], review.excused([*rounds, agent], "s1:plan")) != []
+    person = Record(review.DECISION, id_of(p1), "h1", "person:pat", {"answer": "Decline"})
+    assert review.open_p1(rounds[0], review.excused([*rounds, person], "s1:plan")) == []

@@ -12,6 +12,7 @@ import pytest
 from deckhand.queue import DRAFT_HAND, STORY_HAND
 from deckhand.step import Refusal
 from deckhand.store import local
+from deckhand.store.cache import SharedCache
 from deckhand.store.state import HEARTBEAT, LocalState, alive
 
 T = 1_763_546_400.0
@@ -404,3 +405,15 @@ def test_keyed_returns_every_engine_row_under_a_prefix_and_no_other(tmp_path: Pa
     rows.put("mirrors", {"digest": "x"})
     rows.put("m%rror:s2", {"digest": "y"})
     assert rows.keyed("mirror:") == {"mirror:p1:story-map": {"digest": "d2"}, "mirror:s1:https://a": {"digest": "d1"}}
+
+
+def test_a_version_six_file_whose_deletes_lack_a_writer_leaves_nothing_waiting(tmp_path: Path) -> None:
+    path = tmp_path / "deckhand.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE deletes (attachment TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO deletes VALUES ('a1')")
+        db.execute("PRAGMA user_version=6")
+    opened(path)
+    assert SharedCache(path).waiting() == 0
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute("PRAGMA user_version").fetchone() == (local.SCHEMA_VERSION,)

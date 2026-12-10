@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -16,12 +17,14 @@ from deckhand import (
     features,
     implplan,
     mirror,
+    reminder,
     review,
     settings,
     signoff,
     versions,
     wakes,
 )
+from deckhand import chat as chats
 from deckhand.actions import Attach
 from deckhand.policy import ORIGIN
 from deckhand.records import Record
@@ -37,7 +40,7 @@ from tests import origin
 from tests.test_feature_approval import reapprove
 from tests.test_implplan import BASE, Git
 from tests.test_step_build import BRANCH, Shell, labeled, repo, state
-from tests.test_step_review import PLAN, TEAM, answer, checked, raw, record_round
+from tests.test_step_review import CHOICE, PLAN, TEAM, answer, checked, raw, record_round
 from tests.test_step_review import submit as submit_plan
 from tests.times import without_times
 
@@ -451,7 +454,7 @@ def test_branch_cap_proceed_clears_the_branch_review(
     step = Decide(store, runner=Shell(), repo=repo)
     assert re.search("branch review has not stopped clean", gap_text(store))
     question = answer(state, step, capsys, ["review-cap", "ACME-1", "--stage", "branch"], "Proceed")
-    assert question["question"].startswith("Three review rounds left a P1 open. Proceed to sign-off")
+    assert question["question"] == "3 review rounds left a P1 open on ACME-1: go on to sign-off?"
     assert [r.subject for r in store.records("s1") if r.kind == review.CAP_DECISION] == ["s1:branch:3"]
     sign(store, repo, state, capsys)
     assert signoff.current(store.records("s1"), "s1", "c2")
@@ -474,10 +477,9 @@ def test_cap_question_skips_carry_rounds(tmp_path: Path, repo: Path, state: Path
     last = review.last(review.rounds_of(store.records("s1"), "s1:branch"))
     carry = review.RoundPlan(4, scoped=True, base_hash="hash3", carry=True)
     store.put_record("s1", review.carry_record("s1", "branch", carry, last, "c2"))
-    question = answer(
-        state, Decide(store, Shell(), repo), capsys, ["review-cap", "ACME-1", "--stage", "branch"], "Proceed"
-    )
-    assert "3 rounds left a P1 open, 1 P1 open at c2" in question["question"]
+    capsys.readouterr()
+    Decide(store, Shell(), repo).context(["review-cap", "ACME-1", "--stage", "branch", *TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["chat"][-1] == "3 rounds left a P1 open; 1 P1 open at c2"
 
 
 def test_findings_screen_folds_doubtful_and_shows_declines(
@@ -491,7 +493,7 @@ def test_findings_screen_folds_doubtful_and_shows_declines(
         Decide(store),
         capsys,
         ["finding", "ACME-1", "--finding", _id(raw(severity="P1", summary="Declined."))],
-        "Decline, not plannable",
+        "Leave it",
     )
     branch_round(store, doubtful, sure, n=2, head="c1")
     capsys.readouterr()
@@ -574,14 +576,14 @@ def test_sign_off_waits_for_the_person_on_a_delivery_finding(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
     store = ready(tmp_path, repo, state, capsys)
-    delivery = raw(changes_delivery=True)
+    delivery = raw(changes_delivery=True, settle=CHOICE)
     branch_round(store, delivery, n=2)
     [gap] = [g for g in signoff.gaps(store.records("s1"), "s1", "c2", "ACME-1") if g.id == _id(delivery)]
-    assert gap.hand.startswith(f"{_id(delivery)} changes what the story delivers; propose an answer")
+    assert gap.hand == f"{_id(delivery)} is a P2 not yet settled; run settle apply ACME-1 --stage branch"
     assert "decide" not in gap.hand
     store.put_record("s1", asks.proposal_record(_id(delivery), "v", "out of scope"))
     assert f"{_id(delivery)} waits for the person's decision" in gaps_at_head(store, repo)
-    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", _id(delivery)], "Decline, not plannable")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", _id(delivery)], "Leave it")
     sign(store, repo, state, capsys)
     assert signoff.current(store.records("s1"), "s1", "c2")
 
@@ -651,8 +653,9 @@ def test_the_tuicr_screen_prints_when_tuicr_cannot_be_read(
 
 
 def test_the_tuicr_command_is_printed_from_the_story_worktree(
-    tmp_path: Path, state: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
     spaced = tmp_path / "my repo"
     (spaced / ".claude").mkdir(parents=True)
     (spaced / ".claude" / "deckhand.toml").write_text('repository_label = "widgets"\n')
@@ -660,7 +663,7 @@ def test_the_tuicr_command_is_printed_from_the_story_worktree(
     worktree = shlex.quote(str(spaced / ".worktrees" / BRANCH))
     capsys.readouterr()
     Signoff(store, Diffing(), spaced).apply(["s1", "review", *TEAM])
-    assert capsys.readouterr().out.splitlines()[1] == f"cd {worktree} && tuicr -r c1..c2"
+    assert capsys.readouterr().out.splitlines()[1] == f"copied: cd {worktree} && tuicr -r c1..c2"
     Signoff(store, Diffing(), spaced).context(["s1", *TEAM, "--screen", "5"])
     assert capsys.readouterr().out.splitlines()[2] == f"cd {worktree} && tuicr -r c1..c2"
 
@@ -714,15 +717,6 @@ def test_findings_screen_lists_the_open_findings_of_the_last_plan_round(
     assert section[0] == "reviewed plan version planhash, not the current one"
     assert "Kept open." in section[1] and section[2] == "doubtful:" and "Unsure plan." in section[3]
     assert len(section) == 4
-
-
-def test_screen_3_prints_manifest_path(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
-    store = ready(tmp_path, repo, state, capsys)
-    saved = review.text_path(state, "s1", "planhash")
-    plan_round(store, "planhash", raw(path=str(saved), summary="Kept open."))
-    lines = screen(store, repo, capsys, 3)
-    [shown] = [line for line in lines if "Kept open." in line]
-    assert "PLAN.md:3" in shown and str(state) not in "\n".join(lines)
 
 
 def test_findings_screen_shows_the_plan_round_before_any_branch_round(
@@ -829,6 +823,30 @@ def test_a_second_sign_off_in_the_persons_own_words_is_not_yet_with_its_reason(
     assert not signoff.current(store.records("s1"), "s1", "c2", second=True)
 
 
+def test_the_second_sign_off_chat_block_is_the_reminder(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    two_signers(store)
+    sign(store, repo, state, capsys)
+    capsys.readouterr()
+    Decide(store, runner=Gh(), repo=repo, me=lambda: "teammate-2").context(
+        ["second-sign-off", "ACME-1", *TEAM, "--json"]
+    )
+    assert json.loads(capsys.readouterr().out)["chat"] == reminded(store, "https://example.test/pull/7")
+
+
+def test_a_second_sign_off_holds_for_the_change_it_asked_for(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    two_signers(store)
+    sign(store, repo, state, capsys)
+    second(store, repo, state, capsys, "teammate-2", "The refund path needs a test.")
+    with pytest.raises(Refusal, match="^ACME-1 waits on a change you asked for"):
+        Decide(store, runner=Shell(), repo=repo).context(["second-sign-off", "ACME-1", *TEAM, "--json"])
+
+
 def test_second_signer_screens_from_records(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
@@ -879,8 +897,8 @@ def test_every_open_finding_the_hand_left_blocks_sign_off_until_it_is_decided(
     ]
     assert not_ready_options(store, repo, capsys) == [signoff.NOT_YET, signoff.BACK]
     answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", plan_left], "Decline")
-    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[1]], "Decline, not plannable")
-    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[2]], "Accept, not plannable")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[1]], "Leave it")
+    answer(state, Decide(store), capsys, ["finding", "ACME-1", "--finding", ids[2]], "Fix it")
     assert overview(store, repo, capsys)["missing"] == ["the person has not signed off"]
 
 
@@ -1066,7 +1084,7 @@ def test_the_overview_prints_hand_text_to_a_hand_and_person_text_to_the_person(
     hand = capsys.readouterr().out.splitlines()
     assert person != hand
     assert any("waits for the hand" in line for line in person)
-    assert any("review apply ACME-1 resolve --stage branch --accept" in line for line in hand)
+    assert any("settle apply ACME-1 --stage branch" in line for line in hand)
     for lines in (person, hand):
         assert lines[0] == "missing:"
         assert lines.index("missing:") < next(i for i, line in enumerate(lines) if line.startswith("sign-off for"))
@@ -1164,9 +1182,11 @@ def screen_five(store: FakeStore, shell: Shell, repo: Path, capsys: pytest.Captu
     return json.loads(capsys.readouterr().out)
 
 
-def reviewing(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
+def reviewing(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], comments: list[dict] | None = None
+):
     store = ready(tmp_path, repo, state, capsys, tuicr=False)
-    shell = Diffing(sessions=[{"slug": SLUG}], comments=[said("p1", "Rename this.")])
+    shell = Diffing(sessions=[{"slug": SLUG}], comments=[said("p1", "Rename this.")] if comments is None else comments)
     Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
     return store, shell
 
@@ -1203,9 +1223,10 @@ def test_a_new_head_waits_again(tmp_path: Path, repo: Path, state: Path, capsys:
 
 def test_later_records_nothing(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
     store, shell = reviewing(tmp_path, repo, state, capsys)
-    assert in_tuicr(store, shell, repo, state, capsys, "Later").splitlines()[-1] == (
-        "done: answered Later, no tuicr recorded"
-    )
+    assert in_tuicr(store, shell, repo, state, capsys, "Later").splitlines()[-2:] == [
+        "done: answered Later, no tuicr recorded",
+        f"say once: {signoff.AGAIN}",
+    ]
     assert [r for r in store.records("s1") if r.kind == "tuicr"] == []
     assert screen_five(store, shell, repo, capsys)["lines"][-1] == WAITING
 
@@ -1215,7 +1236,7 @@ class Rebuilding(Diffing):
         super().__init__(**kwargs)
         self.shas = list(shas)
 
-    def __call__(self, argv, cwd=None, stdin=None):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
         if argv[:2] == ["git", "rev-parse"] and cwd is not None and Path(cwd).name.startswith("deckhand-"):
             self.argvs.append(argv)
             return subprocess.CompletedProcess(argv, 0, f"{self.shas.pop(0)}\n", "")
@@ -1230,6 +1251,7 @@ def test_a_revised_summary_at_the_same_head_waits_for_done_again(
     shell = Rebuilding("r1", "r2", sessions=sessions, comments=[said("p1", "Rename this.")])
     Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
     in_tuicr(store, shell, repo, state, capsys, "Done")
+    shell.argvs.clear()
     summarize(store, tmp_path, repo, summary(where="src/a.py:1"), ONE_HUNK)
     Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
     assert versions.held(store.records("s1"), signoff.TUICR, "s1").data["sha"] == "r2"
@@ -1241,7 +1263,7 @@ def test_a_revised_summary_at_the_same_head_waits_for_done_again(
 def test_sign_off_offers_only_not_yet_and_back_until_done_in_tuicr(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
-    store, shell = reviewing(tmp_path, repo, state, capsys)
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
     sha = tuicr_held(store).data["sha"]
     assert not_ready_options(store, repo, capsys) == [signoff.NOT_YET, signoff.BACK]
     [gap] = [g for g in signoff.gaps(store.records("s1"), "s1", "c2", "ACME-1") if g.id == "tuicr"]
@@ -1262,35 +1284,190 @@ def test_no_selected_hunk_needs_no_done_in_tuicr(
 def asked_text(store: FakeStore, shell: Shell, repo: Path, capsys: pytest.CaptureFixture[str], kind: str) -> str:
     capsys.readouterr()
     Decide(store, runner=shell, repo=repo).context([kind, "ACME-1", *TEAM, "--json"])
-    return json.loads(capsys.readouterr().out)["tool_input"]["questions"][0]["question"]
+    shown = json.loads(capsys.readouterr().out)
+    return "\n".join([*shown["chat"], shown["tool_input"]["questions"][0]["question"]])
 
 
-def test_the_tuicr_question_carries_screens_one_to_four_and_the_tuicr_command(
-    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+def asked(store: FakeStore, shell: Shell, repo: Path, capsys: pytest.CaptureFixture[str], kind: str) -> dict:
+    capsys.readouterr()
+    Decide(store, runner=shell, repo=repo).context([kind, "ACME-1", *TEAM, "--json"])
+    return json.loads(capsys.readouterr().out)
+
+
+def reminded(store: FakeStore, url: str = "") -> list[str]:
+    feature = features.current(store, "ACME")
+    assert feature is not None
+    return reminder.chat(store, feature, store.issue("s1"), feature.records["s1"], "c2", url)
+
+
+def test_the_tuicr_chat_block_is_the_reminder_then_the_clipboard_line(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
+    assert chat[-1] == "The tuicr line for ACME-1 is on your clipboard; paste it in a terminal tab."
+    assert chat[:-1] == reminded(store)
+
+
+@pytest.mark.parametrize("pbcopy", [None, "fails"])
+def test_a_line_that_never_reached_the_clipboard_is_given_as_text(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch, pbcopy: str | None
+):
+    monkeypatch.setattr(shutil, "which", lambda name: None if pbcopy is None else "/usr/bin/pbcopy")
     store, shell = reviewing(tmp_path, repo, state, capsys)
     data = tuicr_held(store).data
-    text = asked_text(store, shell, repo, capsys, "tuicr")
-    assert all(name in text for name in SCREENS[:4])
+
+    def refusing(argv, cwd=None, stdin=None, timeout=None):
+        if argv == ["pbcopy"]:
+            return subprocess.CompletedProcess(argv, 1, "", "no pasteboard")
+        return shell(argv, cwd, stdin)
+
+    chat = asked(store, refusing, repo, capsys, "tuicr")["chat"]
     worktree = shlex.quote(str(repo / ".worktrees" / BRANCH))
-    assert f"cd {worktree} && tuicr -r {data['base']}..{data['sha']}" in text
+    assert chat[-1] == f"Run this in a terminal tab: cd {worktree} && tuicr -r {data['base']}..{data['sha']}"
+    assert not any("clipboard" in line for line in chat)
 
 
-def test_a_sign_off_with_no_hunk_to_review_carries_the_four_screens(
+def test_review_copies_the_tuicr_line(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
+    store = ready(tmp_path, repo, state, capsys, tuicr=False)
+    shell, calls = Diffing(), []
+
+    def runner(argv, cwd=None, stdin=None, timeout=None):
+        calls.append((argv, cwd, stdin))
+        return shell(argv, cwd, stdin)
+
+    Signoff(store, runner, repo).apply(["s1", "review", *TEAM])
+    data = tuicr_held(store).data
+    assert calls[-1][0] == ["pbcopy"] and calls[-1][2].endswith(f"tuicr -r {data['base']}..{data['sha']}")
+
+
+def test_a_sign_off_with_no_hunk_to_review_carries_the_reminder_and_its_link(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
     store = ready(tmp_path, repo, state, capsys)
-    text = asked_text(store, Shell(), repo, capsys, "sign-off")
-    assert all(name in text for name in SCREENS[:4])
-    assert "tuicr -r" not in text
+    chat = asked(store, Gh(), repo, capsys, "sign-off")["chat"]
+    assert chat == reminded(store, "https://example.test/pull/7")
+    assert chat[-1] == "Pull request: https://example.test/pull/7"
 
 
-def test_a_sign_off_after_tuicr_leaves_the_screens_to_the_tuicr_question(
+def test_done_with_nothing_names_the_sign_off_question(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    assert (
+        in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == "next: decide context sign-off ACME-1"
+    )
+    assert asked(store, shell, repo, capsys, "sign-off")["chat"] == ["tuicr and chat left nothing to change in ACME-1."]
+    assert [r for r in store.records("s1") if r.kind == signoff.KIND] == []
+
+
+def held_for_hand(store: FakeStore) -> Record:
+    [record] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    return record
+
+
+NEXT = "next: decide context sign-off ACME-1"
+HELD = "done: ACME-1 waits on its hand's change; sign-off is asked again when the hand stops"
+
+
+def test_done_with_tuicr_comments_holds_sign_off_for_the_hand(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    review_wide = {"id": "p2", "content": "Use a matrix job"}
+    store, shell = reviewing(tmp_path, repo, state, capsys, [review_wide, said("p1", "Rename this.")])
+    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == HELD
+    record = held_for_hand(store)
+    assert record.data["answer"] == "Not yet" and record.data["note"] == "Use a matrix job\nsrc/a.py:1: Rename this."
+    assert record.version == signoff.version_at(store.records("s1"), "s1", "c2")
+    assert record.author == "person:sess" and record.data["by"] == "viewer-1"
+
+
+def chat_words(monkeypatch: pytest.MonkeyPatch, words: str = "Use a matrix job") -> None:
+    monkeypatch.setattr(chats, "offered", lambda kind: words if kind == signoff.IN_TUICR else "")
+
+
+def test_tuicr_with_chat_words_offers_them_as_their_own_option(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    chat_words(monkeypatch, "Use a matrix job for every supported Python version and drop the old runner entirely")
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    options = asked(store, shell, repo, capsys, "tuicr")["tool_input"]["questions"][0]["options"]
+    assert [o["label"] for o in options] == ["Done", "Send my words", "Later"]
+    assert options[0]["description"] == "your tuicr comments are read now; what you said in chat is not sent"
+    assert options[1]["description"] == (
+        'sends "Use a matrix job for every supported Python version and drop the..." with your tuicr comments'
+    )
+
+
+def test_done_with_chat_words_sends_nothing_but_the_tuicr_comments(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    chat_words(monkeypatch)
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == NEXT
+    assert [r for r in store.records("s1") if r.kind == signoff.KIND] == []
+    assert signoff.done_in_tuicr(store.records("s1"), "s1", tuicr_held(store).data["sha"])
+
+
+def test_the_chat_words_option_holds_sign_off_for_the_hand(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    chat_words(monkeypatch)
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    assert in_tuicr(store, shell, repo, state, capsys, "Send my words").splitlines()[-1] == HELD
+    assert held_for_hand(store).data["note"] == "Use a matrix job\nsrc/a.py:1: Rename this."
+    assert signoff.done_in_tuicr(store.records("s1"), "s1", tuicr_held(store).data["sha"])
+
+
+def test_seeded_reasons_are_not_the_persons_comments(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, [said("seed1", "contract site")])
+    assert (
+        in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == "next: decide context sign-off ACME-1"
+    )
+    assert [r for r in store.records("s1") if r.kind == signoff.KIND] == []
+
+
+def test_a_done_whose_comments_cannot_be_read_records_nothing(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    shell.broken = "fails"
+    before = list(store.writes)
+    with pytest.raises(Refusal, match="the tuicr comments on ACME-1 cannot be read"):
+        in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert store.writes == before
+
+
+def test_sign_off_is_refused_on_a_head_older_than_an_open_change_request(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
     store, shell = reviewing(tmp_path, repo, state, capsys)
     in_tuicr(store, shell, repo, state, capsys, "Done")
-    assert SCREENS[0] not in asked_text(store, shell, repo, capsys, "sign-off")
+    with pytest.raises(
+        Refusal, match="^ACME-1 waits on a change you asked for; sign-off is asked again when its hand stops$"
+    ):
+        asked(store, shell, repo, capsys, "sign-off")
+
+
+def test_sign_off_is_asked_again_at_the_new_head(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    shell.head, shell.comments = "c3", []
+    checked(store, "c3")
+    branch_round(store, n=2, head="c3")
+    (tmp_path / "change.json").write_text(json.dumps(summary(where="src/a.py:1")))
+    Signoff(store, shell, repo).apply(["s1", "summary", "--summary", str(tmp_path / "change.json"), *TEAM])
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+    assert "next: decide context sign-off ACME-1" in in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert asked(store, shell, repo, capsys, "sign-off")["chat"] == ["tuicr and chat left nothing to change in ACME-1."]
 
 
 def test_the_tuicr_question_before_the_review_commit_is_built_refuses_and_writes_nothing(
@@ -1304,19 +1481,6 @@ def test_the_tuicr_question_before_the_review_commit_is_built_refuses_and_writes
     assert not (answers.state_dir() / decisions.PENDING).exists()
 
 
-def test_a_long_screen_is_folded_in_the_tuicr_question(
-    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
-):
-    store, shell = reviewing(tmp_path, repo, state, capsys)
-    branch_round(store, *(raw(severity="P3", summary=f"Finding {n}.", line=n) for n in range(1, 21)), n=2)
-    text = asked_text(store, shell, repo, capsys, "tuicr")
-    shown = [line for line in text.splitlines() if line.strip().startswith("- P3")]
-    assert len(shown) == 6
-    assert "and 14 more" in text
-
-
-THREE_HUNK = "diff --git a/src/queue.py b/src/queue.py\n--- a/src/queue.py\n+++ b/src/queue.py\n"
-THREE_HUNK += "@@ -10,3 +10,6 @@\n line 10\n line 11\n+line 12\n+line 13\n+line 14\n line 13\n"
 BLANK_SOURCE = "".join(f"line {n}\n" if n != 11 else "\n" for n in range(1, 31))
 
 
@@ -1330,21 +1494,6 @@ class Blank(Diffing):
 
 def copy_safe(text: str) -> bool:
     return all(line == line.rstrip() and line.isprintable() for line in text.splitlines())
-
-
-def test_a_p1_and_every_line_to_check_are_never_folded(
-    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
-):
-    store = ready(tmp_path, repo, state, capsys, tuicr=False)
-    entries = [{"where": f"src/queue.py:{n}", "why": f"reason {n}"} for n in (12, 13, 14)]
-    summarize(store, tmp_path, repo, summary() | {"to_check": entries}, THREE_HUNK)
-    shell = Blank()
-    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
-    p3s = (raw(severity="P3", summary=f"Minor {n}.", line=n) for n in range(1, 8))
-    branch_round(store, *p3s, raw(severity="P1", summary="Orders vanish.", line=9), n=2)
-    text = asked_text(store, shell, repo, capsys, "tuicr")
-    assert "Orders vanish." in text
-    assert all(f"src/queue.py:{n}: reason {n}" in text for n in (12, 13, 14))
 
 
 def test_a_to_check_entry_beside_a_blank_line_is_copy_safe_and_round_trips(
@@ -1366,7 +1515,8 @@ def test_a_failed_check_tail_is_copy_safe_and_the_sign_off_round_trips(
     failed = {"head": "c2", "passed": False, "command": "uv run pytest", "tail": tail}
     store.put_record("s1", Record("checks", "s1", "c2", "agent:checks", failed))
     text = asked_text(store, Shell(), repo, capsys, "sign-off")
-    assert copy_safe(text) and "AssertionError" in text
+    assert copy_safe(text) and "checks: uv run pytest failed" in text and "AssertionError" in text
+    assert text.splitlines()[0].startswith("ACME-1 is not ready for sign-off: ")
     sign(store, repo, state, capsys, signoff.NOT_YET)
     assert [r for r in store.records("s1") if r.kind == signoff.KIND]
 

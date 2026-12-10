@@ -84,6 +84,16 @@ def test_copy_without_pbcopy_prints_the_command(capsys, monkeypatch: pytest.Monk
     assert shell.calls == [] and capsys.readouterr().out == f"copy this: {command()}\n"
 
 
+def test_engine_copy_uses_the_shared_clipboard(capsys, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
+
+    def refused(argv, cwd=None, stdin=None):
+        return subprocess.CompletedProcess(argv, 1, "", "no pasteboard")
+
+    Engine(refused).apply(["copy"])
+    assert capsys.readouterr().out == f"copy this: {command()}\n"
+
+
 def tty(monkeypatch: pytest.MonkeyPatch, terminal: bool = True) -> None:
     monkeypatch.setattr(sys.stdout, "isatty", lambda: terminal)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: terminal)

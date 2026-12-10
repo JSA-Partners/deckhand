@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from deckhand import approval, planning, queue, sections, versions
 from deckhand.records import Record
-from tests.test_feature_approval import decided, load, mapped, setup
+from tests.test_feature_approval import P1, decided, load, mapped, setup
 
 GREETING = {"item": "Greeting wording", "draft": "Yes"}
 RECEIPTS = {"item": "Send receipts", "draft": "By email"}
@@ -74,3 +74,79 @@ def test_the_screen_shows_pre_mortem_and_facts_without_the_tail():
     screen = approval.screen(store, load(store))
     assert "# Pre-mortem\n\n1. the cache goes stale\n   Closed by: a version check\n\n# Facts\n\n1. " in screen
     assert "```" not in screen and "Drafted by an agent" not in screen
+
+
+def test_asking_gaps_hold_the_persons_decisions_and_spike_waits_the_spikes_facts_wait_on():
+    from tests.test_feature_approval import expect, reviewed
+    from tests.test_sections import saved, spike_fact
+
+    store = setup(unsaved=("Invariants",))
+    reviewed(store)
+    for story in ("s1", "s2"):
+        mapped(store, story)
+    expect(store, "s2", "receipts", "Send receipts by email")
+    saved(store, load(store), "Facts", spike_fact("CORS"))
+    feature = load(store)
+    assert approval.asking_gaps(store, "ACME", feature) == [
+        "ACME-2: decision item Send receipts by email is not decided"
+    ]
+    assert approval.spike_waits(store, feature) == ["CORS"]
+    assert approval.plain_gaps(store, "ACME", feature) == [
+        "the Invariants section is not saved",
+        "fact 1 is unverified: spike CORS has no answer yet",
+        "ACME-2: decision item Send receipts by email is not decided",
+    ]
+
+
+HEIGHT = {
+    "item": "Height range",
+    "draft": "-10 m to 9000 m",
+    "ask": "Accept heights from -10 m to 9000 m?",
+    "name": "Height range",
+    "why": "It covers the Dead Sea shore and every airliner ceiling.",
+}
+UNITS = {"item": "Units", "draft": "metres", "ask": "Show heights in metres?", "name": "Units", "why": "SI."}
+EMAILS = {"item": "Keep emails", "customer_data": True, "ask": "Keep customer emails?", "name": "Customer emails"}
+
+
+def answered(store, story: str, item: dict, answer: str) -> None:
+    version = versions.item_version(item["item"], item.get("draft", ""))
+    data = {"answer": answer, "item": item["item"]}
+    store.put_record(story, Record("decision-item", versions.item_subject(item["item"]), version, "person:s", data))
+
+
+def three_stories():
+    store = setup()
+    for label in ("api", "web"):
+        store.add_repository_label("ACME", label)
+    store.set_labels("s1", ["api"])
+    store.set_labels("s2", ["web"])
+    store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["api"])
+    for story, held in (("s1", [HEIGHT, EMAILS]), ("s2", [HEIGHT, UNITS]), ("s3", [])):
+        stub = {"unknowns": [], "new_here": [], "decisions": held, "after_merge": []}
+        store.put_record(story, Record("stub", story, "1", versions.MAP_AUTHOR, stub))
+    for story in ("s1", "s2"):
+        answered(store, story, HEIGHT, HEIGHT["draft"])
+    answered(store, "s1", EMAILS, "Delete them after a year")
+    return store
+
+
+def test_approval_chat_lists_the_persons_decisions_counts_and_links():
+    store = three_stories()
+    feature = load(store)
+    contract = planning.document(store, feature, "Contract")
+    assert contract is not None and feature.project["url"]
+    assert approval.chat(store, feature) == [
+        "Height range: -10 m to 9000 m",
+        "Customer emails: Delete them after a year",
+        "3 stories: 2 in api, 1 in web",
+        f"Plan: {feature.project['url']}",
+        f"Contract: {contract['url']}",
+    ]
+
+
+def test_approval_chat_leaves_out_a_link_the_store_does_not_give():
+    store = setup(unsaved=("Contract",))
+    feature = load(store)
+    feature.project.pop("url")
+    assert approval.chat(store, feature) == ["2 stories in widgets"]

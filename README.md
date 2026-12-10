@@ -54,7 +54,7 @@ flowchart TB
 | Hand | Writes the implementation plan and builds it with tests | Answer its questions |
 | Review | Reviews the plan and the branch in rounds, ordered by confidence | Decide what a hand cannot |
 | Sign-off | Shows what changed, the evidence and the riskiest lines with why each matters, then your pass in tuicr | Answer whether tuicr is done, then sign off |
-| Merge | Merges pinned to the commit you signed, then hands each after-merge chore to the hand once | Answer each chore: Done, Drop with a note, or Make it a story |
+| Merge | Merges pinned to the commit you signed, then hands each after-merge chore to the hand once | Answer each chore: Done, Drop with a note, or Make a story |
 
 You talk only to the captain. The engine, in a terminal tab of its own, starts, resumes and stops
 every hand up to your slot cap, and carries each of your answers to the hand that waits on it.
@@ -226,6 +226,7 @@ These are slash commands, typed in a Claude Code session in one of your reposito
 | `/deckhand:signoff REF` | Walks you through story REF's sign-off, from the summary screens to tuicr |
 | `/deckhand:commit` | Writes a conventional commit for the staged changes |
 | `/deckhand:document` | Records what a branch taught in `docs/claude/` |
+| `/deckhand:improve` | Finds where deckhand made someone work by hand in recent sessions, and keeps the findings for the next release |
 
 Run setup once per machine, and again when a repository joins. Then launch the captain with the line
 it prints, which starts Claude Code under the captain's own settings, in focus view: your prompt, a
@@ -290,13 +291,13 @@ the answer you type in your own words is recorded.
 
 ### What a feature teaches
 
-A branch finding you accept or decline is also marked plannable or not, meaning the planning could
+A settled branch finding is also marked plannable or not, meaning the planning could
 have caught it. When a feature is released and every chore is settled, every crew member gets a
 close item. It says the feature is ready to release and names who does the production release. It
 links one close report document: stories planned, discovered, cut and reshaped, the days used up
 to the last merge or cut against the budget, the classes of miss, and the queue time of the items
 answered on the owner's machine, since the owner's engine writes the report. A class of miss seen
-in two features is offered as a check: Make it a story or Not now.
+in two features is offered as a check: Make a story or Not now.
 
 ### Parking a feature
 
@@ -362,8 +363,7 @@ work, and what trips it up there becomes the next release.
 
 Questions and bug reports go in [issues](https://github.com/JSA-Partners/deckhand/issues), and pull
 requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup and the
-commit rules. Contributors also have a `lookout` skill in `.claude/skills/lookout/`, described
-there.
+commit rules.
 
 ## License
 

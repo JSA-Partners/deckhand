@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, features, inputs, spikes
+from deckhand import answers, features, inputs, spikes, timebox
 from deckhand.step import Refusal
 from deckhand.steps.spike import SHAPE, Spike
 from deckhand.store.fake import FakeStore
+from deckhand.store.local import default_path
+from deckhand.store.state import LocalState
 from tests.test_step_stories import P1, TEAM, setup
 
 QUESTION = "Does the queue keep order?"
@@ -149,3 +152,38 @@ def test_a_spike_answer_finds_its_feature_by_its_key(tmp_path: Path):
     with pytest.raises(Refusal, match="^no spike nope was asked in an open feature you plan$"):
         Spike(store).apply(["nope", "--file", answer_file(tmp_path), *TEAM])
     assert store.writes == []
+
+
+ASKED_AT = "2026-12-09T14:02:00Z"
+NOW = datetime(2026, 12, 9, 14, 5, tzinfo=UTC)
+
+
+def boxed(key: str, boxes: int = 1) -> None:
+    with LocalState(default_path()) as rows:
+        rows.put(timebox.ROW.format(key=key), timebox.row(120, ASKED_AT) | {"boxes": boxes})
+
+
+def test_spike_context_prints_its_box(capsys: pytest.CaptureFixture[str], tmp_path: Path):
+    key = asked()
+    boxed(key)
+    Spike(FakeStore(), now=lambda: NOW).context([key])
+    assert "box: 120 minutes, ends 16:02 UTC (now 14:05)" in capsys.readouterr().out
+    Spike(FakeStore(), now=lambda: NOW).context([key, "--json"])
+    assert json.loads(capsys.readouterr().out)["box"] == {"minutes": 120, "ends": "2026-12-09T16:02:00+00:00"}
+
+
+def test_spike_context_counts_another_box(capsys: pytest.CaptureFixture[str], tmp_path: Path):
+    key = asked()
+    boxed(key, boxes=2)
+    Spike(FakeStore(), now=lambda: NOW).context([key])
+    assert "box: 240 minutes, ends 18:02 UTC" in capsys.readouterr().out
+    Spike(FakeStore(), now=lambda: NOW).context([key, "--json"])
+    assert json.loads(capsys.readouterr().out)["box"]["minutes"] == 240
+
+
+def test_spike_context_with_no_box_row_prints_no_box_line(capsys: pytest.CaptureFixture[str]):
+    key = asked()
+    Spike(FakeStore(), now=lambda: NOW).context([key])
+    assert "box:" not in capsys.readouterr().out
+    Spike(FakeStore(), now=lambda: NOW).context([key, "--json"])
+    assert "box" not in json.loads(capsys.readouterr().out)

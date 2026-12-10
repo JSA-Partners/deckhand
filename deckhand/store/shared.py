@@ -25,6 +25,7 @@ STORY_KINDS = frozenset(
         "sign-off",
         "sign-off-void",
         "second-sign-off",
+        "change-ended",
         "after-merge",
         "after-merge-done",
         "after-merge-person",

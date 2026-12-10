@@ -5,7 +5,22 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from deckhand import approval, brief, clock, config, features, git, launch, ops, planning, sections, settings, spikes
+from deckhand import (
+    approval,
+    brief,
+    clock,
+    close,
+    config,
+    cuts,
+    features,
+    git,
+    launch,
+    ops,
+    planning,
+    sections,
+    settings,
+    spikes,
+)
 from deckhand.features import Phase
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import DEFAULT_BASE, fetch_origin
@@ -179,6 +194,7 @@ class Feature:
             raise Refusal(f"--name is required; {USAGE}")
         store, team = self._store_for_run(), team_key(parsed)
         key = features.key(team, name)
+        _unused(store, team, name, ops.create_id(key, features.PURPOSE))
         if parsed.get("park"):
             _unpicked(store, ops.create_id(key, features.PURPOSE))
             id = ops.ensure_project(
@@ -206,6 +222,8 @@ class Feature:
         feature = features.load(store, project)
         current = features.phase(feature)
         if action == "pick":
+            if _ran(store, team, feature):
+                raise Refusal(_RAN.format(name=project["name"]))
             if current is not Phase.PARKED:
                 raise Refusal(f"{features.describe(project)} is {current.value}, not parked")
             _within_limit(store, team, project["id"])
@@ -220,6 +238,27 @@ class Feature:
             raise Refusal(f"{features.describe(project)} is {current.value}, only a feature in planning can be parked")
         clock.stop(store, team, project)
         print(f"done: parked {project['name']}")
+
+
+_RAN = "a feature named {name} already ran; choose another name"
+
+
+# A name keeps its project id, so a feature that ended, by release, cut or retirement, never starts again.
+def _ran(store: Store, team: str, feature: features.Feature) -> bool:
+    current = features.phase(feature)
+    if current is not Phase.PARKED:
+        return current is Phase.RELEASED
+    id = feature.project["id"]
+    held = store.records(settings.issue_id(team))
+    retired = not features.is_feature(feature.project) and any((r.kind, r.subject) == (clock.CLOCK, id) for r in held)
+    emptied = bool(feature.issues) and not any(not features.finished(s) for s in feature.live)
+    return feature.approval is not None or emptied or retired or close.closed(held, id) or bool(cuts.of(held, id))
+
+
+def _unused(store: Store, team: str, name: str, id: str) -> None:
+    found = store.project(id)
+    if found is not None and _ran(store, team, features.load(store, found)):
+        raise Refusal(_RAN.format(name=name))
 
 
 def _unpicked(store: Store, id: str) -> None:

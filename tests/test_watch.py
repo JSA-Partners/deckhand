@@ -274,3 +274,18 @@ def test_a_claude_code_below_the_floor_rings_once_per_version_found():
     _, lines = watch.captain(seen, "", False, T + 2, T + 3, notes=watch.notes({"floor": newer}))
     assert lines == [f"deckhand: no hand can start: {newer}"]
     assert watch.notes({"floor": None}) == ()
+
+
+def test_an_item_fixed_outside_the_session_rings_once_per_wording():
+    def read(lines: list[str]) -> dict:
+        return {"items": [{"key": "k-policy", "kind": "policy", "ref": "widgets", "next": [], "lines": lines}]}
+
+    broken = ["hooks are missing", "its stories do not start until it is fixed"]
+    seen, lines = watch.captain(Seen("", True, 0, T), "", False, T, T + 1, notes=watch.notes(read(broken)))
+    assert lines == ["deckhand: hooks are missing; its stories do not start until it is fixed"]
+    seen, lines = watch.captain(seen, "", False, T + 1, T + 2, notes=watch.notes(read(broken)))
+    assert lines == []
+    _, lines = watch.captain(seen, "", False, T + 2, T + 3, notes=watch.notes(read(["hooks are stale"])))
+    assert lines == ["deckhand: hooks are stale"]
+    asked = {"items": [{"key": "k1", "kind": "question", "ref": "ACME-1", "next": ["decide"], "lines": ["Q"]}]}
+    assert watch.notes(asked) == ()

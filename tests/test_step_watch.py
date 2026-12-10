@@ -6,16 +6,17 @@ import shutil
 import subprocess
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from deckhand import status, watch
+from deckhand import fleet, queue, status, watch
 from deckhand.queue import Item
 from deckhand.step import Refusal, hand_may_apply
 from deckhand.steps.watch import POLL, USAGE, Watch
 from deckhand.store.state import LocalState
-from tests.test_status import AT, ROW, put_off, question, snapshot, write
+from tests.test_status import AT, ROW, put_off, question, session, snapshot, write
 
 
 @pytest.fixture
@@ -118,6 +119,58 @@ def test_the_captain_watcher_rings_once_when_the_top_item_changes_its_state(db: 
     with pytest.raises(StopIteration):
         Watch(sleep=passes({2: taken, 4: taken}, 6)).apply(["captain"])
     assert capsys.readouterr().out == watch.QUEUE + "\n"
+
+
+def own_planning(line: str) -> Item:
+    return replace(planning_item(line), state=queue.PLANNING)
+
+
+def test_a_planning_line_rings_as_the_captains_planning_work(db: Path, capsys):
+    write(db.parent, snapshot([own_planning("the Facts section is not saved")]))
+
+    def saved() -> None:
+        write(db.parent, snapshot([own_planning("the Contract section is not saved")]))
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: saved}, 4)).apply(["captain"])
+    assert capsys.readouterr().out == watch.PLANNING + "\n"
+
+
+def test_a_planning_hand_that_stops_rings_the_captain_with_its_line_unchanged(db: Path, capsys):
+    draft = fleet.hand_name("ACME-1")
+    item = own_planning("the Facts section is not saved")
+    write(db.parent, snapshot([item], [session(draft)]))
+
+    def stopped() -> None:
+        write(db.parent, snapshot([item], [session(draft, "stopped")]))
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: stopped, 4: stopped}, 6)).apply(["captain"])
+    assert capsys.readouterr().out == watch.PLANNING + "\n"
+
+
+def test_a_planning_hand_that_starts_rings_nothing(db: Path, capsys):
+    item = own_planning("the Facts section is not saved")
+    write(db.parent, snapshot([item]))
+
+    def started() -> None:
+        write(db.parent, snapshot([item], [session(fleet.hand_name("ACME-1"))]))
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: started}, 4)).apply(["captain"])
+    assert capsys.readouterr().out == ""
+
+
+def test_a_launch_past_its_grace_is_not_read_as_a_stop(db: Path, capsys):
+    item, draft = own_planning("the Facts section is not saved"), fleet.hand_name("ACME-1")
+    write(db.parent, snapshot([item], [session(draft)]))
+
+    def unanswered() -> None:
+        write(db.parent, snapshot([item], [replace(session(draft), status=None)]))
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: unanswered}, 4)).apply(["captain"])
+    assert capsys.readouterr().out == ""
 
 
 def test_the_captain_watcher_stays_silent_for_a_put_off_item(db: Path, capsys):

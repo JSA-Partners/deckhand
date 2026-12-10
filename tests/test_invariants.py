@@ -171,3 +171,20 @@ def test_a_broken_replay_fails():
     issue, entry = next((i, e) for i, es in found.items() for e in es if e.record.kind == features.APPROVAL)
     found[issue].remove(entry)
     assert invariants.approved_before_build(found)
+
+
+def settler(**data: str) -> Record:
+    return Record(review.DECISION, "f-1", "v1", "agent:settler", {"answer": "Accept", "reason": "cheap"} | data)
+
+
+def test_person_only_decides_allows_the_settler():
+    assert invariants.person_only_decides(history([*clean(), (13, settler())])) == []
+
+
+@pytest.mark.parametrize(
+    "record",
+    [settler(nonce="n3"), Record(review.DECISION, "f-1", "v1", "agent:review", {"answer": "Accept"})],
+)
+def test_person_only_decides_refuses_any_other_agent_finding_decision(record: Record):
+    found = invariants.person_only_decides(history([*clean(), (13, record)]))
+    assert found == [f"s1: finding f-1 is a decision authored {record.author}"]

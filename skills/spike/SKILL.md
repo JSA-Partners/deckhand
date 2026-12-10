@@ -18,7 +18,8 @@ cannot settle goes into the answer under what could not be settled. KEY is $key.
 You work in a detached worktree of the base branch. Read the code, run it, and measure; change no
 shipped code. Write input files in the input folder the context names, FOLDER, by its literal
 path, never through a variable. Every claim in the answer names the file, command or output that
-shows it. Say plainly when the evidence is thin.
+shows it. Say plainly when the evidence is thin. Pace the work to the box the context shows;
+before it ends, save the answer with what could not be settled rather than run past it.
 
 Save the answer with `deckhand spike apply $key --file FOLDER/ANSWER.md`, then stop. A second run
 with the same text writes nothing. When a command refuses, fix the rule it names. Run every

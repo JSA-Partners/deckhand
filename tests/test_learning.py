@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import pytest
-
-from deckhand import features, learning, review
+from deckhand import features, learning
 from deckhand.cuts import KIND as CUT
 from deckhand.cuts import RESHAPED
 from deckhand.features import Feature
@@ -29,19 +27,6 @@ def feature_of(records: dict[str, list[Record]]) -> Feature:
 def cut_record(story: str, missed: str, lenses: list[str], cause: str = "reshaped", **why: str) -> Record:
     data = {"cause": cause, "missed_by": "", "for": "", "into": "", "plannable": lenses, "missed": missed} | why
     return Record(CUT, f"{ALPHA}:{story}", "n1", "person:cut", data)
-
-
-@pytest.mark.parametrize(
-    ("label", "expected"),
-    [
-        ("Accept, plannable", (review.ACCEPT, True)),
-        ("Accept, not plannable", (review.ACCEPT, False)),
-        ("Decline, plannable", (review.DECLINE, True)),
-        ("Decline, not plannable", (review.DECLINE, False)),
-    ],
-)
-def test_base_gives_the_answer_and_the_mark(label: str, expected: tuple[str, bool]):
-    assert learning.base(label) == expected
 
 
 def test_classes_count_plannable_findings_and_discovered_stories():

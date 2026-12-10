@@ -15,6 +15,8 @@ TIMEOUT = 600
 NOT_FOUND = (126, 127)
 TAIL_LINES = 20
 LINE = 400
+EARLIER = "({} earlier lines not shown)"
+CUT = " (line cut at {} characters)"
 
 
 @dataclass(frozen=True)
@@ -71,8 +73,12 @@ def run(command: Command) -> Outcome:
         except BaseException:
             _stop(proc)
             raise
-    tail = git.stderr_tail(f"{stdout}\n{stderr}", TAIL_LINES)
-    return Outcome(command, proc.returncode, "\n".join(line[:LINE] for line in tail.splitlines()))
+    output = f"{stdout}\n{stderr}"
+    tail = git.stderr_tail(output, TAIL_LINES).splitlines()
+    dropped = len(output.strip().splitlines()) - len(tail)
+    head = [EARLIER.format(dropped)] if dropped > 0 else []
+    shown = [line if len(line) <= LINE else line[:LINE] + CUT.format(LINE) for line in tail]
+    return Outcome(command, proc.returncode, "\n".join(head + shown))
 
 
 def _stop(proc: subprocess.Popen[str]) -> None:

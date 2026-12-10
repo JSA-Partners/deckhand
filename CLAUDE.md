@@ -9,19 +9,24 @@
   `step.py` the registry, `Refusal`, and the shared TOML read
 - `steps/` one module per command, each registered by name: setup, the feature and its planning
   (`feature`, `plan`, `stories`, `decide`, `hook`), and the build (`build`, `model`, `implplan`,
-  `review` and `feature-review`, `checks`, `signoff`, `merge` and `after`), `upgrade`, which
-  prints the move from 5.x and the 5.x work a clone still holds for the `next` skill to explain, a
-  hand's planning work (`spike`, `draft`), its questions (`ask`) and its messages (`mail`), and the
-  person's fleet (`hand` lists the fleet and asks the engine for a spike, `captain` prints the
-  brief, the top item and whether the engine runs from the snapshot alone, the status line segment
-  and the board, `engine` says whether the engine runs and how to start it, and runs it with its
-  screen, `watch` rings a session's doorbell and beats the captain's watcher); `commit` and
-  `document` only report
+  `review` and `feature-review`, `settle`, `checks`, `signoff`, `merge` and `after`), `upgrade`,
+  which prints the move from 5.x and the 5.x work a clone still holds for the `next` skill to
+  explain, a hand's planning work (`spike`, `draft`), its questions (`ask`) and its messages
+  (`mail`), and the person's fleet (`hand` lists the fleet and asks the engine for a spike,
+  `captain` prints the brief, the top item and whether the engine runs from the snapshot alone, the
+  status line segment and the board, `engine` says whether the engine runs and how to start it, and
+  runs it with its screen, `watch` rings a session's doorbell and beats the captain's watcher);
+  `commit` and `document` only report
 - The core modules beside them hold the rules the steps share and never print: features and their
   phases, decisions and their pending answers, versions of held records, tiers, implementation plans
   and their checks, review rounds and their stops, lenses, checks, the change summary and its lines
-  to check, tuicr and the sign-off; `screens.py` the sign-off screens, folded copy-safe for the
-  dialog question; `review_gaps.py` the review's gaps, worded for the hand or the person, and the
+  to check, tuicr and the sign-off; `screens.py` the lines of the change summary, the evidence and
+  the folded findings, cleaned of escape codes; `reminder.py` the sign-off reminder said in chat
+  before tuicr; `clipboard.py` copying a line for the person; `places.py` a finding's file as its
+  repository and path; `groups.py` the findings that share one fix and the head of each;
+  `review_facts.py` the review context's stops and lines; `settle.py` the agent's settle of P2 and
+  P3 findings and its shape; `texts.py` the reviewed plan texts kept for the next round's diff;
+  `review_gaps.py` the review's gaps, worded for the hand or the person, and the
   shared outcome of the feature review they are read from, and `approval.py` the feature's approval
   screen and its gaps; `queue.py` the person's ranked items, `fleet.py` the Claude Code sessions and
   their slots, `startable.py` which stories a hand may start and when one is due, `claims.py` who
@@ -40,14 +45,15 @@
 - The engine: `reconcile.py` turns the fleet, the local rows and the last Linear read into the
   actions of `actions.py` and writes nothing, `idle.py` which live hands sit idle past their turn,
   `turns.py` a hand's turn rules, which finished hands and answered spikes stop, answers posted as
-  wakes, nudges, sibling sync, and which spikes launch or restart, `acts.py` carries one action out
-  and builds every hand's launch, `worker.py` runs them in order on one thread, `poller.py` reads
-  the fleet and Linear on their own threads, `linker.py` the Linear read the engine takes from that
-  thread, `lines.py` the failures the engine shows, `shown.py` the snapshot the engine writes and
-  the stories, slots and resuming hands it holds, and `engine.py` is the loop, its lock and its
-  heartbeat; `delivery.py` which message goes to which hand and when a hand is resumed for it,
-  `mirror.py` what Linear shows a person of an approval, a sign-off and the story map, written by
-  its owner's engine from the shared records and never read
+  wakes, a change its hand ended at the same head, nudges, sibling sync, and which spikes launch or
+  restart, `acts.py` carries one action out and builds every hand's launch, `starts.py` a hand that
+  keeps failing to start and its needs-you item, `worker.py` runs them in order on one thread,
+  `poller.py` reads the fleet and Linear on their own threads, `linker.py` the Linear read the
+  engine takes from that thread, `lines.py` the failures the engine shows, `shown.py` the snapshot
+  the engine writes and the stories, slots and resuming hands it holds, and `engine.py` is the loop,
+  its lock and its heartbeat; `delivery.py` which message goes to which hand and when a hand is
+  resumed for it, `mirror.py` what Linear shows a person of an approval, a sign-off and the story
+  map, written by its owner's engine from the shared records and never read
 - Several operators: `crew.py` who crews a feature and its join item, `settings.py` the team's
   settings issue and its flags, `reassign.py` a story that changed hands mid-build and the hand it
   stops, `feature_items.py` the items of a feature, by whether the reader plans or only crews it,
@@ -62,8 +68,13 @@
   the open stories and the story-cut records, `sections.py` the Shape, Pre-mortem and Facts
   sections and their JSON tail, `timebox.py` a spike's box, `learning.py` the plannable marks,
   queue times and classes of miss, `close.py` the close report, its item and the check offers,
-  `dialogs.py` the dialog tables of each decision kind
-- `.claude/skills/lookout/` is for contributors and is not shipped
+  `dialogs.py` the dialog tables of each decision kind, `wording.py` each dialog's question line
+  and chat block, `chat.py` the person's own chat words read from the captain's transcript,
+  `later.py` an item answered Later or Back, or whose dialog was dismissed, held until the
+  person's next message, `hand_pins.py` the decisions a hand raises (its box, a prompt, a stalled spike), `timing.py` the
+  queue time recorded for each answer
+- `improve` reads recent transcripts in `transcripts.py`, their signals in `evidence.py`, deckhand's own
+  state and the wait on the queue in `pulse.py`, and keeps the findings in `candidates.py`
 - `frame.py` lays the board out to a width and `tui.py` draws it full screen, row by row in plain
   escape codes; `statusline.py` installs and removes the captain's segment in the person's status
   line, with a backup, and writes the `deckhand` launcher in deckhand's config directory; `hosts.py`
@@ -120,8 +131,8 @@ claude --plugin-dir .        # then /reload-plugins after edits
 - `context` prints what the model needs and never fails; `apply` validates everything, then writes,
   and a `Refusal` names the failed rule on stderr at exit 1 before any write
 - Agents hand deckhand JSON in the shape its context prints; markdown is for people
-- Every question deckhand builds fits the dialog: two to four options in a fixed order, a short
-  header, none marked recommended
+- Every question deckhand builds fits the dialog: one question line of at most 80 characters, a
+  header chip, two to four options, the recommended one first when there is one
 - Python: `from __future__ import annotations`, type hints on public functions, no module over 400
   lines
 - Tests: one module per module under test, fakes for Linear, git and `gh` passed in, `acme/widgets`
@@ -201,8 +212,8 @@ install reaches them when the next fix or feature does.
 - The captain is denied, never prompted, for anything outside its allowlist; planning reads
   `origin`, never the clone's own checkout
 - tuicr is never watched: the person says when it is done, and its comments are read then
-- Findings are ordered by confidence and never deleted; a doubtful one is folded, and only the
-  person declines one
+- Findings are ordered by confidence and never deleted; a doubtful one is folded, the agent
+  settles a P2 or P3, and only the person declines a P1
 - Sign-off, the change summary and the checks are pinned to one head; merging is pinned to
   the signed head, never auto-merge, and a moved head, a merge conflict, or any check GitHub
   reports as failed on the pull request, required or not, voids the sign-off; a check named in

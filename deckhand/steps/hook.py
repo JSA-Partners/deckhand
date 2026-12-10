@@ -7,12 +7,13 @@ import os
 import re
 import shlex
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from deckhand import answers, decisions, features, fleet, gaps, launch, ops, sandbox, spec
-from deckhand.questions import HEADER_PREFIX, RECOMMENDED, valid_nonce
-from deckhand.step import Refusal, hand_role, own_ref, register, team_key
+from deckhand import answers, chat, decisions, dialogs, features, fleet, gaps, launch, ops, records, sandbox, spec
+from deckhand.later import lift
+from deckhand.step import hand_role, own_ref, register, team_key
 from deckhand.steps.build import StoryStep
 from deckhand.steps.captain import Captain
 from deckhand.store import Store
@@ -41,8 +42,11 @@ HEREDOC = re.compile(r"<<(-?)[ \t]*(\\?)(['\"]?)([^\s'\"<>|&;()]+)\3")
 # A cd or pushd word, outside single quotes, wherever bash could run it.
 CD_WORD = re.compile(r"(?<![^\s;|&(){}`!\"])(?:cd|pushd)(?![^\s;|&()`\"])")
 FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {}"
-REASON = "A deckhand question must match its pending question and must not mark an option as recommended."
-REASON_BRAINSTORM = "Mark no option as recommended in any dialog the captain shows."
+ANSWERS_SET = "a deckhand dialog is asked with no answers filled in; pass decide context's JSON unchanged"
+CHANGED = "{} differs from the pending question; pass decide context's JSON unchanged"
+UNPENDING = "no deckhand question is pending with this text; run decide context again"
+WORDS_CHANGED = "what you said in chat changed; run decide context again"
+NO_TOOL_USE_ID = "this Claude Code sends no tool_use_id to hooks; update Claude Code"
 POINTERS = {launch.STORY: spec.pointer, launch.DRAFT: spec.draft_pointer}
 USAGE = (
     "hook apply answer|ask|bash|fetch|permission reads one hook event as JSON on stdin; "
@@ -66,57 +70,63 @@ def _failed() -> bool:
 
 
 # Unreadable input still starts the captain, so it counts as a fresh start.
-def _source() -> object:
+def _start() -> dict:
     try:
-        return _read().get("source")
+        return _read()
     except ValueError:
-        return "startup"
+        return {"source": "startup"}
 
 
-def _deckhand_items(hook_input: dict) -> list[dict]:
-    found = []
-    for item in (hook_input.get("tool_input") or {}).get("questions") or []:
-        header = str(item.get("header", ""))
-        if not header.startswith(HEADER_PREFIX):
-            continue
-        if not valid_nonce(header[len(HEADER_PREFIX) :]):
-            print("deckhand: hook ask ignored a deckhand header with a malformed nonce", file=sys.stderr)
-            continue
-        found.append(item)
-    return found
+# Every session runs this hook, so a dialog is deckhand's by a pending line, or in the captain by its chip.
+def _denied(hook_input: dict, state: Path) -> tuple[str | None, list[str]]:
+    tool_input = hook_input.get("tool_input") or {}
+    captain = os.environ.get("DECKHAND_ROLE") == "captain"
+    nonces: list[str] = []
+    exact_ones: list[decisions.Pending] = []
+    differs: list[str] = []
+    unpending = False
+    for item in tool_input.get("questions") or []:
+        same = decisions.asked(str(item.get("question", "")), state)
+        exact = next((p for p in same if decisions.changed(item, p) is None), None)
+        if exact is not None:
+            nonces.append(exact.nonce)
+            exact_ones.append(exact)
+        elif same:
+            differs.append(str(decisions.changed(item, same[0])))
+        elif captain and item.get("header") in dialogs.HEADERS.values():
+            unpending = True
+    if (nonces or differs or unpending) and "answers" in tool_input:
+        return ANSWERS_SET, []
+    if differs:
+        return CHANGED.format(differs[0]), []
+    if unpending:
+        return UNPENDING, []
+    if nonces and not answers.valid_tool_use_id(hook_input.get("tool_use_id")):
+        return NO_TOOL_USE_ID, []
+    if captain and _words_changed(hook_input, [p for p in exact_ones if p.kind in dialogs.WORDS]):
+        return WORDS_CHANGED, []
+    return None, nonces
 
 
-def _recommended(items: list[dict]) -> bool:
-    return any(
-        RECOMMENDED.search(f"{o.get('label', '')}\n{o.get('description', '')}")
-        for item in items
-        for o in item.get("options") or []
-    )
+# The words are read again from the session that shows the dialog, and its path is kept for the next context.
+def _words_changed(hook_input: dict, carrying: list[decisions.Pending]) -> bool:
+    path = hook_input.get("transcript_path")
+    if not carrying or not isinstance(path, str) or not path:
+        return False
+    said = chat.said(path)
+    if all(said == p.words for p in carrying):
+        return False
+    chat.keep(hook_input.get("session_id"), path)
+    return True
 
 
-def _unpending(items: list[dict]) -> bool:
+def _ask(hook_input: dict) -> None:
     state = answers.state_dir()
-    for item in items:
-        try:
-            pending = decisions.load_pending(str(item["header"])[len(HEADER_PREFIX) :], state)
-        except Refusal:
-            return True
-        labels = [o.get("label") for o in item.get("options") or []]
-        if item.get("question") != pending.question or labels != pending.options:
-            return True
-    return False
-
-
-def _denied(hook_input: dict) -> str | None:
-    items = _deckhand_items(hook_input)
-    if not items:
-        every = (hook_input.get("tool_input") or {}).get("questions") or []
-        if os.environ.get("DECKHAND_ROLE") == "captain" and _recommended(every):
-            return REASON_BRAINSTORM
-        return None
-    if "answers" in (hook_input.get("tool_input") or {}) or _recommended(items) or _unpending(items):
-        return REASON
-    return None
+    reason, nonces = _denied(hook_input, state)
+    if reason is not None:
+        _pre_tool_denial(reason)
+    for nonce in nonces:
+        answers.bind(hook_input["tool_use_id"], nonce, state)
 
 
 # A request reaches this hook only when the captain's allow list does not hold the call.
@@ -147,7 +157,7 @@ def _check_captain_bash(hook_input: dict) -> None:
 
 
 # A heredoc body is text, not commands, so its lines are dropped before the rest is read.
-def _commands(command: str) -> str:
+def without_heredocs(command: str) -> str:
     kept: list[str] = []
     ends: list[tuple[str, bool, bool]] = []
     joined = False
@@ -169,24 +179,25 @@ def _commands(command: str) -> str:
 
 
 # Single-quoted text never runs, so it is blanked; the sh -c folder form passes for that reason.
-def _unquoted(command: str) -> str:
-    kept, single, double, escaped = [], False, False, False
+def unquoted(command: str, double: bool = False) -> str:
+    kept, single, inside, escaped = [], False, False, False
     for char in command:
         if single:
             single = char != "'"
             kept.append(" ")
             continue
+        blank = double and (inside or char == '"')
         if escaped:
             escaped = False
         elif char == "\\":
             escaped = True
         elif char == '"':
-            double = not double
-        elif char == "'" and not double:
+            inside = not inside
+        elif char == "'" and not inside:
             single = True
             kept.append(" ")
             continue
-        kept.append(char)
+        kept.append(" " if blank else char)
     return "".join(kept)
 
 
@@ -227,9 +238,9 @@ def _check_hand_bash(hook_input: dict) -> None:
     if not worktree or not isinstance(command, str):
         return
     cwd = Path(str(hook_input.get("cwd") or worktree))
-    commands = _commands(command)
+    commands = without_heredocs(command)
     # Claude Code prompts on some commands with any cd in them, so a cd that cannot be traced is denied.
-    words = len(CD_WORD.findall(_unquoted(commands)))
+    words = len(CD_WORD.findall(unquoted(commands)))
     if words and _strays(_traced(commands, words), cwd, Path(worktree)):
         _pre_tool_denial(AWAY.format(worktree))
 
@@ -296,9 +307,11 @@ class Hook(StoryStep):
             return
         if os.environ.get("DECKHAND_ROLE") != "captain":
             return
-        if _source() == "startup":
+        start = _start()
+        if start.get("source") == "startup":
             with LocalState(default_path()) as rows:
                 rows.drop(HOLD)
+        chat.keep(start.get("session_id"), start.get("transcript_path"))
         buffer = io.StringIO()
         # A hook's reminder is not read to the person, so only the captain's own context spends a note.
         with contextlib.redirect_stdout(buffer):
@@ -311,6 +324,8 @@ class Hook(StoryStep):
             if action == "stop":
                 with LocalState(default_path()) as rows:
                     rows.drop(HOLD)
+            else:
+                lift(_read())
             return
         ref = own_ref()
         if hand_role() and ref:
@@ -325,7 +340,8 @@ class Hook(StoryStep):
         key = f"spike-gap:{os.environ['DECKHAND_SPIKE']}"
         with LocalState(default_path()) as rows:
             held = rows.get(key) or []
-            held.append({"event": event, "tool": tool, "command": command, "reason": reason})
+            at = records.iso(int(time.time() * 1000))
+            held.append({"event": event, "tool": tool, "command": command, "reason": reason, "at": at})
             rows.put(key, held)
 
     def _permission(self, hook_input: dict) -> None:
@@ -372,8 +388,7 @@ class Hook(StoryStep):
             elif action == "answer":
                 answers.record(hook_input, answers.state_dir())
             elif action == "ask":
-                if reason := _denied(hook_input):
-                    _pre_tool_denial(reason)
+                _ask(hook_input)
         except Exception as problem:
             if action == "permission" and os.environ.get("DECKHAND_ROLE") == "captain":
                 _captain_denial()

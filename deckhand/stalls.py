@@ -1,7 +1,14 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, features, fleet, queue
+import json
+from typing import TYPE_CHECKING
+
+from deckhand import asks, chores, features, fleet, queue, sandbox
 from deckhand.records import Record
+
+if TYPE_CHECKING:
+    from deckhand.decisions import Pin
+    from deckhand.store.state import HandRow
 
 STALLED = "stalled"
 RESTART, LEAVE = "Restart", "Leave it stopped"
@@ -9,7 +16,8 @@ STUCK = "its hand never started its first turn and is still listed working thoug
 
 
 def waiting(story: dict, records: list[Record], second: bool, approved: queue.Approved = None) -> bool:
-    asked = queue.for_person(story, records, 2, approved=approved) or asks.open_proposals(records)
+    found = queue.for_person(story, records, 2, approved=approved)
+    asked = [i for i in found if i.state == queue.ASKS] or asks.open_proposals(records)
     if second or asked:
         return True
     return asks.wake_due(records, story["id"], queue.merged_at(story)) is not None
@@ -75,3 +83,44 @@ def items(
         lines = [STUCK]
     next = [f"decide context {STALLED} {story['identifier']}"]
     return [queue.story_item(STALLED, rank, story, start.at, lines, next)]
+
+
+def last_said(session_id: str) -> str:
+    said = ""
+    if not session_id:
+        return said
+    for path in (sandbox.claude_dir() / "projects").glob(f"*/{session_id}.jsonl"):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    said = _assistant_text(line) or said
+        except OSError:
+            continue
+    return said.strip()
+
+
+def _assistant_text(line: str) -> str:
+    try:
+        row = json.loads(line)
+    except ValueError:
+        return ""
+    if not isinstance(row, dict) or row.get("type") != "assistant":
+        return ""
+    message = row.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return ""
+    return "\n".join(str(b.get("text", "")) for b in content if isinstance(b, dict) and b.get("type") == "text")
+
+
+def spike_version(row: HandRow) -> str:
+    return f"{row.short or ''}:{row.restarts}"
+
+
+def spike_pin(key: str, row: HandRow, asked: str, name: str) -> Pin:
+    from deckhand.decisions import Pin
+
+    said = last_said(row.session or "")
+    chat = [*([f"spike question: {asked}"] if asked else []), *([f"its last message: {said}"] if said else [])]
+    version = spike_version(row)
+    return Pin(key, version, [], label=f"{name} spike", name=name, chat=chat)
