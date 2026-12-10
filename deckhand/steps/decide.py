@@ -32,6 +32,7 @@ from deckhand import (
     stalls,
     timebox,
     timing,
+    tuicr,
     wakes,
     watch,
     wording,
@@ -194,6 +195,7 @@ class Decide(StoryStep):
             parsed.get("stage", ""),
             at.head if at is not None and at.head else "",
             link,
+            signing.told(at, self._runner) if at is not None and kind == signoff.IN_TUICR else "",
         )
         self._ask(kind, pin, parsed["json"], repo)
 
@@ -241,14 +243,14 @@ class Decide(StoryStep):
         if found.answer != signoff.DONE:
             return None
         at = self.locate(pending.stories[0], team)
-        built = signing.built_for(at.records, at.story["id"], pending.version)
+        built = signoff.built_for(at.records, at.story["id"], pending.version)
         if at.path is None or built is None:
             raise Refusal(f"{pending.key} has no tuicr review of {pending.version[:12]} on this machine to read")
         try:
-            said = signing.persons_comments(at.path, built, self._runner)
+            said = tuicr.person_comments(at.path, built, self._runner)
         except (git.GitError, ValueError):
             raise Refusal(f"the tuicr comments on {pending.key} cannot be read; answer again once tuicr runs") from None
-        note = "\n".join([*pending.words.splitlines(), *map(signing.comment_line, said)])
+        note = "\n".join([*pending.words.splitlines(), *map(tuicr.comment_line, said)])
         return decisions.change_request(store, pending, by, found.session_id, note) if note else None
 
     # A second signer may work from another clone, so a story it cannot locate only loses its link.

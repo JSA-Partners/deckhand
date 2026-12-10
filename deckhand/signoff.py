@@ -93,6 +93,11 @@ def _tuicr_gap(records: list[Record], story: str, head: str) -> list[Gap]:
     return []
 
 
+def built_for(records: list[Record], story: str, sha: str) -> dict | None:
+    held = versions.held(records, TUICR, story)
+    return held.data if held is not None and held.data.get("sha") == sha else None
+
+
 def done_in_tuicr(records: list[Record], story: str, sha: str | None) -> bool:
     held = versions.held(records, IN_TUICR, story)
     return bool(sha) and held is not None and held.version == sha and held.author.startswith(review.PERSON)
@@ -162,6 +167,13 @@ def wants_words(record: Record) -> bool:
 
 def signed_head(record: Record) -> str:
     return record.version.split(":", 1)[0]
+
+
+# A change the person asked for holds sign-off at the head it was asked on, through any summary saved there.
+def held_for_change(record: Record | None, head: str) -> bool:
+    if record is None or not record.author.startswith(review.PERSON) or record.data.get("answer") != NOT_YET:
+        return False
+    return bool(record.data.get("note")) and signed_head(record) == head
 
 
 def void_record(story: str, sign: Record, reason: str, cause: str, author: str = "agent:merge") -> Record:

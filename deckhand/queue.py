@@ -99,7 +99,7 @@ def _signoff(story: dict, records: list[Record], approved: Approved) -> list[Ite
     head = summary.data.get("head") if summary else None
     version = signoff.version_at(records, story["id"], head) if isinstance(head, str) else None
     sign = versions.held(records, signoff.KIND, story["id"])
-    if summary is None or version is None:
+    if summary is None or version is None or signoff.held_for_change(sign, head):
         return []
     next = [f"{SIGNOFF_SKILL} {story['identifier']}"]
     void = signoff.resign_due(records, story["id"], head)

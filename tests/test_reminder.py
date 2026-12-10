@@ -80,10 +80,48 @@ def test_the_reminder_says_no_checks_configured_for_an_empty_check_list():
     assert "checks: none configured" in shown and "checks: passed at this head" not in shown
 
 
-def test_the_reminder_says_what_failed_copy_safe():
+def test_the_reminder_says_what_failed_and_its_tail_copy_safe():
     shown = lines(checked(passed=False))
-    assert "checks: uv run pytest failed: boom" in shown
+    start = shown.index("checks: uv run pytest failed")
+    assert shown[start + 1 : start + 3] == ["FAILED test_orders", "boom"]
     assert all(line.isprintable() for line in shown)
+
+
+def test_the_checks_lines_stand_alone_for_a_dialog_that_is_not_the_reminder():
+    assert reminder.checks([checked(passed=False)], STORY, "c2")[0] == "checks: uv run pytest failed"
+
+
+def test_a_story_with_many_decisions_names_five_and_counts_the_rest():
+    items = [{"item": f"Item {n}?", "draft": f"d{n}"} for n in range(7)]
+    stub = Record("stub", "s1", "v", "agent:stories", {"decisions": items})
+    answered = [
+        Record(
+            "decision-item",
+            versions.item_subject(i["item"]),
+            versions.item_version(i["item"], i["draft"]),
+            "person:s",
+            {"answer": i["draft"]},
+        )
+        for i in items
+    ]
+    purpose = lines(stub, *answered)[0]
+    assert "Item 4: d4" in purpose and "Item 5" not in purpose and purpose.endswith("; and 2 more")
+
+
+def test_a_story_with_five_decisions_has_no_count():
+    items = [{"item": f"Item {n}?", "draft": f"d{n}"} for n in range(5)]
+    stub = Record("stub", "s1", "v", "agent:stories", {"decisions": items})
+    answered = [
+        Record(
+            "decision-item",
+            versions.item_subject(i["item"]),
+            versions.item_version(i["item"], i["draft"]),
+            "person:s",
+            {"answer": i["draft"]},
+        )
+        for i in items
+    ]
+    assert lines(stub, *answered)[0].endswith("Item 4: d4")
 
 
 def test_the_reminder_says_checks_have_not_run_at_this_head():

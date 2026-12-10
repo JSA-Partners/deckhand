@@ -185,7 +185,7 @@ class Signoff(StoryStep):
         if not signoff.done_in_tuicr(at.records, at.story["id"], built["sha"]):
             return []
         try:
-            return persons_comments(at.path, built, self._runner)
+            return tuicr.person_comments(at.path, built, self._runner)
         except (git.GitError, ValueError):
             return []
 
@@ -262,20 +262,20 @@ def pull_request_url(at: Located, runner: git.Runner) -> str:
         return ""
 
 
-def built_for(records: list[Record], story: str, sha: str) -> dict | None:
-    held = versions.held(records, signoff.TUICR, story)
-    return held.data if held is not None and held.data.get("sha") == sha else None
+CLIPBOARD = "The tuicr line for {key} is on your clipboard; paste it in a terminal tab."
 
 
-def comment_line(comment: dict) -> str:
-    where, said = comment.get("location"), str(comment.get("content", ""))
-    return f"{where}: {said}" if where else said
-
-
-def persons_comments(worktree: Path, built: dict, runner: git.Runner) -> list[dict]:
-    session = tuicr.session_for(worktree, built["sha"], runner)
-    found = tuicr.comments(worktree, session["slug"], runner) if session else []
-    return tuicr.persons(found, built.get("hunks", []))
+# Copied again as the dialog is built, so the chat says where the line is only once it is there.
+def told(at: Located, runner: git.Runner) -> str:
+    data = _built(at)
+    if data is None or not data.get("sha"):
+        return ""
+    line = _shown_command(at.path, data["base"], data["sha"])
+    return (
+        CLIPBOARD.format(key=at.story["identifier"])
+        if clipboard.copied(line, runner)
+        else f"Run this in a terminal tab: {line}"
+    )
 
 
 def review_hunks(

@@ -1,16 +1,17 @@
 from __future__ import annotations
 
-from deckhand import checks, review, screens, settle, signoff, versions, wording
+from deckhand import review, screens, settle, signoff, versions, wording
+from deckhand.checks import KIND as CHECKS
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.store import Store
 
-CHANGED = 3
+CHANGED, DECIDED, TAIL = 3, 5, 5
 ACCEPTED, DECLINED, LEFT_OPEN = "accepted", "declined", "left open"
 
 
 def chat(store: Store, feature: Feature, story: dict, records: list[Record], head: str, pr_url: str) -> list[str]:
-    lines = [_purpose(feature, story, records), *_changed(store, story, records, head), _checks(records, story, head)]
+    lines = [_purpose(feature, story, records), *_changed(store, story, records, head), *checks(records, story, head)]
     lines += _digest(records, story["id"])
     return lines + ([f"Pull request: {pr_url}"] if pr_url else [])
 
@@ -21,7 +22,8 @@ def _purpose(feature: Feature, story: dict, records: list[Record]) -> str:
     for item, draft in versions.drafts(records).items():
         answer = versions.answer(records, item, draft)
         decided += [f"{wording.plain(item)}: {answer}"] if answer else []
-    return f"{line}; decided: {'; '.join(decided)}" if decided else line
+    more = [f"and {len(decided) - DECIDED} more"] if len(decided) > DECIDED else []
+    return f"{line}; decided: {'; '.join([*decided[:DECIDED], *more])}" if decided else line
 
 
 def _listed(names: list[str]) -> str:
@@ -38,15 +40,14 @@ def _changed(store: Store, story: dict, records: list[Record], head: str) -> lis
     return [where, *(titles or ["- the change summary names no intent"])]
 
 
-def _checks(records: list[Record], story: dict, head: str) -> str:
-    held = versions.held(records, checks.KIND, story["id"])
+def checks(records: list[Record], story: dict, head: str) -> list[str]:
+    held = versions.held(records, CHECKS, story["id"])
     if held is None or held.version != head:
-        return "checks: not run at this head"
+        return ["checks: not run at this head"]
     if held.data.get("passed"):
-        return "checks: passed at this head" if held.data.get("commands") != [] else "checks: none configured"
+        return ["checks: passed at this head" if held.data.get("commands") != [] else "checks: none configured"]
     tail = screens.clean([str(held.data.get("tail") or "")])
-    failed = f"checks: {held.data.get('command')} failed"
-    return f"{failed}: {tail[-1].strip()}" if tail else failed
+    return [f"checks: {held.data.get('command')} failed", *(line.strip() for line in tail[-TAIL:])]
 
 
 def _settled(records: list[Record], story: str) -> list[tuple[str, dict, str]]:

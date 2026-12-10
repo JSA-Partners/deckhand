@@ -5,12 +5,16 @@ import shutil
 from deckhand import git
 
 
-# A clipboard that cannot take the line leaves it printed for the person to copy.
-def copy(text: str, runner: git.Runner) -> str:
+def copied(text: str, runner: git.Runner) -> bool:
     if shutil.which("pbcopy") is None:
-        return f"copy this: {text}"
+        return False
     try:
         git.call(["pbcopy"], None, runner, text)
     except git.GitError:
-        return f"copy this: {text}"
-    return f"copied: {text}"
+        return False
+    return True
+
+
+# A clipboard that cannot take the line leaves it printed for the person to copy.
+def copy(text: str, runner: git.Runner) -> str:
+    return f"copied: {text}" if copied(text, runner) else f"copy this: {text}"

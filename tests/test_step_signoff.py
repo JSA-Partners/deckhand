@@ -1301,12 +1301,32 @@ def reminded(store: FakeStore, url: str = "") -> list[str]:
 
 
 def test_the_tuicr_chat_block_is_the_reminder_then_the_clipboard_line(
-    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
     store, shell = reviewing(tmp_path, repo, state, capsys)
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
     assert chat[-1] == "The tuicr line for ACME-1 is on your clipboard; paste it in a terminal tab."
     assert chat[:-1] == reminded(store)
+
+
+@pytest.mark.parametrize("pbcopy", [None, "fails"])
+def test_a_line_that_never_reached_the_clipboard_is_given_as_text(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch, pbcopy: str | None
+):
+    monkeypatch.setattr(shutil, "which", lambda name: None if pbcopy is None else "/usr/bin/pbcopy")
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    data = tuicr_held(store).data
+
+    def refusing(argv, cwd=None, stdin=None, timeout=None):
+        if argv == ["pbcopy"]:
+            return subprocess.CompletedProcess(argv, 1, "", "no pasteboard")
+        return shell(argv, cwd, stdin)
+
+    chat = asked(store, refusing, repo, capsys, "tuicr")["chat"]
+    worktree = shlex.quote(str(repo / ".worktrees" / BRANCH))
+    assert chat[-1] == f"Run this in a terminal tab: cd {worktree} && tuicr -r {data['base']}..{data['sha']}"
+    assert not any("clipboard" in line for line in chat)
 
 
 def test_review_copies_the_tuicr_line(
@@ -1341,7 +1361,7 @@ def test_done_with_nothing_names_the_sign_off_question(
     assert (
         in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == "next: decide context sign-off ACME-1"
     )
-    assert asked(store, shell, repo, capsys, "sign-off")["chat"] == ["tuicr and chat left nothing to change."]
+    assert asked(store, shell, repo, capsys, "sign-off")["chat"] == ["tuicr and chat left nothing to change in ACME-1."]
     assert [r for r in store.records("s1") if r.kind == signoff.KIND] == []
 
 
@@ -1419,7 +1439,7 @@ def test_sign_off_is_asked_again_at_the_new_head(
     Signoff(store, shell, repo).apply(["s1", "summary", "--summary", str(tmp_path / "change.json"), *TEAM])
     Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
     assert "next: decide context sign-off ACME-1" in in_tuicr(store, shell, repo, state, capsys, "Done")
-    assert asked(store, shell, repo, capsys, "sign-off")["chat"] == ["tuicr and chat left nothing to change."]
+    assert asked(store, shell, repo, capsys, "sign-off")["chat"] == ["tuicr and chat left nothing to change in ACME-1."]
 
 
 def test_the_tuicr_question_before_the_review_commit_is_built_refuses_and_writes_nothing(
@@ -1467,7 +1487,8 @@ def test_a_failed_check_tail_is_copy_safe_and_the_sign_off_round_trips(
     failed = {"head": "c2", "passed": False, "command": "uv run pytest", "tail": tail}
     store.put_record("s1", Record("checks", "s1", "c2", "agent:checks", failed))
     text = asked_text(store, Shell(), repo, capsys, "sign-off")
-    assert copy_safe(text) and "checks are not passing at c2" in text
+    assert copy_safe(text) and "checks: uv run pytest failed" in text and "AssertionError" in text
+    assert text.splitlines()[0].startswith("ACME-1 is not ready for sign-off: ")
     sign(store, repo, state, capsys, signoff.NOT_YET)
     assert [r for r in store.records("s1") if r.kind == signoff.KIND]
 

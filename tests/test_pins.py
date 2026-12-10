@@ -299,7 +299,7 @@ def test_a_sign_off_pin_after_a_model_revision_is_not_ready(
     store, feature = revised_after_sign_off(tmp_path, repo, state, capsys)
     held = pins.pin(store, "ACME", feature, signoff.KIND, "ACME-1", [], head="c2")
     assert held.options == [signoff.NOT_YET, signoff.BACK]
-    assert held.chat[0].startswith("head c2 is not ready for sign-off: ")
+    assert held.chat[0].startswith("ACME-1 is not ready for sign-off: ")
     assert decisions.make_question(signoff.KIND, held).text == "Hold ACME-1 for a change from its hand?"
 
 

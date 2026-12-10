@@ -34,3 +34,10 @@ def test_copy_without_pbcopy_asks_the_person_to_copy(monkeypatch: pytest.MonkeyP
 def test_a_failed_copy_asks_the_person_to_copy(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
     assert clipboard.copy("tuicr -r a..b", Recorded(code=1)) == "copy this: tuicr -r a..b"
+
+
+def test_copied_says_whether_the_line_reached_the_clipboard(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
+    assert clipboard.copied("tuicr -r a..b", Recorded()) and not clipboard.copied("tuicr -r a..b", Recorded(code=1))
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    assert not clipboard.copied("tuicr -r a..b", Recorded())

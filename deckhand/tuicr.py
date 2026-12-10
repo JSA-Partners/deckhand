@@ -189,6 +189,17 @@ def persons(comments: list[dict], reasons: list[dict]) -> list[dict]:
     return found
 
 
+def comment_line(comment: dict) -> str:
+    where, said = comment.get("location"), str(comment.get("content", ""))
+    return f"{where}: {said}" if where else said
+
+
+def person_comments(worktree: Path, built: dict, runner: Runner = run) -> list[dict]:
+    session = session_for(worktree, built["sha"], runner)
+    found = comments(worktree, session["slug"], runner) if session else []
+    return persons(found, built.get("hunks", []))
+
+
 def command(base: str, sha: str) -> list[str]:
     return ["tuicr", "-r", f"{base}..{sha}"]
 
