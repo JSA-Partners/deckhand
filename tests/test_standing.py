@@ -334,6 +334,7 @@ def agree(status: dict, expected: int) -> None:
     assert brief.line(status, NOW, brief.ASCII).startswith("! 1 needs you" if expected else "* ")
     assert ("nothing needs you" in brief.text(status, NOW, brief.ASCII)) is (not expected)
     assert len(board.build(status, None, NOW, TODAY, brief.ASCII).sections[0].rows) == expected
+    assert brief.closing(status, NOW).startswith("1 needs you: ") is bool(expected)
 
 
 @pytest.mark.parametrize("source", ASKS.values(), ids=ASKS.keys())

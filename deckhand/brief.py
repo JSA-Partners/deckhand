@@ -228,7 +228,7 @@ def text(status: dict | None, now: float, g: Glyphs, notes: list[str] = ()) -> s
 
 # The captain ends its turn with this line, counted from the items the board and the status line count.
 def closing(status: dict, now: float) -> str:
-    items = standing.dicts(status, "items")
+    items = standing.needs(standing.dicts(status, "items"))
     if unknown(status):
         found = UNKNOWN
     elif items:
