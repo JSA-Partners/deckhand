@@ -31,6 +31,7 @@ ACTIONS = {
     "crew-join": "is open to join",
     "policy": "needs its repository policy fixed",
     "trust": "needs Claude Code to trust its folder",
+    "start": "has a hand that keeps failing to start",
 }
 
 

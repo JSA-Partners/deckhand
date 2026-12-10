@@ -12,6 +12,7 @@ from deckhand import (
     crew,
     deadline,
     fleet,
+    frame,
     queue,
     review,
     signoff,
@@ -391,3 +392,19 @@ def test_an_item_fixed_outside_the_session_is_never_the_top():
     planning = queued("planning", "planning", [queue.FEATURE_SKILL], queue.PLANNING)
     assert standing.asked([policy, planning])["key"] == planning["key"]
     assert standing.asked([policy]) is None
+
+
+def test_a_change_its_hand_works_on_is_working_and_a_failing_start_needs_you():
+    waits = item("k1", signoff.KIND, "ACME-16", "Orders", 5, "") | {"next": [], "state": queue.WAITING}
+    waits["lines"] = ["ACME-16 waits on its hand's change"]
+    fails = item("k2", "start", "ACME-18", "ACME-18", 4, "") | {"next": [], "state": queue.ASKS}
+    fails["lines"] = ["ACME-18 failed to start 3 times: Error: Invalid API key", "deckhand keeps retrying"]
+    status = sample(items=[waits, fails], hands=HANDS)
+    found = kinds(status, standing.filed(status))
+    assert (standing.NEEDS, "ACME-18") in found and (standing.WORKING, "ACME-16") in found
+    assert [i["ref"] for i in standing.needs(status["items"])] == ["ACME-18"]
+    assert standing.asked(status["items"]) is None
+    built = board.build(status, None, NOW, TODAY, brief.ASCII)
+    rendered = "\n".join(line.text for line in frame.render(built, brief.ASCII, 120, None))
+    assert "ACME-16 waits on its hand" in rendered and " ! ACME-18" in rendered
+    assert brief.text(status, NOW, brief.UNICODE)

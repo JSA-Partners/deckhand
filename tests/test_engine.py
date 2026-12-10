@@ -28,6 +28,7 @@ from deckhand import (
     signoff,
     spikes,
     stalls,
+    starts,
     status,
     upgrade,
     versions,
@@ -1653,3 +1654,14 @@ def test_an_untrusted_clone_reaches_the_snapshot_and_leaves_once_its_row_is_drop
         acted.drop(f"{queue.UNTRUSTED}{clone}")
     rig.step()
     assert queue.TRUST not in rig.kinds()
+
+
+def test_a_hand_that_fails_to_start_three_times_reaches_the_snapshot_as_needs_you(rig: Rig):
+    rig.ready()
+    with LocalState(default_path()) as acted:
+        acted.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, "/w/acme-1")
+        acted.put(f"{starts.FAILED}hand-ACME-1", {"count": 3, "line": "Error: Invalid API key", "label": "ACME-1"})
+    rig.step()
+    [item] = [i for i in rig.shown()["items"] if i["kind"] == starts.KIND]
+    assert (item["ref"], item["state"]) == ("ACME-1", queue.ASKS)
+    assert item["lines"][0] == "ACME-1 failed to start 3 times: Error: Invalid API key"

@@ -26,6 +26,7 @@ from deckhand import (
     queue,
     reassign,
     spikes,
+    starts,
     strays,
     wakes,
 )
@@ -93,10 +94,9 @@ def _clone_of(worktree: Path) -> Path:
     return found
 
 
-def _starting(name: str) -> str:
+def _label(name: str) -> str:
     ref = fleet.ref_of(name)
-    spiked = name.startswith(fleet.SPIKE)
-    return START_RETRY.format(f"the {spikes.name(answers.state_dir(), ref)} spike" if spiked else ref)
+    return f"the {spikes.name(answers.state_dir(), ref)} spike" if name.startswith(fleet.SPIKE) else ref
 
 
 def _one_line(text: str) -> str:
@@ -144,13 +144,17 @@ class Acts:
         except git.GitError as error:
             # A start Claude Code refused is retried on its own, so its raw text would only alarm the person.
             if isinstance(action, Launch | Resume) and error.command == STARTS:
-                return _starting(action.name)
+                if NOT_TRUSTED not in error.stderr_tail.lower():
+                    starts.failed(self._state, action.name, _label(action.name), error.stderr_tail)
+                return START_RETRY.format(_label(action.name))
             problem = f"{error.command} failed: {error.stderr_tail}"
         except LinearError as error:
             problem = f"{error.code}: {error.message}"
         except Exception as error:
             problem = type(error).__name__
         else:
+            if isinstance(action, Launch | Resume):
+                starts.started(self._state, action.name)
             return said
         return f"{fleet.ref_of(action.name)}: {_one_line(problem)}"
 

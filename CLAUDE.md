@@ -46,14 +46,14 @@
   actions of `actions.py` and writes nothing, `idle.py` which live hands sit idle past their turn,
   `turns.py` a hand's turn rules, which finished hands and answered spikes stop, answers posted as
   wakes, a change its hand ended at the same head, nudges, sibling sync, and which spikes launch or
-  restart, `acts.py` carries one action out
-  and builds every hand's launch, `worker.py` runs them in order on one thread, `poller.py` reads
-  the fleet and Linear on their own threads, `linker.py` the Linear read the engine takes from that
-  thread, `lines.py` the failures the engine shows, `shown.py` the snapshot the engine writes and
-  the stories, slots and resuming hands it holds, and `engine.py` is the loop, its lock and its
-  heartbeat; `delivery.py` which message goes to which hand and when a hand is resumed for it,
-  `mirror.py` what Linear shows a person of an approval, a sign-off and the story map, written by
-  its owner's engine from the shared records and never read
+  restart, `acts.py` carries one action out and builds every hand's launch, `starts.py` a hand that
+  keeps failing to start and its needs-you item, `worker.py` runs them in order on one thread,
+  `poller.py` reads the fleet and Linear on their own threads, `linker.py` the Linear read the
+  engine takes from that thread, `lines.py` the failures the engine shows, `shown.py` the snapshot
+  the engine writes and the stories, slots and resuming hands it holds, and `engine.py` is the loop,
+  its lock and its heartbeat; `delivery.py` which message goes to which hand and when a hand is
+  resumed for it, `mirror.py` what Linear shows a person of an approval, a sign-off and the story
+  map, written by its owner's engine from the shared records and never read
 - Several operators: `crew.py` who crews a feature and its join item, `settings.py` the team's
   settings issue and its flags, `reassign.py` a story that changed hands mid-build and the hand it
   stops, `feature_items.py` the items of a feature, by whether the reader plans or only crews it,

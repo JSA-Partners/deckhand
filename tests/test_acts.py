@@ -29,6 +29,7 @@ from deckhand import (
     settings,
     spikes,
     stalls,
+    starts,
     wakes,
 )
 from deckhand.actions import (
@@ -70,6 +71,7 @@ from tests.test_feature_approval import P1
 from tests.test_mirror import CONTRACT, named
 from tests.test_reconcile import story
 from tests.test_shared import PROJECT, STORY, A, Flaky, approval, creates, legacy, team
+from tests.test_starts import BAD_KEY
 from tests.test_step_hand import ME, building, clone, state
 
 __all__ = ["clone", "state"]
@@ -1190,6 +1192,40 @@ def test_the_trust_item_clears_when_a_resume_in_that_clone_lands(rows: LocalStat
     shell.trusted = True
     assert acts(rows, db, shell).run(a_resume(held)) is None
     assert rows.keyed(queue.UNTRUSTED) == {}
+
+
+class BadKey(Shell):
+    def __init__(self, *rows: dict) -> None:
+        super().__init__(*rows)
+        self.good = False
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:2] == ["claude", "--bg"] and not self.good:
+            self.calls.append((argv, cwd))
+            return subprocess.CompletedProcess(argv, 1, "", BAD_KEY)
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_three_failed_starts_ask_the_person_with_the_error_until_a_start_lands(
+    clone: Path, rows: LocalState, db: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-0123456789")
+    shell = BadKey()
+    for _ in range(2):
+        assert acts(rows, db, shell).run(spike(clone)) == "the unnamed spike starting, retrying"
+    assert starts.items(rows.keyed(starts.FAILED), rows.hands()) == []
+    acts(rows, db, shell).run(spike(clone))
+    [item] = starts.items(rows.keyed(starts.FAILED), rows.hands())
+    assert item.lines[0] == "the unnamed spike failed to start 3 times: Error: Invalid API key [redacted]"
+    shell.good = True
+    assert acts(rows, db, shell).run(spike(clone)) is None
+    assert rows.keyed(starts.FAILED) == {}
+
+
+def test_an_untrusted_start_is_left_to_its_trust_item(clone: Path, rows: LocalState, db: Path):
+    for _ in range(3):
+        acts(rows, db, Untrusted()).run(spike(clone))
+    assert rows.keyed(starts.FAILED) == {}
 
 
 def test_a_launch_failing_for_another_reason_writes_no_trust_row(clone: Path, rows: LocalState, db: Path):

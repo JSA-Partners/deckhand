@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from deckhand import fleet, idle, queue, reading, status
+from deckhand import fleet, idle, queue, reading, starts, status
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines
 from deckhand.linker import Linked
@@ -110,7 +110,8 @@ class Shown:
         held = found.crewed or [found.feature]
         broken = {i.ref: i for f in held for i in queue.policy_items(f, good.local.clones, good.broken)}
         untrusted = queue.trust_items(self._state.keyed(queue.UNTRUSTED), good.local.clones)
-        waiting = queue.ranked([*broken.values(), *untrusted, *found.waiting])
+        failing = starts.items(self._state.keyed(starts.FAILED), self._state.hands())
+        waiting = queue.ranked([*broken.values(), *untrusted, *failing, *found.waiting])
         at = iso(int(good.at * 1000))
         shown = status.snapshot(at, self._team, found.facts, waiting, read.sessions, found.me is None, idle, *slots)
         self._kept = {LIMITED: limit, FLOOR: self._lines.floor()}
