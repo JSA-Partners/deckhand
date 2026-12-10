@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from deckhand import config, review, texts
+from deckhand.step import Refusal
 
 PLAN, CHANGE = "plan", "change"
 
@@ -37,3 +38,26 @@ def placer(
         return (label, within) if within else None
 
     return place
+
+
+# A removed worktree leaves only its clone's .git, so a path under .worktrees is never shown from the clone.
+def _root(path: Path) -> Path | None:
+    found = next((folder for folder in path.parents if (folder / ".git").exists()), None)
+    if ".worktrees" not in path.parts or (found is not None and ".worktrees" in found.parts):
+        return found
+    at = path.parts.index(".worktrees")
+    return Path(*path.parts[: at + 2]) if len(path.parts) > at + 2 else None
+
+
+# A finding saved before findings were placed holds an absolute path, shown from its clone or worktree root.
+def shown(raw: str, clones: Mapping[str, Path] | None = None) -> tuple[str, str]:
+    if not os.path.isabs(raw):
+        return "", raw
+    try:
+        known = config.local().clones if clones is None else clones
+    except Refusal:
+        known = {}
+    path = Path(raw).resolve()
+    label = next((label for label, clone in known.items() if path.is_relative_to(clone.resolve())), "")
+    root = _root(path)
+    return label, path.relative_to(root).as_posix() if root is not None else path.name

@@ -252,3 +252,9 @@ def test_the_review_cap_question_counts_the_rounds_from_the_cap(monkeypatch: pyt
     monkeypatch.setattr(review, "CAP", 5)
     _, pin = VARIANTS["review-cap, branch"]
     assert decisions.make_question(review.CAP_DECISION, pin).text.startswith("5 review rounds left a P1 open")
+
+
+def test_an_old_finding_with_a_worktree_path_is_shown_relative_to_its_root(tmp_path):
+    tree = tmp_path / "web" / ".worktrees" / "acme-1"
+    (tree / ".git").mkdir(parents=True)
+    assert wording.where({"path": str(tree / "src" / "a.ts"), "line": 3}) == "src/a.ts:3"

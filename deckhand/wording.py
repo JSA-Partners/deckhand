@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from deckhand import asks, chores, clock, close, crew, deadline, queue, review, signoff, stalls, timebox
+from deckhand import asks, chores, clock, close, crew, deadline, places, queue, review, signoff, stalls, timebox
 
 if TYPE_CHECKING:
     from deckhand.decisions import Pin
@@ -56,8 +56,9 @@ def where(item: dict) -> str:
         return f"the plan, line {line}" if line else "the plan"
     if path == "change":
         return "the change"
+    label, path = places.shown(path)
     place = f"{path}:{line}" if line else path
-    repo = str(item.get("repo") or "")
+    repo = str(item.get("repo") or label)
     return f"{repo} {place}" if repo else place
 
 
