@@ -12,9 +12,8 @@ allowed-tools: Bash Read Write Edit Grep Glob Agent Skill(superpowers:*) Skill(i
 
 !`deckhand build context $story`
 
-Above: your worktree and what the person approved (Contract, Examples, Invariants, scope,
-decisions); build to it, in its words. REF is $story. Never ask or address the person, nor name a
-command in text: their decision, or a choice you would settle in prose, goes to
+Above: your worktree and what the person approved; build to it, in its words. REF is $story.
+Never ask or address the person, nor name a command in text: their decision, or a choice you would settle in prose, goes to
 `deckhand ask apply REF --file FOLDER/QUESTION.json`, shaped as `deckhand ask context REF` prints;
 then stop. A Claude Code config change adds `--edit`. On `deckhand: a message waits`, or a turn opening
 with message text, do what `deckhand mail context REF` says, then `deckhand mail apply REF ack SEQ`.
@@ -28,13 +27,13 @@ Plan with superpowers:writing-plans and a manifest shaped as
 
 Review the plan in rounds from `deckhand review context REF --stage plan`: one deckhand:reviewer per
 lens at once, each given its stage, scope, lens, target, spec paths and carried findings, then
-deckhand:confidence on the joined list, target and spec. Save with
-`deckhand review apply REF round --stage plan --findings FOLDER/FILE --target HASH`.
-Resolve a round with one
-`deckhand review apply REF resolve --stage plan --accept ID --propose-accept ID --propose-decline ID --reason TEXT`,
-repeating ID flags under one `--reason`; a delivery-changing finding takes a proposal, never
-`--accept`. Declines, scope changes, caps and open findings are the person's; no docs decision
-excuses one. Fix, then rerun context.
+deckhand:confidence on the joined list, target, spec and the settle shape context prints. Save
+with `deckhand review apply REF round --stage plan --findings FOLDER/FILE --target HASH`, then
+`deckhand settle apply REF --stage plan`. Resolve only P1s, with
+`deckhand review apply REF resolve --stage plan --accept ID` (repeatable) or, one per call,
+`--propose-accept ID` or `--propose-decline ID` with `--title TEXT --reason TEXT`.
+A P1 left unfixed, a product choice, a scope change and the review cap are the person's; no docs
+decision excuses one. Fix, then rerun context.
 
 Build with superpowers:test-driven-development, and impeccable:impeccable when a person sees it;
 commit with `deckhand build apply REF commit --message FOLDER/FILE`, then deckhand:document,

@@ -1,6 +1,6 @@
 ---
 name: signoff
-description: "Walk the person through one story's sign-off, from the four summary screens to tuicr, and record their decision."
+description: "Walk the person through one story's sign-off, from a reminder in chat through tuicr, and record their decision."
 arguments: story
 argument-hint: "<story>"
 effort: high
@@ -11,30 +11,31 @@ allowed-tools: Bash(deckhand *) Read Grep Glob AskUserQuestion
 
 !`deckhand signoff context $story`
 
-Above: the five screens of the sign-off and what is still missing. REF is $story. Talk to the
-person plainly.
+Above: where the sign-off stands at this head and what is still missing. REF is $story. Talk to
+the person plainly.
 
-Every decision runs the same way: run `deckhand decide context KIND REF`, pass the JSON it
-prints unchanged to the question dialog, then run `deckhand decide apply NONCE` once answered.
+Every decision runs the same way: run `deckhand decide context KIND REF`, say its `chat:` lines,
+pass its JSON unchanged to the question dialog, then run `deckhand decide apply NONCE` once
+answered and follow what it prints.
 
-First take what the hand left for the person. Decide each finding the `missing:`
-lines name, and each open P1 in `deckhand review context REF --stage plan` and
-its `--stage branch` twin, with `deckhand decide context finding REF --finding ID`.
-For a finding the hand left open, Decline keeps the hand's call and Accept sends
-it back, which makes the sign-off "Not yet". A stage stopped at its cap
-is decided with `deckhand decide context review-cap REF --stage branch`, or
-`--stage plan`. When the context above shows no change summary, the hand is not done: stop here.
+First take what the hand left for the person. Only a P1 the hand proposes to leave unfixed and a
+product choice are asked: decide each finding the `missing:` lines name with
+`deckhand decide context finding REF --finding ID`. A stage stopped at its cap is decided with
+`deckhand decide context review-cap REF --stage branch`, or `--stage plan`. When the context above
+shows no change summary, the hand is not done: stop here.
 
-Then run `deckhand signoff apply REF review`. The next dialog carries screens 1 to 4 and the
-tuicr command, so a sentence of your own is enough. When it selects no hunk, go to the sign-off
-question. Otherwise decide `deckhand decide context tuicr REF`, even when the person says it is
-done; unless Done is recorded, stop. On Done, read
-`deckhand signoff context REF --screen 5`. Ask about each comment whether it is work for the hand;
-if one is, say so before the sign-off question.
+Then run `deckhand signoff apply REF review`, which puts the tuicr line on the person's clipboard.
+When it selects no hunk, go to the sign-off question. Otherwise decide
+`deckhand decide context tuicr REF`, even when the person says tuicr is done. Its chat lines are the
+reminder: what the story was for, what changed, its checks and what the agent settled. Unless Done
+is recorded, stop. On Done, `decide apply` reads the tuicr comments and chat words itself: when it
+says the story waits on its hand's change, tell the person the hand has it and stop; when it names
+the sign-off question, ask it.
 
 Last, decide `deckhand decide context sign-off REF`. While anything is missing it offers
 "Not yet" and "Back"; "Back" records nothing. "Not yet" reaches the hand only as the person's own
-words, typed in the dialog, of what to change. A bare "Not yet" holds the story without them: say
-so in one line and stop, and decide again only once the person writes them. Otherwise the answer is
-final: never ask again. On "Sign off", tell the person the hand merges it next, pinned to this head. Any
-new commit needs review and sign-off again.
+words of what to change. A bare "Not yet" holds the story without them: say so in one line and
+stop, and decide again only once the person writes them. Otherwise the answer is final: never ask
+again. On "Sign off", tell the person the hand merges it next, pinned to this head. Any new commit
+needs review and sign-off again. When deckhand refuses because the story waits on a change the
+person asked for, say so and stop.
