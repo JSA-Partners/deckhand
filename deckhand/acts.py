@@ -153,7 +153,7 @@ class Acts:
         except Exception as error:
             problem = type(error).__name__
         else:
-            if isinstance(action, Launch | Resume):
+            if isinstance(action, Launch | Resume | Adopt):
                 starts.started(self._state, action.name)
             return said
         return f"{fleet.ref_of(action.name)}: {_one_line(problem)}"

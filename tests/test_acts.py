@@ -1222,6 +1222,14 @@ def test_three_failed_starts_ask_the_person_with_the_error_until_a_start_lands(
     assert rows.keyed(starts.FAILED) == {}
 
 
+def test_a_session_adopted_after_failed_starts_clears_its_failed_item(clone: Path, rows: LocalState, db: Path):
+    for _ in range(3):
+        acts(rows, db, BadKey()).run(spike(clone))
+    [name] = [key.removeprefix(starts.FAILED) for key in rows.keyed(starts.FAILED)]
+    assert acts(rows, db, BadKey()).run(Adopt(name, "n3w", "sid-new")) is None
+    assert rows.keyed(starts.FAILED) == {}
+
+
 def test_an_untrusted_start_is_left_to_its_trust_item(clone: Path, rows: LocalState, db: Path):
     for _ in range(3):
         acts(rows, db, Untrusted()).run(spike(clone))
