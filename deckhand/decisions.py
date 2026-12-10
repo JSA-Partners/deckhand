@@ -10,6 +10,7 @@ from deckhand import (
     answers,
     approval,
     chores,
+    claims,
     crew,
     deadline,
     dialogs,
@@ -266,6 +267,21 @@ def _void_replaced(store: Store, story: str, record: Record) -> None:
     else:
         return
     ops.ensure_record(store, story, signoff.void_record(story, held, reason, cause, "agent:signoff"))
+
+
+# A change asked in tuicr or in chat is a Not yet at the reviewed head, so sign-off waits for the hand's next one.
+def change_request(store: Store, pending: Pending, by: str, session: str, note: str) -> Record:
+    _owner_signs(store, pending, by)
+    story = pending.stories[0]
+    records = store.records(story)
+    built = versions.held(records, signoff.TUICR, story)
+    head = built.data.get("head") if built is not None and built.data.get("sha") == pending.version else None
+    version = signoff.version_at(records, story, head) if isinstance(head, str) else None
+    if version is None:
+        raise Refusal(f"the tuicr review of {pending.key or story} is no longer current; run decide context again")
+    data = {"answer": signoff.NOT_YET, "note": note, "question": pending.question, "nonce": pending.nonce, "by": by}
+    stamp = {"via": answers.role()} | claims.stamp(records)
+    return Record(signoff.KIND, story, version, f"person:{session}", data | stamp)
 
 
 def _another_signs(store: Store, pending: Pending, by: str) -> None:

@@ -522,7 +522,6 @@ def test_the_approval_screen_shows_the_lean_choice(answer: str | None, line: str
     screen = approval.screen(store, load(store))
     assert f"tier: None of these\n{line}\n" in screen
     assert screen.count("proof:") == 1
-    assert f"    {line}" in approval.summary(store, load(store)).splitlines()
 
 
 def test_a_feature_without_a_lean_answer_keeps_its_version():
@@ -592,10 +591,6 @@ def test_the_approval_screen_shows_states_and_invariants():
         "states:\n- holder: none, p1 or p2\n"
         "invariants:\n- A: One writer at a time.\n- B: A lock is released.\n"
     ) in screen
-    summary = approval.summary(store, load(store))
-    assert "  ACME-1 Orders: tier Jobs, retries, webhooks, queues or two writers" in summary.splitlines()
-    assert "    - A: One writer at a time.\n    - B: A lock is released." in summary
-    assert "more" not in summary.split("story map")[1]
 
 
 def test_a_tier_three_story_must_depend_on_its_skeleton():

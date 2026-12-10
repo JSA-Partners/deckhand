@@ -16,13 +16,11 @@ from deckhand import (
     crew,
     deadline,
     decisions,
-    dialogs,
     features,
     fleet,
     gaps,
     gh,
     git,
-    learning,
     ops,
     pins,
     planning,
@@ -33,6 +31,7 @@ from deckhand import (
     spikes,
     stalls,
     timebox,
+    timing,
     wakes,
     watch,
     wording,
@@ -44,9 +43,9 @@ from deckhand.questions import as_tool_input
 from deckhand.records import Record, iso
 from deckhand.ref import Ref
 from deckhand.step import Refusal, hand_role, register, team_key
+from deckhand.steps import signoff as signing
 from deckhand.steps.build import Located, StoryStep
 from deckhand.steps.captain import say_again
-from deckhand.steps.signoff import Signoff
 from deckhand.store import Store, shared
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
@@ -84,8 +83,7 @@ def _parse(args: list[str]) -> dict:
     return found
 
 
-PROJECT_KINDS = (clock.BUDGET, deadline.KIND)
-CLOSE_KINDS = (close.KIND, close.OFFER)
+PROJECT_KINDS, CLOSE_KINDS = timing.PROJECT_KINDS, timing.CLOSE_KINDS
 UNTIMED = "the answer time is not recorded, since Linear could not be reached; the hand is still nudged"
 UNMARKED = "the drafted sections still read as not approved; the owner's engine marks them on its next read"
 
@@ -182,6 +180,8 @@ class Decide(StoryStep):
             decisions.crew_approves(feature, self.viewer())
         at_head = kind in (signoff.KIND, signoff.IN_TUICR)
         at, repo = self._head(subject, team_key(parsed), kind == signoff.KIND) if at_head else (None, "")
+        at = self._second(subject, team_key(parsed)) if kind == signoff.SECOND else at
+        link = signing.pull_request_url(at, self._runner) if at is not None else ""
         pin = pins.pin(
             store,
             team_key(parsed),
@@ -193,9 +193,8 @@ class Decide(StoryStep):
             parsed.get("item"),
             parsed.get("stage", ""),
             at.head if at is not None and at.head else "",
+            link,
         )
-        if at is not None:
-            pin = replace(pin, chat=[*pin.chat, *Signoff(runner=self._runner).screens(at, kind).splitlines()])
         self._ask(kind, pin, parsed["json"], repo)
 
     def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
@@ -236,6 +235,29 @@ class Decide(StoryStep):
             repo = ""
         return at, repo
 
+    # Read before any write, so a Done whose comments cannot be read records nothing.
+    def _change(self, store: Store, pending: decisions.Pending, state: Path, by: str, team: str) -> Record | None:
+        found = decisions.check(pending, state)
+        if found.answer != signoff.DONE:
+            return None
+        at = self.locate(pending.stories[0], team)
+        built = signing.built_for(at.records, at.story["id"], pending.version)
+        if at.path is None or built is None:
+            raise Refusal(f"{pending.key} has no tuicr review of {pending.version[:12]} on this machine to read")
+        try:
+            said = signing.persons_comments(at.path, built, self._runner)
+        except (git.GitError, ValueError):
+            raise Refusal(f"the tuicr comments on {pending.key} cannot be read; answer again once tuicr runs") from None
+        note = "\n".join([*pending.words.splitlines(), *map(signing.comment_line, said)])
+        return decisions.change_request(store, pending, by, found.session_id, note) if note else None
+
+    # A second signer may work from another clone, so a story it cannot locate only loses its link.
+    def _second(self, ref: str, team: str) -> Located | None:
+        try:
+            return self.locate(ref, team)
+        except Refusal:
+            return None
+
     def _viewer(self) -> tuple[str, str]:
         found = self._stores("person").viewer()
         return (self._me() if self._me is not None else found["id"]), found["name"]
@@ -252,15 +274,16 @@ class Decide(StoryStep):
             try:
                 by, _ = self._viewer()
                 acted = found.answer in (signoff.DONE, stalls.RESTART, stalls.LEAVE)
-                _timed(self._store_for_run(), pending, found, acted, by, _team_or_none(parsed))
+                timing.record(self._store_for_run(), pending, found, acted, by, _team_or_none(parsed))
             except LinearError:
                 print(UNTIMED)
             return
         store = self._store_for_run()
         by, name = self._viewer()
+        change = self._change(store, pending, state, by, team_key(parsed)) if pending.kind == signoff.IN_TUICR else None
         made = partial(_made, store, pending, team_key(parsed), by, self._now())
         recorded = decisions.decide(store, pending, state, by, name, made=made)
-        _timed(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))
+        timing.record(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))
         if recorded:
             decisions.pending_path(nonce, state).unlink(missing_ok=True)
             if pending.kind == features.APPROVAL:
@@ -271,6 +294,11 @@ class Decide(StoryStep):
                 except LinearError:
                     print(UNMARKED)
             print(f"done: recorded {pending.kind} for {pending.subject} on {_where(pending)}")
+            if change is not None:
+                ops.ensure_record(store, change.subject, change)
+                print(f"done: {pending.key} waits on its hand's change; sign-off is asked again at its new head")
+            elif pending.kind == signoff.IN_TUICR:
+                print(f"next: decide context sign-off {pending.key}")
             return
         decisions.pending_path(nonce, state).unlink(missing_ok=True)
         found = answers.find(nonce, pending.question, state)
@@ -358,44 +386,3 @@ def _team_or_none(parsed: dict) -> str:
         return team_key(parsed)
     except Refusal:
         return ""
-
-
-def _project(store: Store, team: str, pending: decisions.Pending, by: str) -> str:
-    if pending.kind in PROJECT_KINDS:
-        return pending.subject
-    if pending.kind in CLOSE_KINDS:
-        return pending.version if pending.kind == close.OFFER else pending.subject.partition(":")[0]
-    try:
-        story = store.issue(pending.stories[0]) if pending.stories else None
-        if story is not None:
-            return story["project"] or ""
-        if pending.kind == timebox.KIND:
-            return spikes.feature_of(store, team, claims.local_me() or by, pending.subject).project["id"]
-        if not pending.story_labels or not team:
-            return ""
-        # A story hand runs under its issue's ref, a spike hand under its spike's key.
-        ref = pending.story_labels[0]
-        id = ops.issue_id_or_none(store, ref)
-        held = store.issue(id) if id else None
-        if held is not None:
-            return held["project"] or ""
-        return spikes.feature_of(store, team, claims.local_me() or by, ref).project["id"]
-    except (Refusal, LinearError):
-        return ""
-
-
-def _timed(store: Store, pending: decisions.Pending, found: Answer, recorded: bool, by: str, team: str) -> None:
-    shown = [dialogs.recorded(pending.kind, o) for o in pending.options]
-    data = {
-        "project": _project(store, team, pending, by),
-        "kind": pending.kind,
-        "subject": pending.subject,
-        "shown": pending.shown_at,
-        "answered": iso(int(found.at * 1000)),
-        "answer": found.answer if found.answer in shown else learning.OWN_WORDS,
-        "recorded": recorded,
-        "by": by,
-    }
-    home = pending.stories[0] if pending.stories else learning.QUEUE_TIME
-    author = f"person:{found.session_id}"
-    ops.ensure_record(store, home, Record(learning.QUEUE_TIME, pending.nonce, pending.version, author, data))

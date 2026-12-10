@@ -6,11 +6,8 @@ from deckhand import review, signoff, versions
 from deckhand.checks import KIND as CHECKS
 from deckhand.records import Record
 
-FOLD = 8
 NOTHING = "Nothing found."
 _ESCAPE = re.compile(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|.)")
-_RANK = {"P1": 0, "P2": 1}
-Part = tuple[list[str], list[str]]
 
 
 def finding(item: dict, where: str = "") -> str:
@@ -23,15 +20,6 @@ def folded(found: list[dict]) -> list[str]:
     doubtful = [f for f in found if f["confidence"] < review.DOUBTFUL]
     lines = [finding(f) for f in sure] or ([NOTHING] if not doubtful else [])
     return lines + (["doubtful:", *(finding(f) for f in doubtful)] if doubtful else [])
-
-
-def ranked(found: list[dict], where: str = "") -> Part:
-    ordered = sorted(found, key=lambda f: (_RANK.get(f["severity"], 2), -f["confidence"]))
-    sure = [f for f in ordered if f["confidence"] >= review.DOUBTFUL]
-    must = [finding(f, where) for f in sure if f["severity"] in _RANK]
-    minor = [finding(f, where) for f in sure if f["severity"] not in _RANK]
-    doubtful = [finding(f, f"{where}doubtful ") for f in ordered if f["confidence"] < review.DOUBTFUL]
-    return must, minor + doubtful
 
 
 def what_changed(records: list[Record], story: str, head: str | None) -> list[str]:
@@ -64,7 +52,7 @@ def evidence(records: list[Record], story: str, head: str | None) -> list[str]:
     return lines
 
 
-# The answer hook matches the question text exactly, so nothing in it may be lost in a copy.
+# A check tail holds terminal escapes, so only printable text reaches the chat.
 def clean(lines: list[str]) -> list[str]:
     found = []
     for text in lines:
@@ -72,19 +60,3 @@ def clean(lines: list[str]) -> list[str]:
             kept = "".join(c for c in line if c.isprintable()).rstrip()
             found += [kept] if kept.strip() else []
     return found
-
-
-def fold(must: list[str], rest: list[str]) -> list[str]:
-    must, rest = clean(must), clean(rest)
-    room = max(FOLD - len(must), 0)
-    if len(rest) <= room:
-        return must + rest
-    kept = max(room - 1, 0)
-    return [*must, *rest[:kept], f"and {len(rest) - kept} more"]
-
-
-def block(names: tuple[str, ...], parts: list[Part]) -> str:
-    lines = []
-    for n, (name, (must, rest)) in enumerate(zip(names, parts, strict=False), start=1):
-        lines += [f"{n}. {name}", *(f"  {line}" for line in fold(must, rest))]
-    return "\n".join(lines)

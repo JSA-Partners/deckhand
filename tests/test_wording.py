@@ -195,8 +195,15 @@ def test_the_approval_story_count(count: int, repos: list[str], line: str):
 
 
 def test_the_chat_block_names_the_story_in_full_before_the_pins_lines():
-    assert wording.chat("sign-off", story(chat=["head c2"])) == ["TDW-2 Tide tables", "head c2"]
+    assert wording.chat("stalled", story(chat=["no output"])) == ["TDW-2 Tide tables", "no output"]
     assert wording.chat("budget", feature()) == []
+
+
+@pytest.mark.parametrize("kind", ["sign-off", "second-sign-off", "tuicr"])
+def test_a_sign_off_chat_block_leaves_the_naming_to_its_reminder(kind: str):
+    assert wording.chat(kind, story(chat=["TDW-2 Tide tables, a story of Tides"])) == [
+        "TDW-2 Tide tables, a story of Tides"
+    ]
 
 
 def test_a_hand_question_under_a_long_key_still_fits_the_line():

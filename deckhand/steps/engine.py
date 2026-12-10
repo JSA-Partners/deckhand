@@ -3,14 +3,13 @@ from __future__ import annotations
 import json
 import os
 import shlex
-import shutil
 import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from deckhand import answers, brief, config, engine, fleet, git, hosts, linker, process, status
+from deckhand import answers, brief, clipboard, config, engine, fleet, git, hosts, linker, process, status
 from deckhand.poller import Poller
 from deckhand.step import Refusal, register, team_key
 from deckhand.store.local import default_path
@@ -106,12 +105,7 @@ class Engine:
         if words == ["run"]:
             self._run(_parse(args))
             return
-        shown = command()
-        if shutil.which("pbcopy") is None:
-            print(f"copy this: {shown}")
-            return
-        git.call(["pbcopy"], None, self._runner, shown)
-        print(f"copied: {shown}")
+        print(clipboard.copy(command(), self._runner))
 
     def _run(self, parsed: dict) -> None:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):

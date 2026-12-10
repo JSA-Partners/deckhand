@@ -134,7 +134,10 @@ def _second(store: Store, feature: Feature, story: dict, policy_for: Callable[[d
         return []
     head = signoff.signed_head(sign)
     held = versions.held(records, signoff.SECOND, story["id"])
-    words = held is not None and held.version == signoff.second_version(sign) and signoff.wants_words(held)
+    held = held if held is not None and held.version == signoff.second_version(sign) else None
+    if held is not None and held.data.get("answer") == signoff.NOT_YET and held.data.get("note"):
+        return []
+    words = held is not None and signoff.wants_words(held)
     due = f"signed off at {head[:12]} by {story['assignee_name']}; a second sign-off is due"
     lines = [signoff.WORDS if words else due]
     next = [f"decide context second-sign-off {story['identifier']}"]

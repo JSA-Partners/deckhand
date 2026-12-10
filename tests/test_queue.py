@@ -360,6 +360,18 @@ def test_a_bare_second_not_yet_asks_the_second_signer_for_words(
     )
 
 
+def test_a_second_not_yet_with_words_waits_on_the_hand_not_the_second_signer(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    held = signoff.signed(store.records("s1"), "s1")
+    assert held is not None
+    data = {"answer": signoff.NOT_YET, "note": "The refund path needs a test.", "by": OTHER}
+    store.put_record("s1", Record(signoff.SECOND, "s1", signoff.second_version(held), "person:s2", data))
+    assert waiting(store, me=OTHER, second=True) == []
+
+
 def signed_at_c2(store: FakeStore, nonce: str = "n1") -> Record:
     version = signoff.version("c2", SUMMARY)
     data = {"answer": "Sign off", "nonce": nonce, "by": ME}

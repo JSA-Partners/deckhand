@@ -6,8 +6,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from deckhand import (
-    answers,
     claims,
+    clipboard,
     gh,
     git,
     implplan,
@@ -17,7 +17,6 @@ from deckhand import (
     review,
     screens,
     signoff,
-    texts,
     tuicr,
     versions,
     wakes,
@@ -43,7 +42,6 @@ USAGE = (
 )
 SCREENS = ("what changed", "evidence", "findings", "what to check", "tuicr")
 ACTIONS = ("summary", "review")
-PLAN_FILE = "PLAN.md"
 
 
 def _parse(args: list[str], usage: str) -> dict:
@@ -136,40 +134,6 @@ class Signoff(StoryStep):
         lines += held(at.records, at.story["id"], at.head) if held else {3: self._findings, 4: self._to_check}[n](at)
         return {"screen": n, "lines": lines}
 
-    def screens(self, at: Located, kind: str) -> str:
-        built = _built(at)
-        sha = built.get("sha") if built else None
-        if built is None or (kind == signoff.KIND and sha):
-            return ""
-        sid, head = at.story["id"], at.head
-        changed, evidence = screens.what_changed(at.records, sid, head), screens.evidence(at.records, sid, head)
-        parts = [([], changed), ([], evidence), self._finding_parts(at), self._check_parts(at)]
-        if sha:
-            first, command, *reasons = _tuicr_lines(at.path, built)
-            parts.append(([first, command], reasons))
-        return screens.block(SCREENS, parts)
-
-    def _finding_parts(self, at: Located) -> screens.Part:
-        last = _last_branch(at.records, at.story["id"])
-        clean = [] if last.get("findings") else [screens.NOTHING]
-        heading = [f"branch round {last['n']}", *clean] if last else ["the branch review has not run"]
-        moved = bool(last.get("head")) and last.get("head") != at.head
-        heading += [f"reviewed at {last['head']}, not this head"] if moved else []
-        unreviewed = _unreviewed(at, last["head"], self._runner) if moved else []
-        must, rest = screens.ranked(last.get("findings", []))
-        notes, found = _plan_open(at.records, at.story)
-        plan_must, plan_rest = screens.ranked(found, "plan ")
-        declined = [screens.finding(f, "declined ") for f in _declined(at.records)]
-        return [*heading, *must, *notes, *plan_must], [*rest, *plan_rest, *declined, *unreviewed]
-
-    def _check_parts(self, at: Located) -> screens.Part:
-        summary = signoff.held_summary(at.records, at.story["id"], at.head)
-        if summary is None or at.head is None:
-            return ["no change summary is saved at this head"], []
-        entries = [f"{e.where}: {e.why}" for e in summary.to_check]
-        named = self._named(at) + ([] if entries else ["nothing in the diff shows a new line to check"])
-        return named + entries[: screens.FOLD], entries[screens.FOLD :]
-
     def _named(self, at: Located) -> list[str]:
         try:
             changed = git.changed_files(at.path or at.clone, DEFAULT_BASE, self._runner, head=at.head)
@@ -206,10 +170,8 @@ class Signoff(StoryStep):
         return lines
 
     def _pr_diff(self, at: Located) -> str:
-        branch = branch_of(at.records, at.story)
         try:
-            repo = gh.repo_name(at.clone, self._runner)
-            pr = gh.pr_for(branch, repo, self._runner) if branch else None
+            repo, pr = pull_request(at, self._runner)
         except gh.GhError:
             return "the pull request cannot be read from here; run gh pr diff in a terminal"
         if pr is None:
@@ -223,11 +185,9 @@ class Signoff(StoryStep):
         if not signoff.done_in_tuicr(at.records, at.story["id"], built["sha"]):
             return []
         try:
-            session = tuicr.session_for(at.path, built["sha"], self._runner)
-            found = tuicr.comments(at.path, session["slug"], self._runner) if session else []
+            return persons_comments(at.path, built, self._runner)
         except (git.GitError, ValueError):
             return []
-        return tuicr.persons(found, built.get("hunks", []))
 
     def apply(self, args: list[str]) -> None:
         parsed = _parse(args, USAGE)
@@ -284,8 +244,38 @@ class Signoff(StoryStep):
         if not sha:
             print(f"done: no hunk of {at.story['identifier']} is selected for review")
             return
-        first, *rest = _tuicr_lines(at.path, held.data)
-        print(f"done: {first}", *rest, sep="\n")
+        first, command, *reasons = _tuicr_lines(at.path, held.data)
+        print(f"done: {first}", clipboard.copy(command, self._runner), *reasons, sep="\n")
+
+
+def pull_request(at: Located, runner: git.Runner) -> tuple[str, dict | None]:
+    branch = branch_of(at.records, at.story)
+    repo = gh.repo_name(at.clone, runner)
+    return repo, gh.pr_for(branch, repo, runner) if branch else None
+
+
+# A link gh cannot read leaves the reminder without it, never the person without a question.
+def pull_request_url(at: Located, runner: git.Runner) -> str:
+    try:
+        return str((pull_request(at, runner)[1] or {}).get("url") or "")
+    except (gh.GhError, ValueError, KeyError):
+        return ""
+
+
+def built_for(records: list[Record], story: str, sha: str) -> dict | None:
+    held = versions.held(records, signoff.TUICR, story)
+    return held.data if held is not None and held.data.get("sha") == sha else None
+
+
+def comment_line(comment: dict) -> str:
+    where, said = comment.get("location"), str(comment.get("content", ""))
+    return f"{where}: {said}" if where else said
+
+
+def persons_comments(worktree: Path, built: dict, runner: git.Runner) -> list[dict]:
+    session = tuicr.session_for(worktree, built["sha"], runner)
+    found = tuicr.comments(worktree, session["slug"], runner) if session else []
+    return tuicr.persons(found, built.get("hunks", []))
 
 
 def review_hunks(
@@ -320,12 +310,7 @@ def _plan_open(records: list[Record], story: dict) -> tuple[list[str], list[dict
     plan = implplan.held(records, story)
     if plan is None or review.reviewed(latest) != plan.version:
         lines.append(f"reviewed plan version {review.reviewed(latest)[:12]}, not the current one")
-    return lines, [_manifest_path(f) for f in found]
-
-
-def _manifest_path(item: dict) -> dict:
-    local = str(answers.state_dir() / texts.FOLDER)
-    return item | {"path": PLAN_FILE} if str(item["path"]).startswith(local) else item
+    return lines, found
 
 
 def _shown_command(worktree: Path | None, base: str, sha: str) -> str:

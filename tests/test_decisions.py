@@ -10,8 +10,10 @@ import pytest
 from deckhand import answers, chores, decisions, dialogs, review, signoff, tiers
 from deckhand.features import FEATURE_LABEL
 from deckhand.questions import as_tool_input
+from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
+from deckhand.summary import parse_summary
 
 
 def pin(stories: list[str] | None = None, version: str = "v1") -> decisions.Pin:
@@ -719,3 +721,45 @@ def test_a_finding_decision_is_written_for_every_member_of_its_group(tmp_path: P
     held = [r for r in store.records("s1") if r.kind == review.DECISION]
     assert sorted(r.subject for r in held) == sorted(ids)
     assert {r.data["nonce"] for r in held} == {question.nonce}
+
+
+def reviewed_in_tuicr(store: FakeStore, sha: str = "r1") -> str:
+    made = {"intents": [], "new_here": [], "screenshots": [], "state_diagram": None, "to_check": []}
+    summary = signoff.summary_record("s1", "c2", parse_summary(json.dumps(made)))
+    store.put_record("s1", summary)
+    built = {"head": "c2", "base": "c1", "sha": sha, "hunks": [], "summary": summary.version}
+    store.put_record("s1", Record(signoff.TUICR, "s1", "c2", "agent:signoff", built))
+    store.writes.clear()
+    return f"c2:{summary.version}"
+
+
+def tuicr_pending(tmp_path: Path, sha: str = "r1") -> decisions.Pending:
+    shown = decisions.Pin("s1", sha, ["s1"], label="ACME-1 s1", story_labels=["ACME-1 s1"], key="ACME-1")
+    decisions.save_pending(decisions.make_question(signoff.IN_TUICR, shown), shown, tmp_path)
+    return decisions.load_pending(next((tmp_path / decisions.PENDING).glob("*.json")).stem, tmp_path)
+
+
+def test_a_change_request_is_a_not_yet_at_the_reviewed_head(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    version = reviewed_in_tuicr(store)
+    record = decisions.change_request(store, tuicr_pending(tmp_path), "ann", "sess", "Use a matrix job")
+    assert (record.kind, record.subject, record.version, record.author) == (signoff.KIND, "s1", version, "person:sess")
+    assert record.data["answer"] == signoff.NOT_YET and record.data["note"] == "Use a matrix job"
+    assert record.data["by"] == "ann" and store.writes == []
+
+
+def test_only_the_owner_asks_a_change_through_tuicr(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    reviewed_in_tuicr(store)
+    with pytest.raises(Refusal, match="^only ann, who owns ACME-1, signs it off$"):
+        decisions.change_request(store, tuicr_pending(tmp_path), "bob", "sess", "Use a matrix job")
+
+
+def test_a_change_request_on_a_rebuilt_review_is_refused(tmp_path: Path):
+    store = store_with("s1")
+    store.assign("s1", "ann")
+    reviewed_in_tuicr(store, sha="r2")
+    with pytest.raises(Refusal, match="^the tuicr review of ACME-1 is no longer current"):
+        decisions.change_request(store, tuicr_pending(tmp_path), "ann", "sess", "Use a matrix job")

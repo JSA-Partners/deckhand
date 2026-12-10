@@ -27,7 +27,7 @@ __all__ = ["repo", "state"]
 
 
 class World(Gh, Diffing):
-    def __call__(self, argv, cwd=None, stdin=None):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
         if argv[:3] == ["gh", "pr", "create"]:
             self.created = True
             self.argvs.append(argv)

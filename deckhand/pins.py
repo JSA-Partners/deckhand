@@ -15,6 +15,7 @@ from deckhand import (
     launch,
     proof,
     queue,
+    reminder,
     review,
     review_gaps,
     signoff,
@@ -35,6 +36,8 @@ from deckhand.store.state import LocalState
 CUSTOMER = "this is about customer data, so nothing is drafted; answer in your own words"
 ITEM_KINDS = {chores.AFTER: "N", asks.EDIT: "ID"}
 STORY_ARGUMENT = ("decision-item", asks.ANSWER)
+CLIPBOARD = "The tuicr line for {key} is on your clipboard; paste it in a terminal tab."
+NOTHING_TO_CHANGE = "tuicr and chat left nothing to change."
 
 
 def _number(text: str) -> int:
@@ -123,21 +126,36 @@ def _cap_pin(store: Store, feature: features.Feature, ref: str, stage: str) -> P
     return _story_pin(story, subject, version, chat=[detail])
 
 
-def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str) -> Pin:
+def _reminded(store: Store, feature: features.Feature, story: dict, head: str, link: str) -> list[str]:
+    return reminder.chat(store, feature, story, feature.records.get(story["id"], []), head, link)
+
+
+# A change the person asked for holds sign-off until its hand's next version.
+def _held_for_change(held: Record | None, version: str | None, key: str) -> None:
+    if held is not None and held.version == version and held.data.get("answer") == signoff.NOT_YET:
+        if held.data.get("note"):
+            raise Refusal(f"{key} waits on a change you asked for; sign-off is asked again at its new head")
+
+
+def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str) -> Pin:
     story = features.story(store, feature, ref)
     records = feature.records.get(story["id"], [])
     approved = proof.approved(store, feature, story)
     missing = [gap.person for gap in signoff.gaps(records, story["id"], head, story["identifier"], approved)]
     version = signoff.version_at(records, story["id"], head)
+    _held_for_change(signoff.signed(records, story["id"]), version, story["identifier"])
     if missing and version is None:
         raise Refusal(f"{story['identifier']} is not ready for sign-off: " + "; ".join(missing))
     if missing:
         chat = [f"head {head} is not ready for sign-off: " + "; ".join(missing)]
         return _story_pin(story, story["id"], version, chat=chat, options=[signoff.NOT_YET, signoff.BACK])
-    return _story_pin(story, story["id"], version, chat=[f"head {head}"])
+    built = versions.held(records, signoff.TUICR, story["id"])
+    reviewed = built is not None and built.data.get("head") == head and built.data.get("sha")
+    chat = [NOTHING_TO_CHANGE] if reviewed else _reminded(store, feature, story, head, link)
+    return _story_pin(story, story["id"], version, chat=chat)
 
 
-def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str) -> Pin:
+def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str) -> Pin:
     story = features.story(store, feature, ref)
     held = versions.held(feature.records.get(story["id"], []), signoff.TUICR, story["id"])
     if held is None or held.data.get("head") != head:
@@ -145,10 +163,11 @@ def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str) -> 
     if not held.data.get("sha"):
         ref = story["identifier"]
         raise Refusal(f"no hunk of {ref} is selected for review at {head}, so tuicr has nothing to show")
-    return _story_pin(story, story["id"], held.data["sha"], chat=[f"head {head}"])
+    chat = [*_reminded(store, feature, story, head, link), CLIPBOARD.format(key=story["identifier"])]
+    return _story_pin(story, story["id"], held.data["sha"], chat=chat)
 
 
-def _second_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
+def _second_pin(store: Store, feature: features.Feature, ref: str, link: str) -> Pin:
     story = features.story(store, feature, ref)
     records = feature.records.get(story["id"], [])
     held = signoff.signed(records, story["id"])
@@ -159,7 +178,9 @@ def _second_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
             signoff.standing(records, story["id"], head, approved=approved) if held else "the person has not signed off"
         )
         raise Refusal(f"{story['identifier']} has no current sign-off to second: {reason}")
-    return _story_pin(story, story["id"], signoff.second_version(held), chat=[f"head {head}"])
+    version = signoff.second_version(held)
+    _held_for_change(versions.held(records, signoff.SECOND, story["id"]), version, story["identifier"])
+    return _story_pin(story, story["id"], version, chat=_reminded(store, feature, story, head, link))
 
 
 def _after_pin(store: Store, feature: features.Feature, ref: str, n: int) -> Pin:
@@ -251,6 +272,7 @@ def pin(
     item: str | None = None,
     stage: str = "",
     head: str = "",
+    link: str = "",
 ) -> Pin:
     check_arguments(kind, stories)
     if (kind == "finding") != bool(finding):
@@ -268,13 +290,13 @@ def pin(
     if kind in (signoff.KIND, signoff.IN_TUICR) and not head:
         raise Refusal(f"{kind} needs the head of the story's worktree")
     if kind == signoff.KIND:
-        return _signoff_pin(store, feature, subject, head)
+        return _signoff_pin(store, feature, subject, head, link)
     if kind == signoff.IN_TUICR:
-        return _tuicr_pin(store, feature, subject, head)
+        return _tuicr_pin(store, feature, subject, head, link)
     if kind == timebox.KIND:
         return _box_pin(store, feature, subject)
     if kind == signoff.SECOND:
-        return _second_pin(store, feature, subject)
+        return _second_pin(store, feature, subject, link)
     if kind == chores.AFTER:
         return _after_pin(store, feature, subject, _number(item or ""))
     if kind == "finding":
