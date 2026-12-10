@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from deckhand import asks, chores, clock, close, crew, deadline, fleet, queue, review, signoff, stalls, tiers, timebox
 from deckhand.questions import MARK
 
@@ -183,10 +185,24 @@ WORDS = {
     "feature-approval": "Change",
     ITEM: "Change",
     chores.AFTER: chores.DROP,
-    signoff.IN_TUICR: signoff.DONE,
+    signoff.IN_TUICR: signoff.SEND_WORDS,
 }
 WORDS_SENT = "sends what you said in chat, shown above"
-TUICR_SENT = "your tuicr comments and what you said in chat, shown above, go to the hand"
+QUOTED = 64
+# With chat words, tuicr offers them as their own option, so Done alone never sends them.
+TUICR_WORDS = [signoff.DONE, signoff.SEND_WORDS, signoff.LATER]
+
+
+def tuicr_words(words: str) -> list[str]:
+    said = " ".join(re.sub(r"[`|\\*]+", "", words).replace('"', "'").split())
+    cut = said if len(said) <= QUOTED else said[: QUOTED + 1].rsplit(" ", 1)[0].rstrip(".,;:") + "..."
+    return [
+        "your tuicr comments are read now; what you said in chat is not sent",
+        f'sends "{cut}" with your tuicr comments',
+        DESCRIPTIONS[signoff.IN_TUICR][1],
+    ]
+
+
 MIRRORED = ("feature-approval", signoff.KIND, deadline.KIND)
 SIGN_OFF_LABELS = [signoff.SIGN, signoff.NOT_YET, signoff.BACK]
 

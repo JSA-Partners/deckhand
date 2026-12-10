@@ -1371,7 +1371,7 @@ def held_for_hand(store: FakeStore) -> Record:
 
 
 NEXT = "next: decide context sign-off ACME-1"
-HELD = "done: ACME-1 waits on its hand's change; sign-off is asked again at its new head"
+HELD = "done: ACME-1 waits on its hand's change; sign-off is asked again when the hand stops"
 
 
 def test_done_with_tuicr_comments_holds_sign_off_for_the_hand(
@@ -1386,13 +1386,41 @@ def test_done_with_tuicr_comments_holds_sign_off_for_the_hand(
     assert record.author == "person:sess" and record.data["by"] == "viewer-1"
 
 
-def test_done_with_chat_words_holds_sign_off_for_the_hand(
+def chat_words(monkeypatch: pytest.MonkeyPatch, words: str = "Use a matrix job") -> None:
+    monkeypatch.setattr(chats, "offered", lambda kind: words if kind == signoff.IN_TUICR else "")
+
+
+def test_tuicr_with_chat_words_offers_them_as_their_own_option(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(chats, "offered", lambda kind: "Use a matrix job" if kind == signoff.IN_TUICR else "")
+    chat_words(monkeypatch, "Use a matrix job for every supported Python version and drop the old runner entirely")
     store, shell = reviewing(tmp_path, repo, state, capsys, [])
-    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == HELD
-    assert held_for_hand(store).data["note"] == "Use a matrix job"
+    options = asked(store, shell, repo, capsys, "tuicr")["tool_input"]["questions"][0]["options"]
+    assert [o["label"] for o in options] == ["Done", "Send my words", "Later"]
+    assert options[0]["description"] == "your tuicr comments are read now; what you said in chat is not sent"
+    assert options[1]["description"] == (
+        'sends "Use a matrix job for every supported Python version and drop the..." with your tuicr comments'
+    )
+
+
+def test_done_with_chat_words_sends_nothing_but_the_tuicr_comments(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    chat_words(monkeypatch)
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == NEXT
+    assert [r for r in store.records("s1") if r.kind == signoff.KIND] == []
+    assert signoff.done_in_tuicr(store.records("s1"), "s1", tuicr_held(store).data["sha"])
+
+
+def test_the_chat_words_option_holds_sign_off_for_the_hand(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    chat_words(monkeypatch)
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    assert in_tuicr(store, shell, repo, state, capsys, "Send my words").splitlines()[-1] == HELD
+    assert held_for_hand(store).data["note"] == "Use a matrix job\nsrc/a.py:1: Rename this."
+    assert signoff.done_in_tuicr(store.records("s1"), "s1", tuicr_held(store).data["sha"])
 
 
 def test_seeded_reasons_are_not_the_persons_comments(
@@ -1422,7 +1450,7 @@ def test_sign_off_is_refused_on_a_head_older_than_an_open_change_request(
     store, shell = reviewing(tmp_path, repo, state, capsys)
     in_tuicr(store, shell, repo, state, capsys, "Done")
     with pytest.raises(
-        Refusal, match="^ACME-1 waits on a change you asked for; sign-off is asked again at its new head$"
+        Refusal, match="^ACME-1 waits on a change you asked for; sign-off is asked again when its hand stops$"
     ):
         asked(store, shell, repo, capsys, "sign-off")
 

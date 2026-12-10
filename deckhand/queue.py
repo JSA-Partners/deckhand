@@ -94,20 +94,28 @@ def story_item(kind: str, rank: int, story: dict, at: str, lines: list[str], nex
     return Item(kind, rank, story["identifier"], story["title"], at, 0, [first, *lines], next, head)
 
 
+# The hand works on a change the person asked for, so the story waits on it rather than on the person.
+def _changing(story: dict, held: Record, head: str) -> Item:
+    line = f"{story['identifier']} waits on its hand's change"
+    return Item(held.kind, WORDS_RANK, story["identifier"], story["title"], held.at, 0, [line], [], head, state=WAITING)
+
+
 def _signoff(story: dict, records: list[Record], approved: Approved) -> list[Item]:
     summary = versions.held(records, signoff.SUMMARY, story["id"])
     head = summary.data.get("head") if summary else None
     version = signoff.version_at(records, story["id"], head) if isinstance(head, str) else None
     sign = versions.held(records, signoff.KIND, story["id"])
-    if summary is None or version is None or signoff.held_for_change(sign, head):
+    if summary is None or version is None:
         return []
+    if signoff.held_for_change(sign, head, records):
+        return [_changing(story, sign, head)]
     next = [f"{SIGNOFF_SKILL} {story['identifier']}"]
     void = signoff.resign_due(records, story["id"], head)
     if void is not None:
         again = "sign again once they pass, or send it back"
         line = f"the sign-off at {head[:12]} is void: {void.data.get('reason')}; {again}"
         return [story_item(signoff.KIND, 0, story, void.at, [line], next, head)]
-    if sign is not None and sign.version == version:
+    if sign is not None and sign.version == version and not signoff.lifted(records, sign):
         words = story_item(signoff.KIND, WORDS_RANK, story, sign.at, [signoff.WORDS], next, head)
         return [replace(words, put_off=True)] if signoff.wants_words(sign) else []
     ready = [story_item(signoff.KIND, 0, story, summary.at, [f"ready to sign off at {head[:12]}"], next, head)]
@@ -135,8 +143,8 @@ def _second(store: Store, feature: Feature, story: dict, policy_for: Callable[[d
     head = signoff.signed_head(sign)
     held = versions.held(records, signoff.SECOND, story["id"])
     held = held if held is not None and held.version == signoff.second_version(sign) else None
-    if held is not None and held.data.get("answer") == signoff.NOT_YET and held.data.get("note"):
-        return []
+    if signoff.held_for_change(held, head, records):
+        return [_changing(story, held, head)]
     words = held is not None and signoff.wants_words(held)
     due = f"signed off at {head[:12]} by {story['assignee_name']}; a second sign-off is due"
     lines = [signoff.WORDS if words else due]
@@ -361,7 +369,7 @@ def _feature_items(
             found += _second(store, feature, story, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found]
     asking: dict[str, str] = {}
-    for item in ranked([i for i in found if not i.put_off]):
+    for item in ranked([i for i in found if not i.put_off and i.state == ASKS]):
         asking.setdefault(item.ref, item.kind)
     role = crew.role(feature, me)
     found += feature_items.items(store, team, feature, read, counts, idle, quiet, role, now, asking)

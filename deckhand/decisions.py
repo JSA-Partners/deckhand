@@ -92,7 +92,9 @@ def make_question(kind: str, pin: Pin) -> Question:
         held = dialogs.CUSTOMER_DESCRIPTIONS
     by_option = dialogs.BY_OPTION.get(kind)
     descriptions = [by_option.get(o, "") for o in options] if by_option is not None else held
-    if pin.words and kind in dialogs.WORDS:
+    if pin.words and kind == signoff.IN_TUICR:
+        options, descriptions = dialogs.TUICR_WORDS, dialogs.tuicr_words(pin.words)
+    elif pin.words and kind in dialogs.WORDS:
         descriptions = _carrying(kind, options, list(descriptions or [""] * len(options)))
     text = wording.question(kind, pin)
     header = dialogs.HEADERS[kind]
@@ -100,9 +102,8 @@ def make_question(kind: str, pin: Pin) -> Question:
 
 
 def _carrying(kind: str, options: list[str], descriptions: list[str]) -> list[str]:
-    sent = dialogs.TUICR_SENT if kind == signoff.IN_TUICR else dialogs.WORDS_SENT
     pairs = zip(options, descriptions, strict=False)
-    return [sent if o.removesuffix(MARK) == dialogs.WORDS[kind] else d for o, d in pairs]
+    return [dialogs.WORDS_SENT if o.removesuffix(MARK) == dialogs.WORDS[kind] else d for o, d in pairs]
 
 
 _PIN_FIELDS = tuple(f.name for f in fields(Pin))
@@ -326,6 +327,9 @@ def decide(
             answer = pending.words
         else:
             note = pending.words
+    # Words sent from tuicr still finish the tuicr review, so sign-off is offered once the change ends.
+    if pending.kind == signoff.IN_TUICR and answer == signoff.SEND_WORDS:
+        answer = signoff.DONE
     if not _creates_record(pending, answer, note):
         return False
     if pending.kind == dialogs.ITEM and answer == "Yes" and pending.draft:

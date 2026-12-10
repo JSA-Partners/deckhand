@@ -260,7 +260,7 @@ def test_a_bare_not_yet_keeps_the_sign_off_with_the_person_and_never_stalls_the_
     sign(store, repo, state, capsys, "Split the migration out.")
     woken = asks.wake_due(store.records("s1"), "s1")
     assert woken is not None and woken.data["note"] == "Split the migration out."
-    assert waiting(store) == []
+    assert [i.state for i in waiting(store)] == [queue.WAITING]
 
 
 def revised(store: FakeStore) -> None:

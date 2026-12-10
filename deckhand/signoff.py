@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 
 from deckhand import checks, implplan, review, review_gaps, tuicr, versions
 from deckhand.checks import passing
-from deckhand.records import Record
+from deckhand.records import HAND, Record
 from deckhand.review_gaps import Gap, both
 from deckhand.step import Refusal, hand_role
 from deckhand.summary import ChangeSummary, digest, parse_summary
@@ -15,12 +15,14 @@ KIND = "sign-off"
 SIGN, NOT_YET, DONE, BACK, LATER = "Sign off", "Not yet", "Done", "Back", "Later"
 # The captain asks an item put off again only once the person writes, so every Later says so.
 AGAIN = "you are asked again after your next message"
+SEND_WORDS = "Send my words"
 SUMMARY = "change-summary"
 VOID = "sign-off-void"
 TUICR = "tuicr-review"
 IN_TUICR = "tuicr"
 TUICR_GAP = "tuicr"
 SECOND = "second-sign-off"
+CHANGE_ENDED = "change-ended"
 CHECKS_FAILED, HEAD_MOVED, CONFLICT, REPLACED = "checks-failed", "head-moved", "conflict", "replaced"
 WORDS = "Not yet has no words for the hand; say what it should change"
 
@@ -169,11 +171,23 @@ def signed_head(record: Record) -> str:
     return record.version.split(":", 1)[0]
 
 
-# A change the person asked for holds sign-off at the head it was asked on, through any summary saved there.
-def held_for_change(record: Record | None, head: str) -> bool:
+def _asked(record: Record) -> str:
+    return str(record.data.get("nonce") or record.version)
+
+
+def change_ended(story: str, record: Record, head: str) -> Record:
+    return Record(CHANGE_ENDED, story, _asked(record), HAND, {"head": head, "kind": record.kind})
+
+
+def lifted(records: Sequence[Record], record: Record) -> bool:
+    return any(r.kind == CHANGE_ENDED and r.subject == record.subject and r.version == _asked(record) for r in records)
+
+
+# A change the person asked for holds sign-off at its head, through any summary saved there, until its hand stops.
+def held_for_change(record: Record | None, head: str, records: Sequence[Record] = ()) -> bool:
     if record is None or not record.author.startswith(review.PERSON) or record.data.get("answer") != NOT_YET:
         return False
-    return bool(record.data.get("note")) and signed_head(record) == head
+    return bool(record.data.get("note")) and signed_head(record) == head and not lifted(records, record)
 
 
 def void_record(story: str, sign: Record, reason: str, cause: str, author: str = "agent:merge") -> Record:

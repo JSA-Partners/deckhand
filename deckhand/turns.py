@@ -3,8 +3,22 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from deckhand import asks, chores, claims, features, fleet, queue, spikes, stalls, startable, timebox, wakes
-from deckhand.actions import Action, Launch, Post, Resume, Stop
+from deckhand import (
+    asks,
+    chores,
+    claims,
+    features,
+    fleet,
+    queue,
+    signoff,
+    spikes,
+    stalls,
+    startable,
+    timebox,
+    versions,
+    wakes,
+)
+from deckhand.actions import Action, Launch, Leave, Post, Resume, Stop
 from deckhand.features import Feature
 from deckhand.idle import UNSTARTED, began, over, unstarted
 from deckhand.launch import SPIKE
@@ -70,6 +84,34 @@ def answers(tick: _Tick, feature: Feature) -> list[Action]:
         body = wakes.body(story, decisions, records_of(feature, story))
         name = fleet.hand_name(story["identifier"])
         found.append(Post(name, f"wake:{story['id']}:{version}", due.kind, body, story["id"], wake))
+    return found
+
+
+# A stopped hand is woken by a resume, which may start its turn with no prompt stamp.
+def _turn_began(row: HandRow | None) -> float | None:
+    return max((epoch(at) for at in (row.turn_started, row.resumed) if at), default=None) if row else None
+
+
+# A hand woken for a change that then stops at the same head had nothing to change, so sign-off is asked there again.
+def changes_ended(tick: _Tick, feature: Feature) -> list[Action]:
+    found: list[Action] = []
+    for story in feature.live:
+        name, records = fleet.hand_name(story["identifier"]), records_of(feature, story)
+        row, summary = tick.facts.hands.get(name), versions.held(records, signoff.SUMMARY, story["id"])
+        head = summary.data.get("head") if summary is not None else None
+        turn = _turn_began(row)
+        if row is None or turn is None or not row.turn_ended or epoch(row.turn_ended) <= turn:
+            continue
+        if not isinstance(head, str):
+            continue
+        if not claims.holds(story, records, tick.me):
+            continue
+        for held in (signoff.signed(records, story["id"]), versions.held(records, signoff.SECOND, story["id"])):
+            if held is None or not signoff.held_for_change(held, head, records):
+                continue
+            woken = [r.at for r in records if r.kind == asks.WAKE and r.at > held.at]
+            if woken and turn > epoch(min(woken)):
+                found.append(Leave(name, story["id"], (signoff.change_ended(story["id"], held, head),)))
     return found
 
 

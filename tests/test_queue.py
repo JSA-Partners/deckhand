@@ -374,7 +374,8 @@ def test_a_second_not_yet_with_words_waits_on_the_hand_not_the_second_signer(
     assert held is not None
     data = {"answer": signoff.NOT_YET, "note": "The refund path needs a test.", "by": OTHER}
     store.put_record("s1", Record(signoff.SECOND, "s1", signoff.second_version(held), "person:s2", data))
-    assert waiting(store, me=OTHER, second=True) == []
+    [item] = waiting(store, me=OTHER, second=True)
+    assert (item.state, item.lines[0], item.next) == (queue.WAITING, "ACME-1 waits on its hand's change", [])
 
 
 def test_a_change_asked_in_tuicr_holds_sign_off_at_its_head_through_a_new_summary(
@@ -387,7 +388,26 @@ def test_a_change_asked_in_tuicr_holds_sign_off_at_its_head_through_a_new_summar
     summarize(store, tmp_path, repo, summary(where="src/a.py:1"), ONE_HUNK)
     with pytest.raises(Refusal, match="^ACME-1 waits on a change you asked for"):
         asked(store, shell, repo, capsys, "sign-off")
-    assert [i for i in waiting(store) if i.kind == signoff.KIND] == []
+    [held] = [i for i in waiting(store) if i.kind == signoff.KIND]
+    assert (held.state, held.lines[0], held.next) == (queue.WAITING, "ACME-1 waits on its hand's change", [])
+
+
+def test_a_change_its_hand_ended_at_the_same_head_asks_sign_off_again(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    from tests.test_step_signoff import asked, in_tuicr, reviewing
+
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    held = signoff.signed(store.records("s1"), "s1")
+    assert held is not None
+    store.put_record("s1", signoff.change_ended("s1", held, "c2"))
+    [item] = [i for i in waiting(store) if i.kind == signoff.KIND]
+    assert (item.state, item.lines[1]) == (queue.ASKS, "ready to sign off at c2")
+    shown = asked(store, shell, repo, capsys, "sign-off")
+    assert shown["tool_input"]["questions"][0]["options"][0]["label"] == "Sign off"
+    told = "ACME-1's hand stopped at this head without a change. You had asked:"
+    assert shown["chat"] == [told, "src/a.py:1: Rename this."]
 
 
 def signed_at_c2(store: FakeStore, nonce: str = "n1") -> Record:

@@ -16,7 +16,8 @@ STUCK = "its hand never started its first turn and is still listed working thoug
 
 
 def waiting(story: dict, records: list[Record], second: bool, approved: queue.Approved = None) -> bool:
-    asked = queue.for_person(story, records, 2, approved=approved) or asks.open_proposals(records)
+    found = queue.for_person(story, records, 2, approved=approved)
+    asked = [i for i in found if i.state == queue.ASKS] or asks.open_proposals(records)
     if second or asked:
         return True
     return asks.wake_due(records, story["id"], queue.merged_at(story)) is not None

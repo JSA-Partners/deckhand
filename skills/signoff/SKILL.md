@@ -29,7 +29,7 @@ Then run `deckhand signoff apply REF review`, which puts the tuicr line on the p
 When it selects no hunk, go to the sign-off question. Otherwise decide
 `deckhand decide context tuicr REF`, even when the person says tuicr is done. Its chat lines are the
 reminder: what the story was for, what changed, its checks and what the agent settled. Unless Done
-is recorded, stop. On Done, `decide apply` reads the tuicr comments and chat words itself: when it
+or Send my words is recorded, stop. Then `decide apply` reads what goes to the hand itself: when it
 says the story waits on its hand's change, tell the person the hand has it and stop; when it names
 the sign-off question, ask it.
 

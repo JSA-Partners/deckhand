@@ -53,3 +53,7 @@ def test_make_a_story_on_a_check_offer_names_the_parked_feature_in_one_clause():
     said = made[dialogs.MAKE_STORY]
     assert said.startswith("the check becomes its own parked feature")
     assert "else" not in said and ";" not in said
+
+
+def test_quoted_chat_words_carry_no_markup_or_inner_double_quote():
+    assert dialogs.tuicr_words('Use `a` "matrix" | job')[1] == "sends \"Use a 'matrix' job\" with your tuicr comments"

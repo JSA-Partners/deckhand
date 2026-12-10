@@ -33,6 +33,7 @@ CUSTOMER = "this is about customer data, so nothing is drafted; answer in your o
 ITEM_KINDS = {chores.AFTER: "N", asks.EDIT: "ID"}
 STORY_ARGUMENT = ("decision-item", asks.ANSWER)
 NOTHING_TO_CHANGE = "tuicr and chat left nothing to change in {key}."
+UNCHANGED = "{key}'s hand stopped at this head without a change. You had asked:"
 
 
 def _number(text: str) -> int:
@@ -131,9 +132,9 @@ def _reminded(store: Store, feature: features.Feature, story: dict, head: str, l
     return reminder.chat(store, feature, story, feature.records.get(story["id"], []), head, link)
 
 
-def _held_for_change(held: Record | None, head: str, key: str) -> None:
-    if signoff.held_for_change(held, head):
-        raise Refusal(f"{key} waits on a change you asked for; sign-off is asked again at its new head")
+def _held_for_change(held: Record | None, head: str, key: str, records: list[Record]) -> None:
+    if signoff.held_for_change(held, head, records):
+        raise Refusal(f"{key} waits on a change you asked for; sign-off is asked again when its hand stops")
 
 
 def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str) -> Pin:
@@ -143,7 +144,7 @@ def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, l
     missing = [gap.person for gap in signoff.gaps(records, story["id"], head, story["identifier"], approved)]
     version = signoff.version_at(records, story["id"], head)
     key = story["identifier"]
-    _held_for_change(signoff.signed(records, story["id"]), head, key)
+    _held_for_change(signoff.signed(records, story["id"]), head, key, records)
     if missing and version is None:
         raise Refusal(f"{story['identifier']} is not ready for sign-off: " + "; ".join(missing))
     if missing:
@@ -152,6 +153,9 @@ def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, l
     built = versions.held(records, signoff.TUICR, story["id"])
     reviewed = built is not None and built.data.get("head") == head and built.data.get("sha")
     chat = [NOTHING_TO_CHANGE.format(key=key)] if reviewed else _reminded(store, feature, story, head, link)
+    asked = signoff.signed(records, story["id"])
+    if asked is not None and asked.data.get("note") and signoff.lifted(records, asked):
+        chat = [UNCHANGED.format(key=key), *str(asked.data["note"]).splitlines()]
     return _story_pin(story, story["id"], version, chat=chat)
 
 
@@ -179,7 +183,7 @@ def _second_pin(store: Store, feature: features.Feature, ref: str, link: str) ->
         )
         raise Refusal(f"{story['identifier']} has no current sign-off to second: {reason}")
     version = signoff.second_version(held)
-    _held_for_change(versions.held(records, signoff.SECOND, story["id"]), head, story["identifier"])
+    _held_for_change(versions.held(records, signoff.SECOND, story["id"]), head, story["identifier"], records)
     return _story_pin(story, story["id"], version, chat=_reminded(store, feature, story, head, link))
 
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from deckhand import features, signoff
 from deckhand.records import Record
 from tests.test_mirror import signed
@@ -45,6 +47,15 @@ def test_only_a_persons_not_yet_with_words_holds_sign_off():
     assert not signoff.held_for_change(not_yet(note=""), "c2")
     assert not signoff.held_for_change(not_yet(author="agent:signoff"), "c2")
     assert not signoff.held_for_change(None, "c2")
+
+
+def test_a_change_lifts_at_its_head_once_its_hand_stops_there():
+    asked = replace(not_yet(), data=not_yet().data | {"nonce": "n1"})
+    ended = signoff.change_ended("s1", asked, "c2")
+    assert (ended.kind, ended.subject, ended.version) == (signoff.CHANGE_ENDED, "s1", "n1")
+    assert signoff.held_for_change(asked, "c2", [asked])
+    assert not signoff.held_for_change(asked, "c2", [asked, ended])
+    assert signoff.lifted([asked, ended], asked)
 
 
 def test_the_review_commit_is_found_only_by_its_sha():
