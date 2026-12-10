@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import NamedTuple
 
-from deckhand import answers, fleet, queue, stage, standing, status, watch
+from deckhand import answers, fleet, later, queue, stage, standing, status, watch
 from deckhand.step import Refusal, own_ref, register
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
@@ -89,7 +89,7 @@ def _captain_facts(rows: LocalState, before: Facts | None = None) -> Facts:
     if read is not None:
         live = _live(read)
         stops += len(before.live - live) if before else 0
-        found = standing.asked(read.get("items") or [])
+        found = standing.asked(read.get("items") or [], later.held(rows))
         top, planning = _state(found, stops), _planning(found)
         spikes, drafts, notes = _spikes(read), _drafts(read), watch.notes(read)
     beat = rows.heartbeat()

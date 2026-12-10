@@ -57,6 +57,7 @@ class Pending:
     recommended: str = ""
     reason: str = ""
     words: str = ""
+    item: str = ""
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,7 @@ class Pin:
     recommended: str = ""
     reason: str = ""
     words: str = ""
+    item: str = ""
 
 
 def make_question(kind: str, pin: Pin) -> Question:

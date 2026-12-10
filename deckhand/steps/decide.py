@@ -23,6 +23,7 @@ from deckhand import (
     gh,
     git,
     hand_pins,
+    later,
     ops,
     pins,
     planning,
@@ -144,7 +145,7 @@ class Decide(StoryStep):
     def context(self, args: list[str]) -> None:
         if hand_role():
             raise Refusal("a hand never decides; record a question with ask apply REF --file QUESTION.json and stop")
-        parsed = _parse(args)
+        parsed, self._args = _parse(args), args
         if len(parsed["words"]) != 2:
             raise Refusal(f"context takes KIND and SUBJECT; {USAGE}")
         kind, subject = parsed["words"]
@@ -202,7 +203,7 @@ class Decide(StoryStep):
         self._ask(kind, pin, parsed["json"], repo)
 
     def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
-        pin = replace(pin, words=chats.offered(kind))
+        pin = replace(pin, words=chats.offered(kind), item=later.about(kind, self._args, pin))
         question = decisions.make_question(kind, pin)
         chat = wording.chat(kind, pin)
         shown = iso(int(self._now().timestamp() * 1000))
@@ -308,6 +309,7 @@ class Decide(StoryStep):
         decisions.pending_path(nonce, state).unlink(missing_ok=True)
         found = answers.find(nonce, pending.question, state)
         print(f"done: answered {found.answer if found else ''}, no {pending.kind} recorded")
+        later.answered(found, pending.item)
         say_again(found)
 
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from deckhand import answers, chat, decisions, dialogs, features, fleet, gaps, launch, ops, records, sandbox, spec
+from deckhand.later import lift
 from deckhand.step import hand_role, own_ref, register, team_key
 from deckhand.steps.build import StoryStep
 from deckhand.steps.captain import Captain
@@ -323,6 +324,8 @@ class Hook(StoryStep):
             if action == "stop":
                 with LocalState(default_path()) as rows:
                     rows.drop(HOLD)
+            else:
+                lift(_read())
             return
         ref = own_ref()
         if hand_role() and ref:

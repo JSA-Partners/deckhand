@@ -92,7 +92,7 @@ def bind(tool_use_id: str, nonce: str, state: Path) -> None:
     check_nonce(nonce)
     if not valid_tool_use_id(tool_use_id):
         raise Refusal(f"{tool_use_id!r} is not a tool_use_id deckhand can keep as a file name")
-    if nonce in _bindings(tool_use_id, state):
+    if nonce in bindings(tool_use_id, state):
         return
     _private_folder(state)
     _private_folder(state / ASKED)
@@ -102,7 +102,7 @@ def bind(tool_use_id: str, nonce: str, state: Path) -> None:
         handle.write(nonce + "\n")
 
 
-def _bindings(tool_use_id: object, state: Path) -> list[str]:
+def bindings(tool_use_id: object, state: Path) -> list[str]:
     if not valid_tool_use_id(tool_use_id):
         return []
     try:
@@ -113,7 +113,7 @@ def _bindings(tool_use_id: object, state: Path) -> list[str]:
 
 
 def bound(tool_use_id: str, state: Path) -> str | None:
-    return next(iter(_bindings(tool_use_id, state)), None)
+    return next(iter(bindings(tool_use_id, state)), None)
 
 
 def _pending_question(path: Path) -> str | None:
@@ -135,7 +135,7 @@ def _pending_questions(state: Path) -> set[str]:
 # A tool call may ask several dialogs at once; each binds its own nonce, and a question line is unique within one call.
 def _nonces_by_question(tool_use_id: object, state: Path) -> dict[str, str]:
     found: dict[str, str] = {}
-    for nonce in _bindings(tool_use_id, state):
+    for nonce in bindings(tool_use_id, state):
         question = _pending_question(state / PENDING / f"{nonce}.json")
         if question is not None:
             found.setdefault(question, nonce)

@@ -537,7 +537,7 @@ def test_hook_start_writes_turn_started_in_the_hand_role_only(monkeypatch, tmp_p
     from deckhand.step import hand_may_apply
 
     assert turn_marked(tmp_path / "hand", monkeypatch, "hand", "start").turn_started is not None
-    assert turn_marked(tmp_path / "other", monkeypatch, role, "start").turn_started is None
+    assert turn_marked(tmp_path / "other", monkeypatch, role, "start", "{}").turn_started is None
     out = capsys.readouterr()
     assert (out.out, out.err) == ("", "")
     monkeypatch.setenv("DECKHAND_ROLE", "hand")
@@ -787,13 +787,11 @@ def test_per_turn_hooks_start_nothing_outside_a_deckhand_role(tmp_path, event):
     assert not argv.exists()
 
 
-@pytest.mark.parametrize("role,starts", [("hand", True), ("captain", False)])
-def test_a_typed_prompt_starts_deckhand_only_for_a_hand(tmp_path, role, starts):
+@pytest.mark.parametrize("role", ["hand", "captain"])
+def test_a_typed_prompt_starts_deckhand_for_a_hand_and_the_captain(tmp_path, role):
     argv = tmp_path / "argv"
     run_hook(tmp_path, "UserPromptSubmit", None, role, f"#!/bin/sh\necho \"$@\" >> '{argv}'\n")
-    assert argv.exists() == starts
-    if starts:
-        assert argv.read_text() == "hook apply start\n"
+    assert argv.read_text() == "hook apply start\n"
 
 
 @pytest.mark.parametrize("event", ["UserPromptSubmit", "Stop", "StopFailure"])
