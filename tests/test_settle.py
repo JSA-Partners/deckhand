@@ -242,3 +242,45 @@ def test_an_agent_decision_stays_final_for_a_p2():
     first = round_of(1, raw(severity="P2", settle=settled("Decline")))
     records = [first, *written(first), round_of(2, raw(severity="P2", summary="other"))]
     assert review.decided(records) == {first.data["findings"][0]["id"]: "Decline"}
+
+
+OLD_DEFAULTS = {"reason": "", "changes_delivery": False, "touches": ""}
+
+
+# The shape e2ce0de's round_record saved: asdict of its Finding plus the id, with no group, settle or repo.
+def old_round(n: int, *items: dict) -> Record:
+    kept = [OLD_DEFAULTS | {k: v for k, v in item.items() if k != "settle"} for item in items]
+    found = [item | {"id": review.finding_id(review.Finding(**item), "branch")} for item in kept]
+    data = {"target_hash": f"t{n}", "findings": found, "scoped": n > 1, "base_hash": f"t{n - 1}" if n > 1 else ""}
+    return Record(review.KIND, f"{PREFIX}:{n}", f"t{n}", "agent:review", data | {"head": f"h{n}"})
+
+
+def gaps(records: list[Record]) -> list[review_gaps.Gap]:
+    return review_gaps.left_open_gaps(records, "s1", "branch", "ACME-1")
+
+
+def test_settle_covers_a_head_the_last_round_no_longer_holds():
+    first, second = round_of(1, raw(severity="P2")), round_of(2, raw(summary="other"))
+    records = [first, second, *written(first, second)]
+    assert gaps(records) == []
+
+
+def test_a_p2_saved_before_settling_is_resolved_by_the_hand():
+    held = old_round(1, raw(severity="P2"))
+    id = held.data["findings"][0]["id"]
+    [gap] = gaps([held])
+    assert gap.hand == (
+        f"{id} is a P2 saved before settling; resolve it with review apply ACME-1 resolve --stage branch"
+        f" --accept {id}, or --propose-decline {id} --reason TEXT --title TEXT"
+    )
+    assert written(held) == []
+    found = asks.resolutions([held], PREFIX, [id], [], "", "ACME-1 branch", "ACME-1")
+    assert gaps([held, *found]) == []
+
+
+def test_an_old_p2_an_old_later_round_dropped_is_resolved_by_the_hand():
+    first, second = old_round(1, raw(severity="P2")), old_round(2, raw(summary="other"))
+    id = first.data["findings"][0]["id"]
+    found = asks.resolutions([first, second], PREFIX, [id], [], "", "ACME-1 branch", "ACME-1")
+    assert [(r.kind, r.version) for r in found] == [(review.HAND_ACCEPT, "t1")]
+    assert [g.id for g in gaps([first, second, *found])] == [second.data["findings"][0]["id"]]

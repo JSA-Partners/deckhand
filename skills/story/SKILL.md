@@ -30,7 +30,7 @@ Review the plan in rounds from `deckhand review context REF --stage plan`: one d
 lens at once, each given its stage, scope, lens, target, spec paths and carried findings, then
 deckhand:confidence on the joined list, target, spec and the settle shape context prints. Save
 with `deckhand review apply REF round --stage plan --findings FOLDER/FILE --target HASH`, then
-`deckhand settle apply REF --stage plan`. Resolve only P1s, with
+`deckhand settle apply REF --stage plan`. Resolve only P1s and what a gap line names, with
 `deckhand review apply REF resolve --stage plan --accept ID` (repeatable) or, one per call,
 `--propose-accept ID` or `--propose-decline ID` with `--title TEXT --reason TEXT`.
 A P1 left unfixed, a product choice, a scope change and the review cap are the person's; no docs

@@ -35,7 +35,8 @@ USAGE = (
     "review takes REF, --stage plan|branch and [--team-key KEY], feature-review [--team-key KEY] [--project ID] alone;"
     " context takes"
     " --json; apply takes round --findings FINDINGS.json --target HASH (the target_hash context printed),"
-    " round --target HASH alone when context stops at carry, or resolve on a P1 with --accept ID (repeat it), or one"
+    " round --target HASH alone when context stops at carry, or resolve on a P1 or a finding a gap line names"
+    " with --accept ID (repeat it), or one"
     " --propose-accept ID or --propose-decline ID with --reason TEXT and --title TEXT, at most"
     f" {settle.TITLE_LIMIT} characters"
 )

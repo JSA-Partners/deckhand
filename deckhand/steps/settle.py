@@ -35,7 +35,7 @@ class Settle(Review):
             print(f"settle {subject.label} {subject.stage}: no review round is saved")
             return
         print(f"settle {subject.label} {subject.stage} round {review.round_number(round)}:")
-        items = {item["id"]: item for item in round.data["findings"]}
+        items = {item["id"]: item for _, item in settle.heads(subject.records, subject.prefix, round)}
         said = {r.subject: r for r in found if r.kind in (review.DECISION, review.PROPOSAL)}
         for head in (r.subject for r in found if r.kind == learning.PLANNABLE):
             item, record = items[head], said.get(head)

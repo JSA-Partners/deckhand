@@ -75,6 +75,21 @@ def _left_unfixed(round: Record, head: str, decision: Record) -> list[Record]:
     return _decided(round, head, data | {"left_unfixed": True})
 
 
+def by_agent(item: dict) -> bool:
+    return item["severity"] != "P1" and "settle" in item
+
+
+# Every counted round up to this one, so a head an earlier round raised is settled even when a later round drops it.
+def heads(records: list[Record], prefix: str, round: Record) -> list[tuple[Record, dict]]:
+    n = review.round_number(round)
+    held = [r for r in review.counted(records, prefix)[0] if review.round_number(r) <= n] or [round]
+    newest: dict[str, tuple[Record, dict]] = {}
+    for each in reversed(held):
+        for item in each.data["findings"]:
+            newest.setdefault(item["id"], (each, item))
+    return [(each, item) for id, (each, item) in newest.items() if item.get("group", id) == id]
+
+
 def records(records: list[Record], prefix: str, round: Record, by: str) -> list[Record]:
     # asks and learning import review, which imports this module.
     from deckhand import asks, learning
@@ -85,20 +100,18 @@ def records(records: list[Record], prefix: str, round: Record, by: str) -> list[
     marked = {r.subject for r in records if r.kind == learning.PLANNABLE and r.author == AUTHOR}
     decided, asked = review.decisions(records), {p.subject for p in asks.open_proposals(records)}
     found = []
-    for item in round.data["findings"]:
+    for holder, item in heads(records, prefix, round):
         id, said = item["id"], item.get("settle")
-        if item.get("group", id) != id:
-            continue
         if id in decided:
-            found += _left_unfixed(round, id, decided[id]) if final else []
+            found += _left_unfixed(holder, id, decided[id]) if final and holder.subject == round.subject else []
             continue
         if not said or id in marked:
             continue
         answer, reason = said["answer"], said["reason"]
         if said["product_choice"]:
-            found.append(asks.proposal_record(id, round.version, reason, answer, said["title"]))
+            found.append(asks.proposal_record(id, holder.version, reason, answer, said["title"]))
         elif item["severity"] != "P1" and id not in asked:
             data = {"answer": answer, "reason": reason, "by": by}
-            found += _decided(round, id, data | ({"left_unfixed": True} if final and answer == review.ACCEPT else {}))
-        found.append(learning.mark(round, item, said["plannable"], by, AUTHOR))
+            found += _decided(holder, id, data | ({"left_unfixed": True} if final and answer == review.ACCEPT else {}))
+        found.append(learning.mark(holder, item, said["plannable"], by, AUTHOR))
     return found

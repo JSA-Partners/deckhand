@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass
 
+from deckhand import settle
 from deckhand.records import Record, content_hash
 from deckhand.review import (
     CAP,
@@ -60,7 +61,7 @@ def delivery_gaps(records: list[Record], story: str, stage: str, ref: str) -> li
         id = item["id"]
         if id in proposed:
             hand = f"{id} waits for the person's decision"
-        elif item["severity"] != "P1":
+        elif settle.by_agent(item):
             hand = f"{id} is a {item['severity']} not yet settled; run settle apply {ref} --stage {stage}"
         else:
             hand = (
@@ -92,8 +93,13 @@ def left_open_gaps(records: list[Record], story: str, stage: str, ref: str) -> l
         id = f["id"]
         if id in proposed:
             hand = f"{id} waits for the person's decision"
-        else:
+        elif settle.by_agent(f):
             hand = f"{id} is a {f['severity']} not yet settled; run settle apply {ref} --stage {stage}"
+        else:
+            hand = (
+                f"{id} is a {f['severity']} saved before settling; resolve it with review apply {ref} resolve"
+                f" --stage {stage} --accept {id}, or --propose-decline {id} --reason TEXT --title TEXT"
+            )
         person = (
             f"finding {id} was left open by the hand; decide it"
             if id in proposed
