@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from deckhand import asks, crew, feature_items, features, fleet, queue, review_gaps, spikes, stalls
+from deckhand import answers, asks, crew, feature_items, features, fleet, queue, review_gaps, spikes, stalls
 from deckhand.fleet import Fleet, Session
 from deckhand.records import iso
 from deckhand.store.fake import FakeStore
@@ -129,10 +129,12 @@ def blocked_spike(state: Path, building: bool, waiting_for: str | None, gaps: li
 def test_a_spike_blocked_on_a_prompt_is_needs_you_after_the_story_map_exists(state: Path):
     key, found = blocked_spike(state, False, "permission")
     [item] = [i for i in found if i.kind == queue.PROMPT]
-    assert item.ref == key and item.lines == [
-        f"{fleet.spike_name(key)} waits on a permission prompt",
-        "claude attach id-s",
-    ]
+    assert item.ref == key and item.lines == ["the unnamed spike waits on a permission prompt", "claude attach id-s"]
+    spikes.save_name(answers.state_dir(), key, "Queue order")
+    _, found = blocked_spike(state, False, "permission")
+    [item] = [i for i in found if i.kind == queue.PROMPT]
+    assert item.title == "the Queue order spike"
+    assert item.lines[0] == "the Queue order spike waits on a permission prompt"
 
 
 def test_a_spike_prompt_shows_while_the_feature_builds(state: Path):
@@ -190,6 +192,7 @@ def test_a_feature_waiting_only_on_a_spike_is_waiting_not_needs_you():
     store = setup()
     map_everything(store)
     saved(store, load(store), "Facts", spike_fact("CORS"))
+    spikes.save_name(answers.state_dir(), "CORS", "CORS")
     found = planning_items(store)
     assert [(i.kind, i.state, i.lines[0]) for i in found] == [
         ("planning", queue.WAITING, "planning, waiting on the CORS spike")

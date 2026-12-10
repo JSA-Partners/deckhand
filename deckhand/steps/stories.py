@@ -48,10 +48,7 @@ SHAPE = {
         "optional, chores to do in the development environment once the story merges, a list of strings; "
         "a release or deploy to production is its own story"
     ),
-    "decisions": (
-        'optional, the decision items, a list of objects {"item": text, "draft": your answer}, '
-        'or {"item": text, "customer_data": true} with no draft for anything about customer data'
-    ),
+    "decisions": "optional, only choices that change what is built and the code cannot answer, each with these fields",
     "missed_by": f"after approval, the planning step that missed this story, one of {', '.join(mapentry.MISSED_BY)}",
     "cuts": "after approval, the key or REF of a story this one replaces; that story leaves the feature",
 }
@@ -288,6 +285,7 @@ class Stories:
             "before_approval": BEFORE if feature.approval is None else "",
             "next": planning.STORY_MAP,
             "map": SHAPE,
+            "decision": mapentry.DECISION,
             "repositories": [],
         }
         try:
@@ -308,6 +306,8 @@ class Stories:
         print("map: a JSON list of objects with these fields")
         for name, meaning in SHAPE.items():
             print(f"  {name}: {meaning}")
+            for field, said in mapentry.DECISION.items() if name == "decisions" else ():
+                print(f"    {field}: {said}")
 
     def apply(self, args: list[str]) -> None:
         parsed = _parse(args)

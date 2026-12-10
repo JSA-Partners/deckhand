@@ -1,25 +1,22 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from deckhand import (
-    answers,
     approval,
     asks,
     chores,
     crew,
     dialogs,
     features,
-    fleet,
-    launch,
+    hand_pins,
     proof,
     queue,
     reminder,
     review,
     review_gaps,
     signoff,
-    spikes,
     stalls,
     startable,
     timebox,
@@ -30,8 +27,6 @@ from deckhand.decisions import Pin
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
-from deckhand.store.local import default_path
-from deckhand.store.state import LocalState
 
 CUSTOMER = "this is about customer data, so nothing is drafted; answer in your own words"
 ITEM_KINDS = {chores.AFTER: "N", asks.EDIT: "ID"}
@@ -234,19 +229,6 @@ def _stalled_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
     return _story_pin(story, story["id"], start.at, chat=chat)
 
 
-def _box_pin(store: Store, feature: features.Feature, key: str) -> Pin:
-    timebox.unanswered(store, feature, key)
-    body = timebox.held().get(key)
-    if body is None:
-        raise Refusal(f"no time box is recorded for spike {key}")
-    if body.get("stopped"):
-        raise Refusal(f"spike {key} is already stopped")
-    asked = spikes.asked(answers.state_dir(), key)
-    return Pin(
-        key, f"{key}:{body['boxes']}", [], label=f"spike {key}", name=spikes.UNNAMED, chat=[asked] if asked else []
-    )
-
-
 # Checked before any feature is read, so a malformed call never falls back to guessing one.
 def check_arguments(kind: str, stories: list[str]) -> None:
     if kind not in dialogs.KINDS:
@@ -293,7 +275,7 @@ def pin(
     if kind == signoff.IN_TUICR:
         return _tuicr_pin(store, feature, subject, head, link, told)
     if kind == timebox.KIND:
-        return _box_pin(store, feature, subject)
+        return hand_pins.box_pin(store, feature, subject)
     if kind == signoff.SECOND:
         return _second_pin(store, feature, subject, link)
     if kind == chores.AFTER:
@@ -314,12 +296,14 @@ def pin(
         draft = found.pop() or ""
         ids, labels = [s["id"] for s in held], [_label(s) for s in held]
         version = versions.item_version(subject, draft)
+        records = feature.records.get(held[0]["id"], [])
         about_customers = all(subject in versions.customer_items(feature.records.get(s["id"], [])) for s in held)
         options = dialogs.CUSTOMER_OPTIONS if about_customers else []
         chat = [subject, CUSTOMER if about_customers else f"draft: {draft}"]
-        subject_id = versions.item_subject(subject)
-        asked = subject if about_customers else f"{subject}: {draft}"
-        return Pin(subject_id, version, ids, subject, "", labels, options, draft, name=asked, chat=chat)
+        text = versions.item_text(records, subject)
+        shown = {"recommended": "Yes", "reason": text.why} if text.why and not about_customers else {}
+        found = Pin(versions.item_subject(subject), version, ids, subject, "", labels, options, draft, name=text.ask)
+        return replace(found, chat=chat, **shown)
     if kind in versions.STORY_KINDS:
         story = features.story(store, feature, subject)
         if kind == "lean" and not versions.algorithm(feature.records.get(story["id"], []), story["id"]):
@@ -345,7 +329,8 @@ def pin(
     if kind == features.APPROVAL:
         repos = sorted({r for s in live for r in versions.repositories(store, s)})
         detail = wording.stories_line(len(live), repos)
-    return Pin(project, version, ids, detail, name, labels, key=name)
+    chat = approval.chat(store, feature) if kind == features.APPROVAL else []
+    return Pin(project, version, ids, detail, name, labels, key=name, chat=chat)
 
 
 def join_pin(store: Store, feature: features.Feature, me: str) -> Pin:
@@ -360,30 +345,3 @@ def join_pin(store: Store, feature: features.Feature, me: str) -> Pin:
     ids, labels = [s["id"] for s in live], [_label(s) for s in live]
     name = feature.project["name"]
     return Pin(crew.subject(feature, me), approval.version, ids, label=name, story_labels=labels, key=name)
-
-
-def _gap_line(tool: object, command: object) -> str:
-    if not tool:
-        return ""
-    return f"{tool}: {command}" if command else str(tool)
-
-
-def prompt_pin(short: str, usage: str, story_gap: Callable[[str], Record | None]) -> Pin:
-    with LocalState(default_path()) as rows:
-        hand = next((row for row in rows.hands().values() if row.short == short), None)
-        spiked = hand is not None and hand.kind == launch.SPIKE
-        held = (rows.get(f"spike-gap:{hand.ref}") or [{}])[-1] if hand is not None and spiked else {}
-    if hand is None:
-        raise Refusal(f"no hand runs as session {short}; {usage}")
-    found = held if spiked else (story_gap(hand.ref) or Record("", "", "", "", {})).data
-    chat = [line for line in (_gap_line(found.get("tool"), found.get("command")), f"claude attach {short}") if line]
-    shown = {"name": spikes.UNNAMED} if spiked else {"key": hand.ref}
-    return Pin(hand.name, short, [], "", hand.ref, [hand.ref], chat=chat, **shown)
-
-
-def stalled_spike(key: str) -> Pin:
-    with LocalState(default_path()) as rows:
-        row = rows.hands().get(fleet.spike_name(key))
-    if row is None:
-        raise Refusal(f"no hand runs spike {key}")
-    return stalls.spike_pin(key, row, spikes.asked(answers.state_dir(), key))

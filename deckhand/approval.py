@@ -21,6 +21,27 @@ def item_answer(records: list[Record], item: str, draft: str) -> str:
     return f"{draft} (not decided)" if draft else "(not decided)"
 
 
+def chat(store: Store, feature: Feature) -> list[str]:
+    said: dict[str, str] = {}
+    for story in feature.live:
+        records = feature.records.get(story["id"], [])
+        for item, draft in versions.drafts(records).items():
+            answered = versions.answer(records, item, draft)
+            if answered is not None and item not in said:
+                said[item] = f"{versions.item_text(records, item).name}: {answered}"
+    counts: dict[str, int] = {}
+    for story in feature.live:
+        for repo in versions.repositories(store, story):
+            counts[repo] = counts.get(repo, 0) + 1
+    total = len(feature.live)
+    stories = f"{total} {'story' if total == 1 else 'stories'}"
+    where = ", ".join(f"{n} in {repo}" for repo, n in sorted(counts.items()))
+    lines = [*said.values(), f"{stories}: {where}" if where else stories]
+    contract = planning.document(store, feature, "Contract")
+    links = (("Plan", feature.project.get("url")), ("Contract", contract.get("url") if contract else None))
+    return lines + [f"{label}: {url}" for label, url in links if url]
+
+
 def proof_lines(records: list[Record], story: str) -> list[str]:
     level = versions.tier(records, story)
     found = models.shown(records, story) if level is not None and level.level == models.LEVEL else []

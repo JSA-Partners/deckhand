@@ -74,7 +74,9 @@ def test_spike_on_an_idle_but_alive_session_starts_nothing(
     store = empty_feature()
     key = spikes.key(P1, QUESTION)
     shell = Shell(spike_row(key, "idle", "idle"))
-    hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+    hand(store, shell).apply(
+        ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
+    )
     assert shell.launches() == []
     assert wanted() == {}
     assert capsys.readouterr().out.strip() == f"spike-{key} is already live"
@@ -147,7 +149,9 @@ def wanted() -> dict[str, HandRow]:
 
 def test_spike_writes_a_wanted_row_and_launches_nothing(clone: Path, tmp_path: Path, capsys):
     store, shell = empty_feature(), Shell()
-    hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+    hand(store, shell).apply(
+        ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
+    )
     key = spikes.key(P1, QUESTION)
     name = f"spike-{key}"
     assert spikes.question_path(answers.state_dir(), key).read_text() == QUESTION
@@ -174,7 +178,9 @@ def test_spike_refused_once_stories_exist(clone: Path, tmp_path: Path):
     store, shell = planning(), Shell()
     written = list(store.writes)
     with pytest.raises(Refusal, match="already has stories"):
-        hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+        hand(store, shell).apply(
+            ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
+        )
     assert store.writes == written
     assert shell.launches() == []
     assert wanted() == {}
@@ -184,7 +190,9 @@ def test_spike_refused_once_stories_exist(clone: Path, tmp_path: Path):
 def test_spike_refused_after_approval(clone: Path, tmp_path: Path):
     store, shell = building(), Shell()
     with pytest.raises(Refusal, match="already has stories"):
-        hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+        hand(store, shell).apply(
+            ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
+        )
     assert shell.launches() == []
     assert wanted() == {}
 
@@ -194,7 +202,9 @@ def test_spike_holds_a_slot(clone: Path, tmp_path: Path):
     key = spikes.key(P1, QUESTION)
     shell = Shell(spike_row("0123456789ab", "working", "busy"))
     with pytest.raises(Refusal, match="no slot is free: 1 of 1 in use"):
-        hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+        hand(store, shell).apply(
+            ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
+        )
     assert shell.launches() == []
     assert wanted() == {}
     assert not spikes.question_path(answers.state_dir(), key).exists()
@@ -204,7 +214,9 @@ def test_spike_already_live_starts_nothing(clone: Path, tmp_path: Path, capsys: 
     store = empty_feature()
     key = spikes.key(P1, QUESTION)
     shell = Shell(spike_row(key, "working", "busy"))
-    hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+    hand(store, shell).apply(
+        ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
+    )
     assert shell.launches() == []
     assert wanted() == {}
     assert capsys.readouterr().out.strip() == f"spike-{key} is already live"
@@ -216,7 +228,9 @@ def test_spike_refused_once_it_has_answered(clone: Path, tmp_path: Path):
     store.put_document(spikes.answer_id(P1, key), P1, spikes.TITLE + QUESTION, "Yes.")
     for shell in (Shell(), Shell(spike_row(key, "working", "busy"))):
         with pytest.raises(Refusal, match=f"spike {key} has answered; read it with deckhand plan context spike {key}"):
-            hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+            hand(store, shell).apply(
+                ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
+            )
         assert shell.launches() == []
         assert wanted() == {}
         assert not spikes.question_path(answers.state_dir(), key).exists()
@@ -225,7 +239,16 @@ def test_spike_refused_once_it_has_answered(clone: Path, tmp_path: Path):
 def test_spike_takes_a_question_file_with_one_trailing_newline(clone: Path, tmp_path: Path):
     store, shell = empty_feature(), Shell()
     hand(store, shell).apply(
-        ["spike", "--repository", "widgets", "--file", question_file(tmp_path, QUESTION + "\n"), *TEAM]
+        [
+            "spike",
+            "--repository",
+            "widgets",
+            "--name",
+            "Queue order",
+            "--file",
+            question_file(tmp_path, QUESTION + "\n"),
+            *TEAM,
+        ]
     )
     key = spikes.key(P1, QUESTION)
     assert spikes.question_path(answers.state_dir(), key).read_text() == QUESTION
@@ -236,7 +259,9 @@ def test_spike_refused_by_policy_writes_nothing(clone: Path, tmp_path: Path):
     (clone / ".claude" / "deckhand.toml").write_text('repository_label = "widgets"\nbogus = 1\n')
     store, shell = empty_feature(), Shell()
     with pytest.raises(Refusal, match="unknown key bogus"):
-        hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+        hand(store, shell).apply(
+            ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
+        )
     assert shell.launches() == []
     assert wanted() == {}
     assert [a for a, _ in shell.calls if a[:3] == ["git", "worktree", "add"]] == []
@@ -250,11 +275,22 @@ def test_context_names_a_live_spike(clone: Path, capsys: pytest.CaptureFixture[s
     assert capsys.readouterr().out.splitlines()[:1] == ["live: spike-0123456789ab working"]
 
 
-@pytest.mark.parametrize("text", ["one\ntwo", "x" * 201, "  padded", "", "\n", "a\tb", "a\rb", "q\n\n"])
+@pytest.mark.parametrize("text", ["one\ntwo", "x" * 201, "", "\n", "a\tb", "a\rb", "q\n\nmore"])
 def test_spike_refuses_a_question_a_title_cannot_hold(clone: Path, tmp_path: Path, text: str):
     store, shell = empty_feature(), Shell()
-    with pytest.raises(Refusal, match="one line of at most 200 characters"):
-        hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path, text), *TEAM])
+    with pytest.raises(Refusal, match="^the spike question "):
+        hand(store, shell).apply(
+            [
+                "spike",
+                "--repository",
+                "widgets",
+                "--name",
+                "Queue order",
+                "--file",
+                question_file(tmp_path, text),
+                *TEAM,
+            ]
+        )
     assert shell.launches() == []
     assert wanted() == {}
     assert not (answers.state_dir() / "spikes").exists()
@@ -266,7 +302,7 @@ def test_spike_refuses_a_repository_without_a_clone_and_names_the_labels(
 ):
     store, shell = empty_feature(), Shell()
     with pytest.raises(Refusal, match=f"no clone for {named} in .*; pass --repository with one of: widgets$"):
-        hand(store, shell).apply(["spike", *given, "--file", question_file(tmp_path), *TEAM])
+        hand(store, shell).apply(["spike", *given, "--name", "Queue order", "--file", question_file(tmp_path), *TEAM])
     assert shell.launches() == []
     assert wanted() == {}
 
@@ -328,7 +364,9 @@ def two_features() -> CountingStore:
 
 def test_spike_picks_the_feature_i_own_before_the_engine_has_a_snapshot(clone: Path, tmp_path: Path):
     store, shell = two_features(), Shell()
-    Hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+    Hand(store, shell).apply(
+        ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
+    )
     key = spikes.key(create_id("ACME:Beta", "feature"), QUESTION)
     assert [row_.name for row_ in wanted().values()] == [f"spike-{key}"]
     assert shell.launches() == []
@@ -344,7 +382,7 @@ def test_context_names_the_feature_i_own_before_the_engine_has_a_snapshot(capsys
 
 def test_a_spike_records_its_box(clone: Path, tmp_path: Path):
     store, shell = empty_feature(), Shell()
-    asked = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM]
+    asked = ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
     moment = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
     Hand(store, shell, now=lambda: moment).apply([*asked, "--box", "45"])
     key = spikes.key(P1, QUESTION)
@@ -359,7 +397,7 @@ def test_a_spike_records_its_box(clone: Path, tmp_path: Path):
 
 def test_a_spike_without_a_box_gets_the_default(clone: Path, tmp_path: Path):
     store, shell = empty_feature(), Shell()
-    asked = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM]
+    asked = ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
     Hand(store, shell, now=lambda: datetime(2026, 12, 1, 9, 0, tzinfo=UTC)).apply(asked)
     with LocalState(default_path()) as rows:
         assert rows.get(f"spike-box:{spikes.key(P1, QUESTION)}")["minutes"] == 120
@@ -368,7 +406,18 @@ def test_a_spike_without_a_box_gets_the_default(clone: Path, tmp_path: Path):
 @pytest.mark.parametrize("minutes", ["14", "481", "0", "-5", "ten"])
 def test_a_box_outside_the_limits_refuses(clone: Path, tmp_path: Path, minutes: str):
     store, shell = empty_feature(), Shell()
-    asked = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM, "--box", minutes]
+    asked = [
+        "spike",
+        "--repository",
+        "widgets",
+        "--name",
+        "Queue order",
+        "--file",
+        question_file(tmp_path),
+        *TEAM,
+        "--box",
+        minutes,
+    ]
     with pytest.raises(Refusal, match="^--box takes 15 to 480 minutes$"):
         Hand(store, shell).apply(asked)
     assert wanted() == {}
@@ -382,9 +431,22 @@ def test_a_spike_with_two_features_open_takes_the_project(clone: Path, tmp_path:
     store, shell = empty_feature(), Shell()
     second_feature(store)
     with pytest.raises(Refusal, match=f"Beta \\({P2}\\), Alpha \\({P1}\\); pass --project ID$"):
-        hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+        hand(store, shell).apply(
+            ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
+        )
     assert wanted() == {}
-    args = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), "--project", P1, *TEAM]
+    args = [
+        "spike",
+        "--repository",
+        "widgets",
+        "--name",
+        "Queue order",
+        "--file",
+        question_file(tmp_path),
+        "--project",
+        P1,
+        *TEAM,
+    ]
     hand(store, shell).apply(args)
     assert [r.ref for r in wanted().values()] == [spikes.key(P1, QUESTION)]
 
@@ -394,7 +456,7 @@ def test_only_the_owner_asks_a_spike(clone: Path, tmp_path: Path):
 
     store, shell = empty_feature(), Shell()
     store.set_project_lead(P1, "viewer-2")
-    ask = ["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM]
+    ask = ["spike", "--repository", "widgets", "--name", "Queue order", "--file", question_file(tmp_path), *TEAM]
     with pytest.raises(Refusal, match="^only viewer-2, who owns Alpha, plans it$"):
         hand(store, shell).apply(ask)
     second_feature(store)
@@ -403,3 +465,40 @@ def test_only_the_owner_asks_a_spike(clone: Path, tmp_path: Path):
     assert wanted() == {}
     hand(store, shell).apply(ask)
     assert [r.ref for r in wanted().values()] == [spikes.key(P2, QUESTION)]
+
+
+def test_hand_usage_names_both_limits():
+    from deckhand.steps.hand import USAGE
+
+    assert "--file QUESTION.md (one line, at most 200 characters) --name NAME (at most 24 characters)" in USAGE
+
+
+def test_a_spike_keeps_its_name_beside_its_question(clone: Path, tmp_path: Path):
+    store, shell = empty_feature(), Shell()
+    hand(store, shell).apply(
+        ["spike", "--repository", "widgets", "--name", " Queue order ", "--file", question_file(tmp_path), *TEAM]
+    )
+    assert spikes.name(answers.state_dir(), spikes.key(P1, QUESTION)) == "Queue order"
+
+
+def test_a_spike_name_over_24_characters_is_refused(clone: Path, tmp_path: Path):
+    store, shell = empty_feature(), Shell()
+    written = list(store.writes)
+    long = "x" * 25
+    with pytest.raises(Refusal) as refusal:
+        hand(store, shell).apply(
+            ["spike", "--repository", "widgets", "--name", long, "--file", question_file(tmp_path), *TEAM]
+        )
+    assert str(refusal.value) == "the spike name is 25 characters; at most 24"
+    assert store.writes == written
+    assert shell.calls == []
+    assert wanted() == {}
+    assert not (answers.state_dir() / "spikes").exists()
+
+
+def test_a_spike_without_a_name_is_refused(clone: Path, tmp_path: Path):
+    store, shell = empty_feature(), Shell()
+    with pytest.raises(Refusal, match="^spike needs --name NAME"):
+        hand(store, shell).apply(["spike", "--repository", "widgets", "--file", question_file(tmp_path), *TEAM])
+    assert wanted() == {}
+    assert not (answers.state_dir() / "spikes").exists()

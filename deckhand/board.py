@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from deckhand import brief, fleet, standing
+from deckhand import answers, brief, fleet, spikes, standing
 from deckhand.brief import Glyphs
 from deckhand.standing import Entry, Hand
 from deckhand.status import chores_line
@@ -109,7 +109,9 @@ def _item_row(entry: Entry, now: float) -> Row:
 def _hand_row(entry: Entry, now: float) -> Row:
     hand, ref = entry.hand, brief.clean(entry.ref)
     label, since = _stage(entry.story)
-    title = _clean(entry.story, "title") or ("spike" if hand and hand.spike else "")
+    title = _clean(entry.story, "title") or (
+        f"{spikes.name(answers.state_dir(), ref)} spike" if hand and hand.spike else ""
+    )
     if entry.kind == standing.WORKING and hand is not None:
         own = "resuming" if hand.resuming else brief.clean(hand.status)
         state = ", ".join(part for part in (label, "" if own == "busy" else own) if part)

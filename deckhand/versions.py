@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from deckhand import planning, review, tiers
 from deckhand.records import Record, content_hash
@@ -86,6 +86,22 @@ def _stub(records: list[Record]) -> dict:
 
 def expected_items(records: list[Record]) -> object:
     return _stub(records).get("decisions", [])
+
+
+class ItemText(NamedTuple):
+    ask: str
+    name: str
+    why: str
+
+
+# An item mapped before its ask and name were asked for reads its own text for both.
+def item_text(records: list[Record], item: str) -> ItemText:
+    expected = expected_items(records)
+    entries = [e for e in expected if isinstance(e, dict)] if isinstance(expected, list) else []
+    found = next((e for e in entries if e.get("item") == item), {})
+    said = {name: found.get(name) for name in ItemText._fields}
+    ask, name, why = (value if isinstance(value, str) else "" for value in said.values())
+    return ItemText(ask or item, name or item, why)
 
 
 def item_version(item: str, draft: str) -> str:

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from datetime import UTC, datetime
 
-from deckhand import answers, claims, git, inputs, ops, spikes
+from deckhand import answers, claims, git, inputs, ops, spikes, timebox
 from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
 from deckhand.store.local import default_path
@@ -45,9 +47,15 @@ def _parse(args: list[str]) -> dict:
 
 @register("spike")
 class Spike:
-    def __init__(self, store: Store | None = None, runner: git.Runner = git.run) -> None:
+    def __init__(
+        self,
+        store: Store | None = None,
+        runner: git.Runner = git.run,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
         self._stores = Stores(app=store, person=store)
         self._runner = runner
+        self._now = now
 
     def _store_for_run(self) -> Store:
         return self._stores("app")
@@ -62,11 +70,18 @@ class Spike:
             question = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             question = "no question is saved for this key"
+        body = timebox.held().get(key)
+        ends = timebox.end(body) if body is not None else None
+        minutes = body["minutes"] * body["boxes"] if body is not None and ends is not None else 0
         if parsed["json"]:
-            print(json.dumps({"spike": key, "question": question, "answer_holds": list(SHAPE)}, indent=2))
+            box = {"box": {"minutes": minutes, "ends": ends.isoformat()}} if ends is not None else {}
+            print(json.dumps({"spike": key, "question": question, "answer_holds": list(SHAPE)} | box, indent=2))
             return
         print(f"spike: {key}")
         print(f"question: {question}")
+        if ends is not None:
+            at, now = ends.astimezone(UTC), self._now().astimezone(UTC)
+            print(f"box: {minutes} minutes, ends {at:%H:%M} UTC (now {now:%H:%M})")
         print("the answer holds, in this order:")
         for part in SHAPE:
             print(f"- {part}")

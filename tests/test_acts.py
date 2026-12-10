@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import (
+    answers,
     asks,
     chores,
     claims,
@@ -26,6 +27,7 @@ from deckhand import (
     review_gaps,
     sandbox,
     settings,
+    spikes,
     stalls,
     wakes,
 )
@@ -1158,7 +1160,10 @@ def test_a_failed_launch_says_starting_retrying_and_no_claude_text(clone: Path, 
 
 def test_a_failed_spike_launch_names_the_spike(clone: Path, rows: LocalState, db: Path):
     heard = acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(spike(clone))
-    assert heard == "the k1 spike starting, retrying"
+    assert heard == "the unnamed spike starting, retrying"
+    spikes.save_name(answers.state_dir(), "k1", "CORS")
+    heard = acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(spike(clone))
+    assert heard == "the CORS spike starting, retrying"
 
 
 def test_a_failed_resume_says_starting_retrying(rows: LocalState, db: Path, held: Path):
@@ -1170,7 +1175,7 @@ def test_an_untrusted_clone_writes_its_row_and_a_launch_that_lands_there_drops_i
     clone: Path, rows: LocalState, db: Path
 ):
     shell = Untrusted()
-    assert acts(rows, db, shell).run(spike(clone)) == "the k1 spike starting, retrying"
+    assert acts(rows, db, shell).run(spike(clone)) == "the unnamed spike starting, retrying"
     assert list(rows.keyed(queue.UNTRUSTED)) == [f"{queue.UNTRUSTED}{clone}"]
     shell.trusted = True
     assert acts(rows, db, shell).run(spike(clone)) is None

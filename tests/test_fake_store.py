@@ -180,6 +180,7 @@ def test_project_round_trip() -> None:
         "target_date": None,
         "sort_order": 0.0,
         "labels": [],
+        "url": "https://linear.invalid/project/p1",
         "finished": False,
     }
     assert store.project("p1") == expected

@@ -25,6 +25,7 @@ from deckhand import (
     planning,
     queue,
     reassign,
+    spikes,
     strays,
     wakes,
 )
@@ -94,7 +95,8 @@ def _clone_of(worktree: Path) -> Path:
 
 def _starting(name: str) -> str:
     ref = fleet.ref_of(name)
-    return START_RETRY.format(f"the {ref} spike" if name.startswith(fleet.SPIKE) else ref)
+    spiked = name.startswith(fleet.SPIKE)
+    return START_RETRY.format(f"the {spikes.name(answers.state_dir(), ref)} spike" if spiked else ref)
 
 
 def _one_line(text: str) -> str:

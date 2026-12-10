@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, chores, decisions, dialogs, features, implplan, pins, review, signoff
+from deckhand import approval, asks, chores, decisions, dialogs, features, implplan, pins, review, signoff
 from deckhand.questions import as_tool_input
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -80,19 +80,6 @@ def test_config_edit_pin_takes_an_item_id_and_names_the_edit():
         pins.pin(store, "ACME", feature, "config-edit", "ACME-1", [])
     with pytest.raises(Refusal, match="no config edit 000000000000"):
         pins.pin(store, "ACME", feature, "config-edit", "ACME-1", [], item="000000000000")
-
-
-def test_a_customer_data_pin_offers_no_draft():
-    store, feature = asked()
-    story = features.story(store, feature, "ACME-1")
-    stub = {"decisions": [{"item": "Keep email addresses", "customer_data": True}, {"item": "Greeting", "draft": "Hi"}]}
-    store.put_record(story["id"], Record("stub", "api", "1", "map", stub))
-    feature = features.open_feature(store, "ACME")
-    assert feature is not None
-    held = pins.pin(store, "ACME", feature, "decision-item", "Keep email addresses", ["ACME-1"])
-    assert (held.draft, held.options) == ("", ["Discuss first", "Later"])
-    other = pins.pin(store, "ACME", feature, "decision-item", "Greeting", ["ACME-1"])
-    assert (other.draft, other.options) == ("Hi", [])
 
 
 def test_guards_still_hold_for_the_other_kinds():
@@ -324,3 +311,58 @@ def test_a_finding_question_names_the_proposal_title():
     feature = features.open_feature(store, "ACME")
     held = pins.pin(store, "ACME", feature, review.DECISION, "ACME-1", [], finding=finding["id"])
     assert decisions.make_question(review.DECISION, held).text == "Fix empty cart check in a.py:1?"
+
+
+HEIGHT = {
+    "item": "Height range",
+    "draft": "-10 m to 9000 m",
+    "ask": "Accept heights from -10 m to 9000 m?",
+    "name": "Height range",
+    "why": "It covers the Dead Sea shore and every airliner ceiling.",
+}
+EMAILS = {"item": "Keep email addresses", "customer_data": True, "ask": "Keep customer emails?", "name": "Emails"}
+
+
+def mapped(*items: dict) -> tuple:
+    store, feature = asked()
+    story = features.story(store, feature, "ACME-1")
+    store.put_record(story["id"], Record("stub", "api", "1", "map", {"decisions": list(items)}))
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    return store, feature
+
+
+def test_the_decision_item_dialog_recommends_the_draft():
+    store, feature = mapped(HEIGHT)
+    held = pins.pin(store, "ACME", feature, "decision-item", "Height range", ["ACME-1"])
+    q = decisions.make_question("decision-item", held)
+    assert (q.text, q.options[0]) == ("Accept heights from -10 m to 9000 m?", "Yes (Recommended)")
+    assert q.options == ["Yes (Recommended)", "Change"]
+    assert q.descriptions[0] == HEIGHT["why"]
+    assert held.chat == ["Height range", "draft: -10 m to 9000 m"]
+    assert (held.detail, held.draft) == ("Height range", "-10 m to 9000 m")
+
+
+def test_a_customer_data_item_asks_its_line_with_no_recommendation():
+    store, feature = mapped(EMAILS, {**HEIGHT, "item": "Greeting", "draft": "Hi"})
+    held = pins.pin(store, "ACME", feature, "decision-item", "Keep email addresses", ["ACME-1"])
+    q = decisions.make_question("decision-item", held)
+    assert (held.draft, q.text, q.options) == ("", "Keep customer emails?", ["Discuss first", "Later"])
+    other = pins.pin(store, "ACME", feature, "decision-item", "Greeting", ["ACME-1"])
+    assert (other.draft, other.options) == ("Hi", [])
+
+
+def test_an_item_mapped_before_its_ask_reads_its_text_once():
+    store, feature = mapped({"item": "Keep orders in one table?", "draft": "Yes, one table?"})
+    held = pins.pin(store, "ACME", feature, "decision-item", "Keep orders in one table?", ["ACME-1"])
+    q = decisions.make_question("decision-item", held)
+    assert (q.text, q.options) == ("Keep orders in one table?", ["Yes", "Change"])
+
+
+def test_the_approval_dialog_carries_the_summary_in_chat():
+    store = approved_ready()
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    held = pins.pin(store, "ACME", feature, "feature-approval", ALPHA, [])
+    assert held.chat == approval.chat(store, feature)
+    assert held.chat[0] == "2 stories: 2 in widgets"

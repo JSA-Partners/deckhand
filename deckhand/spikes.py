@@ -13,23 +13,29 @@ if TYPE_CHECKING:
 
 TITLE = "Spike: "
 FOLDER = "spikes"
-MAX_QUESTION = 200
+MAX_QUESTION, MAX_NAME = 200, 24
 UNNAMED = "unnamed"
 
 
+def _line(text: str, what: str, limit: int) -> str:
+    line = text.strip()
+    if not line:
+        raise Refusal(f"the spike {what} is empty")
+    if "\n" in line:
+        raise Refusal(f"the spike {what} is more than one line")
+    if any(not char.isprintable() for char in line):
+        raise Refusal(f"the spike {what} holds a tab or other unprintable character")
+    if len(line) > limit:
+        raise Refusal(f"the spike {what} is {len(line)} characters; at most {limit}")
+    return line
+
+
 def question_of(text: str) -> str:
-    question = text.removesuffix("\n")
-    if (
-        not question.strip()
-        or question != question.strip()
-        or len(question) > MAX_QUESTION
-        or any(not char.isprintable() for char in question)
-    ):
-        raise Refusal(
-            f"a spike question is one line of at most {MAX_QUESTION} characters,"
-            " printable, with no tab or carriage return and no space at either end"
-        )
-    return question
+    return _line(text, "question", MAX_QUESTION)
+
+
+def name_of(text: str) -> str:
+    return _line(text, "name", MAX_NAME)
 
 
 def key(project_id: str, question: str) -> str:
@@ -55,6 +61,24 @@ def answered(store: Store, feature: Feature) -> list[dict]:
 
 def question_path(state: Path, key: str) -> Path:
     return state / FOLDER / f"{key}.md"
+
+
+def name_path(state: Path, key: str) -> Path:
+    return state / FOLDER / f"{key}.name"
+
+
+def save_name(state: Path, key: str, name: str) -> None:
+    path = name_path(state, key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(name, encoding="utf-8")
+
+
+# A spike asked before spikes took a name reads as unnamed.
+def name(state: Path, key: str) -> str:
+    try:
+        return name_path(state, key).read_text(encoding="utf-8").strip() or UNNAMED
+    except (OSError, UnicodeDecodeError):
+        return UNNAMED
 
 
 def asked(state: Path, key: str) -> str:

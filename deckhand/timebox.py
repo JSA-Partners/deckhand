@@ -48,7 +48,7 @@ def stopped(rows: Mapping[str, dict]) -> set[str]:
     return {key for key, body in rows.items() if body.get("stopped") is True}
 
 
-def _end(body: Mapping) -> datetime | None:
+def end(body: Mapping) -> datetime | None:
     minutes, boxes, asked = body.get("minutes"), body.get("boxes"), body.get("asked_at")
     if type(minutes) is not int or type(boxes) is not int or not isinstance(asked, str):
         return None
@@ -64,13 +64,14 @@ def items(rows: Mapping[str, dict], feature: Feature, answered: set[str], now: d
     found = []
     for key in sorted(asked - answered - stopped(rows)):
         body = rows.get(key)
-        end = _end(body) if body is not None else None
-        if end is None or now < end:
+        ends = end(body) if body is not None else None
+        if ends is None or now < ends:
             continue
         text = spikes.question_path(answers.state_dir(), key).read_text(encoding="utf-8")
-        lines = [f"spike {key} ran past its {body['minutes']}-minute box: {text}"]
-        at = end.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        found.append(queue.Item(KIND, RANK, key, f"spike {key}", at, 0, lines, [f"decide context {KIND} {key}"]))
+        title = f"the {spikes.name(answers.state_dir(), key)} spike"
+        lines = [f"{title} ran past its {body['minutes']}-minute box: {text}"]
+        at = ends.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        found.append(queue.Item(KIND, RANK, key, title, at, 0, lines, [f"decide context {KIND} {key}"]))
     return found
 
 

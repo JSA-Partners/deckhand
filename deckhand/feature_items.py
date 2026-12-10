@@ -74,10 +74,11 @@ def spike_prompts(feature: Feature, read: fleet.Fleet, gaps: Mapping[str, list[d
             wait = session.waiting_for
             if wait in (None, "permission", fleet.PERMISSION):
                 wait = "a permission prompt"
-            lines = [f"{session.name} waits on {wait}", f"claude attach {session.id}"]
+            title = f"the {spikes.name(answers.state_dir(), key)} spike"
+            lines = [f"{title} waits on {wait}", f"claude attach {session.id}"]
             ask = [f"decide context {queue.PROMPT} {session.id}"]
             at = session.since or session.started_at
-            found.append(queue.Item(queue.PROMPT, queue.SPIKE_RANK, key, session.name, at, 0, lines, ask))
+            found.append(queue.Item(queue.PROMPT, queue.SPIKE_RANK, key, title, at, 0, lines, ask))
     return found
 
 
@@ -147,7 +148,8 @@ def _planning(store: Store, team: str, feature: Feature, at: str, asking: Mappin
     if gaps.planning:
         return [_waiting_on_hands(feature, gaps.planning, at, asking)]
     if gaps.waits:
-        return [_planning_item(feature, f"planning, waiting on the {gaps.waits[0]} spike", at, state=queue.WAITING)]
+        named = spikes.name(answers.state_dir(), gaps.waits[0])
+        return [_planning_item(feature, f"planning, waiting on the {named} spike", at, state=queue.WAITING)]
     if gaps.covered:
         return []
     return [_planning_item(feature, queue.REAPPROVE if feature.reapproval_due else queue.READY, at)]
@@ -209,7 +211,8 @@ def _spikes(
         elif key in idle and turns.failed_turn(failures.get(key, 0)):
             continue
         elif fleet.failed(session) or key in idle:
-            lines = [f"{session.name} is {'idle' if key in idle else session.state} with no answer document"]
-            asked = [f"decide context {stalls.STALLED} {key}", *next]
-            found.append(queue.Item(stalls.STALLED, queue.SPIKE_RANK, key, session.name, at, 0, lines, asked))
+            title = f"the {spikes.name(answers.state_dir(), key)} spike"
+            lines = [f"{title} is {'idle' if key in idle else session.state} with no answer document"]
+            ask = [f"decide context {stalls.STALLED} {key}", *next]
+            found.append(queue.Item(stalls.STALLED, queue.SPIKE_RANK, key, title, at, 0, lines, ask))
     return found

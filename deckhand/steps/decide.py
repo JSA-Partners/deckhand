@@ -21,6 +21,7 @@ from deckhand import (
     gaps,
     gh,
     git,
+    hand_pins,
     ops,
     pins,
     planning,
@@ -149,12 +150,12 @@ class Decide(StoryStep):
         if kind in (*PROJECT_KINDS, *CLOSE_KINDS):
             _no_flags(kind, parsed)
         if kind == queue.PROMPT:
-            self._ask(kind, pins.prompt_pin(subject, USAGE, self._story_gap), parsed["json"])
+            self._ask(kind, hand_pins.prompt_pin(subject, USAGE, self._story_gap), parsed["json"])
             return
         store = self._store_for_run()
         if kind == stalls.STALLED and not _a_ref(subject):
             spikes.feature_of(store, team_key(parsed), self.viewer(), subject)
-            self._ask(kind, pins.stalled_spike(subject), parsed["json"])
+            self._ask(kind, hand_pins.stalled_spike(subject), parsed["json"])
             return
         if kind == crew.JOIN:
             feature = features.of_project(store, team_key(parsed), subject)

@@ -156,6 +156,21 @@ def test_expected_drafts_read_the_stub_objects():
     assert versions.drafts(records) == {"Greeting": "Bonjour"}
 
 
+def test_an_item_reads_its_ask_name_and_why_or_falls_back_to_its_text():
+    height = {
+        "item": "Height range",
+        "draft": "-10 m to 9000 m",
+        "ask": "Accept heights?",
+        "name": "Heights",
+        "why": "W",
+    }
+    stub = {"decisions": [height, {"item": "Greeting", "draft": "Bonjour"}, "stray"]}
+    records = [Record("stub", "k", "1", versions.MAP_AUTHOR, stub)]
+    assert versions.item_text(records, "Height range") == versions.ItemText("Accept heights?", "Heights", "W")
+    assert versions.item_text(records, "Greeting") == versions.ItemText("Greeting", "Greeting", "")
+    assert versions.item_text([], "Gone") == versions.ItemText("Gone", "Gone", "")
+
+
 def test_the_same_map_saved_again_keeps_the_lean_decision():
     store = setup()
     tiered(store, "multi_step", "a -> b")

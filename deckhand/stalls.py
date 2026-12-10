@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from deckhand import asks, chores, features, fleet, queue, sandbox, spikes
+from deckhand import asks, chores, features, fleet, queue, sandbox
 from deckhand.records import Record
 
 if TYPE_CHECKING:
@@ -116,10 +116,10 @@ def spike_version(row: HandRow) -> str:
     return f"{row.short or ''}:{row.restarts}"
 
 
-def spike_pin(key: str, row: HandRow, asked: str) -> Pin:
+def spike_pin(key: str, row: HandRow, asked: str, name: str) -> Pin:
     from deckhand.decisions import Pin
 
     said = last_said(row.session or "")
     chat = [*([f"spike question: {asked}"] if asked else []), *([f"its last message: {said}"] if said else [])]
     version = spike_version(row)
-    return Pin(key, version, [], label=f"spike {key}", name=spikes.UNNAMED, chat=chat)
+    return Pin(key, version, [], label=f"spike {key}", name=name, chat=chat)

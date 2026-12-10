@@ -178,7 +178,8 @@ def test_not_needed_on_an_algorithm_story_is_recorded_through_decide(state: Path
 
 
 def mapped_item(store: FakeStore, draft: str = "'Bonjour'", stories: tuple[str, ...] = ("s1",)) -> None:
-    data = {"unknowns": [], "new_here": [], "decisions": [{"item": "Greeting wording", "draft": draft}]}
+    item = {"item": "Greeting wording", "draft": draft, "ask": "Greet people in French?", "name": "Greeting"}
+    data = {"unknowns": [], "new_here": [], "decisions": [item | {"why": "The shop is in Lyon."}]}
     for story in stories:
         store.put_record(story, Record("stub", "greeting", "1", versions.MAP_AUTHOR, data))
 
@@ -187,8 +188,9 @@ def ask_item(store: FakeStore, capsys, answer: str, state: Path) -> None:
     Decide(store).context(["decision-item", "Greeting wording", "--story", "ACME-1", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
-    assert asked["question"] == "Greeting wording: 'Bonjour'?"
-    assert [o["label"] for o in asked["options"]] == ["Yes", "Change"]
+    assert asked["question"] == "Greet people in French?"
+    assert [o["label"] for o in asked["options"]] == ["Yes (Recommended)", "Change"]
+    assert asked["options"][0]["description"] == "The shop is in Lyon."
     record_answer(state, asked, answer)
     Decide(store).apply([shown["nonce"], *TEAM])
 
@@ -1597,7 +1599,7 @@ def test_decide_context_prints_the_chat_block_before_the_dialog(state: Path, cap
     lines = capsys.readouterr().out.splitlines()
     assert lines[:3] == ["chat:", "Greeting wording", "draft: 'Bonjour'"]
     assert lines[3].startswith("nonce: ")
-    assert json.loads("\n".join(lines[4:]))["questions"][0]["question"] == "Greeting wording: 'Bonjour'?"
+    assert json.loads("\n".join(lines[4:]))["questions"][0]["question"] == "Greet people in French?"
 
 
 def test_a_stale_stalled_spike_answer_is_refused_with_no_change(state: Path, capsys, monkeypatch, tmp_path: Path):

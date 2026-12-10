@@ -27,7 +27,13 @@ from tests.test_step_feature import Git
 TEAM: list[str] = []
 NOW = datetime(2026, 11, 20, 9, 15, tzinfo=UTC)
 ITEM = "Keep orders in one table"
-DECISION = {"item": ITEM, "draft": "Yes"}
+DECISION = {
+    "item": ITEM,
+    "draft": "Yes",
+    "ask": "Keep orders in one table?",
+    "name": "One orders table",
+    "why": "One table keeps the joins simple.",
+}
 
 
 def written(section: str) -> str:

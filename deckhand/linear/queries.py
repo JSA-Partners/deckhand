@@ -17,7 +17,7 @@ PROJECT_LABEL_LIMIT = 10
 PROJECT_LABEL_PAGE = f"(first: {PROJECT_LABEL_LIMIT})"
 PROJECT_LABELS_FIELD = f"labels{PROJECT_LABEL_PAGE} {{ nodes {{ name }} {MORE} }}"
 PROJECT_FIELDS = (
-    f"id name description startDate targetDate sortOrder lead {{ id name }} {PROJECT_LABELS_FIELD} "
+    f"id name description url startDate targetDate sortOrder lead {{ id name }} {PROJECT_LABELS_FIELD} "
     "anyIssue: issues(first: 1) { nodes { id } } "
     "unfinished: issues(first: 1, filter: { state: { name: { nin: $finished } } }) { nodes { id } }"
 )

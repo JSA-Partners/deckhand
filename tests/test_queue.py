@@ -447,7 +447,7 @@ def test_input_needed_on_a_spike_is_an_item_too(state: Path):
     asking = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "idle", "idle", "input needed")
     found = [i for i in waiting(store, me=OTHER, sessions=(asking,)) if i.kind == "prompt"]
     assert [(i.ref, i.lines, i.next) for i in found] == [
-        (key, [f"{fleet.spike_name(key)} waits on input needed", "claude attach id-s"], ["decide context prompt id-s"])
+        (key, ["the unnamed spike waits on input needed", "claude attach id-s"], ["decide context prompt id-s"])
     ]
 
 
@@ -527,7 +527,7 @@ def test_its_second_stop_gives_a_stalled_item(state: Path):
     store, project, key = spiked(state)
     gone = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "failed", None, None)
     assert spike_items(store, gone, 0) == []
-    assert spike_items(store, gone, 1) == [("stalled", key, [f"{gone.name} is failed with no answer document"])]
+    assert spike_items(store, gone, 1) == [("stalled", key, ["the unnamed spike is failed with no answer document"])]
     assert spike_items(store, gone, 1, quiet=frozenset({key})) == []
 
 
@@ -536,7 +536,7 @@ def test_a_blocked_idle_spike_after_its_nudge_gives_a_stalled_item(state: Path):
     blocked = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "idle", None)
     assert spike_items(store, blocked, 1) == []
     assert spike_items(store, blocked, 0, frozenset({key})) == []
-    found = [("stalled", key, [f"{blocked.name} is idle with no answer document"])]
+    found = [("stalled", key, ["the unnamed spike is idle with no answer document"])]
     assert spike_items(store, blocked, 1, frozenset({key})) == found
     answer(store, project, key)
     assert spike_items(store, blocked, 1, frozenset({key})) == []
@@ -546,7 +546,7 @@ def test_a_dead_spike_with_a_failed_turn_and_a_spent_restart_reaches_the_person(
     store, project, key = spiked(state)
     for status in ("failed", "stopped"):
         dead = Session("id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), status, None, None)
-        found = [("stalled", key, [f"{dead.name} is {status} with no answer document"])]
+        found = [("stalled", key, [f"the unnamed spike is {status} with no answer document"])]
         assert spike_items(store, dead, 1, failures={key: 1}) == found
 
 

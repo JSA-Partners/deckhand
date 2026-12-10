@@ -1,0 +1,26 @@
+from __future__ import annotations
+
+from deckhand import answers, decisions, features, hand_pins, spikes, timebox
+from deckhand.steps.decide import USAGE
+from deckhand.store.local import default_path
+from deckhand.store.state import LocalState
+from tests.test_step_decide import box_row, feature_store, prompting_spike
+
+
+def test_a_box_question_names_the_spike():
+    store = feature_store()
+    with LocalState(default_path()) as rows:
+        rows.put(timebox.ROW.format(key="k1"), box_row("k1"))
+    spikes.save_name(answers.state_dir(), "k1", "Queue order")
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    held = hand_pins.box_pin(store, feature, "k1")
+    assert decisions.make_question(timebox.KIND, held).text == "Give the Queue order spike another box?"
+
+
+def test_a_prompt_question_names_the_spike():
+    prompting_spike()
+    spikes.save_name(answers.state_dir(), "k1", "Queue order")
+    held = hand_pins.prompt_pin("1c8696c0", USAGE, lambda ref: None)
+    question = decisions.make_question("prompt", held)
+    assert question.text == "Answered the permission prompt of the Queue order spike?"
