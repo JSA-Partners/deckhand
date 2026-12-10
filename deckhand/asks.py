@@ -162,8 +162,7 @@ def resolutions(
         if item["severity"] != "P1":
             raise Refusal(f"{id}: the agent settles P2 and P3 at round save; run settle apply {ref} --stage {stage}")
         if id in decided:
-            who = "the agent" if decided[id].author == settle.AUTHOR else "the person"
-            raise Refusal(f"{id} is already decided: {who} decided {decided[id].data.get('answer')}")
+            raise Refusal(f"{id} is already decided: the person decided {decided[id].data.get('answer')}")
         if ids.count(id) > 1:
             raise Refusal(f"{id} takes one resolution in a call")
         if id in accept and held[id].get("changes_delivery"):

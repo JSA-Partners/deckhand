@@ -222,3 +222,23 @@ def test_a_re_raised_agent_accept_past_the_cap_is_rewritten_left_unfixed():
     assert [(r.kind, r.data.get("left_unfixed")) for r in found] == [(review.DECISION, True)]
     assert review._unfixed([*records, *rounds, *found], PREFIX) == []
     assert settle.records([*records, *rounds, *found], PREFIX, rounds[-1], "ann") == []
+
+
+@pytest.mark.parametrize("answer", ["Decline", "Accept"])
+def test_an_agent_decision_is_not_final_once_its_finding_comes_back_as_a_p1(answer: str):
+    first = round_of(1, raw(severity="P2", settle=settled(answer)))
+    records = [first, *written(first)]
+    later = round_of(2, raw(severity="P1", changes_delivery=True, settle=None))
+    records.append(later)
+    id = later.data["findings"][0]["id"]
+    assert review.decided(records) == {}
+    [gap] = review_gaps.delivery_gaps(records, "s1", "branch", "S-1")
+    assert gap.id == id and "propose an answer" in gap.hand
+    found = asks.resolutions(records, PREFIX, [], [(id, "Decline")], "scope", "S-1 branch", "S-1", "Keep")
+    assert [(r.kind, r.subject) for r in found] == [(asks.PROPOSAL, id)]
+
+
+def test_an_agent_decision_stays_final_for_a_p2():
+    first = round_of(1, raw(severity="P2", settle=settled("Decline")))
+    records = [first, *written(first), round_of(2, raw(severity="P2", summary="other"))]
+    assert review.decided(records) == {first.data["findings"][0]["id"]: "Decline"}

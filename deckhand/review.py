@@ -178,9 +178,17 @@ def last(rounds: list[Record]) -> Record | None:
     return max(rounds, key=round_number) if rounds else None
 
 
+def _now_p1(records: list[Record], finding: str) -> bool:
+    found = locate(records, finding)
+    head = found[1].get("group", finding) if found else ""
+    return found is not None and any(f["id"] == head and f["severity"] == "P1" for f in found[0].data["findings"])
+
+
+# Only the person's decision is final for a finding whose group is now a P1; the agent settles only P2 and P3.
 def decisions(records: list[Record]) -> dict[str, Record]:
     by = (r for r in records if r.kind == DECISION and (r.author.startswith(PERSON) or r.author == settle.AUTHOR))
-    return {r.subject: r for r in by}
+    found = {r.subject: r for r in by}
+    return {id: r for id, r in found.items() if r.author != settle.AUTHOR or not _now_p1(records, id)}
 
 
 def decided(records: list[Record]) -> dict[str, str]:

@@ -238,12 +238,12 @@ def test_a_resolution_on_a_p2_is_refused_toward_settle():
     )
 
 
-def test_an_already_decided_finding_names_who_decided():
+def test_only_the_persons_decision_closes_a_p1():
     round = settled_round("P1")
     finding = round.data["findings"][0]["id"]
     settled = Record(review.DECISION, finding, "h1", "agent:settler", {"answer": "Accept"})
-    with pytest.raises(Refusal, match="already decided: the agent decided Accept"):
-        asks.resolutions([round, settled], "s1:branch", [finding], [], "", "ACME-1 branch", "ACME-1")
+    found = asks.resolutions([round, settled], "s1:branch", [finding], [], "", "ACME-1 branch", "ACME-1")
+    assert [r.kind for r in found] == [review.HAND_ACCEPT]
     person = Record(review.DECISION, finding, "h1", "person:pat", {"answer": "Decline"})
     with pytest.raises(Refusal, match="already decided: the person decided Decline"):
         asks.resolutions([round, person], "s1:branch", [finding], [], "", "ACME-1 branch", "ACME-1")
