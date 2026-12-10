@@ -10,13 +10,13 @@
 - `steps/` one module per command, each registered by name: setup, the feature and its planning
   (`feature`, `plan`, `stories`, `decide`, `hook`), and the build (`build`, `model`, `implplan`,
   `review` and `feature-review`, `settle`, `checks`, `signoff`, `merge` and `after`), `upgrade`,
-  which prints the move from 5.x and the 5.x work a clone still holds for the `next` skill to explain, a
-  hand's planning work (`spike`, `draft`), its questions (`ask`) and its messages (`mail`), and the
-  person's fleet (`hand` lists the fleet and asks the engine for a spike, `captain` prints the
-  brief, the top item and whether the engine runs from the snapshot alone, the status line segment
-  and the board, `engine` says whether the engine runs and how to start it, and runs it with its
-  screen, `watch` rings a session's doorbell and beats the captain's watcher); `commit` and
-  `document` only report
+  which prints the move from 5.x and the 5.x work a clone still holds for the `next` skill to
+  explain, a hand's planning work (`spike`, `draft`), its questions (`ask`) and its messages
+  (`mail`), and the person's fleet (`hand` lists the fleet and asks the engine for a spike,
+  `captain` prints the brief, the top item and whether the engine runs from the snapshot alone, the
+  status line segment and the board, `engine` says whether the engine runs and how to start it, and
+  runs it with its screen, `watch` rings a session's doorbell and beats the captain's watcher);
+  `commit` and `document` only report
 - The core modules beside them hold the rules the steps share and never print: features and their
   phases, decisions and their pending answers, versions of held records, tiers, implementation plans
   and their checks, review rounds and their stops, lenses, checks, the change summary and its lines

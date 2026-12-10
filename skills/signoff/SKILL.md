@@ -19,8 +19,9 @@ pass its JSON unchanged to the question dialog, then run `deckhand decide apply 
 answered and follow what it prints.
 
 First take what the hand left for the person. Only a P1 the hand proposes to leave unfixed and a
-product choice are asked: decide each finding the `missing:` lines name with
-`deckhand decide context finding REF --finding ID`. A stage stopped at its cap is decided with
+product choice are asked: decide each finding a `missing:` line says to decide, with
+`deckhand decide context finding REF --finding ID`; one that waits for the hand is not yet the
+person's. A stage stopped at its cap is decided with
 `deckhand decide context review-cap REF --stage branch`, or `--stage plan`. When the context above
 shows no change summary, the hand is not done: stop here.
 

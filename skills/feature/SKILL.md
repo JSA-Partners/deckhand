@@ -19,9 +19,9 @@ A story marked `algorithm` needs the `lean` decision; a tier 3 story needs a mod
 Draft every section from the code without an interview; take "your best guess" as final on that
 point. Save what is settled to the Frame after each answer. Use impeccable:impeccable for a story
 a person sees.
-For every decision, run `deckhand decide context KIND SUBJECT`, pass its JSON unchanged to the
-dialog, then `deckhand decide apply NONCE` once answered. At the Frame the person sets one or two
-weeks with `deckhand decide context budget PROJECT`; approval waits for it.
+For every decision, run `deckhand decide context KIND SUBJECT`, say its `chat:` lines, pass its
+JSON unchanged to the dialog, then `deckhand decide apply NONCE` once answered. At the Frame the
+person sets the budget with `deckhand decide context budget PROJECT`; approval waits for it.
 
 `deckhand plan context` lists the sections; save each with
 `deckhand plan apply SECTION --file PATH --drafted`. Structured sections take the JSON
@@ -29,8 +29,8 @@ weeks with `deckhand decide context budget PROJECT`; approval waits for it.
 
 At Facts, spike each fact that needs a command run, its question in a file:
 `deckhand hand apply spike --repository LABEL --name NAME --file QUESTION.md`; its fact names
-the printed KEY. Draft the rest and end the turn. Fill each fact's verified_by from its unread spike,
-`deckhand plan context spike KEY`; keep the fact even if moot.
+the printed KEY. Draft the rest and end the turn. Fill each fact's verified_by from its unread
+spike, `deckhand plan context spike KEY`; keep the fact even if moot.
 
 Map the stories from `deckhand stories context`. Save the map with
 `deckhand stories apply --file MAP.json`, which names each REF; ask each item with

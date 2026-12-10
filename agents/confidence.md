@@ -1,6 +1,6 @@
 ---
 name: confidence
-description: "Scores every review finding from 0.0 to 1.0 and returns the findings as JSON."
+description: "Scores every review finding from 0.0 to 1.0, groups and settles them, and returns the findings as JSON."
 model: opus
 effort: high
 tools: Read, Grep, Glob

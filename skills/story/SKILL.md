@@ -13,10 +13,11 @@ allowed-tools: Bash Read Write Edit Grep Glob Agent Skill(superpowers:*) Skill(i
 !`deckhand build context $story`
 
 Above: your worktree and what the person approved; build to it, in its words. REF is $story.
-Never ask or address the person, nor name a command in text: their decision, or a choice you would settle in prose, goes to
-`deckhand ask apply REF --file FOLDER/QUESTION.json`, shaped as `deckhand ask context REF` prints;
-then stop. A Claude Code config change adds `--edit`. On `deckhand: a message waits`, or a turn opening
-with message text, do what `deckhand mail context REF` says, then `deckhand mail apply REF ack SEQ`.
+Never ask or address the person, nor name a command in text: their decision, or a choice you
+would settle in prose, goes to `deckhand ask apply REF --file FOLDER/QUESTION.json`, shaped as
+`deckhand ask context REF` prints; then stop. A Claude Code config change adds `--edit`. On
+`deckhand: a message waits`, or a turn opening with message text, do what
+`deckhand mail context REF` says, then `deckhand mail apply REF ack SEQ`.
 A rerun resumes at the first step the contexts show undone; `deckhand merge context REF` shows a
 sign-off. Fix the rule a refusing command names; on RATELIMITED, wait in-turn and rerun.
 Write input files in the context's input folder, FOLDER, by literal path, never a variable. Never
