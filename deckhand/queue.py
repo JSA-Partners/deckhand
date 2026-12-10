@@ -15,6 +15,7 @@ from deckhand import (
     fleet,
     gaps,
     order,
+    places,
     proof,
     review,
     review_gaps,
@@ -158,7 +159,9 @@ def finding_line(records: list[Record], finding: str) -> tuple[str, str]:
     if found is None:
         return "", f"finding {finding}"
     round, item = found
-    return round.at, f"{item['severity']} {item['lens']} {item['path']}:{item['line']} {item['summary']}"
+    label, path = places.shown(str(item["path"]))
+    place = f"{label} {path}" if label else path
+    return round.at, f"{item['severity']} {item['lens']} {place}:{item['line']} {item['summary']}"
 
 
 def finding_lines(records: list[Record], finding: str) -> list[str]:

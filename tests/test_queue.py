@@ -47,6 +47,7 @@ from tests.test_clock import budgeted
 from tests.test_clock import started as clocked
 from tests.test_feature_approval import P1, approve_everything, approved_while_drafting, reapprove, setup
 from tests.test_implplan import manifest
+from tests.test_review import done, id_of
 from tests.test_sections import sample
 from tests.test_step_after import CHORES
 from tests.test_step_build import repo, state
@@ -1169,3 +1170,12 @@ def test_a_settled_p3_never_reaches_the_queue():
     for record in settle.records(store.records("s1"), "s1:branch", latest, ME):
         store.put_record("s1", record)
     assert [i for i in waiting(store) if i.kind == review.DECISION] == []
+
+
+def test_an_old_finding_with_a_worktree_path_is_listed_relative_to_its_root(tmp_path: Path):
+    tree = tmp_path / "web" / ".worktrees" / "acme-1"
+    (tree / ".git").mkdir(parents=True)
+    held = raw(path=str(tree / "src" / "a.py"), line=3, summary="The total skips tax.", fix="Add it.")
+    records = [done(1, "h1", held, stage="branch")]
+    _, line = queue.finding_line(records, id_of(held, "branch"))
+    assert line == "P2 correctness src/a.py:3 The total skips tax."
