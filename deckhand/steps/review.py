@@ -44,7 +44,7 @@ FEATURE = "feature"
 ACTIONS = ("round", "resolve")
 
 
-def _parse(args: list[str]) -> dict:
+def parse(args: list[str]) -> dict:
     found: dict = {"words": [], "accept": [], "decline": [], "propose": [], "json": False}
     rest = iter(args)
     for arg in rest:
@@ -206,7 +206,7 @@ class Review(StoryStep):
             raise Refusal(f"{subject.label} has no passing checks at this commit; run checks apply {subject.label}")
 
     def context(self, args: list[str]) -> None:
-        parsed = _parse(args)
+        parsed = parse(args)
         subject = self._subject(parsed)
         store, clone = self._store_for_run(), self._clone_of(subject)
         repo = self._worktree(subject, clone)
@@ -266,7 +266,7 @@ class Review(StoryStep):
         print("\n".join(review_facts.lines(facts)))
 
     def apply(self, args: list[str]) -> None:
-        parsed = _parse(args)
+        parsed = parse(args)
         words = parsed["words"]
         action = words.pop(1 if self.stage_fixed is None and len(words) > 1 else 0) if words else ""
         if action not in ACTIONS:
@@ -308,7 +308,7 @@ class Review(StoryStep):
             record = replace(record, data=record.data | claims.stamp(subject.records) | planned)
         for story in subject.stories:
             ops.ensure_record(store, story, record)
-        _share(store, subject)
+        share(store, subject)
         held = record.data["findings"]
         p1 = sum(f["severity"] == "P1" for f in held)
         what = "carried the last round forward as" if plan.carry else "recorded"
@@ -338,7 +338,7 @@ class Review(StoryStep):
         for record in found:
             for story in subject.stories:
                 ops.ensure_record(store, story, record)
-        _share(store, subject)
+        share(store, subject)
         print(
             f"done: accepted {len(parsed['accept'])} and proposed {len(parsed['propose'])} findings"
             f" on {subject.label} {subject.stage}"
@@ -354,6 +354,6 @@ def ref_of(subject: Subject) -> str:
     return subject.prefix.split(":")[0] if subject.stage == FEATURE else subject.label
 
 
-def _share(store: Store, subject: Subject) -> None:
+def share(store: Store, subject: Subject) -> None:
     if subject.stage == FEATURE and subject.feature is not None:
         share_review(store, subject.feature, [r for s in subject.stories for r in store.records(s)])

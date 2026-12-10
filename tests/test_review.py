@@ -456,8 +456,8 @@ def test_same_as_groups_findings_from_two_lenses():
     other = raw(summary="Another cause.", confidence=0.8)
     records = [grouped_round(red_team, input_shape, other)]
     red_team_id, input_shape_id = id_of(red_team), head_id(input_shape)
-    assert review.group(records, red_team_id) == [red_team_id, input_shape_id]
-    assert review.group(records, input_shape_id) == [red_team_id, input_shape_id]
+    assert review.group(records, red_team_id) == [input_shape_id, red_team_id]
+    assert review.group(records, input_shape_id) == [input_shape_id, red_team_id]
     assert review.group(records, id_of(other)) == [id_of(other)]
     assert all("same_as" not in item for item in records[0].data["findings"])
 
@@ -466,7 +466,7 @@ def test_same_as_follows_a_chain_to_the_first_finding():
     first, second = raw(summary="first", confidence=0.4), raw(summary="second", same_as=0)
     third = raw(summary="third", confidence=0.99, same_as=1)
     records = [grouped_round(first, second, third)]
-    assert review.group(records, head_id(third)) == [id_of(first), head_id(third), head_id(second)]
+    assert review.group(records, head_id(third)) == [head_id(third), head_id(second), id_of(first)]
 
 
 def test_same_as_on_another_path_is_refused():
@@ -487,3 +487,12 @@ def test_a_place_is_applied_before_the_id(tmp_path: Path):
     assert review.finding_id(found, "plan") == id_of(raw(path="src/a.ts"))
     with pytest.raises(Refusal, match="finding 0: path .* is in no known clone"):
         review.parse_findings(json.dumps([raw(path="/elsewhere/a.ts")]), placer(None, "plan", tmp_path, {}))
+
+
+def test_an_agent_decline_never_excuses_the_same_finding_raised_as_a_p1():
+    p1 = raw(severity="P1")
+    rounds = [done(1, "h1", p1)]
+    agent = Record(review.DECISION, id_of(p1), "h1", "agent:settler", {"answer": "Decline"})
+    assert review.open_p1(rounds[0], review.excused([*rounds, agent], "s1:plan")) != []
+    person = Record(review.DECISION, id_of(p1), "h1", "person:pat", {"answer": "Decline"})
+    assert review.open_p1(rounds[0], review.excused([*rounds, person], "s1:plan")) == []

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from deckhand import review
+from deckhand import groups, review
 from deckhand.records import Record
 from deckhand.step import Refusal
 
@@ -46,7 +46,7 @@ def _fields(index: int, severity: str, held: dict) -> None:
 # A group is as severe as its most severe member, so a P1 joined to a P3 is never settled as a P3.
 def check(findings: list[Finding]) -> None:
     worst: dict[int, str] = {}
-    for root, finding in zip(review.heads(findings), findings, strict=True):
+    for root, finding in zip(groups.roots_of(findings), findings, strict=True):
         worst[root] = min(worst.get(root, finding.severity), finding.severity)
     for index, finding in enumerate(findings):
         severity = worst.get(index, finding.severity)
@@ -59,8 +59,20 @@ def check(findings: list[Finding]) -> None:
             raise Refusal(f"finding {index} is a {finding.severity} with no settle; add it in the shape context prints")
 
 
-def _members(round: Record, head: str) -> list[dict]:
-    return [item for item in round.data["findings"] if item.get("group", item["id"]) == head]
+def _members(round: Record, head: str) -> list[str]:
+    return [item["id"] for item in round.data["findings"] if item.get("group", item["id"]) == head]
+
+
+def _decided(round: Record, head: str, data: dict) -> list[Record]:
+    return [Record(review.DECISION, member, round.version, AUTHOR, data) for member in _members(round, head)]
+
+
+# An agent Accept raised again in a final round is left for sign-off, so its fix wakes stop.
+def _left_unfixed(round: Record, head: str, decision: Record) -> list[Record]:
+    data = decision.data
+    if decision.author != AUTHOR or data.get("answer") != review.ACCEPT or data.get("left_unfixed"):
+        return []
+    return _decided(round, head, data | {"left_unfixed": True})
 
 
 def records(records: list[Record], prefix: str, round: Record, by: str) -> list[Record]:
@@ -71,19 +83,22 @@ def records(records: list[Record], prefix: str, round: Record, by: str) -> list[
     held = [r for r in review.counted(records, prefix)[0] if review.round_number(r) <= n]
     final = review.final(held or [round], review.excused(records, prefix))
     marked = {r.subject for r in records if r.kind == learning.PLANNABLE and r.author == AUTHOR}
-    done = set(review.decided(records)) | marked
+    decided, asked = review.decisions(records), {p.subject for p in asks.open_proposals(records)}
     found = []
     for item in round.data["findings"]:
-        id, held_settle = item["id"], item.get("settle")
-        if item.get("group", id) != id or not held_settle or id in done:
+        id, said = item["id"], item.get("settle")
+        if item.get("group", id) != id:
             continue
-        answer, reason = held_settle["answer"], held_settle["reason"]
-        if held_settle["product_choice"]:
-            found.append(asks.proposal_record(id, round.version, reason, answer, held_settle["title"]))
-        elif all(member["severity"] != "P1" for member in _members(round, id)):
+        if id in decided:
+            found += _left_unfixed(round, id, decided[id]) if final else []
+            continue
+        if not said or id in marked:
+            continue
+        answer, reason = said["answer"], said["reason"]
+        if said["product_choice"]:
+            found.append(asks.proposal_record(id, round.version, reason, answer, said["title"]))
+        elif item["severity"] != "P1" and id not in asked:
             data = {"answer": answer, "reason": reason, "by": by}
-            data |= {"left_unfixed": True} if final and answer == review.ACCEPT else {}
-            members = [member["id"] for member in _members(round, id)]
-            found += [Record(review.DECISION, member, round.version, AUTHOR, data) for member in members]
-        found.append(learning.mark(round, item, held_settle["plannable"], by, AUTHOR))
+            found += _decided(round, id, data | ({"left_unfixed": True} if final and answer == review.ACCEPT else {}))
+        found.append(learning.mark(round, item, said["plannable"], by, AUTHOR))
     return found

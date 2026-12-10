@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from deckhand import asks, learning, review, settle
+from deckhand import asks, learning, review, review_gaps, settle
 from deckhand.records import Record
 from deckhand.review import RoundPlan
 from deckhand.step import Refusal
@@ -177,3 +177,48 @@ def test_a_group_holding_a_p1_writes_no_agent_decision_and_stays_open():
 
 def test_a_group_holding_a_p1_may_leave_settle_out():
     assert parsed(raw(severity="P2", settle=None), raw(severity="P1", lens="security", same_as=0))[0].settle is None
+
+
+def test_a_group_is_headed_by_its_most_severe_member():
+    held = round_of(1, raw(confidence=0.9), raw(severity="P1", summary="p1", confidence=0.6, same_as=0))
+    p3, p1 = held.data["findings"]
+    assert (p1["group"], p3["group"]) == (p1["id"], p1["id"])
+    assert p1["settle"] == settled() and "settle" not in p3
+    found = written(held)
+    assert [r.kind for r in found] == [learning.PLANNABLE]
+    records = [held, *found]
+    proposal = asks.resolutions(records, PREFIX, [], [(p1["id"], "Decline")], "scope", "S-1 branch", "S-1", "T")
+    assert [r.subject for r in proposal] == [p1["id"]]
+    assert review_gaps.left_open_gaps(records, "s1", "branch", "S-1") == []
+
+
+def test_an_open_proposal_moves_to_the_head_of_a_new_group():
+    first = round_of(1, raw(severity="P2", summary="x", settle=settled(product_choice=True)))
+    records = [first, *written(first)]
+    x = first.data["findings"][0]["id"]
+    later = round_of(2, raw(severity="P1", summary="y", confidence=0.95, settle=None), raw(summary="x", same_as=0))
+    records += [later, *settle.records([*records, later], PREFIX, later, "ann")]
+    y = later.data["findings"][0]["id"]
+    assert [(p.subject, p.data["reason"]) for p in asks.open_proposals(records)] == [(y, "cheap")]
+    assert x not in {g.id for g in review_gaps.left_open_gaps(records, "s1", "branch", "S-1")}
+
+
+def test_an_agent_decision_never_overrides_an_open_proposal_in_its_group():
+    first = round_of(1, raw(severity="P2", summary="x", settle=settled(product_choice=True)))
+    records = [first, *written(first)]
+    later = round_of(2, raw(severity="P2", summary="z", confidence=0.95), raw(summary="x", same_as=0))
+    found = settle.records([*records, later], PREFIX, later, "ann")
+    assert [r.kind for r in found] == [learning.PLANNABLE]
+    z = later.data["findings"][0]["id"]
+    [gap] = review_gaps.left_open_gaps([*records, later, *found], "s1", "branch", "S-1")
+    assert (gap.id, gap.hand) == (z, f"{z} waits for the person's decision")
+
+
+def test_a_re_raised_agent_accept_past_the_cap_is_rewritten_left_unfixed():
+    first = round_of(1, raw())
+    records = [first, *written(first)]
+    rounds = [round_of(2), round_of(3, raw())]
+    found = settle.records([*records, *rounds], PREFIX, rounds[-1], "ann")
+    assert [(r.kind, r.data.get("left_unfixed")) for r in found] == [(review.DECISION, True)]
+    assert review._unfixed([*records, *rounds, *found], PREFIX) == []
+    assert settle.records([*records, *rounds, *found], PREFIX, rounds[-1], "ann") == []

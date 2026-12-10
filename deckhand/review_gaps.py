@@ -5,7 +5,6 @@ from dataclasses import asdict, dataclass
 
 from deckhand.records import Record, content_hash
 from deckhand.review import (
-    PROPOSAL,
     accepted,
     at_cap,
     cap_answers,
@@ -13,9 +12,11 @@ from deckhand.review import (
     decided,
     declined,
     excused,
+    group,
     last,
     open_p1,
     proceeded,
+    proposed_heads,
     reviewed,
     round_number,
     rounds_of,
@@ -35,15 +36,15 @@ def both(id: str, text: str) -> Gap:
     return Gap(id, text, text)
 
 
-# Every decision is written for the whole group, so its head stands for its members.
-def _head(item: dict) -> bool:
-    return item.get("group", item["id"]) == item["id"]
+# Every decision is written for the whole group, so its head in the newest round stands for its members.
+def _heads(records: list[Record], found: dict[str, dict]) -> dict[str, dict]:
+    return {id: f for id, f in found.items() if group(records, id)[0] == id}
 
 
 def undecided_delivery(records: list[Record], story: str, stage: str) -> list[dict]:
     held, _ = counted(records, f"{story}:{stage}")
     settled = set(decided(records)) | waived(records, f"{story}:{stage}")
-    found = {f["id"]: f for r in held for f in r.data["findings"] if f.get("changes_delivery") and _head(f)}
+    found = _heads(records, {f["id"]: f for r in held for f in r.data["findings"] if f.get("changes_delivery")})
     return [f for id, f in found.items() if id not in settled]
 
 
@@ -52,7 +53,7 @@ def delivery_line(item: dict) -> str:
 
 
 def delivery_gaps(records: list[Record], story: str, stage: str, ref: str) -> list[Gap]:
-    proposed = {r.subject for r in records if r.kind == PROPOSAL}
+    proposed = proposed_heads(records)
     found = []
     for item in undecided_delivery(records, story, stage):
         id = item["id"]
@@ -77,14 +78,14 @@ def delivery_gaps(records: list[Record], story: str, stage: str, ref: str) -> li
 def left_open(records: list[Record], story: str, stage: str) -> list[dict]:
     held, _ = counted(records, f"{story}:{stage}")
     settled = accepted(records) | set(decided(records))
-    found = {f["id"]: f for r in held for f in r.data["findings"] if _head(f)}
+    found = _heads(records, {f["id"]: f for r in held for f in r.data["findings"]})
     return [
         f for id, f in found.items() if f["severity"] != "P1" and not f.get("changes_delivery") and id not in settled
     ]
 
 
 def left_open_gaps(records: list[Record], story: str, stage: str, ref: str) -> list[Gap]:
-    proposed = {r.subject for r in records if r.kind == PROPOSAL}
+    proposed = proposed_heads(records)
     found = []
     for f in left_open(records, story, stage):
         id = f["id"]
@@ -162,7 +163,7 @@ def outcome(project: str, records: list[Record]) -> Outcome:
         return Outcome("")
     held, excusing = counted(records, prefix)[0], excused(records, prefix)
     settled = set(decided(records))
-    proposed = {r.subject for r in records if r.kind == PROPOSAL}
+    proposed = proposed_heads(records)
     p1 = tuple(
         OpenP1(f["id"], f["summary"], f["id"] in proposed - settled, f["id"] in settled)
         for f in open_p1(latest, excusing)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import posixpath
+from dataclasses import replace
 from pathlib import PurePosixPath
 
 from deckhand import fleet, review, review_gaps, settle, signoff
@@ -104,10 +105,15 @@ def proposed_answer(proposal: Record) -> str:
     return proposal.data.get("answer", review.DECLINE)
 
 
+# A proposal on a finding later grouped under another head moves to that head, which is asked.
 def open_proposals(records: list[Record]) -> list[Record]:
     settled = set(review.decided(records)) | review.waived_anywhere(records)
-    newest = {r.subject: r for r in records if r.kind == PROPOSAL and r.subject not in settled}
-    return [r for r in records if newest.get(r.subject) is r]
+    newest: dict[str, Record] = {}
+    for record in (r for r in records if r.kind == PROPOSAL and r.subject not in settled):
+        head = review.group(records, record.subject)[0]
+        if head not in settled:
+            newest[head] = replace(record, subject=head)
+    return list(newest.values())
 
 
 def proposed(records: list[Record], finding: str) -> Record | None:

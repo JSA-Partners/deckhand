@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 
-from deckhand import settle
+from deckhand import groups, settle
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal
 
@@ -136,15 +136,6 @@ def ordered(findings: list[Finding]) -> list[Finding]:
     return [replace(findings[i], same_as=moved.get(findings[i].same_as)) for i in order]
 
 
-def heads(findings: list[Finding]) -> list[int]:
-    heads = []
-    for index, finding in enumerate(findings):
-        while finding.same_as is not None:
-            index, finding = finding.same_as, findings[finding.same_as]
-        heads.append(index)
-    return heads
-
-
 def _saved(finding: Finding, id: str, group: str) -> dict:
     kept = {k: v for k, v in asdict(finding).items() if k != "same_as" and (k != "settle" or v is not None)}
     return kept | {"id": id, "group": group}
@@ -159,10 +150,11 @@ def round_record(
     head: str = "",
     carried: list[str] | None = None,
 ) -> Record:
-    ids, roots = [finding_id(f, stage) for f in findings], heads(findings)
+    ids, roots, lead = [finding_id(f, stage) for f in findings], groups.roots_of(findings), groups.leads(findings)
+    settles = {lead[n]: findings[n].settle for n in set(roots)}
     data = {
         "target_hash": target_hash,
-        "findings": [_saved(f, ids[n], ids[roots[n]]) for n, f in enumerate(findings)],
+        "findings": [_saved(replace(f, settle=settles.get(n)), ids[n], ids[lead[n]]) for n, f in enumerate(findings)],
         "scoped": plan.scoped,
         "base_hash": plan.base_hash,
     }
@@ -197,6 +189,11 @@ def decided(records: list[Record]) -> dict[str, str]:
 
 def declined(records: list[Record]) -> set[str]:
     return {id for id, answer in decided(records).items() if answer == DECLINE}
+
+
+# Only the person declines a P1, so an agent's decline of a P2 never excuses the same finding raised as a P1.
+def person_declined(records: list[Record]) -> set[str]:
+    return declined([r for r in records if r.author.startswith(PERSON)])
 
 
 def accepted(records: list[Record]) -> set[str]:
@@ -262,6 +259,11 @@ def group(records: list[Record], finding: str) -> list[str]:
     head = found[1].get("group", finding)
     members = [item["id"] for item in found[0].data["findings"] if item.get("group", item["id"]) == head]
     return sorted(members, key=lambda id: id != head)
+
+
+# A proposal on a finding later grouped under another head is the head's to answer.
+def proposed_heads(records: list[Record]) -> set[str]:
+    return {group(records, r.subject)[0] for r in records if r.kind == PROPOSAL}
 
 
 def open_findings(record: Record, declined: set[str]) -> list[dict]:
@@ -356,7 +358,7 @@ def counted(records: list[Record], prefix: str) -> tuple[list[Record], int]:
 def waived(records: list[Record], prefix: str) -> set[str]:
     pinned = {r.version for r in _cap_answers(records, prefix, PROCEED)}
     rounds = [r for r in counted(records, prefix)[0] if cap_version(r) in pinned]
-    return {f["id"] for r in rounds for f in open_p1(r, declined(records))}
+    return {f["id"] for r in rounds for f in open_p1(r, person_declined(records))}
 
 
 def waived_anywhere(records: list[Record]) -> set[str]:
@@ -365,7 +367,7 @@ def waived_anywhere(records: list[Record]) -> set[str]:
 
 
 def excused(records: list[Record], prefix: str) -> set[str]:
-    return declined(records) | waived(records, prefix)
+    return person_declined(records) | waived(records, prefix)
 
 
 def proceeded(records: list[Record], prefix: str) -> int:

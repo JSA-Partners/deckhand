@@ -3,7 +3,7 @@ from __future__ import annotations
 from deckhand import claims, learning, ops, review, settle
 from deckhand.records import Record
 from deckhand.step import Refusal, register
-from deckhand.steps.review import FEATURE, Review, Subject, _parse, _share
+from deckhand.steps.review import FEATURE, Review, Subject, parse, share
 
 USAGE = "settle takes REF --stage plan|branch or PROJECT --stage feature, and [--team-key KEY]"
 
@@ -26,7 +26,7 @@ class Settle(Review):
 
     def context(self, args: list[str]) -> None:
         try:
-            subject = self._subject(_parse(args))
+            subject = self._subject(parse(args))
         except Refusal as refusal:
             print(f"settle: {refusal}")
             return
@@ -50,7 +50,7 @@ class Settle(Review):
             print("Nothing to settle.")
 
     def apply(self, args: list[str]) -> None:
-        subject = self._writable(_parse(args))
+        subject = self._writable(parse(args))
         round, found = self._due(subject)
         if round is None:
             raise Refusal(f"no review round is saved for {subject.label} {subject.stage}")
@@ -59,6 +59,6 @@ class Settle(Review):
             for story in subject.stories:
                 ops.ensure_record(store, story, record)
         if found:
-            _share(store, subject)
+            share(store, subject)
         heads = sum(r.kind == learning.PLANNABLE for r in found)
         print(f"done: settled {heads} findings of {subject.label} {subject.stage} round {review.round_number(round)}")
