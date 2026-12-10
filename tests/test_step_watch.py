@@ -149,6 +149,30 @@ def test_a_planning_hand_that_stops_rings_the_captain_with_its_line_unchanged(db
     assert capsys.readouterr().out == watch.PLANNING + "\n"
 
 
+def test_a_planning_hand_that_starts_rings_nothing(db: Path, capsys):
+    item = own_planning("the Facts section is not saved")
+    write(db.parent, snapshot([item]))
+
+    def started() -> None:
+        write(db.parent, snapshot([item], [session(fleet.hand_name("ACME-1"))]))
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: started}, 4)).apply(["captain"])
+    assert capsys.readouterr().out == ""
+
+
+def test_a_launch_past_its_grace_is_not_read_as_a_stop(db: Path, capsys):
+    item, draft = own_planning("the Facts section is not saved"), fleet.hand_name("ACME-1")
+    write(db.parent, snapshot([item], [session(draft)]))
+
+    def unanswered() -> None:
+        write(db.parent, snapshot([item], [replace(session(draft), status=None)]))
+
+    with pytest.raises(StopIteration):
+        Watch(sleep=passes({2: unanswered}, 4)).apply(["captain"])
+    assert capsys.readouterr().out == ""
+
+
 def test_the_captain_watcher_stays_silent_for_a_put_off_item(db: Path, capsys):
     write(db.parent, snapshot([question("q1")]))
 

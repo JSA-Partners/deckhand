@@ -5,6 +5,7 @@ import json
 import sqlite3
 import sys
 import tempfile
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -43,6 +44,7 @@ from tests.test_queue import SUMMARY, alpha, asked, summarized
 from tests.test_queue import started as hand_started
 from tests.test_stalls import stalled_items, stop_answered
 from tests.test_status import AT, FACTS, write
+from tests.test_status import snapshot as status_snapshot
 from tests.test_step_hand import ME, building, clone, state
 
 __all__ = ["clone", "state"]
@@ -275,6 +277,12 @@ def test_a_bare_not_yet_is_not_asked_again_at_its_head_but_still_needs_you(
     engine_wrote(store)
     facts = json.loads(output(["--json"], capsys))
     assert (facts["top"]["next"], facts["put_off"]) == (["/deckhand:signoff ACME-1"], [])
+
+
+def test_a_prompt_answered_later_is_not_listed_as_waiting_for_words():
+    later = queue.Item(queue.PROMPT, 2, "ACME-1", "Orders", AT, 0, ["hand-ACME-1 waits"], ["decide context prompt x"])
+    shown = status_snapshot([replace(later, put_off=True)])
+    assert captain._facts(shown, True, NOW)["put_off"] == []
 
 
 def test_words_for_a_held_sign_off_leave_nothing_put_off(clone: Path, capsys: pytest.CaptureFixture[str]):

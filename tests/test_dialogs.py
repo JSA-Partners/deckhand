@@ -51,5 +51,5 @@ def test_no_retired_kind_remains():
 def test_make_a_story_on_a_check_offer_names_the_parked_feature_in_one_clause():
     made = dict(zip(dialogs.OPTIONS[close.OFFER], dialogs.DESCRIPTIONS[close.OFFER], strict=True))
     said = made[dialogs.MAKE_STORY]
-    assert said.startswith("opens a parked feature that builds the check")
+    assert said.startswith("the check becomes its own parked feature")
     assert "else" not in said and ";" not in said

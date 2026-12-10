@@ -22,7 +22,7 @@ from deckhand import (
     turns,
 )
 from deckhand.features import Feature, Phase
-from deckhand.records import Record
+from deckhand.records import Record, epoch
 from deckhand.store import Store
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
@@ -51,7 +51,7 @@ def items(
     if role == crew.CREWS:
         return _decisions(feature, at) + [i for i in planned if i.lines[0] in (queue.READY, queue.REAPPROVE)]
     cap = _cap(feature) if features.replanning(feature) else []
-    prompts = _gap_prompts(feature, read)
+    prompts = _gap_prompts(feature, read, now)
     found = _findings(feature) + cap + planned + prompts
     if features.phase(feature) is Phase.BUILDING:
         return found
@@ -59,15 +59,17 @@ def items(
     return found + _spikes(store, feature, read, restarts, failures, idle, quiet, now, {i.ref for i in prompts})
 
 
-def _gap_prompts(feature: Feature, read: fleet.Fleet) -> list[queue.Item]:
+def _gap_prompts(feature: Feature, read: fleet.Fleet, now: datetime | None) -> list[queue.Item]:
     if read.note or not fleet.spikes(read.sessions):
         return []
     with LocalState(default_path()) as rows:
         gaps = {key: rows.get(f"spike-gap:{key}") or [] for key in fleet.spikes(read.sessions)}
-    return spike_prompts(feature, read, gaps)
+    return spike_prompts(feature, read, gaps, now)
 
 
-def spike_prompts(feature: Feature, read: fleet.Fleet, gaps: Mapping[str, list[dict]]) -> list[queue.Item]:
+def spike_prompts(
+    feature: Feature, read: fleet.Fleet, gaps: Mapping[str, list[dict]], now: datetime | None = None
+) -> list[queue.Item]:
     asked = spikes.keys(answers.state_dir(), feature.project["id"])
     found = []
     for key, session in sorted(fleet.spikes(read.sessions).items()):
@@ -80,7 +82,9 @@ def spike_prompts(feature: Feature, read: fleet.Fleet, gaps: Mapping[str, list[d
             ask = [f"decide context {queue.PROMPT} {session.id}"]
             at = session.since or session.started_at
             item = queue.Item(queue.PROMPT, queue.SPIKE_RANK, key, title, at, 0, lines, ask)
-            found.append(replace(item, put_off=fleet.put_off(session)))
+            seen = [at, *(g["at"] for g in gaps.get(key, [])[-1:] if isinstance(g.get("at"), str))]
+            put_off = fleet.put_off(session, max(seen, key=epoch), now.timestamp() if now is not None else None)
+            found.append(replace(item, put_off=put_off))
     return found
 
 

@@ -4,6 +4,7 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from typing import NamedTuple
 
 from deckhand import answers, fleet, queue, stage, standing, status, watch
 from deckhand.step import Refusal, own_ref, register
@@ -15,7 +16,6 @@ POLL = 1.0
 
 
 Rings = tuple[tuple[str, str], ...]
-Facts = tuple[str | None, dict | None, float | None, bool, Rings, Rings, Rings, bool]
 
 
 def _ring(item: dict, stuck: str) -> tuple[str, str]:
@@ -49,12 +49,15 @@ def _drafts(read: dict) -> Rings:
 
 # The top rings again when its lines change, so a planning item whose draft lands wakes an unheld captain.
 # The captain's own planning also rings when a hand stops, since what it waited on may now be its work.
-def _state(item: dict | None, read: dict) -> str:
+def _state(item: dict | None, stops: int) -> str:
     if item is None:
         return ""
-    hands = [h for h in standing.dicts(read, "hands") if h.get("state") in fleet.LIVE and h.get("alive") is not False]
-    working = sorted(standing.text(h, "name") for h in hands) if _planning(item) else []
-    return json.dumps([item["key"], item.get("lines", []), *working])
+    return json.dumps([item["key"], item.get("lines", []), *([stops] if _planning(item) else [])])
+
+
+# A launch past its grace reads as not alive, so a stop is a hand whose state left the live ones.
+def _live(read: dict) -> frozenset[str]:
+    return frozenset(standing.text(h, "name") for h in standing.dicts(read, "hands") if h.get("state") in fleet.LIVE)
 
 
 def _planning(item: dict | None) -> bool:
@@ -67,17 +70,33 @@ def _said(rows: LocalState) -> tuple[str, ...]:
     return tuple(key for key in keys if isinstance(key, str)) if isinstance(keys, list) else ()
 
 
-def _captain_facts(rows: LocalState) -> Facts:
+class Facts(NamedTuple):
+    top: str | None
+    hold: dict | None
+    beat: float | None
+    stale: bool
+    spikes: Rings
+    drafts: Rings
+    notes: Rings
+    planning: bool
+    live: frozenset[str]
+    stops: int
+
+
+def _captain_facts(rows: LocalState, before: Facts | None = None) -> Facts:
     read, top, spikes, drafts, notes = status.read(answers.state_dir()), None, (), (), ()
-    planning = False
+    planning, live, stops = False, before.live if before else frozenset(), before.stops if before else 0
     if read is not None:
-        items = read.get("items") or []
-        found = standing.asked(items)
-        top, planning = _state(found, read), _planning(found)
+        live = _live(read)
+        stops += len(before.live - live) if before else 0
+        found = standing.asked(read.get("items") or [])
+        top, planning = _state(found, stops), _planning(found)
         spikes, drafts, notes = _spikes(read), _drafts(read), watch.notes(read)
     beat = rows.heartbeat()
     stale = read is not None and bool(read.get("stale_since"))
-    return top, rows.get(watch.HOLD), beat[1] if beat else None, stale, spikes, drafts, notes, planning
+    return Facts(
+        top, rows.get(watch.HOLD), beat[1] if beat else None, stale, spikes, drafts, notes, planning, live, stops
+    )
 
 
 def _newest(rows: LocalState, hand: str) -> int:
@@ -118,9 +137,9 @@ class Watch:
     def _captain(self) -> None:
         with LocalState(default_path()) as rows:
             rows.changed()
-            top, hold, beat, stale, spikes, drafts, notes, planning = _captain_facts(rows)
-            keys = tuple(key for key, _ in spikes), tuple(key for key, _ in drafts)
-            seen = watch.Seen(top or "", None, 0, self._clock(), stale, spikes=keys[0], drafts=keys[1])
+            facts = _captain_facts(rows)
+            keys = tuple(key for key, _ in facts.spikes), tuple(key for key, _ in facts.drafts)
+            seen = watch.Seen(facts.top or "", None, 0, self._clock(), facts.stale, spikes=keys[0], drafts=keys[1])
             seen = replace(seen, notes=_said(rows))
             beaten = _beat(rows, self._clock())
             while True:
@@ -128,12 +147,11 @@ class Watch:
                 if self._clock() - beaten >= watch.BEAT_EVERY:
                     beaten = _beat(rows, self._clock())
                 if rows.changed():
-                    top, hold, beat, stale, spikes, drafts, notes, planning = _captain_facts(rows)
+                    facts = _captain_facts(rows, facts)
                 before = seen.notes
-                held = watch.holding(hold, self._clock())
-                seen, lines = watch.captain(
-                    seen, top, held, beat, self._clock(), stale, spikes, drafts, notes, planning
-                )
+                held = watch.holding(facts.hold, self._clock())
+                rings = (facts.stale, facts.spikes, facts.drafts, facts.notes, facts.planning)
+                seen, lines = watch.captain(seen, facts.top, held, facts.beat, self._clock(), *rings)
                 if seen.notes != before:
                     rows.put(watch.SAID, {"keys": list(seen.notes)})
                 _say(lines)

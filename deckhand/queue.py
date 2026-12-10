@@ -229,7 +229,9 @@ def _edits(story: dict, records: list[Record], rank: int) -> list[Item]:
     return found
 
 
-def _prompt(story: dict, records: list[Record], session: fleet.Session | None, rank: int) -> list[Item]:
+def _prompt(
+    story: dict, records: list[Record], session: fleet.Session | None, rank: int, now: float | None = None
+) -> list[Item]:
     if session is None or not fleet.alive(session) or not session.waiting_for:
         return []
     gap = gaps.latest(records) if session.waiting_for == fleet.PERMISSION else None
@@ -240,7 +242,7 @@ def _prompt(story: dict, records: list[Record], session: fleet.Session | None, r
     at = max(seen, key=epoch, default=session.started_at)
     lines.append(f"claude attach {session.id}")
     item = story_item(PROMPT, rank, story, at, lines, [f"decide context {PROMPT} {session.id}"])
-    return [replace(item, put_off=fleet.put_off(session))]
+    return [replace(item, put_off=fleet.put_off(session, at, now))]
 
 
 def approved_of(store: Store, feature: Feature, story: dict) -> Approved:
@@ -350,7 +352,7 @@ def _feature_items(
                 second = second_due(store, feature, story, policy_for) is not None
                 drafting = not building and not features.done(story) or features.needs_draft(feature, story)
                 launch = DRAFT_HAND if drafting else STORY_HAND
-                found += _prompt(story, records, session, rank)
+                found += _prompt(story, records, session, rank, now.timestamp() if now is not None else None)
                 ref = story["identifier"]
                 if ref not in quiet:
                     turn = (restarts.get(ref), ref in idle, failures.get(ref, 0))

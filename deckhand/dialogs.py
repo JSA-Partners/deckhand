@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import asks, chores, clock, close, crew, deadline, queue, review, signoff, stalls, tiers, timebox
+from deckhand import asks, chores, clock, close, crew, deadline, fleet, queue, review, signoff, stalls, tiers, timebox
 from deckhand.questions import MARK
 
 ITEM = "decision-item"
@@ -102,8 +102,8 @@ BY_OPTION = {signoff.KIND: SIGN_OFF, deadline.KIND: CUT}
 DESCRIPTIONS = {
     ITEM: ["the draft is the answer", "type the answer in your own words"],
     "lean": [
-        "the hand writes a Lean proof and a property test, and checks run the tier 4 tools",
-        "no Lean proof; the story keeps the checks of its tier",
+        "the hand proves the algorithm in Lean and adds a property-based test",
+        "no Lean proof; the story's usual checks still run",
     ],
     "feature-approval": ["the feature moves to the build", "type what to change in your own words"],
     "finding": ["the hand fixes the finding", "the finding stays unfixed"],
@@ -125,7 +125,7 @@ DESCRIPTIONS = {
     stalls.STALLED: ["the hand is woken, or started again if it stopped", "the hand is stopped"],
     queue.PROMPT: [
         "you answered its prompt; the hand is woken once it clears",
-        "put off until its hand waits on something new or you raise it",
+        f"put off for {int(fleet.LATER_FOR // 60)} minutes, or until its hand asks something new",
     ],
     crew.JOIN: crew.DESCRIPTIONS,
     clock.BUDGET: clock.DESCRIPTIONS,

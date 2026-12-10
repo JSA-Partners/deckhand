@@ -62,7 +62,7 @@ def _story_pin(story: dict, subject: str, version: str, **found: Any) -> Pin:
 
 # A feature finding sits in a section of the feature's plan, which a bare "Contract:1" reads as a file.
 def _finding_fields(records: list[Record], item: dict, finding: str, feature: str = "") -> dict:
-    place, shown = wording.where(item), wording.where(item)
+    place = shown = wording.where(item)
     if feature and item.get("path") in planning.SECTIONS:
         place = f"the {item['path']} section"
         line = f", line {item['line']}" if item.get("line") else ""

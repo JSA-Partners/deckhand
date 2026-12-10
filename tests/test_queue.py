@@ -78,10 +78,13 @@ def alpha(planning: bool = False) -> FakeStore:
     return store
 
 
-def waiting(store: FakeStore, me: str = ME, sessions: tuple = (), note: str = "", second: bool = False):
+def waiting(
+    store: FakeStore, me: str = ME, sessions: tuple = (), note: str = "", second: bool = False, now: float | None = None
+):
     feature = features.open_feature(store, "ACME")
     policy = Policy("widgets", second_signoff=second)
-    return queue.items(store, "ACME", feature, me, Fleet(list(sessions), note), lambda story: policy)
+    read, when = Fleet(list(sessions), note), datetime.fromtimestamp(now, UTC) if now is not None else None
+    return queue.items(store, "ACME", feature, me, read, lambda story: policy, now=when)
 
 
 def kinds(items: list[queue.Item]) -> list[tuple[str, int, str]]:
@@ -725,16 +728,42 @@ def put_off_at(session: str, at: str) -> None:
         rows.put(f"{fleet.LATER}{session}", {"at": at})
 
 
+LATER_AT = 1795000150.0
+
+
+def prompts(found: list[queue.Item]) -> list[queue.Item]:
+    return [i for i in found if i.kind == "prompt"]
+
+
+def blocked_hand(since: float = 1795000100.0) -> Session:
+    blocked = hand("ACME-1", "blocked", "waiting", fleet.PERMISSION, iso(1795000000000))
+    return replace(blocked, since=iso(int(since * 1000)))
+
+
 def test_a_prompt_answered_later_is_put_off_until_its_hand_waits_again():
     store = alpha()
-    blocked = replace(
-        hand("ACME-1", "blocked", "waiting", fleet.PERMISSION, iso(1795000000000)), since=iso(1795000100000)
-    )
-    put_off_at("id-ACME-1", iso(1795000150000))
-    [item] = [i for i in waiting(store, sessions=(blocked,)) if i.kind == "prompt"]
+    put_off_at("id-ACME-1", iso(int(LATER_AT * 1000)))
+    [item] = prompts(waiting(store, sessions=(blocked_hand(),), now=LATER_AT + 60))
     assert item.put_off is True
-    [again] = [i for i in waiting(store, sessions=(replace(blocked, since=iso(1795000200000)),)) if i.kind == "prompt"]
+    [again] = prompts(waiting(store, sessions=(blocked_hand(LATER_AT + 30),), now=LATER_AT + 60))
     assert again.put_off is False
+
+
+def test_a_prompt_answered_later_is_asked_again_once_its_time_runs_out():
+    store = alpha()
+    put_off_at("id-ACME-1", iso(int(LATER_AT * 1000)))
+    [item] = prompts(waiting(store, sessions=(blocked_hand(),), now=LATER_AT + fleet.LATER_FOR + 1))
+    assert item.put_off is False
+
+
+def test_a_new_permission_gap_under_the_same_wait_asks_again():
+    store = alpha()
+    store.put_record("s1", gaps.record("s1", "PermissionRequest", "Bash", "npm test", "not allowed"))
+    [gap] = [r for r in store.records("s1") if r.kind == gaps.KIND]
+    asked = datetime.fromisoformat(gap.at).timestamp()
+    put_off_at("id-ACME-1", iso(int((asked - 30) * 1000)))
+    [item] = prompts(waiting(store, sessions=(blocked_hand(asked - 60),), now=asked + 60))
+    assert item.put_off is False
 
 
 def test_a_spike_prompt_answered_later_is_put_off(state: Path):
@@ -743,8 +772,22 @@ def test_a_spike_prompt_answered_later_is_put_off(state: Path):
         "id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "waiting", fleet.PERMISSION
     )
     put_off_at("id-s", iso(1795000050000))
-    [item] = [i for i in waiting(store, me=OTHER, sessions=(blocked,)) if i.kind == "prompt"]
+    [item] = prompts(waiting(store, me=OTHER, sessions=(blocked,), now=1795000060.0))
     assert item.put_off is True
+    [late] = prompts(waiting(store, me=OTHER, sessions=(blocked,), now=1795000050.0 + fleet.LATER_FOR + 1))
+    assert late.put_off is False
+
+
+def test_a_new_spike_gap_under_the_same_wait_asks_again(state: Path):
+    store, project, key = spiked(state)
+    blocked = Session(
+        "id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "waiting", fleet.PERMISSION
+    )
+    put_off_at("id-s", iso(1795000050000))
+    with LocalState(default_path()) as rows:
+        rows.put(f"spike-gap:{key}", [{"event": "PermissionRequest", "at": iso(1795000055000)}])
+    [item] = prompts(waiting(store, me=OTHER, sessions=(blocked,), now=1795000060.0))
+    assert item.put_off is False
 
 
 def test_a_broken_clone_is_one_item_for_the_clones_its_stories_use(tmp_path: Path):

@@ -7,7 +7,7 @@ import sys
 import time
 from collections.abc import Callable
 
-from deckhand import answers, board, brief, config, fleet, frame, git, launch, signoff, standing, status, watch
+from deckhand import answers, board, brief, config, fleet, frame, git, launch, queue, signoff, standing, status, watch
 from deckhand.step import Refusal, register
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState, alive
@@ -135,7 +135,9 @@ def _facts(shown: dict | None, running: bool, now: float) -> dict:
     facts["end"] = brief.closing(shown, now)
     top = standing.asked(items)
     facts["top"] = {"key": top["key"], "lines": top["lines"], "next": top["next"]} if top else None
-    facts["put_off"] = [command for item in items if item.get("put_off") is True for command in item["next"]]
+    # A prompt answered Later waits on its hand, not on the person's words.
+    worded = [item for item in items if item.get("put_off") is True and item.get("kind") != queue.PROMPT]
+    facts["put_off"] = [command for item in worded for command in item["next"]]
     facts["cycle"] = shown.get("cycle", [])
     return facts
 

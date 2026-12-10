@@ -20,6 +20,7 @@ LIVE = (WORKING, "blocked")
 FAILED = ("failed", "stopped")
 PERMISSION = "permission prompt"
 LATER = "later:"
+LATER_FOR = 30 * 60.0
 LAUNCH_GRACE = 60.0
 PREFIXED = re.compile(rf"{config.OPERATOR.pattern}\.(?:{HAND}|{SPIKE}|{CAPTAIN})")
 
@@ -235,9 +236,11 @@ def slots_used(sessions: list[Session]) -> int:
     return sum(holds_slot(session) for session in held)
 
 
-# A prompt answered Later stays put off until its hand enters a new wait.
-def put_off(session: Session) -> bool:
+# A prompt answered Later leaves the top for a while, and comes back at once for a newer wait or gap.
+def put_off(session: Session, at: str, now: float | None = None) -> bool:
     with LocalState(default_path()) as rows:
-        held = rows.get(f"{LATER}{session.id}")
-    at, since = (held or {}).get("at"), session.since or session.started_at
-    return isinstance(at, str) and bool(since) and epoch(at) >= epoch(since)
+        held = (rows.get(f"{LATER}{session.id}") or {}).get("at")
+    if not isinstance(held, str) or not at:
+        return False
+    answered = epoch(held)
+    return answered >= epoch(at) and (time.time() if now is None else now) - answered < LATER_FOR
