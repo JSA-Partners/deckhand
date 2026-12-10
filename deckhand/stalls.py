@@ -122,4 +122,4 @@ def spike_pin(key: str, row: HandRow, asked: str, name: str) -> Pin:
     said = last_said(row.session or "")
     chat = [*([f"spike question: {asked}"] if asked else []), *([f"its last message: {said}"] if said else [])]
     version = spike_version(row)
-    return Pin(key, version, [], label=f"spike {key}", name=name, chat=chat)
+    return Pin(key, version, [], label=f"{name} spike", name=name, chat=chat)

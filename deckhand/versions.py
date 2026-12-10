@@ -104,6 +104,15 @@ def item_text(records: list[Record], item: str) -> ItemText:
     return ItemText(ask or item, name or item, why)
 
 
+# What the person approved of an item; its ask, name and why are wording, so rewording them voids nothing.
+def approved_items(records: list[Record]) -> object:
+    expected = expected_items(records)
+    if not isinstance(expected, list):
+        return expected
+    kept = ("item", "draft", "customer_data")
+    return [{k: e[k] for k in kept if k in e} if isinstance(e, dict) else e for e in expected]
+
+
 def item_version(item: str, draft: str) -> str:
     return content_hash(item + "\0" + draft)
 
@@ -156,7 +165,7 @@ def feature_version(store: Store, feature: Feature) -> str:
     for story in sorted(feature.live, key=lambda s: s["id"]):
         records = feature.records.get(story["id"], [])
         chart = mapped(records, "state-chart", story["id"])
-        items = [expected_items(records), after_merge(records), blockers(store, feature, story)]
+        items = [approved_items(records), after_merge(records), blockers(store, feature, story)]
         parts += [story["id"], story_version(story, records), json.dumps(items, sort_keys=True)]
         parts.append(chart.version if chart else "")
         model = models.held(records, story["id"])
@@ -213,7 +222,7 @@ def story_parts(store: Store, feature: Feature, story: dict, sections: list[str]
 
     records, id = feature.records.get(story["id"], []), story["id"]
     level, model = tier(records, id), models.held(records, id)
-    items = [json.dumps(found, sort_keys=True) for found in (expected_items(records), after_merge(records))]
+    items = [json.dumps(found, sort_keys=True) for found in (approved_items(records), after_merge(records))]
     hashed = [*sections, story_text_version(story), chart(records, id), model.version if model else "", *items]
     hashed.append(json.dumps(blockers(store, feature, story)))
     said = lean(records, id) if algorithm(records, id) else None

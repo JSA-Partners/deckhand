@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from deckhand import planning, spikes
+from deckhand import answers, planning, spikes
 from deckhand.records import content_hash
 from deckhand.step import Refusal
 from deckhand.store import Store
@@ -226,11 +226,12 @@ def keyed_gaps(store: Store, feature: Feature, stopped: set[str]) -> list[tuple[
                 key = fact["spike"]
                 if fact["verified_by"] is not None or key in answered:
                     continue
+                spike = spikes.called(answers.state_dir(), key)
                 if key in stopped:
-                    line = f"fact {n} rested on spike {key}, which stopped unanswered; verify it another way"
+                    line = f"fact {n} rested on {spike}, which stopped unanswered; verify it another way"
                     found.append(("", line))
                 else:
-                    found.append((key, f"fact {n} is unverified: spike {key} has no answer yet"))
+                    found.append((key, f"fact {n} is unverified: {spike} has no answer yet"))
     return found
 
 

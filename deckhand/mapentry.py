@@ -49,6 +49,7 @@ DECISION = {
 _DRAFTED = ("item", "draft", "ask", "name", "why")
 _CUSTOMER = ("item", "customer_data", "ask", "name")
 _LIMITS = {"ask": ASK, "name": NAME, "why": WHY}
+_WORDING = tuple(_LIMITS)
 _SHAPE = (
     "each decision item is an object with item, draft, ask, name and why,"
     " or with item, customer_data true, ask and name for anything about customer data"
@@ -75,21 +76,38 @@ def _check_item(where: str, decision: dict) -> None:
             if customer and name in _DRAFTED:
                 raise Refusal(f"{where} is about customer data, so it takes no {name}; {_SHAPE}")
             raise Refusal(f"{where} has an unknown field {name}; {_SHAPE}")
-    for name in fields:
+    for name in (f for f in fields if f not in _WORDING):
         if name not in decision:
             raise Refusal(f"{where} needs {name}; {_SHAPE}")
     if customer and decision["customer_data"] is not True:
         raise Refusal(f"{where} has a customer_data that is not true; {_SHAPE}")
-    for name in (f for f in fields if f != "customer_data"):
+    for name in (f for f in fields if f != "customer_data" and f in decision):
         text = decision[name]
         if not isinstance(text, str) or not text.strip():
             raise Refusal(f"{where} field {name} must be a non-empty string")
-    ask = decision["ask"]
+    ask = decision.get("ask", "?")
     if "\n" in ask.strip() or not ask.rstrip().endswith("?"):
         raise Refusal(f'{where} ask is one question ending in "?", on one line')
     for name, limit in _LIMITS.items():
         if name in decision and len(decision[name]) > limit:
             raise Refusal(f"{where} {name} is {len(decision[name])} characters; at most {limit}")
+
+
+# A map saved before items took their wording re-saves without it, so an item it already holds keeps what it has.
+def worded(index: int, decisions: list[dict], held: object) -> list[dict]:
+    saved = [e for e in held if isinstance(e, dict)] if isinstance(held, list) else []
+    found = []
+    for number, decision in enumerate(decisions):
+        same = (decision["item"], decision.get("draft"), decision.get("customer_data"))
+        match = next((e for e in saved if (e.get("item"), e.get("draft"), e.get("customer_data")) == same), None)
+        kept = {name: match[name] for name in _WORDING if match is not None and name in match}
+        whole = kept | decision
+        fields = _CUSTOMER if "customer_data" in whole else _DRAFTED
+        missing = next((name for name in fields if name not in whole), None)
+        if missing is not None and match is None:
+            raise Refusal(f"entry {index} item {number} needs {missing}; {_SHAPE}")
+        found.append(whole)
+    return found
 
 
 def _check_tier(index: int, entry: dict) -> None:

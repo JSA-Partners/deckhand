@@ -6,7 +6,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from deckhand import ops, planning, sections, spikes
+from deckhand import answers, ops, planning, sections, spikes
 from deckhand.features import Feature
 from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
@@ -153,6 +153,19 @@ def test_a_stopped_spike_asks_for_another_way():
     saved(store, feature, "Facts", spike_fact(key))
     assert sections.gaps(store, feature, {key}) == [
         f"fact 1 rested on spike {key}, which stopped unanswered; verify it another way"
+    ]
+
+
+def test_a_spike_fact_gap_names_a_named_spike():
+    store, feature = alpha()
+    key = spikes.key(PROJECT, QUESTION)
+    saved(store, feature, "Facts", spike_fact(key))
+    spikes.save_name(answers.state_dir(), key, "Queue order")
+    assert sections.keyed_gaps(store, feature, set()) == [
+        (key, "fact 1 is unverified: the Queue order spike has no answer yet")
+    ]
+    assert sections.gaps(store, feature, {key}) == [
+        "fact 1 rested on the Queue order spike, which stopped unanswered; verify it another way"
     ]
 
 

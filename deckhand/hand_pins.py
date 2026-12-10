@@ -21,7 +21,7 @@ def box_pin(store: Store, feature: features.Feature, key: str) -> Pin:
     state = answers.state_dir()
     asked = spikes.asked(state, key)
     name = spikes.name(state, key)
-    return Pin(key, f"{key}:{body['boxes']}", [], label=f"spike {key}", name=name, chat=[asked] if asked else [])
+    return Pin(key, f"{key}:{body['boxes']}", [], label=f"{name} spike", name=name, chat=[asked] if asked else [])
 
 
 def _gap_line(tool: object, command: object) -> str:

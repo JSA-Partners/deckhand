@@ -81,6 +81,12 @@ def name(state: Path, key: str) -> str:
         return UNNAMED
 
 
+# A spike asked before spikes took a name is named by its key wherever a line must say which one.
+def called(state: Path, key: str) -> str:
+    named = name(state, key)
+    return f"spike {key}" if named == UNNAMED else f"the {named} spike"
+
+
 def asked(state: Path, key: str) -> str:
     try:
         return question_path(state, key).read_text(encoding="utf-8").strip()

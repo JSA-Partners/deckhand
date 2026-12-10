@@ -1578,7 +1578,7 @@ def test_a_stalled_spike_is_asked_with_its_last_message(state: Path, capsys, mon
     asked = shown["tool_input"]["questions"][0]
     assert asked["question"] == "Restart the unnamed spike, which has written nothing since it started?"
     assert shown["chat"] == [
-        f"spike {key}",
+        "unnamed spike",
         "spike question: Does the queue keep order?",
         "its last message: Reading the CORS docs.",
     ]
@@ -1628,7 +1628,7 @@ def test_a_stalled_spike_with_no_question_or_transcript_has_no_blank_chat_line(
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "elsewhere"))
     capsys.readouterr()
     Decide(store).context(["stalled", key, *TEAM, "--json"])
-    assert json.loads(capsys.readouterr().out)["chat"] == [f"spike {key}"]
+    assert json.loads(capsys.readouterr().out)["chat"] == ["unnamed spike"]
 
 
 def test_decide_context_shows_the_persons_chat_words_on_the_change_option(state: Path, capsys, monkeypatch):

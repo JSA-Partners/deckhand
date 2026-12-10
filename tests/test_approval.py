@@ -149,4 +149,4 @@ def test_approval_chat_leaves_out_a_link_the_store_does_not_give():
     store = setup(unsaved=("Contract",))
     feature = load(store)
     feature.project.pop("url")
-    assert approval.chat(store, feature) == ["2 stories: 2 in widgets"]
+    assert approval.chat(store, feature) == ["2 stories in widgets"]

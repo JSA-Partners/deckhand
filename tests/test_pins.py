@@ -365,4 +365,4 @@ def test_the_approval_dialog_carries_the_summary_in_chat():
     assert feature is not None
     held = pins.pin(store, "ACME", feature, "feature-approval", ALPHA, [])
     assert held.chat == approval.chat(store, feature)
-    assert held.chat[0] == "2 stories: 2 in widgets"
+    assert held.chat[0] == "2 stories in widgets"

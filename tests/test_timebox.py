@@ -138,6 +138,9 @@ def test_a_stop_is_made_once_for_a_live_session():
     assert (stop.name, stop.short, stop.why, stop.say, stop.seqs) == ("spike-k1", "id-s", line, line, ())
     assert timebox.stops(rows, {"k1": dead}) == []
     assert timebox.stops({"k2": box()}, {"k1": live}) == []
+    spikes.save_name(answers.state_dir(), "k1", "Queue order")
+    [stop] = timebox.stops(rows, {"k1": live})
+    assert stop.say == "the Queue order spike was stopped at its box; a fact resting on it reads unverified"
 
 
 def test_box_and_stall_items_end_at_the_story_map_but_a_prompt_stays(tmp_path: Path):

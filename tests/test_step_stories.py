@@ -482,6 +482,46 @@ def test_a_discovered_story_must_cut_one(tmp_path: Path):
     assert store.writes == []
 
 
+OLD = {"item": "Keep orders in one table", "draft": "Yes"}
+
+
+def saved_before_asks(store: FakeStore, key: str) -> None:
+    [stub] = [r for r in store.records(story_id(key)) if r.kind == "stub"]
+    store.put_record(story_id(key), Record("stub", key, "1", versions.MAP_AUTHOR, stub.data | {"decisions": [OLD]}))
+
+
+def test_an_old_map_re_saves_with_only_a_cuts_change(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    saved_before_asks(store, "a")
+    approve(store, "a", "c")
+    run(store, tmp_path, [entry("a", decisions=[OLD]), entry("b", missed_by="rule", cuts="c")])
+    [stub] = [r for r in store.records(story_id("a")) if r.kind == "stub"]
+    assert stub.data["decisions"] == [OLD]
+
+
+def test_an_item_new_or_changed_since_the_last_save_still_needs_its_ask(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    saved_before_asks(store, "a")
+    store.writes.clear()
+    for bad in ({**OLD, "draft": "No"}, {**OLD, "item": "Keep refunds in one table"}):
+        with pytest.raises(Refusal, match="^entry 0 item 0 needs ask;"):
+            run(store, tmp_path, [entry("a", decisions=[bad])])
+        assert store.writes == []
+    with pytest.raises(Refusal, match="^entry 1 item 0 needs ask;"):
+        run(store, tmp_path, [entry("a", decisions=[OLD]), entry("b", decisions=[OLD])])
+    assert store.writes == []
+
+
+def test_a_re_save_keeps_the_ask_it_leaves_out(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a", decisions=[ITEM])])
+    store.writes.clear()
+    run(store, tmp_path, [entry("a", decisions=[{"item": ITEM["item"], "draft": ITEM["draft"]}])])
+    assert store.writes == []
+
+
 def test_the_cut_story_carries_the_miss(tmp_path: Path):
     store = setup()
     run(store, tmp_path, [entry("a"), entry("c")])

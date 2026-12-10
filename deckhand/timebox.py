@@ -81,7 +81,9 @@ def stops(rows: Mapping[str, dict], hands: Mapping[str, fleet.Session]) -> list[
         session = hands.get(key)
         if session is None or not fleet.alive(session):
             continue
-        line = f"spike {key} was stopped at its box; a fact resting on it reads unverified"
+        line = (
+            f"{spikes.called(answers.state_dir(), key)} was stopped at its box; a fact resting on it reads unverified"
+        )
         found.append(Stop(fleet.spike_name(key), session.id, line, say=line))
     return found
 

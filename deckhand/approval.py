@@ -35,8 +35,11 @@ def chat(store: Store, feature: Feature) -> list[str]:
             counts[repo] = counts.get(repo, 0) + 1
     total = len(feature.live)
     stories = f"{total} {'story' if total == 1 else 'stories'}"
-    where = ", ".join(f"{n} in {repo}" for repo, n in sorted(counts.items()))
-    lines = [*said.values(), f"{stories}: {where}" if where else stories]
+    if len(counts) == 1:
+        stories += f" in {next(iter(counts))}"
+    elif counts:
+        stories += ": " + ", ".join(f"{n} in {repo}" for repo, n in sorted(counts.items()))
+    lines = [*said.values(), stories]
     contract = planning.document(store, feature, "Contract")
     links = (("Plan", feature.project.get("url")), ("Contract", contract.get("url") if contract else None))
     return lines + [f"{label}: {url}" for label, url in links if url]

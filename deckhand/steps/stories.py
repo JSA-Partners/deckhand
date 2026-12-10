@@ -332,6 +332,9 @@ class Stories:
         existing = {s["id"] for s in feature.stories}
         _check_whole(feature, set(ids.values()))
         _check_drafted(feature, entries, ids)
+        for index, entry in enumerate(entries):
+            held = versions.expected_items(feature.records.get(ids[entry["key"]], []))
+            entry["decisions"] = mapentry.worded(index, entry.get("decisions", []), held)
         for entry in entries:
             id = ids[entry["key"]]
             if id not in existing:
