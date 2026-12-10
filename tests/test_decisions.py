@@ -164,6 +164,19 @@ def test_lean_is_a_choice_of_two_with_none_recommended():
     assert "(Recommended)" not in question.text
 
 
+def test_both_lean_options_say_what_they_do():
+    question = decisions.make_question("lean", pin())
+    assert all(description.strip() for description in question.descriptions)
+
+
+@pytest.mark.parametrize("options", [["Yes", "No"], ["Redis", "SQS", "Kafka"]])
+def test_every_option_of_a_hands_question_says_the_pick_goes_to_the_hand(options: list[str]):
+    asked = decisions.Pin("q1", "v1", ["s1"], key="ACME-1", name="Which queue", options=options)
+    question = decisions.make_question("question", asked)
+    assert len(question.descriptions) == len(options)
+    assert all("sent to the hand as its answer" in description for description in question.descriptions)
+
+
 @pytest.mark.parametrize("answer,recorded", [("Prove in Lean", tiers.LEAN_ANSWER), ("Not needed", "Not needed")])
 def test_not_needed_is_recorded_too(tmp_path: Path, answer: str, recorded: str):
     question, pending = ask(tmp_path, "lean")
@@ -436,7 +449,7 @@ def test_option_descriptions_say_what_a_choice_does_and_never_repeat_the_subject
         question = decisions.make_question(kind, replace(pin(), options=options or []))
         return [o["description"] for o in as_tool_input(question)["questions"][0]["options"]]
 
-    assert shown("question", ["Redis", "SQS"]) == ["", ""]
+    assert shown("question", ["Redis", "SQS"]) == ["sent to the hand as its answer"] * 2
     assert shown("finding") == ["the hand fixes the finding", "the finding stays unfixed"]
     for kind in dialogs.KINDS:
         if kind != "question":

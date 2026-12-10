@@ -101,6 +101,10 @@ BY_OPTION = {signoff.KIND: SIGN_OFF, deadline.KIND: CUT}
 
 DESCRIPTIONS = {
     ITEM: ["the draft is the answer", "type the answer in your own words"],
+    "lean": [
+        "the hand writes a Lean proof and a property test, and checks run the tier 4 tools",
+        "no Lean proof; the story keeps the checks of its tier",
+    ],
     "feature-approval": ["the feature moves to the build", "type what to change in your own words"],
     "finding": ["the hand fixes the finding", "the finding stays unfixed"],
     review.CAP_DECISION: [
@@ -119,13 +123,18 @@ DESCRIPTIONS = {
     ],
     asks.EDIT: ["you made the change", "the hand carries on without it"],
     stalls.STALLED: ["the hand is woken, or started again if it stopped", "the hand is stopped"],
-    queue.PROMPT: ["you answered its prompt; the hand is woken once it clears", signoff.AGAIN],
+    queue.PROMPT: [
+        "you answered its prompt; the hand is woken once it clears",
+        "put off until its hand waits on something new or you raise it",
+    ],
     crew.JOIN: crew.DESCRIPTIONS,
     clock.BUDGET: clock.DESCRIPTIONS,
     timebox.KIND: timebox.DESCRIPTIONS,
     close.KIND: close.DESCRIPTIONS,
     close.OFFER: close.OFFER_DESCRIPTIONS,
 }
+# A hand's question carries its own options, so each one gets the same description.
+EACH = {asks.ANSWER: "sent to the hand as its answer"}
 FEATURE_DESCRIPTIONS = {
     "finding": ["the captain fixes the finding", "the finding stays unfixed"],
     review.CAP_DECISION: [

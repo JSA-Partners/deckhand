@@ -120,7 +120,7 @@ def test_cap_pin_is_pinned_to_the_round_whatever_head_is_passed():
         assert (held.subject, held.version) == (latest.subject, review.cap_version(latest))
     assert held.chat == ["3 rounds left a P1 open; 1 P1 open at c3"]
     question = decisions.make_question(review.CAP_DECISION, held)
-    assert question.text == "Three review rounds left a P1 open on ACME-1: go on to sign-off?"
+    assert question.text == "3 review rounds left a P1 open on ACME-1: go on to sign-off?"
 
 
 def test_cap_pin_refuses_off_the_cap_and_after_proceed():
@@ -154,7 +154,7 @@ def test_finding_pin_shows_what_the_finding_touches_and_the_proposal():
         "A hole.",
         "a.py:1",
         "touches: Contract: ships the same day",
-        "the hand proposes to accept it: the spec allows it",
+        "the hand proposes to fix it: the spec allows it",
     ]
     question = decisions.make_question(review.DECISION, held)
     assert question.text == "Fix a hole in a.py:1?"
@@ -194,6 +194,21 @@ def test_feature_cap_pin_holds_every_live_story_and_takes_only_the_project():
         pins.pin(store, "ACME", feature, review.CAP_DECISION, "ACME-1", [], stage="feature")
 
 
+def test_a_feature_finding_names_the_feature_and_its_plan_section():
+    store, _ = asked()
+    feature = features.open_feature(store, "ACME")
+    project = feature.project["id"]
+    found = review.parse_findings(json.dumps([P2 | {"path": "Contract", "evidence": "Contract"}]))
+    round = review.round_record(project, "feature", review.RoundPlan(1, False, ""), "hash1", found)
+    for story in feature.live:
+        store.put_record(story["id"], round)
+    [finding] = round.data["findings"]
+    feature = features.open_feature(store, "ACME")
+    held = pins.pin(store, "ACME", feature, review.DECISION, project, [], finding=finding["id"])
+    assert held.chat[:2] == ["A hole.", "the Contract section of the plan for Alpha, line 1"]
+    assert decisions.make_question(review.DECISION, held).text == "Fix a hole in the Contract section?"
+
+
 def test_finding_pin_takes_the_project_for_a_feature_finding():
     store, _ = asked()
     feature = features.open_feature(store, "ACME")
@@ -221,7 +236,7 @@ def test_a_feature_finding_proposal_is_the_captains():
         store.put_record(story["id"], asks.proposal_record(finding["id"], round.version, "noise"))
     feature = features.open_feature(store, "ACME")
     held = pins.pin(store, "ACME", feature, review.DECISION, project, [], finding=finding["id"])
-    assert held.chat[-1] == "the captain proposes to decline it: noise"
+    assert held.chat[-1] == "the captain proposes to leave it: noise"
     assert (held.recommended, held.reason) == (dialogs.LEAVE, "noise")
     assert decisions.make_question(review.DECISION, held).options == ["Leave it (Recommended)", "Fix it"]
 

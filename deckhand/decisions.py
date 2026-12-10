@@ -86,6 +86,8 @@ def make_question(kind: str, pin: Pin) -> Question:
     options = (pin.options or dialogs.OPTIONS.get(kind, [])) if kind in dialogs.PIN_OPTIONS else dialogs.OPTIONS[kind]
     featured = dialogs.FEATURE_DESCRIPTIONS.get(kind) if pin.stage == "feature" else None
     held = featured or dialogs.DESCRIPTIONS.get(kind)
+    if kind in dialogs.EACH:
+        held = [dialogs.EACH[kind]] * len(options)
     if kind == dialogs.ITEM and options == dialogs.CUSTOMER_OPTIONS:
         held = dialogs.CUSTOMER_DESCRIPTIONS
     by_option = dialogs.BY_OPTION.get(kind)

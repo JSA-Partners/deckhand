@@ -291,7 +291,7 @@ def queued(kind: str, line: str, next: list[str], state: str = queue.ASKS, ref: 
 
 ASKS = {
     "finding": (review.DECISION, "P1 security api.py:3 leaks a key", ["decide context finding ACME-15 --finding f1"]),
-    "review-cap": (review.DECISION, "three plan review rounds left a P1 open", ["decide context review-cap ACME-15"]),
+    "review-cap": (review.DECISION, "3 plan review rounds left a P1 open", ["decide context review-cap ACME-15"]),
     "sign-off": (signoff.KIND, "ready to sign off at c2", ["/deckhand:signoff ACME-15"]),
     "second-sign-off": (signoff.SECOND, "a second sign-off is due", ["decide context second-sign-off ACME-15"]),
     "question": (asks.ANSWER, "Which queue?", ["decide context question q1 --story ACME-15"]),

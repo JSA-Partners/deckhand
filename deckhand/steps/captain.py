@@ -24,9 +24,9 @@ PUT_OFF = "put off until the person gives words for it:"
 OUTDATED = f"the captain's settings are out of date; {brief.SETUP}, then restart the captain"
 
 
-def say_again(found: answers.Answer | None) -> None:
+def say_again(found: answers.Answer | None, rule: str = signoff.AGAIN) -> None:
     if found is not None and found.answer == signoff.LATER:
-        print(f"{SAY} {signoff.AGAIN}")
+        print(f"{SAY} {rule}")
 
 
 def _parse(args: list[str]) -> dict:

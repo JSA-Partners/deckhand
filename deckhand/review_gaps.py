@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 
 from deckhand.records import Record, content_hash
 from deckhand.review import (
+    CAP,
     accepted,
     at_cap,
     cap_answers,
@@ -193,7 +194,7 @@ def _p1_gap(found: Outcome, item: OpenP1, ref: str) -> Gap:
     if item.proposed:
         hand = f"{person}; it waits for the person: decide context finding {ref} --finding {id}"
     elif found.capped:
-        hand = f"{person}; three rounds left a P1 open: decide context review-cap {ref} --stage feature"
+        hand = f"{person}; {CAP} rounds left a P1 open: decide context review-cap {ref} --stage feature"
     elif item.settled:
         hand = f"{person}; fix it and review again"
     else:

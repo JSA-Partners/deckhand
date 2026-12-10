@@ -121,7 +121,7 @@ def proposed(records: list[Record], finding: str) -> Record | None:
 
 
 def proposal_line(proposal: Record, feature: bool = False) -> str:
-    verb = "accept" if proposed_answer(proposal) == review.ACCEPT else "decline"
+    verb = "fix" if proposed_answer(proposal) == review.ACCEPT else "leave"
     who = "the captain" if feature else "the hand"
     return f"{who} proposes to {verb} it: {proposal.data.get('reason', '')}"
 

@@ -463,7 +463,7 @@ def test_review_cap_context_takes_the_feature_stage(state: Path, capsys: pytest.
     Decide(store).context(["review-cap", P1, "--stage", "feature", *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
-    assert asked["question"] == "Three review rounds left a P1 open on Alpha: go on to approval?"
+    assert asked["question"] == "3 review rounds left a P1 open on Alpha: go on to approval?"
     assert shown["chat"][-1].startswith("3 rounds left a P1 open; 1 P1 open at ")
     assert [o["label"] for o in asked["options"]] == [review.PROCEED, review.REWORK]
     record_answer(state, asked, review.REWORK)
@@ -661,19 +661,26 @@ def test_done_on_a_hands_prompt_reaches_the_engine_when_the_store_cannot_open(st
     assert capsys.readouterr().out.splitlines()[-1] == UNTIMED
 
 
-def test_later_on_a_hands_prompt_records_nothing(state: Path, capsys):
+def test_later_on_a_hands_prompt_puts_it_off_and_wakes_nothing(state: Path, capsys):
     prompting_spike()
     shown = ask_prompt(capsys)
-    record_answer(state, shown["tool_input"]["questions"][0], "Later")
+    asked = shown["tool_input"]["questions"][0]
+    record_answer(state, asked, "Later")
     Decide(FakeStore()).apply([shown["nonce"]])
+    found = answers.find(shown["nonce"], asked["question"], state)
+    assert found is not None
     with LocalState(default_path()) as rows:
         assert rows.keyed(wakes.PROMPTED) == {}
+        assert rows.keyed(fleet.LATER) == {"later:1c8696c0": {"at": iso(int(found.at * 1000))}}
     assert not decisions.pending_path(shown["nonce"], state).exists()
-    assert f"say once: {signoff.AGAIN}" in capsys.readouterr().out.splitlines()
+    later = dialogs.DESCRIPTIONS[queue.PROMPT][-1]
+    assert f"say once: {later}" in capsys.readouterr().out.splitlines()
 
 
+# A prompt put off has its own rule: it waits on its hand, not on the person's next message.
 def test_every_later_says_the_one_rule_the_captain_keeps():
-    held = [(dialogs.OPTIONS[k], dialogs.DESCRIPTIONS[k]) for k in dialogs.OPTIONS if k in dialogs.DESCRIPTIONS]
+    kinds = [k for k in dialogs.OPTIONS if k in dialogs.DESCRIPTIONS and k != queue.PROMPT]
+    held = [(dialogs.OPTIONS[k], dialogs.DESCRIPTIONS[k]) for k in kinds]
     shown = [dict(zip(o, d, strict=True))[signoff.LATER] for o, d in held if signoff.LATER in o]
     shown.append(dict(zip(dialogs.CUSTOMER_OPTIONS, dialogs.CUSTOMER_DESCRIPTIONS, strict=True))[signoff.LATER])
     assert shown and set(shown) == {signoff.AGAIN}
@@ -1255,7 +1262,7 @@ def test_a_proposed_decline_is_asked_with_leave_it_recommended(state: Path, caps
         ("Leave it (Recommended)", "out of scope"),
         ("Fix it", "the hand fixes the finding"),
     ]
-    assert shown["chat"] == ["ACME-1 One", "A hole.", "a.py:1", "the hand proposes to decline it: out of scope"]
+    assert shown["chat"] == ["ACME-1 One", "A hole.", "a.py:1", "the hand proposes to leave it: out of scope"]
     record_answer(state, asked, "Leave it")
     Decide(store).apply([shown["nonce"], *TEAM])
     assert review.decided(store.records("s1")) == {finding: review.DECLINE}

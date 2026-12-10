@@ -16,6 +16,7 @@ from deckhand import (
     crew,
     deadline,
     decisions,
+    dialogs,
     features,
     fleet,
     gaps,
@@ -375,12 +376,15 @@ def _spike_stall(pending: decisions.Pending, state: Path) -> Answer:
 # The engine posts the hand its nudge from this row once the prompt clears, since an interrupted turn runs no Stop hook.
 def _prompted(pending: decisions.Pending, state: Path) -> Answer:
     found = decisions.check(pending, state)
-    if found.answer == signoff.DONE:
+    at = iso(int(found.at * 1000))
+    held = {signoff.DONE: (f"{wakes.PROMPTED}{pending.subject}", {"short": pending.version, "at": at})}
+    held[signoff.LATER] = (f"{fleet.LATER}{pending.version}", {"at": at})
+    if found.answer in held:
         with LocalState(default_path()) as rows:
-            rows.put(f"{wakes.PROMPTED}{pending.subject}", {"short": pending.version, "at": iso(int(found.at * 1000))})
+            rows.put(*held[found.answer])
     decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
     print(f"done: answered {found.answer} for {pending.label}")
-    say_again(found)
+    say_again(found, dialogs.DESCRIPTIONS[queue.PROMPT][-1])
     return found
 
 

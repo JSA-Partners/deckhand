@@ -11,6 +11,7 @@ from deckhand import (
     dialogs,
     features,
     hand_pins,
+    planning,
     proof,
     queue,
     reminder,
@@ -59,9 +60,14 @@ def _story_pin(story: dict, subject: str, version: str, **found: Any) -> Pin:
     return Pin(subject, version, [story["id"]], label=label, story_labels=[label], key=story["identifier"], **found)
 
 
-def _finding_fields(records: list[Record], item: dict, finding: str) -> dict:
-    place = wording.where(item)
-    chat = [str(item.get("summary", "")), place]
+# A feature finding sits in a section of the feature's plan, which a bare "Contract:1" reads as a file.
+def _finding_fields(records: list[Record], item: dict, finding: str, feature: str = "") -> dict:
+    place, shown = wording.where(item), wording.where(item)
+    if feature and item.get("path") in planning.SECTIONS:
+        place = f"the {item['path']} section"
+        line = f", line {item['line']}" if item.get("line") else ""
+        shown = f"{place} of the plan for {feature}{line}"
+    chat = [str(item.get("summary", "")), shown]
     if item.get("changes_delivery"):
         chat.append(review_gaps.delivery_line(item))
     proposal = asks.proposed(records, finding)
@@ -81,17 +87,18 @@ def _finding_pin(store: Store, feature: features.Feature, ref: str, finding: str
         found = review.locate(records, finding)
         if found is None or not found[0].subject.startswith(f"{project}:feature:"):
             raise Refusal(f"{finding} is not a finding of the feature review of {features.describe(feature.project)}")
-        return _feature_pin(feature, finding, found[0].version, **_finding_fields(records, found[1], finding))
+        fields = _finding_fields(records, found[1], finding, feature.project["name"])
+        return _feature_pin(feature, finding, found[0].version, **fields)
     story = features.story(store, feature, ref)
     records = feature.records.get(story["id"], [])
     found = review.locate(records, finding)
     if found is None:
         raise Refusal(f"{finding} is not a finding of any review round on {story['identifier']}")
     round, item = found
-    fields = _finding_fields(records, item, finding)
     if round.subject.startswith(f"{project}:feature:"):
+        fields = _finding_fields(records, item, finding, feature.project["name"])
         return _feature_pin(feature, finding, round.version, **fields)
-    return _story_pin(story, finding, round.version, **fields)
+    return _story_pin(story, finding, round.version, **_finding_fields(records, item, finding))
 
 
 def _capped(records: list[Record], prefix: str, what: str) -> tuple[str, str, str]:

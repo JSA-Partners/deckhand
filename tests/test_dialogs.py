@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import deadline, dialogs, signoff
+from deckhand import close, deadline, dialogs, signoff
 
 
 def test_every_shown_label_is_an_option_of_its_kind():
@@ -46,3 +46,10 @@ def test_an_own_words_or_positive_kind_is_a_kind():
 
 def test_no_retired_kind_remains():
     assert {"quiz", "sitting", "tier", "state-chart", "contract", "invariants"}.isdisjoint(dialogs.KINDS)
+
+
+def test_make_a_story_on_a_check_offer_names_the_parked_feature_in_one_clause():
+    made = dict(zip(dialogs.OPTIONS[close.OFFER], dialogs.DESCRIPTIONS[close.OFFER], strict=True))
+    said = made[dialogs.MAKE_STORY]
+    assert said.startswith("opens a parked feature that builds the check")
+    assert "else" not in said and ";" not in said

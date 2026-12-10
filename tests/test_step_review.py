@@ -638,7 +638,7 @@ def test_the_feature_cap_is_the_persons_to_decide(tmp_path: Path, capsys: pytest
     capsys.readouterr()
     step.context([*TEAM])
     out = capsys.readouterr().out
-    assert "stop, cap: three rounds left a P1 open; the person decides whether to proceed or rework" in out
+    assert "stop, cap: 3 rounds left a P1 open; the person decides whether to proceed or rework" in out
 
 
 def test_feature_review_is_mandatory_until_a_round_runs(tmp_path: Path):

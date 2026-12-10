@@ -99,7 +99,8 @@ def _approval(pin: Pin) -> str:
 
 def _cap(pin: Pin) -> str:
     stage = "feature" if pin.stage == "feature" else review.cap_prefix(pin.subject).rpartition(":")[2]
-    return _fits(f"Three review rounds left a P1 open on {{}}: go on to {CAP_NEXT.get(stage, 'the build')}?", pin.key)
+    rounds = f"{review.CAP} review rounds left a P1 open on {{}}"
+    return _fits(f"{rounds}: go on to {CAP_NEXT.get(stage, 'the build')}?", pin.key)
 
 
 def _hand(pin: Pin) -> str:

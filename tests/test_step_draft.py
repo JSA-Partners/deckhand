@@ -103,6 +103,14 @@ def test_take_refuses_without_a_draft():
     assert store.writes == written
 
 
+def test_take_without_a_draft_names_why_none_was_drafted():
+    store = setup(unsaved=("Contract",))
+    written = list(store.writes)
+    with pytest.raises(Refusal, match="ACME-1 has no draft to take: the Contract of .* is not saved"):
+        Draft(store, me=lambda: "viewer-1").apply(["ACME-1", "take", *TEAM])
+    assert store.writes == written
+
+
 def test_drop_keeps_the_map_description_and_clears_the_gap(tmp_path: Path):
     store = setup()
     step = Draft(store, me=lambda: "viewer-1")

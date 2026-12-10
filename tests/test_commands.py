@@ -63,15 +63,14 @@ def test_the_scrubbed_environment_holds_no_secret(held: dict[str, str]):
 def test_the_tail_keeps_the_last_lines_and_redacts_tokens(tmp_path: Path):
     out = run(Command("checks", "seq 30; echo token ghp_abc123secret >&2; exit 1", tmp_path, scrubbed=False))
     lines = out.tail.splitlines()
-    assert not out.passed and len(lines) == 20
+    assert not out.passed and len(lines) == commands.TAIL_LINES + 1
     assert lines[-1] == "token [redacted]" and "ghp_" not in out.tail
 
 
 def test_each_tail_line_is_capped_in_length(tmp_path: Path):
     out = run(Command("checks", "head -c 5000 /dev/zero | tr '\\0' x; echo; echo short; exit 1", tmp_path))
     lines = out.tail.splitlines()
-    assert lines == ["x" * commands.LINE, "short"]
-    assert len(out.tail) <= commands.TAIL_LINES * (commands.LINE + 1)
+    assert lines == ["x" * commands.LINE + commands.CUT.format(commands.LINE), "short"]
 
 
 def test_commands_run_on_the_trusted_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -116,3 +115,17 @@ def test_an_interrupt_after_the_command_exited_reaches_the_caller(tmp_path: Path
     monkeypatch.setattr(subprocess.Popen, "communicate", exited_then_interrupted)
     with pytest.raises(KeyboardInterrupt):
         run(Command("checks", "exit 0", tmp_path, scrubbed=False))
+
+
+def test_output_cut_short_says_how_much_was_left_out(tmp_path: Path):
+    script = "for n in $(seq 1 25); do echo line$n; done; printf '%0500d\\n' 0"
+    out = run(Command("checks", script, tmp_path, scrubbed=False))
+    lines = out.tail.splitlines()
+    assert lines[0] == "(6 earlier lines not shown)"
+    assert lines[1] == "line7"
+    assert lines[-1] == "0" * commands.LINE + " (line cut at 400 characters)"
+
+
+def test_output_that_fits_is_shown_whole(tmp_path: Path):
+    out = run(Command("checks", "echo one; echo two", tmp_path, scrubbed=False))
+    assert out.tail.splitlines() == ["one", "two"]

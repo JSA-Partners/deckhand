@@ -39,7 +39,8 @@ from deckhand.records import HAND, Record, content_hash, iso
 from deckhand.status import item_key
 from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
-from deckhand.store.state import HandRow
+from deckhand.store.local import default_path
+from deckhand.store.state import HandRow, LocalState
 from deckhand.summary import ChangeSummary, ToCheck
 from tests.test_chores import opened_next, released
 from tests.test_clock import budgeted
@@ -636,7 +637,7 @@ def test_branch_cap_waits_for_the_person_until_proceed_whatever_the_checked_head
     store.put_record("s1", Record("checks", "s1", "h4", "agent:checks", {"head": "h4", "passed": True}))
     [item] = waiting(store)
     assert (item.kind, item.rank, item.at) == ("finding", 1, latest.at)
-    assert item.lines[1:] == ["three branch review rounds left a P1 open"]
+    assert item.lines[1:] == ["3 branch review rounds left a P1 open"]
     assert item.next == ["decide context review-cap ACME-1 --stage branch"]
     proceed(store, "branch", latest)
     assert waiting(store) == []
@@ -674,7 +675,7 @@ def test_finding_that_changes_delivery_waits_for_the_hands_proposal():
     assert item.lines[1:] == [
         f"P2 correctness plan.md:3 {finding['summary']}",
         "touches: Contract: ships the same day",
-        "the hand proposes to accept it: the spec allows it",
+        "the hand proposes to fix it: the spec allows it",
     ]
 
 
@@ -687,7 +688,7 @@ def test_a_delivery_finding_without_touches_says_it_changes_the_delivery():
     [item] = waiting(store)
     assert item.lines[2:] == [
         "it changes what the story delivers",
-        "the hand proposes to accept it: in scope after all",
+        "the hand proposes to fix it: in scope after all",
     ]
 
 
@@ -697,7 +698,7 @@ def test_a_decline_proposal_on_a_plain_finding_claims_no_scope_change():
     [finding] = latest.data["findings"]
     store.put_record("s1", asks.proposal_record(finding["id"], latest.version, "noise"))
     [item] = waiting(store)
-    assert item.lines[2:] == ["the hand proposes to decline it: noise"]
+    assert item.lines[2:] == ["the hand proposes to leave it: noise"]
 
 
 def test_prompt_shows_the_latest_gap():
@@ -717,6 +718,33 @@ def test_spike_hand_on_a_prompt_is_shown(state: Path):
     )
     found = [i for i in waiting(store, me=OTHER, sessions=(blocked,)) if i.kind == "prompt"]
     assert [(i.rank, i.ref, i.next) for i in found] == [(2, key, ["decide context prompt id-s"])]
+
+
+def put_off_at(session: str, at: str) -> None:
+    with LocalState(default_path()) as rows:
+        rows.put(f"{fleet.LATER}{session}", {"at": at})
+
+
+def test_a_prompt_answered_later_is_put_off_until_its_hand_waits_again():
+    store = alpha()
+    blocked = replace(
+        hand("ACME-1", "blocked", "waiting", fleet.PERMISSION, iso(1795000000000)), since=iso(1795000100000)
+    )
+    put_off_at("id-ACME-1", iso(1795000150000))
+    [item] = [i for i in waiting(store, sessions=(blocked,)) if i.kind == "prompt"]
+    assert item.put_off is True
+    [again] = [i for i in waiting(store, sessions=(replace(blocked, since=iso(1795000200000)),)) if i.kind == "prompt"]
+    assert again.put_off is False
+
+
+def test_a_spike_prompt_answered_later_is_put_off(state: Path):
+    store, project, key = spiked(state)
+    blocked = Session(
+        "id-s", fleet.spike_name(key), "sid", "/w", iso(1795000000000), "blocked", "waiting", fleet.PERMISSION
+    )
+    put_off_at("id-s", iso(1795000050000))
+    [item] = [i for i in waiting(store, me=OTHER, sessions=(blocked,)) if i.kind == "prompt"]
+    assert item.put_off is True
 
 
 def test_a_broken_clone_is_one_item_for_the_clones_its_stories_use(tmp_path: Path):
@@ -857,7 +885,7 @@ def test_three_capped_feature_rounds_make_a_cap_item():
     capped_rounds(store)
     project = features.open_feature(store, "ACME").project["id"]
     [item] = [i for i in waiting(store) if i.kind == review.DECISION]
-    assert (item.rank, item.ref, item.lines) == (1, "Alpha", ["three feature review rounds left a P1 open"])
+    assert (item.rank, item.ref, item.lines) == (1, "Alpha", ["3 feature review rounds left a P1 open"])
     assert item.next == [f"decide context review-cap {project} --stage feature"]
 
 

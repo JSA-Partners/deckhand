@@ -454,7 +454,7 @@ def test_branch_cap_proceed_clears_the_branch_review(
     step = Decide(store, runner=Shell(), repo=repo)
     assert re.search("branch review has not stopped clean", gap_text(store))
     question = answer(state, step, capsys, ["review-cap", "ACME-1", "--stage", "branch"], "Proceed")
-    assert question["question"] == "Three review rounds left a P1 open on ACME-1: go on to sign-off?"
+    assert question["question"] == "3 review rounds left a P1 open on ACME-1: go on to sign-off?"
     assert [r.subject for r in store.records("s1") if r.kind == review.CAP_DECISION] == ["s1:branch:3"]
     sign(store, repo, state, capsys)
     assert signoff.current(store.records("s1"), "s1", "c2")

@@ -194,7 +194,7 @@ def _cap(story: dict, records: list[Record], stage: str) -> list[Item]:
     latest = capped(records, f"{story['id']}:{stage}")
     if latest is None:
         return []
-    lines = [f"three {stage} review rounds left a P1 open"]
+    lines = [f"{review.CAP} {stage} review rounds left a P1 open"]
     next = [f"decide context review-cap {story['identifier']} --stage {stage}"]
     return [story_item(review.DECISION, 1, story, latest.at, lines, next)]
 
@@ -239,7 +239,8 @@ def _prompt(story: dict, records: list[Record], session: fleet.Session | None, r
     seen = [at for at in (gap.at if gap is not None else "", session.since) if at]
     at = max(seen, key=epoch, default=session.started_at)
     lines.append(f"claude attach {session.id}")
-    return [story_item(PROMPT, rank, story, at, lines, [f"decide context {PROMPT} {session.id}"])]
+    item = story_item(PROMPT, rank, story, at, lines, [f"decide context {PROMPT} {session.id}"])
+    return [replace(item, put_off=fleet.put_off(session))]
 
 
 def approved_of(store: Store, feature: Feature, story: dict) -> Approved:

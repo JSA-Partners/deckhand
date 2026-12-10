@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime
 
 from deckhand import (
@@ -78,7 +79,8 @@ def spike_prompts(feature: Feature, read: fleet.Fleet, gaps: Mapping[str, list[d
             lines = [f"{title} waits on {wait}", f"claude attach {session.id}"]
             ask = [f"decide context {queue.PROMPT} {session.id}"]
             at = session.since or session.started_at
-            found.append(queue.Item(queue.PROMPT, queue.SPIKE_RANK, key, title, at, 0, lines, ask))
+            item = queue.Item(queue.PROMPT, queue.SPIKE_RANK, key, title, at, 0, lines, ask)
+            found.append(replace(item, put_off=fleet.put_off(session)))
     return found
 
 
@@ -134,7 +136,7 @@ def _cap(feature: Feature) -> list[queue.Item]:
     latest = queue.capped(_feature_records(feature), f"{project}:feature")
     if latest is None:
         return []
-    lines = ["three feature review rounds left a P1 open"]
+    lines = [f"{review.CAP} feature review rounds left a P1 open"]
     next = [f"decide context review-cap {project} --stage feature"]
     return [queue.Item(review.DECISION, 1, name, name, latest.at, 0, lines, next)]
 

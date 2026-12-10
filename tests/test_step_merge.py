@@ -223,7 +223,7 @@ def test_proceed_does_not_cover_later_commits(
         branch_round(store, raw(severity="P1"), n=n, head="c1")
     cap = ["review-cap", "ACME-1", "--stage", "branch"]
     question = answer(state, Decide(store, runner=Shell(head="c1"), repo=repo), capsys, cap, "Proceed")
-    assert question["question"] == "Three review rounds left a P1 open on ACME-1: go on to sign-off?"
+    assert question["question"] == "3 review rounds left a P1 open on ACME-1: go on to sign-off?"
     assert "the branch review has not reviewed the signed head c2" in gap_text(store)
     with pytest.raises(Refusal, match="no current sign-off"):
         merge(store, repo, Gh())

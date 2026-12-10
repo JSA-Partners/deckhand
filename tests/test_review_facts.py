@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import review_facts
+from deckhand import review, review_facts
 
 ITEM = {"id": "f1", "severity": "P3", "lens": "style", "path": "a.py", "line": 1, "summary": "A typo."}
 
@@ -24,3 +24,7 @@ def test_a_due_round_prints_the_settle_shape_and_a_stop_does_not():
     stopped = review_facts.lines(facts(stop="settled"))
     assert stopped[0] == f"review ACME-1 branch: stop, settled: {review_facts.STOPS['settled']}"
     assert not any("confidence adds" in line for line in stopped)
+
+
+def test_the_cap_stop_counts_the_rounds_from_the_cap():
+    assert review_facts.STOPS["cap"].startswith(f"{review.CAP} rounds left a P1 open")

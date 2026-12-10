@@ -15,7 +15,7 @@ POLL = 1.0
 
 
 Rings = tuple[tuple[str, str], ...]
-Facts = tuple[str | None, dict | None, float | None, bool, Rings, Rings, Rings]
+Facts = tuple[str | None, dict | None, float | None, bool, Rings, Rings, Rings, bool]
 
 
 def _ring(item: dict, stuck: str) -> tuple[str, str]:
@@ -48,8 +48,17 @@ def _drafts(read: dict) -> Rings:
 
 
 # The top rings again when its lines change, so a planning item whose draft lands wakes an unheld captain.
-def _state(item: dict | None) -> str:
-    return json.dumps([item["key"], item.get("lines", [])]) if item is not None else ""
+# The captain's own planning also rings when a hand stops, since what it waited on may now be its work.
+def _state(item: dict | None, read: dict) -> str:
+    if item is None:
+        return ""
+    hands = [h for h in standing.dicts(read, "hands") if h.get("state") in fleet.LIVE and h.get("alive") is not False]
+    working = sorted(standing.text(h, "name") for h in hands) if _planning(item) else []
+    return json.dumps([item["key"], item.get("lines", []), *working])
+
+
+def _planning(item: dict | None) -> bool:
+    return item is not None and item.get("state") == queue.PLANNING
 
 
 def _said(rows: LocalState) -> tuple[str, ...]:
@@ -60,13 +69,15 @@ def _said(rows: LocalState) -> tuple[str, ...]:
 
 def _captain_facts(rows: LocalState) -> Facts:
     read, top, spikes, drafts, notes = status.read(answers.state_dir()), None, (), (), ()
+    planning = False
     if read is not None:
         items = read.get("items") or []
-        top = _state(standing.asked(items))
+        found = standing.asked(items)
+        top, planning = _state(found, read), _planning(found)
         spikes, drafts, notes = _spikes(read), _drafts(read), watch.notes(read)
     beat = rows.heartbeat()
     stale = read is not None and bool(read.get("stale_since"))
-    return top, rows.get(watch.HOLD), beat[1] if beat else None, stale, spikes, drafts, notes
+    return top, rows.get(watch.HOLD), beat[1] if beat else None, stale, spikes, drafts, notes, planning
 
 
 def _newest(rows: LocalState, hand: str) -> int:
@@ -107,7 +118,7 @@ class Watch:
     def _captain(self) -> None:
         with LocalState(default_path()) as rows:
             rows.changed()
-            top, hold, beat, stale, spikes, drafts, notes = _captain_facts(rows)
+            top, hold, beat, stale, spikes, drafts, notes, planning = _captain_facts(rows)
             keys = tuple(key for key, _ in spikes), tuple(key for key, _ in drafts)
             seen = watch.Seen(top or "", None, 0, self._clock(), stale, spikes=keys[0], drafts=keys[1])
             seen = replace(seen, notes=_said(rows))
@@ -117,10 +128,12 @@ class Watch:
                 if self._clock() - beaten >= watch.BEAT_EVERY:
                     beaten = _beat(rows, self._clock())
                 if rows.changed():
-                    top, hold, beat, stale, spikes, drafts, notes = _captain_facts(rows)
+                    top, hold, beat, stale, spikes, drafts, notes, planning = _captain_facts(rows)
                 before = seen.notes
                 held = watch.holding(hold, self._clock())
-                seen, lines = watch.captain(seen, top, held, beat, self._clock(), stale, spikes, drafts, notes)
+                seen, lines = watch.captain(
+                    seen, top, held, beat, self._clock(), stale, spikes, drafts, notes, planning
+                )
                 if seen.notes != before:
                     rows.put(watch.SAID, {"keys": list(seen.notes)})
                 _say(lines)

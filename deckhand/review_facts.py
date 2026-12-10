@@ -5,7 +5,7 @@ from deckhand import review, settle
 STOPS = {
     "unchanged": "the target is unchanged since the last round; nothing to review",
     "clean": "the last round holds no accepted P1; the review is done",
-    "cap": "three rounds left a P1 open; the person decides whether to proceed or rework",
+    "cap": f"{review.CAP} rounds left a P1 open; the person decides whether to proceed or rework",
     "proceeded": "the person chose Proceed at the cap and no other P1 is open; the review is done",
     "settled": "rounds past the cap with no P1 are final; P2 and P3 accepts are left open for sign-off",
     "checks": "checks have not passed at this commit; run them first",

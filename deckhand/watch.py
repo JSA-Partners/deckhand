@@ -8,6 +8,7 @@ from deckhand.step import Refusal
 from deckhand.store import state
 
 QUEUE = "deckhand: something needs the person"
+PLANNING = "deckhand: planning work waits for the captain"
 STOPPED = "deckhand: the engine stopped"
 RUNNING = "deckhand: the engine is running"
 MAIL = "deckhand: a message waits"
@@ -73,6 +74,7 @@ def _fresh(heard: tuple[str, ...], found: tuple[tuple[str, str], ...], held: boo
 
 # The captain withholds every item while the engine is down, so an item still on top rings when it returns.
 # A top of None is a snapshot that could not be read: it neither rings nor clears what was shown.
+# A top that is the captain's own planning rings as its work, never as something the person must do.
 # spikes and drafts pair a key with its ring line; while held, only a key not seen before rings.
 # A note rings once under its key, held or not, and its key stays said.
 def captain(
@@ -85,6 +87,7 @@ def captain(
     spikes: tuple[tuple[str, str], ...] = (),
     drafts: tuple[tuple[str, str], ...] = (),
     notes: tuple[tuple[str, str], ...] = (),
+    planning: bool = False,
 ) -> tuple[Seen, list[str]]:
     if now - seen.at > state.SLEEP_GAP:
         return replace(seen, at=now), []
@@ -98,7 +101,7 @@ def captain(
     if top == "":
         shown = ""
     elif top is not None and top != shown and not held:
-        lines.append(QUEUE)
+        lines.append(PLANNING if planning else QUEUE)
         shown = top
     heard, drafted = seen.spikes, seen.drafts
     if top is not None:

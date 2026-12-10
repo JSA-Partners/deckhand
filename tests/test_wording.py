@@ -78,9 +78,9 @@ LINES = {
     "finding, proposes to decline": "Fix trailing JSON in api server.go:54?",
     "finding, proposes to accept": "Fix trailing JSON in api server.go:54?",
     "finding, feature stage": "Fix trailing JSON in api server.go:54?",
-    "review-cap, plan": "Three review rounds left a P1 open on TDW-2: go on to the build?",
-    "review-cap, branch": "Three review rounds left a P1 open on TDW-2: go on to sign-off?",
-    "review-cap, feature": "Three review rounds left a P1 open on Tides: go on to approval?",
+    "review-cap, plan": "3 review rounds left a P1 open on TDW-2: go on to the build?",
+    "review-cap, branch": "3 review rounds left a P1 open on TDW-2: go on to sign-off?",
+    "review-cap, feature": "3 review rounds left a P1 open on Tides: go on to approval?",
     "sign-off": "Sign off TDW-2?",
     "sign-off, not ready": "Hold TDW-2 for a change from its hand?",
     "second-sign-off": "Second sign-off on TDW-2?",
@@ -126,6 +126,7 @@ def test_every_dialog_meets_the_rules(kind: str, pin: decisions.Pin):
     assert all(1 <= len(o.removesuffix(MARK).split()) <= 3 for o in q.options)
     assert not re.search(r"\||\\|`|\*\*|and \d+ more|/Users/|\.worktrees/|[0-9a-f]{12}", q.text)
     assert all(o.endswith(MARK) is (i == 0 and bool(pin.recommended)) for i, o in enumerate(q.options))
+    assert all(d.isascii() and "\n" not in d for d in q.descriptions)
 
 
 @pytest.mark.parametrize("variant", list(VARIANTS))
@@ -245,3 +246,9 @@ def test_a_check_offer_names_its_class_in_plain_words():
     assert wording.question("check-offer", feature(name="missed:spec-gap")) == (
         "Make a check for misses by spec gap, seen in two features?"
     )
+
+
+def test_the_review_cap_question_counts_the_rounds_from_the_cap(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(review, "CAP", 5)
+    _, pin = VARIANTS["review-cap, branch"]
+    assert decisions.make_question(review.CAP_DECISION, pin).text.startswith("5 review rounds left a P1 open")

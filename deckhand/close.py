@@ -26,7 +26,7 @@ OPTIONS = [DONE, LATER]
 DESCRIPTIONS = ["the report is read", signoff.AGAIN]
 MAKE, NOT_NOW = chores.MAKE_STORY, "Not now"
 OFFER_DESCRIPTIONS = [
-    "a parked feature makes it a lint rule, else a type, else a test, else a planning question, else a lens",
+    "opens a parked feature that builds the check as a lint rule, type, test, planning question or lens",
     "nothing changes; it is offered again when the class returns",
 ]
 CHECKS = "a lint rule, else a type, else a test, else a planning question, else a lens"
