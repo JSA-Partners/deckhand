@@ -33,7 +33,8 @@ MISSING = 'echo "deckhand: no installed deckhand plugin was found" >&2; exit 1'
 PASS = 'exec "$bin" "$@"\n'
 
 
-BOUNDED = r"""out=$(mktemp "${TMPDIR:-/tmp}/deckhand-segment.XXXXXX") || exit 0
+BOUNDED = r"""exec 2>/dev/null
+out=$(mktemp "${TMPDIR:-/tmp}/deckhand-segment.XXXXXX") || exit 0
 "$bin" captain context --line "$@" </dev/null >"$out" 2>/dev/null &
 pid=$!
 (sleep 1; kill "$pid"; sleep 1; kill -9 "$pid") >/dev/null 2>&1 &

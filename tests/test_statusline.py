@@ -633,3 +633,15 @@ def test_installing_the_status_line_writes_the_launcher_too(places: Places):
     with_command(places, "printf 'my line'")
     statusline.install(places, NOW)
     assert launch(places, "captain", "context", "--line").stdout == PLAIN + "\n"
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("slow", [False, True])
+def test_the_segment_writes_nothing_to_stderr_fast_or_cut_off(places: Places, shell: str, slow: bool):
+    statusline.install(places, NOW)
+    if slow:
+        slow_deckhand(places)
+    result = subprocess.run(
+        [shell, str(places.config / "statusline-segment")], input=INPUT, capture_output=True, text=True, check=False
+    )
+    assert (result.stdout, result.stderr) == ("" if slow else PLAIN + "\n", "")
