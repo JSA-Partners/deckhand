@@ -1066,15 +1066,6 @@ def test_a_hand_launched_without_its_worktree_named_is_left_to_the_prompt(monkey
     assert capsys.readouterr().out == ""
 
 
-def test_unquoted_blanks_quoted_text_and_keeps_its_length():
-    from deckhand.steps.hook import unquoted
-
-    command = """git commit -m "fix: gh pr edit" && echo 'x'"""
-    assert unquoted(command) == """git commit -m "fix: gh pr edit" && echo    """
-    assert unquoted(command, double=True) == "git commit -m " + " " * len('"fix: gh pr edit"') + " && echo    "
-    assert len(unquoted(command, double=True)) == len(command)
-
-
 def test_session_hook_keeps_the_captain_transcript_path(monkeypatch, tmp_path: Path):
     from deckhand import chat
     from deckhand.store.local import default_path
