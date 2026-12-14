@@ -211,7 +211,8 @@ def _stage(worktree: Path, runner: Runner) -> None:
     argv = ["git", "status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", UNNESTED]
     paths, nested = [], []
     for record in call(argv, worktree, runner).split("\0"):
-        if record.startswith("1 "):
+        # A path whose worktree matches the index is staged already, and git add fails on a staged deletion.
+        if record.startswith("1 ") and record[3] != ".":
             paths.append(record.split(" ", 8)[8])
         elif record.startswith("u "):
             paths.append(record.split(" ", 10)[10])

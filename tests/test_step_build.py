@@ -653,6 +653,28 @@ def test_sync_conflict_leaves_markers(tmp_path: Path, repo: Path, monkeypatch):
     assert sh(worktree, "status", "--porcelain") == ""
 
 
+def test_sync_conflict_with_a_deletion_from_main_commits_the_deletion(tmp_path: Path, repo: Path, monkeypatch):
+    store, worktree = real(tmp_path, repo, monkeypatch)
+    (repo / "d.txt").write_text("gone soon\n")
+    sh(repo, "add", "d.txt")
+    sh(repo, "commit", "-qm", "feat: add d")
+    sh(repo, "push", "-q", "origin", "main")
+    Build(store, git.run, repo).apply(["s1", "sync", *TEAM])
+    (worktree / "a.txt").write_text("story\n")
+    commit(store, repo, tmp_path, "feat: story side\n")
+    (repo / "a.txt").write_text("main\n")
+    sh(repo, "rm", "-q", "d.txt")
+    sh(repo, "commit", "-qam", "fix: main side")
+    sh(repo, "push", "-q", "origin", "main")
+    with pytest.raises(Refusal, match=r"conflicts in a\.txt"):
+        Build(store, git.run, repo).apply(["s1", "sync", *TEAM])
+    (worktree / "a.txt").write_text("story\nmain\n")
+    commit(store, repo, tmp_path, "fix: take both sides\n")
+    assert len(sh(worktree, "log", "-1", "--format=%P").split()) == 2
+    assert "d.txt" not in sh(worktree, "ls-tree", "-r", "--name-only", "HEAD").split()
+    assert sh(worktree, "status", "--porcelain") == ""
+
+
 def test_sync_merges_main_into_the_branch(tmp_path: Path, repo: Path, monkeypatch):
     store, worktree = real(tmp_path, repo, monkeypatch)
     (repo / "c.txt").write_text("main\n")
