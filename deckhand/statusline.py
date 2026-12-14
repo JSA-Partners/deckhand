@@ -15,7 +15,7 @@ from typing import Any
 from deckhand import config, hosts, sandbox
 from deckhand.step import Refusal
 
-SEGMENT = "statusline-segment"
+SEGMENT = hosts.SEGMENT
 LAUNCHER = hosts.LAUNCHER
 WRAPPER = "statusline-wrapper"
 STATE = "statusline.json"
@@ -123,11 +123,14 @@ def _state(places: Places) -> dict[str, Any]:
 
 def _set_line(plan: _Plan, places: Places, data: dict, raw: bytes | None, line: dict) -> None:
     plan.line = line
-    updated = {**data, "statusLine": line}
-    plan.edits.append(Edit("settings", places.settings, raw, hosts.dump(updated, raw)))
+    plan.edits.append(Edit("settings", places.settings, raw, hosts.dump({**data, "statusLine": line}, raw)))
 
 
 def _plan(places: Places, data: dict, raw: bytes | None) -> _Plan:
+    fresh = hosts.unstale_line(data, raw, {str(places.config / name) for name in (SEGMENT, WRAPPER)})
+    if fresh is None:
+        raise Refusal(f"{places.settings}: statusLine runs another config's deckhand segment; restore it by hand")
+    data, raw = fresh
     current = data.get("statusLine")
     line = current if isinstance(current, dict) else {}
     command = line.get("command") if isinstance(line.get("command"), str) else ""
@@ -163,7 +166,7 @@ def _plan(places: Places, data: dict, raw: bytes | None) -> _Plan:
     }
     if plan.owner in tools:
         method, path, fit, kind = tools[plan.owner]
-        raw_tool = _read(path) if path is not None else None
+        raw_tool = hosts.unstale(kind, _read(path), str(places.config / SEGMENT)) if path is not None else None
         installed, after = fit(raw_tool, *_hosted(kind, places))
         if installed or after is not None:
             plan.method, plan.installed = method, installed
@@ -234,8 +237,7 @@ def report(places: Places) -> Report:
             owner = "unknown"
         return Report(owner=owner, blocked=refusal.rule)
     changes = () if plan.installed else tuple(edit.path for edit in plan.edits)
-    notes = tuple(plan.notes + _project_notes(places))
-    return Report(plan.owner, plan.method, plan.installed, changes, notes)
+    return Report(plan.owner, plan.method, plan.installed, changes, tuple(plan.notes + _project_notes(places)))
 
 
 def _write(path: Path, data: bytes, mode: int = 0o644) -> None:
