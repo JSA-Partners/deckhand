@@ -15,7 +15,6 @@ def _any(rest: list[str]) -> bool:
     return True
 
 
-HOOK_ACTIONS = ("session", "permission", "prompt", "start", "stop", "bash", "fetch")
 HAND_APPLIES: dict[str, Callable[[list[str]], bool]] = {
     "build": _any,
     "implplan": _any,
