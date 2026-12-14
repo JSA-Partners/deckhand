@@ -30,6 +30,11 @@ __all__ = ["clone", "state"]
 NAME = "hand-ACME-1"
 
 
+@pytest.fixture(autouse=True)
+def as_captain(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+
+
 class Now:
     def __init__(self, acts: Acts) -> None:
         self.acts, self.done = acts, []

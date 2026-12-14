@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import sys
 import time
@@ -12,6 +13,7 @@ from deckhand import (
     board,
     brief,
     chat,
+    clipboard,
     config,
     fleet,
     frame,
@@ -38,6 +40,13 @@ END_DOWN = "Nothing is asked until the engine runs."
 END_UNREAD = "Nothing is asked until the engine has read Linear."
 PUT_OFF = "put off until the person gives words for it:"
 OUTDATED = f"the captain's settings are out of date; {brief.SETUP}, then restart the captain"
+RELAUNCH = "this session is not the captain: quit it and start the captain with its launch line"
+
+
+def launch_line() -> str:
+    settings = shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS))
+    name = fleet.qualified(fleet.CAPTAIN, config.local().operator)
+    return f'claude --settings {settings} --name {name} "/deckhand:captain"'
 
 
 def say_again(found: answers.Answer | None, rule: str = signoff.AGAIN) -> None:
@@ -86,6 +95,9 @@ class Captain:
             return
         if parsed["board"]:
             self._board(not parsed["no-color"] and brief.colored(os.environ))
+            return
+        if not parsed["json"] and not chat.captain():
+            print(f"{RELAUNCH}; {clipboard.copy(launch_line(), self._runner)}")
             return
         now = self._clock()
         if chat.captain():
