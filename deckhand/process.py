@@ -166,8 +166,10 @@ def point(fd: int, path: str | Path, flags: int = os.O_WRONLY) -> None:
 
 
 # For a process that owns a terminal: Ctrl-C there never reaches the child, and the child never reads its keys.
-def alone(argv: list[str], cwd: Path | None = None, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    return run(argv, cwd, "" if stdin is None else stdin, alone=True)
+def alone(
+    argv: list[str], cwd: Path | None = None, stdin: str | None = None, timeout: float = TIMEOUT
+) -> subprocess.CompletedProcess[str]:
+    return run(argv, cwd, "" if stdin is None else stdin, alone=True, timeout=timeout)
 
 
 class GitError(Exception):
