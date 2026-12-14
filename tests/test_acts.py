@@ -407,11 +407,11 @@ def test_a_resume_whose_reach_is_now_refused_runs_nothing(rows: LocalState, db: 
     assert rows.hands()[NAME] == before and kinds(db) == []
 
 
-OLD_CLAUDE = "Claude Code {} is older than 2.1.333, which a hand needs to keep your home unreadable; update Claude Code"
+OLD_CLAUDE = "Claude Code {} is older than 2.1.345, which a hand's sandbox settings are written for; update Claude Code"
 
 
 @pytest.mark.parametrize(
-    ("version", "shown"), [("2.1.200 (Claude Code)", "2.1.200"), ("2.1.332 (Claude Code)", "2.1.332"), ("", "unknown")]
+    ("version", "shown"), [("2.1.200 (Claude Code)", "2.1.200"), ("2.1.344 (Claude Code)", "2.1.344"), ("", "unknown")]
 )
 def test_an_old_claude_launches_no_hand(clone: Path, rows: LocalState, db: Path, version: str, shown: str):
     store, shell = building(), Shell(version=version)
@@ -438,7 +438,7 @@ def test_a_floor_check_reads_the_version_afresh_on_the_worker(clone: Path, rows:
     shell.version, written = "2.1.1 (Claude Code)", kinds(db)
     line = executor.run(CheckFloor())
     assert isinstance(line, Floor) and line.rule == OLD_CLAUDE.format("2.1.1")
-    shell.version = "2.1.333 (Claude Code)"
+    shell.version = "2.1.345 (Claude Code)"
     assert executor.run(CheckFloor()) is None
     assert argvs(shell).count(["claude", "--version"]) == 3 and kinds(db) == written
 
@@ -1239,3 +1239,14 @@ def test_an_untrusted_start_is_left_to_its_trust_item(clone: Path, rows: LocalSt
 def test_a_launch_failing_for_another_reason_writes_no_trust_row(clone: Path, rows: LocalState, db: Path):
     acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(spike(clone))
     assert rows.keyed(queue.UNTRUSTED) == {}
+
+
+def test_a_seed_records_on_this_machine_why_tuicr_was_not_seeded(rows: LocalState, db: Path, tmp_path: Path):
+    from deckhand import seeding
+    from deckhand.actions import Seed
+
+    records = LocalRecords(db)
+    seed = Seed("seed:ACME-1", "s1", tmp_path / "gone", "b0", "r1", (("f.txt", "contract site"),))
+    assert Acts(rows, records, lambda: FakeStore(), Shell()).run(seed) is None
+    [held] = [r for r in records.records("s1") if r.kind == seeding.KIND]
+    assert (held.version, held.data) == ("r1", {"seeded": 0, "why": "the worktree gone is gone"})

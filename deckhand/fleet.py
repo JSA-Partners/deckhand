@@ -15,8 +15,8 @@ from deckhand.store.state import HandRow, LocalState
 
 COMMAND = ["claude", "agents", "--json", "--all"]
 HAND, SPIKE, CAPTAIN = "hand-", "spike-", "captain"
-WORKING = "working"
-LIVE = (WORKING, "blocked")
+WORKING, BLOCKED, BUSY = "working", "blocked", "busy"
+LIVE = (WORKING, BLOCKED)
 FAILED = ("failed", "stopped")
 PERMISSION = "permission prompt"
 LATER = "later:"
@@ -223,12 +223,22 @@ def failed(session: Session) -> bool:
     return session.state in FAILED
 
 
-def holds(state: str, waiting_for: str | None, alive: bool) -> bool:
-    return alive and (state == WORKING or (state in LIVE and waiting_for == PERMISSION))
+# Claude Code lists a session retrying a failed API call as busy and blocked on nothing.
+def retries(state: str, status: str | None, waiting_for: str | None, alive: bool) -> bool:
+    return alive and state == BLOCKED and status == BUSY and not waiting_for
+
+
+def holds(state: str, status: str | None, waiting_for: str | None, alive: bool) -> bool:
+    working = state == WORKING or (state in LIVE and waiting_for == PERMISSION)
+    return (alive and working) or retries(state, status, waiting_for, alive)
+
+
+def retrying(session: Session) -> bool:
+    return retries(session.state, session.status, session.waiting_for, alive(session))
 
 
 def holds_slot(session: Session) -> bool:
-    return holds(session.state, session.waiting_for, alive(session))
+    return holds(session.state, session.status, session.waiting_for, alive(session))
 
 
 def slots_used(sessions: list[Session]) -> int:

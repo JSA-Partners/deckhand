@@ -32,8 +32,8 @@ def test_below_eight_rows_only_the_header_shows_and_it_carries_the_count():
 
 def test_a_narrow_short_screen_still_says_stale():
     lines = texts(shown(sample(written_at=at(45), stale_since=at(1)), cols=40, rows=6))
-    assert lines[0].startswith(" - captain stale 45m")
-    assert lines[1].startswith(" - stale:")
+    assert lines[0].startswith(" - Linear unreachable | state 45m old")
+    assert lines[1].startswith(" - Linear unreachable;")
 
 
 def test_a_short_screen_scrolls_to_keep_the_selection_in_view():
@@ -82,8 +82,8 @@ def test_asking_puts_the_question_in_the_footer():
 
 
 def test_the_banner_wraps_on_a_narrow_screen():
-    lines = texts(shown(sample(written_at=at(5), stale_since=at(1)), cols=50))
-    assert lines[1].startswith(" - stale:")
+    lines = texts(shown(sample(written_at=at(5), stale_since=at(1)), cols=30))
+    assert lines[1].startswith(" - Linear unreachable;")
     assert lines[2].startswith("   ") and lines[2].endswith(" ago")
 
 
@@ -99,7 +99,7 @@ def test_yellow_is_only_for_warnings_and_queued_is_plain():
     queued = next(line for line in shown(sessions=[CAPTAIN]) if "ACME-19" in line.text)
     assert {style for text, style in queued.spans if text.strip()} <= {"", "bold", "dim"}
     stale = frame.text(shown(sample(written_at=at(5), stale_since=at(1))), color=True)
-    assert "\x1b[2m-\x1b[0m \x1b[1;33mstale:" in stale
+    assert "\x1b[2m-\x1b[0m \x1b[1;33mLinear unreachable;" in stale
 
 
 def test_at_sixty_columns_a_long_ref_and_state_keep_the_age():

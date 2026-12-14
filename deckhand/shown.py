@@ -28,13 +28,19 @@ Seen = dict[str, tuple[str, str]]
 LIMITED, FLOOR = "limited_until", "floor"
 
 
+# A hand blocked on no named wait is on a prompt or retrying, and either is timed from when it began.
+def _blocked(session: fleet.Session) -> str:
+    held = fleet.alive(session) and session.state == fleet.BLOCKED and session.status != "idle"
+    return fleet.BLOCKED if held else ""
+
+
 # A failed fleet read saw nothing clear, so it keeps every wait it had.
 def stamped(read: fleet.Fleet, idle: frozenset[str], seen: Mapping[str, tuple[str, str]]) -> tuple[fleet.Fleet, Seen]:
     if read.note:
         return read, dict(seen)
     at, kept = iso(int(read.read_at * 1000)), {}
     for s in read.sessions:
-        wait = s.waiting_for if fleet.alive(s) and s.waiting_for else "idle" if s.name in idle else ""
+        wait = s.waiting_for if fleet.alive(s) and s.waiting_for else "idle" if s.name in idle else _blocked(s)
         prior = seen.get(s.id)
         if wait:
             kept[s.id] = prior if prior is not None and prior[0] == wait else (wait, at)

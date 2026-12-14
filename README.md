@@ -72,9 +72,10 @@ map for teammates. deckhand writes these and never reads them back. Each command
 than ten times, except saving the story map, plus at most two reads for the first older feature
 with an open chore and one for each further one.
 
-Hands run in Claude Code's sandbox. Claude Code 2.1.333 or later is needed to keep your home
-unreadable and to resume a stopped hand with the settings it was launched with. The captain's Bash
-hook fails closed, so a command it cannot read is refused.
+Hands run in Claude Code's sandbox. Claude Code 2.1.345 or later is needed to keep your home
+unreadable, to resume a stopped hand with the settings it was launched with, and to have auto mode
+check every sandboxed command a hand runs. The captain's Bash hook fails closed, so a command it
+cannot read is refused.
 
 - A hand reads nothing in your home outside its worktree, the clone's git folder, the plugin, the
   directories on its PATH and deckhand's state. Everything else in home is denied by default, and
@@ -233,7 +234,8 @@ it prints, which starts Claude Code under the captain's own settings, in focus v
 line summing up its tool calls, and its reply. Without a prompt, the captain runs deckhand, reads
 files, writes in deckhand's own input folders and asks you. Anything else is denied with a message
 rather than prompted, and it never messages another session. It runs the feature and sign-off
-skills for you when an item needs them.
+skills for you when an item needs them. Typed in any other session, `/deckhand:captain` only copies
+that line for you to quit and relaunch with.
 Hands run `story`, `spike` and `draft` on their own; you never type those.
 
 When the engine is not running, the captain copies its start command for you: open a new terminal

@@ -158,7 +158,7 @@ def test_a_link_after_a_network_error_reads_again(monkeypatch: pytest.MonkeyPatc
 
 @pytest.mark.parametrize(
     ("error", "code"),
-    [(Rejected("unauthorized: check the key"), "unauthorized"), (LinearError("network", "down"), "unreachable")],
+    [(Rejected("unauthorized: check the key"), "unauthorized"), (LinearError("network", "down"), "offline")],
 )
 def test_a_failed_read_carries_the_code_of_its_error(monkeypatch: pytest.MonkeyPatch, error: Exception, code: str):
     def refuse(*args: object, **kwargs: object) -> None:

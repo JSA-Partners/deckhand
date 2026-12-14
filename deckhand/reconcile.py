@@ -18,6 +18,7 @@ from deckhand import (
     queue,
     retry,
     review_gaps,
+    seeding,
     stalls,
     startable,
     strays,
@@ -150,6 +151,7 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         found += [Close(f.project["id"], reading.team, f) for f in closing]
         found += turns.wanted_spikes(tick) + turns.stalled_spikes(tick, store, reading.feature)
         found += merged.checks(store, reading.held, tick.me, facts.clones) if facts.readable else []
+        found += seeding.due(reading.held, tick.me, facts.clones)
     return [action for action in found if action.name not in facts.busy]
 
 

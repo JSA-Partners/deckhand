@@ -32,3 +32,12 @@ def test_a_stalled_spikes_chat_names_the_spike():
     spikes.save_name(answers.state_dir(), "k1", "Queue order")
     held = hand_pins.stalled_spike("k1")
     assert wording.chat("stalled", held)[0] == "Queue order spike"
+
+
+def test_a_prompt_with_no_tool_names_the_prompts_own_words():
+    prompting_spike()
+    note = {"event": "Notification", "tool": "", "command": "", "reason": "Claude needs network access"}
+    with LocalState(default_path()) as rows:
+        rows.put("spike-gap:k1", [note])
+    held = hand_pins.prompt_pin("1c8696c0", USAGE, lambda ref: None)
+    assert held.chat == ["Claude needs network access", "claude attach 1c8696c0"]

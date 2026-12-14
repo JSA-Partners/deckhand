@@ -24,9 +24,10 @@ def box_pin(store: Store, feature: features.Feature, key: str) -> Pin:
     return Pin(key, f"{key}:{body['boxes']}", [], label=f"{name} spike", name=name, chat=[asked] if asked else [])
 
 
-def _gap_line(tool: object, command: object) -> str:
+# A Notification names no tool, so its own message says what the prompt asks.
+def _gap_line(tool: object, command: object, reason: object) -> str:
     if not tool:
-        return ""
+        return str(reason or "")
     return f"{tool}: {command}" if command else str(tool)
 
 
@@ -38,7 +39,11 @@ def prompt_pin(short: str, usage: str, story_gap: Callable[[str], Record | None]
     if hand is None:
         raise Refusal(f"no hand runs as session {short}; {usage}")
     found = held if spiked else (story_gap(hand.ref) or Record("", "", "", "", {})).data
-    chat = [line for line in (_gap_line(found.get("tool"), found.get("command")), f"claude attach {short}") if line]
+    chat = [
+        line
+        for line in (_gap_line(found.get("tool"), found.get("command"), found.get("reason")), f"claude attach {short}")
+        if line
+    ]
     shown = {"name": spikes.name(answers.state_dir(), hand.ref)} if spiked else {"key": hand.ref}
     return Pin(hand.name, short, [], "", hand.ref, [hand.ref], chat=chat, **shown)
 

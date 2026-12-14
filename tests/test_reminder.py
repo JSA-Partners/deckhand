@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 
-from deckhand import checks, reminder, review, settle, signoff, versions
+import pytest
+
+from deckhand import checks, gaps, reminder, review, seeding, settle, signoff, versions
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.summary import parse_summary
@@ -176,3 +178,94 @@ def test_a_clean_branch_round_says_nothing_found():
 
 def test_no_branch_round_says_nothing_of_findings():
     assert not any(line.startswith("branch review") for line in lines(checked()))
+
+
+def denied(tool: str, command: str, reason: str, event: str = "PermissionDenied") -> Record:
+    return gaps.record("s1", event, tool, command, reason)
+
+
+def test_each_classifier_denial_is_one_line_with_tool_short_command_and_category():
+    shown = lines(
+        checked(),
+        denied("Bash", "git rm -q src/env.d.ts", "[Destructive or Unwanted Actions]"),
+        denied("WebFetch", "", "Auto mode could not evaluate this action and is blocking it for safety"),
+    )
+    start = shown.index("denied by the auto mode classifier:")
+    assert shown[start + 1 : start + 3] == [
+        "- Bash: git rm (Destructive or Unwanted Actions)",
+        "- WebFetch (no verdict)",
+    ]
+
+
+def test_a_denial_line_never_shows_a_path_or_a_secret():
+    command = "cd /Users/me/work && GH_TOKEN=ghp_abcdef0123456789 curl -H 'Authorization: Bearer xyz' https://x.io/a"
+    shown = lines(checked(), denied("Bash", command, "Classifier unavailable"))
+    line = shown[shown.index("denied by the auto mode classifier:") + 1]
+    assert line == "- Bash: cd, curl (classifier unavailable)"
+
+
+def test_the_same_short_command_denied_twice_is_one_line_with_a_count():
+    shown = lines(
+        checked(),
+        denied("Bash", "git rm a.ts", "[Irreversible Local Destruction]"),
+        denied("Bash", "git rm b.ts", "[Irreversible Local Destruction]"),
+    )
+    assert "- Bash: git rm (Irreversible Local Destruction), 2 times" in shown
+
+
+def test_a_permission_prompt_is_no_classifier_denial():
+    shown = lines(checked(), denied("Bash", "git push", "", event="PermissionRequest"))
+    assert "denied by the auto mode classifier:" not in shown
+
+
+def test_a_free_form_reason_is_never_shown():
+    shown = lines(checked(), denied("Bash", "make", "the user said no to /Users/me/secret.txt"))
+    assert "- Bash: make (no category given)" in shown
+
+
+def built(sha: str | None = "r1", head: str = "c2") -> Record:
+    hunks = [{"path": "f.txt", "reason": "contract site"}]
+    return Record(signoff.TUICR, "s1", head, "agent:signoff", {"head": head, "base": "b0", "sha": sha, "hunks": hunks})
+
+
+def said(*records: Record) -> list[str]:
+    return lines(checked(), *records)
+
+
+def test_the_reminder_says_how_many_reasons_were_seeded() -> None:
+    assert "tuicr: 1 reason is seeded as a comment" in said(
+        built(), Record(seeding.KIND, "s1", "r1", "e", {"seeded": 1})
+    )
+
+
+def test_the_reminder_says_comments_were_not_seeded_and_why() -> None:
+    skipped = Record(seeding.KIND, "s1", "r1", "e", {"seeded": 0, "why": "tuicr is not installed"})
+    assert "tuicr comments were not seeded: tuicr is not installed" in said(built(), skipped)
+    assert "tuicr comments were not seeded: the engine has not seeded them yet" in said(built())
+
+
+def test_the_reminder_says_nothing_of_seeding_without_a_review_commit_at_this_head() -> None:
+    assert not any("seeded" in line for line in said(built(head="c1")))
+
+
+def denial_line(command: str, reason: str = "[Data Exfiltration]") -> str:
+    shown = lines(checked(), denied("Bash", command, reason))
+    return shown[shown.index("denied by the auto mode classifier:") + 1]
+
+
+@pytest.mark.parametrize(
+    ("command", "shown"),
+    [
+        ("cat credentials", "- Bash: cat (Data Exfiltration)"),
+        ("echo hunter2", "- Bash: echo (Data Exfiltration)"),
+        ("cd src && npm publish", "- Bash: cd, npm publish (Data Exfiltration)"),
+        ("cat <<EOF > notes\nsecret words; more | private\nEOF", "- Bash: cat (Data Exfiltration)"),
+        ("'my secret' arg", "- Bash (Data Exfiltration)"),
+    ],
+)
+def test_a_denial_shows_no_argument_of_any_command(command: str, shown: str):
+    assert denial_line(command) == shown
+
+
+def test_a_bracket_later_in_a_reason_is_no_category():
+    assert denial_line("make", "blocked because [secret value] was seen").endswith("(no category given)")

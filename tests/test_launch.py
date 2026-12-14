@@ -220,7 +220,14 @@ def test_claude_config_denied_to_file_tools(layout: dict) -> None:
     for worktree in layout["worktree"]:
         for name in CLAUDE_CONFIG:
             assert f"Edit(//{str(worktree).lstrip('/')}/{name})" in deny
-    assert not any(".claude" in path for path in layout["settings"]["sandbox"]["filesystem"]["denyWrite"])
+
+
+def test_claude_config_unwritable_to_the_shell(layout: dict) -> None:
+    deny_write = layout["settings"]["sandbox"]["filesystem"]["denyWrite"]
+    for worktree in layout["worktree"]:
+        for name in CLAUDE_CONFIG:
+            target = worktree / name.removesuffix("/**") / ("hook.sh" if name.endswith("/**") else "")
+            assert [path for path in deny_write if covers(path, str(target).rstrip("/"))], target
 
 
 def test_deckhand_policy_and_lenses_stay_editable(layout: dict) -> None:
@@ -713,20 +720,20 @@ def test_a_path_entry_linked_into_a_secret_is_dropped_whole(
     assert str(home / "aws-tools") not in allow_read and str(home / ".aws" / "bin") not in allow_read
 
 
-@pytest.mark.parametrize("output", ["2.1.333 (Claude Code)", "2.1.340 (Claude Code)\n", "3.0.0"])
+@pytest.mark.parametrize("output", ["2.1.345 (Claude Code)", "2.1.350 (Claude Code)\n", "3.0.0"])
 def test_a_recent_claude_passes(output: str) -> None:
     launch.require_claude(output)
 
 
 @pytest.mark.parametrize(
     ("output", "shown"),
-    [("2.1.332 (Claude Code)", "2.1.332"), ("1.9.999", "1.9.999"), ("", "unknown"), ("oops", "oops")],
+    [("2.1.344 (Claude Code)", "2.1.344"), ("1.9.999", "1.9.999"), ("", "unknown"), ("oops", "oops")],
 )
 def test_an_old_or_unreadable_claude_refuses(output: str, shown: str) -> None:
     with pytest.raises(Refusal) as refused:
         launch.require_claude(output)
     assert refused.value.rule == (
-        f"Claude Code {shown} is older than 2.1.333, which a hand needs to keep your home unreadable; "
+        f"Claude Code {shown} is older than 2.1.345, which a hand's sandbox settings are written for; "
         "update Claude Code"
     )
 

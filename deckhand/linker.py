@@ -46,8 +46,11 @@ class Kept:
             self.teams, self.labels, self.at = {}, {}, now
 
 
+# A failed connection is the machine's network or Linear itself, and an answered error is Linear alone.
 def code_of(error: Exception) -> str:
-    return "unauthorized" if isinstance(error, Unauthorized) else "unreachable"
+    if isinstance(error, Unauthorized):
+        return "unauthorized"
+    return "offline" if isinstance(error, LinearError) and error.code == "network" else "unreachable"
 
 
 def _configured(

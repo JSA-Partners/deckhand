@@ -13,7 +13,6 @@ from deckhand import (
     cuts,
     features,
     fleet,
-    gaps,
     order,
     places,
     proof,
@@ -241,14 +240,26 @@ def _edits(story: dict, records: list[Record], rank: int) -> list[Item]:
 
 
 def _prompt(
-    story: dict, records: list[Record], session: fleet.Session | None, rank: int, now: float | None = None
+    story: dict,
+    records: list[Record],
+    session: fleet.Session | None,
+    rank: int,
+    now: float | None = None,
+    idle: bool = False,
+    read_at: float | None = None,
 ) -> list[Item]:
-    if session is None or not fleet.alive(session) or not session.waiting_for:
+    from deckhand import blocked
+
+    if session is None or not fleet.alive(session):
         return []
-    gap = gaps.latest(records) if session.waiting_for == fleet.PERMISSION else None
-    lines = [f"{session.name} waits on {session.waiting_for}"]
+    gap = blocked.prompt_gap(session, records) if session.waiting_for in (None, fleet.PERMISSION) else None
+    if not session.waiting_for and gap is None:
+        # A hand idle past its turn end reaches the person as a stalled hand instead.
+        # The retry is timed on the fleet's clock that stamped it, which runs on while Linear is down.
+        return [] if idle else blocked.items(story, session, rank, read_at or now)
+    lines = [f"{session.name} waits on {session.waiting_for or 'a permission prompt'}"]
     if gap is not None:
-        lines.append(f"{gap.data.get('tool')}: {gap.data.get('command')}")
+        lines.append(blocked.gap_line(gap))
     seen = [at for at in (gap.at if gap is not None else "", session.since) if at]
     at = max(seen, key=epoch, default=session.started_at)
     lines.append(f"claude attach {session.id}")
@@ -363,8 +374,9 @@ def _feature_items(
                 second = second_due(store, feature, story, policy_for) is not None
                 drafting = not building and not features.done(story) or features.needs_draft(feature, story)
                 launch = DRAFT_HAND if drafting else STORY_HAND
-                found += _prompt(story, records, session, rank, now.timestamp() if now is not None else None)
                 ref = story["identifier"]
+                at = now.timestamp() if now is not None else None
+                found += _prompt(story, records, session, rank, at, ref in idle, read.read_at or at)
                 if ref not in quiet:
                     turn = (restarts.get(ref), ref in idle, failures.get(ref, 0))
                     found += stalls.items(story, records, session, rank, launch, second, *turn, approved=approved)

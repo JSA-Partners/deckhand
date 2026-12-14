@@ -199,7 +199,7 @@ def test_a_rewound_clock_brings_every_mark_back_to_now():
     assert not lines.backing_off(close, 100.0 + RETRY_AFTER)
 
 
-OLD = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+OLD = "Claude Code 2.1.1 is older than 2.1.345; update Claude Code"
 
 
 def spike_launch() -> Launch:
@@ -261,3 +261,14 @@ def test_a_spike_launch_failure_clears_once_a_retry_lands():
     lines.heard(spike(), "the k1 spike starting, retrying", 100.0)
     lines.heard(spike(), None, 160.0)
     assert (lines.newest(), lines.backoff()) == ("", {})
+
+
+def test_a_seed_backs_off_only_when_it_failed():
+    from deckhand.actions import Seed
+
+    seed = Seed("seed:ACME-1", "s1", Path("/clone/.worktrees/acme-1-orders"), "b0", "r1", ())
+    lines = Lines()
+    lines.heard(seed, "seed:ACME-1: database is locked", 100.0)
+    assert lines.backing_off(seed, 101.0)
+    lines.heard(seed, None, 200.0)
+    assert not lines.backing_off(seed, 201.0)

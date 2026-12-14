@@ -5,9 +5,8 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from deckhand import brief, config, fleet, upgrade
+from deckhand import brief, commandline, config, fleet, upgrade
 from deckhand.hosts import SEMVER
-from deckhand.steps import hook
 from deckhand.transcripts import CAP, records, redact, result_text, typed
 from deckhand.transcripts import blocks as parts
 
@@ -127,7 +126,7 @@ def _versions(texts: list[str]) -> list[str]:
 def _hits(signal: Signal, text: str) -> list[str]:
     if signal.source != RAN or signal.quoted:
         return [hit if isinstance(hit, str) else hit[0] for hit in signal.pattern.findall(text)]
-    masked = hook.unquoted(text, double=True)
+    masked = commandline.unquoted(text, double=True)
     found = []
     for match in signal.pattern.finditer(text):
         at = match.start("at") if "at" in match.groupdict() else match.start()
@@ -172,7 +171,7 @@ def scan(path: Path, cap: int = CAP) -> Session | None:
             given = block.get("input") if isinstance(block.get("input"), dict) else {}
             if block.get("type") == "tool_use" and block.get("name") == "Bash":
                 script = str(given.get("command") or "")
-                command = hook.without_heredocs(script)
+                command = commandline.without_heredocs(script)
                 found = CALL.findall(command)
                 if any(each.startswith(OWN) for each in found):
                     continue

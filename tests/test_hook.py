@@ -214,11 +214,11 @@ def test_session_hook_prints_captain_context_only_for_captain(monkeypatch, capsy
     from tests.test_step_captain import NOW, engine_wrote, owned
 
     engine_wrote(owned())
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
     Captain(clock=lambda: NOW).context([])
     want = capsys.readouterr().out
     assert want.splitlines()[-2:] == ["engine: running", "end the turn with: Nothing needs you."]
     store = owned()
-    monkeypatch.setenv("DECKHAND_ROLE", "captain")
     hook_with(monkeypatch, store, ["session"], {"hook_event_name": "SessionStart"}, Captain(clock=lambda: NOW))
     out = capsys.readouterr()
     assert (out.out, out.err) == (want, "")
@@ -776,7 +776,15 @@ def test_a_hand_and_the_captain_start_deckhand_on_a_stop(tmp_path, event, role):
     assert argv.read_text() == "hook apply stop\n"
 
 
-PER_TURN = ["SessionStart", "Stop", "StopFailure", "UserPromptSubmit", "PermissionRequest", "PermissionDenied"]
+PER_TURN = [
+    "SessionStart",
+    "Stop",
+    "StopFailure",
+    "UserPromptSubmit",
+    "PermissionRequest",
+    "PermissionDenied",
+    "Notification",
+]
 
 
 @pytest.mark.parametrize("event", PER_TURN)
@@ -1066,15 +1074,6 @@ def test_a_hand_launched_without_its_worktree_named_is_left_to_the_prompt(monkey
     assert capsys.readouterr().out == ""
 
 
-def test_unquoted_blanks_quoted_text_and_keeps_its_length():
-    from deckhand.steps.hook import unquoted
-
-    command = """git commit -m "fix: gh pr edit" && echo 'x'"""
-    assert unquoted(command) == """git commit -m "fix: gh pr edit" && echo    """
-    assert unquoted(command, double=True) == "git commit -m " + " " * len('"fix: gh pr edit"') + " && echo    "
-    assert len(unquoted(command, double=True)) == len(command)
-
-
 def test_session_hook_keeps_the_captain_transcript_path(monkeypatch, tmp_path: Path):
     from deckhand import chat
     from deckhand.store.local import default_path
@@ -1148,3 +1147,142 @@ def test_a_dialog_with_chat_words_and_no_transcript_path_is_not_denied(monkeypat
     run(monkeypatch, ["ask"], asked("Sign off", ["Sign off", "Not yet"], "Sign off ACME-2?"))
     assert capsys.readouterr().out == ""
     assert answers.bound("toolu_1", tmp_path) == "abcd1234"
+
+
+def prompt_note(kind: str = "permission_prompt", message: str = "Claude needs network access to pypi.org") -> dict:
+    return {"hook_event_name": "Notification", "notification_type": kind, "message": message}
+
+
+def hand_on_story(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    from tests.test_step_decide import feature_store
+
+    (tmp_path / "isolated-config").mkdir(exist_ok=True)
+    (tmp_path / "isolated-config" / "config.toml").write_text('team_key = "ACME"\n')
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_STORY", "ACME-1")
+    return feature_store()
+
+
+@pytest.mark.parametrize("kind", ["permission_prompt", "elicitation_dialog"])
+def test_a_prompt_notification_records_a_gap_for_a_hand(monkeypatch, capsys, tmp_path: Path, kind):
+    store = hand_on_story(monkeypatch, tmp_path)
+    hook_with(monkeypatch, store, ["prompt"], prompt_note(kind))
+    [held] = store.records("s1")
+    assert (held.kind, held.data["event"], held.data["reason"]) == (
+        "permission-gap",
+        "Notification",
+        "Claude needs network access to pypi.org",
+    )
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", "")
+
+
+def test_a_notification_that_is_no_prompt_records_nothing(monkeypatch, capsys, tmp_path: Path):
+    store = hand_on_story(monkeypatch, tmp_path)
+    hook_with(monkeypatch, store, ["prompt"], prompt_note("idle_prompt"))
+    assert store.records("s1") == []
+
+
+def test_a_notification_right_after_its_permission_request_keeps_the_requests_command(monkeypatch, tmp_path: Path):
+    store = hand_on_story(monkeypatch, tmp_path)
+    request = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "git log"}}
+    hook_with(monkeypatch, store, ["permission"], request)
+    hook_with(monkeypatch, store, ["prompt"], prompt_note())
+    [held] = store.records("s1")
+    assert (held.data["tool"], held.data["command"]) == ("Bash", "git log")
+
+
+def test_a_notification_right_after_a_denial_is_recorded_as_the_prompt(monkeypatch, tmp_path: Path):
+    store = hand_on_story(monkeypatch, tmp_path)
+    hook_with(monkeypatch, store, ["permission"], GAP)
+    hook_with(monkeypatch, store, ["prompt"], prompt_note())
+    assert sorted(r.data["event"] for r in store.records("s1")) == ["Notification", "PermissionDenied"]
+
+
+def test_a_spike_notification_right_after_a_denial_is_kept(monkeypatch, tmp_path: Path):
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_SPIKE", "abc123")
+    hook_with(monkeypatch, Raising(), ["permission"], GAP)
+    hook_with(monkeypatch, Raising(), ["prompt"], prompt_note())
+    with LocalState(default_path()) as rows:
+        held = rows.get("spike-gap:abc123") or []
+    assert [g["event"] for g in held] == ["PermissionDenied", "Notification"]
+
+
+def test_a_prompt_notification_is_recorded_again_with_a_new_time(monkeypatch, tmp_path: Path):
+    store = hand_on_story(monkeypatch, tmp_path)
+    hook_with(monkeypatch, store, ["prompt"], prompt_note())
+    [first] = store.records("s1")
+    hook_with(monkeypatch, store, ["prompt"], prompt_note())
+    [again] = store.records("s1")
+    assert again.at > first.at
+
+
+@pytest.mark.parametrize("payload", [prompt_note(), "not json"])
+def test_a_captain_prompt_notification_prints_and_records_nothing(monkeypatch, capsys, payload):
+    from tests.test_step_decide import feature_store
+
+    store = feature_store()
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    monkeypatch.setenv("DECKHAND_STORY", "ACME-1")
+    hook_with(monkeypatch, store, ["prompt"], payload)
+    assert capsys.readouterr().out == ""
+    assert store.records("s1") == []
+
+
+def test_a_spike_prompt_notification_is_kept_unless_its_request_just_was(monkeypatch, tmp_path: Path):
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_SPIKE", "abc123")
+    hook_with(monkeypatch, Raising(), ["prompt"], prompt_note())
+    request = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "git log"}}
+    hook_with(monkeypatch, Raising(), ["permission"], request)
+    hook_with(monkeypatch, Raising(), ["prompt"], prompt_note())
+    with LocalState(default_path()) as rows:
+        held = rows.get("spike-gap:abc123") or []
+    assert [g["event"] for g in held] == ["Notification", "PermissionRequest"]
+
+
+def test_the_notification_hook_starts_deckhand_for_prompts_and_dialogs():
+    [entry] = hooks()["Notification"]
+    assert entry["matcher"] == "permission_prompt|elicitation_dialog"
+    [command] = entry["hooks"]
+    assert (
+        command["command"]
+        == '[ -n "$DECKHAND_ROLE" ] || exit 0; "${CLAUDE_PLUGIN_ROOT}/bin/deckhand" hook apply prompt'
+    )
+
+
+def test_a_hand_may_apply_the_prompt_hook(monkeypatch):
+    from deckhand.step import hand_may_apply
+
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    assert hand_may_apply("hook", ["prompt"])
+
+
+def test_a_stop_failure_keeps_its_error_for_the_board(monkeypatch, tmp_path: Path, capsys):
+    from deckhand import blocked
+    from deckhand.store.state import LocalState
+
+    stdin = json.dumps({"hook_event_name": "StopFailure", "error": "server_error"})
+    hand = turn_marked(tmp_path, monkeypatch, "hand", "stop", stdin)
+    assert hand.turn_failures == 1
+    with LocalState(tmp_path / "deckhand.db") as rows:
+        kept = rows.get(f"{blocked.STOP_ERROR}hand-ACME-1")
+    assert kept is not None and kept["error"] == "server_error" and kept["at"].endswith("Z")
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", "")
+
+
+def test_a_clean_stop_keeps_no_error(monkeypatch, tmp_path: Path):
+    from deckhand import blocked
+    from deckhand.store.state import LocalState
+
+    turn_marked(tmp_path, monkeypatch, "hand", "stop", '{"hook_event_name": "Stop"}')
+    with LocalState(tmp_path / "deckhand.db") as rows:
+        assert rows.get(f"{blocked.STOP_ERROR}hand-ACME-1") is None

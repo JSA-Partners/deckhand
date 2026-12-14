@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from deckhand import launch, process, sandbox
+from deckhand import launch, process, sandbox, seeding
 from deckhand.linear.client import URL, default_transport
 from deckhand.store.fake import FakeStore
 
@@ -47,6 +47,15 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "isolated-home").mkdir()
     monkeypatch.setenv("HOME", str(tmp_path / "isolated-home"))
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+
+
+# A seed a test reaches never opens the person's real tuicr; tests of seeding open a fake one.
+@pytest.fixture(autouse=True)
+def no_tuicr(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refused(*_: object) -> None:
+        raise seeding.Unseeded("tuicr is not opened in tests")
+
+    monkeypatch.setattr(seeding, "open_session", refused)
 
 
 @pytest.fixture(autouse=True)

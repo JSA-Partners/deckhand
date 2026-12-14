@@ -28,7 +28,9 @@ HAND_APPLIES: dict[str, Callable[[list[str]], bool]] = {
     "draft": lambda rest: "take" not in rest,
     "mail": _any,
     "settle": _any,
-    "hook": lambda rest: rest[:1] in (["session"], ["permission"], ["start"], ["stop"], ["bash"], ["fetch"]),
+    "hook": lambda rest: (
+        rest[:1] in (["session"], ["permission"], ["start"], ["stop"], ["bash"], ["fetch"], ["prompt"])
+    ),
     "watch": lambda rest: rest[:1] == ["hand"],
 }
 UNREFERENCED = ("hook", "watch")

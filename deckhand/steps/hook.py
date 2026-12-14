@@ -5,13 +5,26 @@ import io
 import json
 import os
 import re
-import shlex
 import sys
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from deckhand import answers, chat, decisions, dialogs, features, fleet, gaps, launch, ops, records, sandbox, spec
+from deckhand import (
+    answers,
+    blocked,
+    chat,
+    commandline,
+    decisions,
+    dialogs,
+    features,
+    fleet,
+    gaps,
+    launch,
+    ops,
+    records,
+    spec,
+)
 from deckhand.later import lift
 from deckhand.step import hand_role, own_ref, register, team_key
 from deckhand.steps.build import StoryStep
@@ -35,12 +48,6 @@ AWAY = (
     " and a command that must run in a folder of the worktree as sh -c 'cd folder && command';"
     " quote the word 'cd' where it is only text"
 )
-# A newline ends a command as ; does, so it splits the line too.
-SEPARATORS = frozenset(";|&()\n")
-LEADS = frozenset({"then", "do", "else", "elif", "{", "!"})
-HEREDOC = re.compile(r"<<(-?)[ \t]*(\\?)(['\"]?)([^\s'\"<>|&;()]+)\3")
-# A cd or pushd word, outside single quotes, wherever bash could run it.
-CD_WORD = re.compile(r"(?<![^\s;|&(){}`!\"])(?:cd|pushd)(?![^\s;|&()`\"])")
 FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {}"
 ANSWERS_SET = "a deckhand dialog is asked with no answers filled in; pass decide context's JSON unchanged"
 CHANGED = "{} differs from the pending question; pass decide context's JSON unchanged"
@@ -48,8 +55,11 @@ UNPENDING = "no deckhand question is pending with this text; run decide context 
 WORDS_CHANGED = "what you said in chat changed; run decide context again"
 NO_TOOL_USE_ID = "this Claude Code sends no tool_use_id to hooks; update Claude Code"
 POINTERS = {launch.STORY: spec.pointer, launch.DRAFT: spec.draft_pointer}
+NOTIFICATION = "Notification"
+PROMPTS = ("permission_prompt", "elicitation_dialog")
+COVERED = 30.0
 USAGE = (
-    "hook apply answer|ask|bash|fetch|permission reads one hook event as JSON on stdin; "
+    "hook apply answer|ask|bash|fetch|permission|prompt reads one hook event as JSON on stdin; "
     "hook apply session reads one in the captain role and none for a hand"
 )
 
@@ -62,11 +72,13 @@ def _read() -> dict:
 
 
 # Unreadable input still ends the turn, so it counts as a clean stop.
-def _failed() -> bool:
+def _stopped() -> tuple[bool, str]:
     try:
-        return _read().get("hook_event_name") == "StopFailure"
+        found = _read()
     except ValueError:
-        return False
+        return False, ""
+    error = found.get("error")
+    return found.get("hook_event_name") == "StopFailure", error if isinstance(error, str) else ""
 
 
 # Unreadable input still starts the captain, so it counts as a fresh start.
@@ -156,102 +168,17 @@ def _check_captain_bash(hook_input: dict) -> None:
         _pre_tool_denial(BASH_DENIED)
 
 
-# A heredoc body is text, not commands, so its lines are dropped before the rest is read.
-def without_heredocs(command: str) -> str:
-    kept: list[str] = []
-    ends: list[tuple[str, bool, bool]] = []
-    joined = False
-    for line in command.split("\n"):
-        if ends:
-            word, dashed, quoted = ends[0]
-            # Bash joins a backslash-newline in an unquoted body before it looks for the terminator.
-            if not joined and (line.lstrip("\t") if dashed else line) == word:
-                ends.pop(0)
-            joined = not quoted and line.endswith("\\")
-            continue
-        if kept and kept[-1].endswith("\\"):
-            kept[-1] = kept[-1][:-1] + " " + line
-        else:
-            kept.append(line)
-        found = HEREDOC.finditer(line.replace("<<<", "   "))
-        ends.extend((match.group(4), match.group(1) == "-", bool(match.group(2) or match.group(3))) for match in found)
-    return "\n".join(kept)
-
-
-# Single-quoted text never runs, so it is blanked; the sh -c folder form passes for that reason.
-def unquoted(command: str, double: bool = False) -> str:
-    kept, single, inside, escaped = [], False, False, False
-    for char in command:
-        if single:
-            single = char != "'"
-            kept.append(" ")
-            continue
-        blank = double and (inside or char == '"')
-        if escaped:
-            escaped = False
-        elif char == "\\":
-            escaped = True
-        elif char == '"':
-            inside = not inside
-        elif char == "'" and not inside:
-            single = True
-            kept.append(" ")
-            continue
-        kept.append(" " if blank else char)
-    return "".join(kept)
-
-
-def _cd_targets(command: str) -> list[str]:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars="".join(SEPARATORS) + "<>")
-    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
-    tokens, targets, leading = list(lexer), [], True
-    for at, token in enumerate(tokens):
-        if set(token) <= SEPARATORS:
-            leading = True
-            continue
-        if leading and token in ("cd", "pushd"):
-            rest = [t for t in tokens[at + 1 :] if not t.startswith("-") or t == "-"]
-            ends = not rest or set(rest[0]) <= SEPARATORS
-            targets.append("~" if ends else rest[0])
-        leading = leading and token in LEADS
-    return targets
-
-
-# Only a cd that traceably brings a shell in a subfolder back to its root passes.
-def _strays(targets: list[str], cwd: Path, worktree: Path) -> bool:
-    root = worktree.resolve()
-    if not targets or sandbox._key(cwd.resolve()) == sandbox._key(root):
-        return True
-    for target in targets:
-        # An expansion or the previous directory cannot be resolved here, and Claude Code prompts on it too.
-        if "$" in target or "`" in target or target == "-":
-            return True
-        cwd = (cwd / Path(target).expanduser()).resolve()
-        if not sandbox._holds(root, cwd):
-            return True
-    return sandbox._key(cwd) != sandbox._key(root)
-
-
 # A hand whose cd strays stalls on a prompt nobody watches, so it is told to name paths from its root instead.
 def _check_hand_bash(hook_input: dict) -> None:
     worktree, command = os.environ.get("DECKHAND_WORKTREE"), (hook_input.get("tool_input") or {}).get("command")
     if not worktree or not isinstance(command, str):
         return
     cwd = Path(str(hook_input.get("cwd") or worktree))
-    commands = without_heredocs(command)
+    commands = commandline.without_heredocs(command)
     # Claude Code prompts on some commands with any cd in them, so a cd that cannot be traced is denied.
-    words = len(CD_WORD.findall(unquoted(commands)))
-    if words and _strays(_traced(commands, words), cwd, Path(worktree)):
+    words = len(commandline.CD_WORD.findall(commandline.unquoted(commands)))
+    if words and commandline.strays(commandline.traced(commands, words), cwd, Path(worktree)):
         _pre_tool_denial(AWAY.format(worktree))
-
-
-# A cd word the token scan did not place is one it cannot follow, so nothing is traced.
-def _traced(commands: str, words: int) -> list[str]:
-    try:
-        targets = _cd_targets(commands)
-    except ValueError:
-        return []
-    return targets if len(targets) == words else []
 
 
 def allowed_host(url: str, domains: list[str]) -> bool:
@@ -286,6 +213,17 @@ def _gap_fields(hook_input: dict) -> tuple:
         (hook_input.get("tool_input") or {}).get("command"),
         hook_input.get("reason") or hook_input.get("message"),
     )
+
+
+def _now() -> str:
+    return records.iso(int(time.time() * 1000))
+
+
+# A Notification follows the prompt's PermissionRequest by seconds, and that gap already names the command.
+def _covered(gap: dict) -> bool:
+    at = gap.get("at")
+    fresh = isinstance(at, str) and time.time() - records.epoch(at) < COVERED
+    return gap.get("event") == "PermissionRequest" and bool(gap.get("tool")) and fresh
 
 
 def _text(fields: tuple) -> list[str]:
@@ -330,18 +268,23 @@ class Hook(StoryStep):
         ref = own_ref()
         if hand_role() and ref:
             with LocalState(default_path()) as rows:
+                name = fleet.session_of(ref)
                 if action == "start":
-                    rows.turn_started(fleet.session_of(ref))
-                else:
-                    rows.turn_ended(fleet.session_of(ref), failed=_failed())
+                    rows.turn_started(name)
+                    return
+                failed, error = _stopped()
+                rows.turn_ended(name, failed=failed)
+                if error:
+                    rows.put(f"{blocked.STOP_ERROR}{name}", {"error": error, "at": _now()})
 
     def _spike_gap(self, hook_input: dict) -> None:
         event, tool, command, reason = _text(_gap_fields(hook_input))
         key = f"spike-gap:{os.environ['DECKHAND_SPIKE']}"
         with LocalState(default_path()) as rows:
             held = rows.get(key) or []
-            at = records.iso(int(time.time() * 1000))
-            held.append({"event": event, "tool": tool, "command": command, "reason": reason, "at": at})
+            if event == NOTIFICATION and held and _covered(held[-1]):
+                return
+            held.append({"event": event, "tool": tool, "command": command, "reason": reason, "at": _now()})
             rows.put(key, held)
 
     def _permission(self, hook_input: dict) -> None:
@@ -357,9 +300,19 @@ class Hook(StoryStep):
         store = self._store_for_run()
         feature = features.owning(store, team_key({}), ref)
         story = features.story(store, feature, ref)
-        fields = _gap_fields(hook_input)
-        event, tool, command, reason = _text(fields)
-        ops.ensure_record(store, story["id"], gaps.record(story["id"], event, tool, command, reason))
+        event, tool, command, reason = _text(_gap_fields(hook_input))
+        gap = gaps.record(story["id"], event, tool, command, reason)
+        if event != NOTIFICATION:
+            ops.ensure_record(store, story["id"], gap)
+            return
+        latest = gaps.latest(store.records(story["id"]))
+        if latest is None or not _covered(latest.data | {"at": latest.at}):
+            # Each prompt is written again, so its time says the block it explains is the current one.
+            store.put_record(story["id"], gap)
+
+    def _prompt(self, hook_input: dict) -> None:
+        if os.environ.get("DECKHAND_ROLE") != "captain" and hook_input.get("notification_type") in PROMPTS:
+            self._permission(hook_input)
 
     def context(self, args: list[str]) -> None:
         print(USAGE)
@@ -385,6 +338,8 @@ class Hook(StoryStep):
                 _check_fetch(hook_input, domains)
             elif action == "permission":
                 self._permission(hook_input)
+            elif action == "prompt":
+                self._prompt(hook_input)
             elif action == "answer":
                 answers.record(hook_input, answers.state_dir())
             elif action == "ask":

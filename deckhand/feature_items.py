@@ -8,6 +8,7 @@ from deckhand import (
     answers,
     approval,
     asks,
+    blocked,
     clock,
     crew,
     drafts,
@@ -93,11 +94,11 @@ def _prompting(session: fleet.Session, held: list[dict]) -> bool:
         return False
     if session.waiting_for:
         return True
-    if session.state != "blocked" or not held or held[-1].get("event") != "PermissionRequest":
+    if session.state != fleet.BLOCKED or not held or held[-1].get("event") not in blocked.PROMPTS:
         return False
     since = session.since or session.started_at
     at = held[-1].get("at")
-    return bool(since and at) and datetime.fromisoformat(at) >= datetime.fromisoformat(since)
+    return bool(since and isinstance(at, str) and at) and epoch(at) >= epoch(since) - blocked.SLACK
 
 
 def _decisions(feature: Feature, at: str) -> list[queue.Item]:

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import json
+import shlex
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -72,6 +74,11 @@ def output(args: list[str], capsys: pytest.CaptureFixture[str], clock: float = N
     capsys.readouterr()
     Captain(Shell(), clock=lambda: clock).context(args)
     return capsys.readouterr().out
+
+
+@pytest.fixture(autouse=True)
+def as_captain(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
 
 
 def owned() -> FakeStore:
@@ -371,7 +378,7 @@ def test_a_build_order_cycle_is_a_line_for_the_person(clone: Path, capsys: pytes
     assert json.loads(output(["--json"], capsys))["cycle"] == ["ACME-1", "ACME-2"]
 
 
-FLOOR = "Claude Code 2.1.1 is older than 2.1.333, which a hand needs to keep your home unreadable; update Claude Code"
+FLOOR = "Claude Code 2.1.1 is older than 2.1.345, which a hand's sandbox settings are written for; update Claude Code"
 
 
 def test_a_claude_code_below_the_floor_is_said_once_and_never_an_all_clear(
@@ -756,3 +763,54 @@ def test_an_item_fixed_outside_the_session_is_said_once_and_never_asked(
     assert "item: k-plan" in shown
     assert shown[-1] == f"{captain.SAY} hooks are missing; {queue.POLICY_LINE}"
     assert captain.SAY not in output([], capsys)
+
+
+LAUNCH = 'claude --settings {} --name captain "/deckhand:captain"'
+
+
+@pytest.mark.parametrize("role", [None, "plain", "hand"])
+def test_a_session_not_launched_as_the_captain_is_told_to_relaunch_with_the_line_copied(
+    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], role: str | None
+):
+    if role is None:
+        monkeypatch.delenv("DECKHAND_ROLE")
+    else:
+        monkeypatch.setenv("DECKHAND_ROLE", role)
+    beat()
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
+    piped, shell = [], Shell()
+
+    def runner(argv, cwd=None, stdin=None):
+        piped.append(stdin)
+        return shell(argv, cwd, stdin)
+
+    Captain(runner, clock=lambda: NOW).context([])
+    line = LAUNCH.format(shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS)))
+    assert piped == [line]
+    assert capsys.readouterr().out == (
+        f"this session is not the captain: quit it and start the captain with its launch line; copied: {line}\n"
+    )
+
+
+def test_without_a_clipboard_the_relaunch_line_is_printed_to_copy(
+    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.delenv("DECKHAND_ROLE")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    shell = Shell()
+    Captain(shell, clock=lambda: NOW).context([])
+    line = LAUNCH.format(shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS)))
+    assert shell.calls == []
+    assert capsys.readouterr().out.endswith(f"; copy this: {line}\n")
+
+
+@pytest.mark.parametrize("args", [["--line"], ["--board"], ["--json"]])
+def test_the_line_the_board_and_the_json_read_in_any_session(
+    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], args: list[str]
+):
+    monkeypatch.delenv("DECKHAND_ROLE")
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
+    shell = Shell()
+    Captain(shell, clock=lambda: NOW).context(args)
+    assert ["pbcopy"] not in [argv for argv, _ in shell.calls]
+    assert "not the captain" not in capsys.readouterr().out

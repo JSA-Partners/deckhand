@@ -10,7 +10,8 @@ from deckhand.linear.meter import clock
 
 LINE_LIMIT = 50
 LINE_STALE_SECONDS = 30 * 60
-REJECTED = "unauthorized"
+REJECTED, OFFLINE = "unauthorized", "offline"
+OUTAGES = {REJECTED: "Linear refused the key", OFFLINE: "offline or Linear down"}
 SETUP = "run /deckhand:setup"
 UNKNOWN = f"cannot tell what needs you: the personal Linear key could not be read; {SETUP}"
 UNKNOWN_LINE = "personal key unreadable"
@@ -32,6 +33,7 @@ ACTIONS = {
     "policy": "needs its repository policy fixed",
     "trust": "needs Claude Code to trust its folder",
     "start": "has a hand that keeps failing to start",
+    "retrying": "has a hand retrying past its window",
 }
 
 
@@ -82,12 +84,17 @@ def stage_label(stage: dict | None) -> str:
     return f"{stage['name']} {stage['round']}" if stage.get("round") else stage["name"]
 
 
+def outage(status: dict) -> str:
+    return OUTAGES.get(standing.text(status, "stale_why"), "Linear unreachable")
+
+
 def unreachable_line(status: dict | None, now: float) -> str:
     if status is None:
         return "Linear unreachable; no earlier state"
     if status.get("stale_why") == REJECTED:
         return "Linear refused the key; run setup"
-    return f"Linear unreachable; showing the state as of {age(elapsed(status['written_at'], now))} ago"
+    words = outage(status)
+    return f"{words[:1].upper()}{words[1:]}; showing the state as of {age(elapsed(status['written_at'], now))} ago"
 
 
 def unknown(status: dict) -> bool:
@@ -266,7 +273,10 @@ def segment(
     paused = limited is not None and limited > now
     if since is None or status.get("stale_since") or since > LINE_STALE_SECONDS:
         stale = f"Linear limited until {clock(limited)}" if paused and limited is not None else ""
-        return g.queued, stale or f"captain stale {age(since) if since is not None else ''}".rstrip(), "stale"
+        old = age(since) if since is not None else ""
+        # Only an engine that stopped writing is a stale captain; one that cannot reach Linear says so.
+        down = f"{outage(status)}{g.sep}state {old} old" if status.get("stale_since") and old else ""
+        return g.queued, stale or down or f"captain stale {old}".rstrip(), "stale"
     if unknown(status):
         return g.needs, f"{UNKNOWN_LINE}{g.sep}{SETUP}", "needs"
     head, tail = _line_parts(status, now, g, entries)

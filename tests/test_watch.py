@@ -265,8 +265,8 @@ def test_a_hold_lapses_ten_minutes_after_it_was_taken(body, held):
 
 
 def test_a_claude_code_below_the_floor_rings_once_per_version_found():
-    old = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
-    newer = "Claude Code 2.1.2 is older than 2.1.333; update Claude Code"
+    old = "Claude Code 2.1.1 is older than 2.1.345; update Claude Code"
+    newer = "Claude Code 2.1.2 is older than 2.1.345; update Claude Code"
     seen, lines = watch.captain(Seen("", True, 0, T), "", False, T, T + 1, notes=watch.notes({"floor": old}))
     assert lines == [f"deckhand: no hand can start: {old}"]
     seen, lines = watch.captain(seen, "", False, T + 1, T + 2, notes=watch.notes({"floor": old}))

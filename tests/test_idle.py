@@ -24,7 +24,11 @@ def hand(turn_ended: float | None = T, turn_started: float | None = None) -> Han
 
 
 def blocked(**changes: object) -> dict:
-    return row("ACME-1", "blocked", "busy") | changes
+    return row("ACME-1", "blocked", "idle") | changes
+
+
+def retrying() -> dict:
+    return row("ACME-1", "blocked", "busy")
 
 
 def found(*sessions: dict, row_: HandRow | None = None, pending: tuple[Message, ...] = (), **when: float):
@@ -106,6 +110,12 @@ def test_a_blocked_hand_keeps_the_two_minute_rule() -> None:
     assert found(blocked(), row_=ended, now=T + IDLE_AFTER) == frozenset()
 
 
+def test_a_hand_retrying_in_a_turn_with_no_start_stamp_gets_the_working_window() -> None:
+    unstamped = hand(turn_ended=T, turn_started=T - 60)
+    assert found(retrying(), row_=unstamped, now=T + WORKING_IDLE_AFTER) == frozenset()
+    assert found(retrying(), row_=unstamped, now=T + WORKING_IDLE_AFTER + 1) == {NAME}
+
+
 def test_a_done_session_with_an_ended_turn_is_idle_after_two_minutes() -> None:
     done = row("ACME-1", "done", "idle")
     assert found(done, now=T + IDLE_AFTER + 1) == {NAME}
@@ -162,3 +172,8 @@ def test_a_session_with_no_status_after_a_wake_waits_out_the_launch_grace() -> N
     silent, fresh = row("ACME-1", "working"), hand(turn_ended=None)
     assert unstarted_of(silent, fresh, T + 300, woke=T + 300 - fleet.LAUNCH_GRACE + 1) == {}
     assert unstarted_of(silent, fresh, T + 300, woke=T + 300 - fleet.LAUNCH_GRACE) == {NAME: "id-ACME-1"}
+
+
+def test_a_hand_retrying_mid_turn_is_not_idle() -> None:
+    assert found(retrying(), row_=hand(T - 300, T - 60), now=T + IDLE_AFTER + 1) == frozenset()
+    assert found(blocked(), row_=hand(T - 300, T - 60), now=T + IDLE_AFTER + 1) == {NAME}

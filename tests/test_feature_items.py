@@ -154,6 +154,12 @@ def test_a_gap_older_than_the_spikes_turn_is_no_prompt(state: Path):
     assert [i for i in found if i.kind == queue.PROMPT] == []
 
 
+def test_a_gap_that_landed_just_before_the_block_was_read_is_a_prompt(state: Path):
+    gap = {"event": "PermissionRequest", "tool": "Bash", "command": "ls", "reason": "", "at": iso(SINCE - 10000)}
+    key, found = blocked_spike(state, False, None, [gap])
+    assert [i.kind for i in found if i.ref == key] == [queue.PROMPT]
+
+
 def test_a_gap_entry_without_a_time_is_no_prompt(state: Path):
     gap = {"event": "PermissionRequest", "tool": "Bash", "command": "ls", "reason": ""}
     _, found = blocked_spike(state, False, None, [gap])
@@ -260,3 +266,9 @@ def test_a_feature_review_not_run_is_the_captains_planning_not_approval():
         mapped(store, story)
     [item] = planning_items(store)
     assert (item.state, item.lines) == (queue.PLANNING, ["planning", review_gaps.NOT_RUN])
+
+
+def test_a_blocked_spike_with_a_fresh_prompt_notification_is_a_prompt(state: Path):
+    note = {"event": "Notification", "tool": "", "command": "", "reason": "network", "at": iso(SINCE + 1000)}
+    key, found = blocked_spike(state, False, None, [note])
+    assert [i.kind for i in found if i.ref == key] == [queue.PROMPT]

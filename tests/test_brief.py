@@ -192,7 +192,10 @@ def test_line_is_empty_with_no_feature():
 
 
 def test_line_for_a_stale_file():
-    assert brief.line(held([], written_at=at(12), stale_since=at(10)), NOW, brief.UNICODE) == "○ captain stale 12m"
+    assert (
+        brief.line(held([], written_at=at(12), stale_since=at(10)), NOW, brief.UNICODE)
+        == "○ Linear unreachable · state 12m old"
+    )
 
 
 def test_a_long_rate_limit_pause_names_its_end_not_a_stale_captain():
@@ -336,7 +339,7 @@ def test_a_merge_linear_lags_on_prints_its_drift_line():
     ]
 
 
-FLOOR = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+FLOOR = "Claude Code 2.1.1 is older than 2.1.345; update Claude Code"
 
 
 def test_the_floor_takes_only_the_place_of_nothing_needs_you():

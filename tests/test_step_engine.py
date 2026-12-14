@@ -154,7 +154,7 @@ def test_a_failed_linear_read_says_why_by_its_code(monkeypatch: pytest.MonkeyPat
     linear = failed[1]
     refused, down = linear(Unauthorized("Linear refused the key")), linear(LinearError("network", "down"))
     assert (refused.stores, refused.code, refused.at) == (None, "unauthorized", NOW)
-    assert (down.stores, down.code) == (None, "unreachable")
+    assert (down.stores, down.code) == (None, "offline")
 
 
 def test_run_refuses_without_a_terminal(monkeypatch: pytest.MonkeyPatch):

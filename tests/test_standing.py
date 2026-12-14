@@ -206,7 +206,7 @@ def test_a_stale_state_reads_stale_on_every_view():
     hint = board.build(status, None, NOW, TODAY, brief.UNICODE).quiet
     assert "nothing was waiting as of 5m ago" in quiet_line
     assert hint == "nothing was waiting as of 5m ago"
-    assert line == "○ captain stale 5m"
+    assert line == "○ Linear unreachable · state 5m old"
 
 
 def test_an_unknown_person_is_never_an_all_clear_on_any_view():
@@ -220,7 +220,7 @@ def test_an_unknown_person_is_never_an_all_clear_on_any_view():
 
 
 def test_a_claude_code_below_the_floor_is_never_an_all_clear_on_any_view():
-    floor = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+    floor = "Claude Code 2.1.1 is older than 2.1.345; update Claude Code"
     status = quiet() | {"floor": floor}
     shown, line, _ = counts_on_every_view(status)
     found = board.build(status, None, NOW, TODAY, brief.UNICODE)
@@ -248,7 +248,7 @@ def test_the_board_shows_an_idle_hand_as_idle_in_stopped():
     assert row.state.startswith("idle")
 
 
-def test_the_working_section_holds_only_hands_that_hold_a_slot():
+def test_the_working_section_holds_hands_that_hold_a_slot_or_retry():
     hands = standing.live(
         [
             session("a", "ACME-15"),
@@ -260,8 +260,10 @@ def test_the_working_section_holds_only_hands_that_hold_a_slot():
     assert (found["ACME-15"], found["ACME-16"], found["ACME-17"]) == (
         standing.WORKING,
         standing.WORKING,
-        standing.STOPPED,
+        standing.WORKING,
     )
+    idle = standing.live([session("c", "ACME-17", state="blocked", status="idle")])
+    assert dict((ref, kind) for kind, ref in kinds(sample(items=[]), idle))["ACME-17"] == standing.STOPPED
     sessions = [session("a", "ACME-15"), session("b", "ACME-16", state="blocked", waiting_for=fleet.PERMISSION)]
     assert sum(fleet.holds_slot(s) for s in sessions) == 2
 

@@ -9,11 +9,12 @@ allowed-tools: Bash(deckhand *) AskUserQuestion Read Grep Glob Agent Skill(deckh
 
 !`deckhand captain context`
 
-Above: the brief, whether the engine runs, and the top item with its `next:` lines. You are either
-waiting or asking: start no hand, relay nothing, and never ask the person to type a word to go on.
-End each turn with the `end the turn with:` line of a `deckhand captain context` run last, or, after
-a Linear error, that you will ask once Linear is back. Run each deckhand command
-as its own bare Bash call. Make input files with Write, never cp; read with Read or Grep.
+On `not the captain`, say that line and stop. Above: the brief, the engine, and the top item with
+its `next:` lines. You are either waiting or asking: start no hand, relay nothing, and never ask the
+person to type a word to go on. End each turn with the `end the turn with:` line of a
+`deckhand captain context` run last, or, after a Linear error, that you will ask once Linear is
+back. Run each deckhand command as its own bare Bash call. Make input files with Write, never cp;
+read with Read or Grep.
 
 On `engine: not running`, run `deckhand engine apply copy`, tell the person in one line to open a
 terminal tab, paste and press Enter, then wait for `deckhand: the engine is running`.
