@@ -14,7 +14,8 @@ TITLE_LIMIT, REASON_LIMIT = 40, 100
 FIELDS = {
     "answer": "Accept when the fix is worth making in this story, Decline when not",
     "plannable": "true or false, whether the plan could have caught it",
-    "product_choice": "true or false, whether the fix changes what the story delivers against the Contract",
+    "product_choice": "true only for a P1 or P2 whose fix changes behavior the Contract states, or picks a case"
+    " it leaves open",
     "title": f"at most {TITLE_LIMIT} characters, the finding in plain words",
     "reason": f"at most {REASON_LIMIT} characters, why it is accepted or declined",
 }
@@ -41,6 +42,8 @@ def _fields(index: int, severity: str, held: dict) -> None:
             raise Refusal(f"finding {index} {name} is {len(text)} characters; at most {limit}")
     if severity == "P1" and held["answer"] == review.DECLINE and not held["product_choice"]:
         raise Refusal(f"finding {index}: only the person declines a P1; accept it or mark it a product choice")
+    if severity == "P3" and held["product_choice"]:
+        raise Refusal(f"finding {index}: a P3 is never a product choice; accept it within the Contract or decline it")
 
 
 # A group is as severe as its most severe member, so a P1 joined to a P3 is never settled as a P3.
