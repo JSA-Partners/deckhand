@@ -17,6 +17,10 @@ def test_a_decline_names_who_declined():
     assert review_facts.status(ITEM, set(), set(), {"f1"}, {"f1"}) == "accepted"
 
 
+def test_an_accept_left_unfixed_is_left_for_sign_off():
+    assert review_facts.status(ITEM, set(), set(), {"f1"}, {"f1"}, {"f1"}) == "accepted, left for sign-off"
+
+
 def test_a_due_round_prints_the_settle_shape_and_a_stop_does_not():
     due = review_facts.lines(facts())
     assert "confidence adds, on each finding whose same_as is null:" in due

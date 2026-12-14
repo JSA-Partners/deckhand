@@ -159,7 +159,7 @@ def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, l
     return _story_pin(story, story["id"], version, chat=chat)
 
 
-def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str, told: str) -> Pin:
+def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str, told: tuple[str, ...]) -> Pin:
     story = features.story(store, feature, ref)
     held = versions.held(feature.records.get(story["id"], []), signoff.TUICR, story["id"])
     if held is None or held.data.get("head") != head:
@@ -167,7 +167,7 @@ def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str, lin
     if not held.data.get("sha"):
         ref = story["identifier"]
         raise Refusal(f"no hunk of {ref} is selected for review at {head}, so tuicr has nothing to show")
-    chat = [*_reminded(store, feature, story, head, link), *([told] if told else [])]
+    chat = [*_reminded(store, feature, story, head, link), *told]
     return _story_pin(story, story["id"], held.data["sha"], chat=chat)
 
 
@@ -264,7 +264,7 @@ def pin(
     stage: str = "",
     head: str = "",
     link: str = "",
-    told: str = "",
+    told: tuple[str, ...] = (),
 ) -> Pin:
     check_arguments(kind, stories)
     if (kind == "finding") != bool(finding):

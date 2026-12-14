@@ -255,10 +255,13 @@ class Review(StoryStep):
         facts["last_round"] = None
         if last is not None:
             waived = excused - declined
-            by_agent = {id for id, r in review.decisions(subject.records).items() if r.author == settle.AUTHOR}
+            decisions = review.decisions(subject.records)
+            by_agent = {id for id, r in decisions.items() if r.author == settle.AUTHOR}
+            left = {id for id, r in decisions.items() if r.data.get("left_unfixed")}
             items = last.data["findings"]
             items = [
-                item | {"status": review_facts.status(item, declined, waived, accepted, by_agent)} for item in items
+                item | {"status": review_facts.status(item, declined, waived, accepted, by_agent, left)}
+                for item in items
             ]
             facts["last_round"] = {"n": review.round_number(last), "findings": items}
         if parsed["json"]:

@@ -99,6 +99,26 @@ def test_an_agent_decline_of_a_p1_is_refused():
     assert str(refusal.value).startswith("finding 0")
 
 
+def test_a_p3_product_choice_is_refused():
+    with pytest.raises(Refusal) as refusal:
+        parsed(raw(changes_delivery=True, settle=settled(product_choice=True)))
+    assert str(refusal.value).startswith("finding 0: a P3 is never a product choice")
+
+
+def test_a_p3_grouped_under_a_p2_may_be_a_product_choice():
+    choice = settled(product_choice=True)
+    assert parsed(raw(settle=choice), raw(severity="P2", lens="security", same_as=0))[0].settle == choice
+
+
+def test_a_p3_that_changes_delivery_is_decided_by_the_agent_and_never_reaches_the_person():
+    held = round_of(1, raw(changes_delivery=True, touches="Contract: says Failed"))
+    found = written(held)
+    assert [r.kind for r in found] == [review.DECISION, learning.PLANNABLE]
+    assert {r.author for r in found} == {settle.AUTHOR}
+    assert asks.open_proposals([held, *found]) == []
+    assert review_gaps.undecided_delivery([held, *found], "s1", "branch") == []
+
+
 def test_settle_stays_with_its_finding_after_the_confidence_order():
     low, high = raw(confidence=0.2, settle=settled("Decline")), raw(summary="sure", settle=settled())
     held = round_of(1, low, high)
@@ -133,7 +153,8 @@ def test_every_settled_head_writes_its_plannable_mark():
 
 
 def test_settling_twice_writes_nothing():
-    held = round_of(1, raw(), raw(severity="P1", summary="b"), raw(summary="c", settle=settled(product_choice=True)))
+    choice = raw(severity="P2", summary="c", settle=settled(product_choice=True))
+    held = round_of(1, raw(), raw(severity="P1", summary="b"), choice)
     first = written(held)
     assert settle.records([held, *first], PREFIX, held, "ann") == []
 

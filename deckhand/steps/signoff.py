@@ -262,20 +262,17 @@ def pull_request_url(at: Located, runner: git.Runner) -> str:
         return ""
 
 
-CLIPBOARD = "The tuicr line for {key} is on your clipboard; paste it in a terminal tab."
+CLIPBOARD = "The tuicr line for {key} is on your clipboard too."
 
 
-# Copied again as the dialog is built, so the chat says where the line is only once it is there.
-def told(at: Located, runner: git.Runner) -> str:
+# Copied again as the dialog is built; the line is printed either way, since the clipboard can change.
+def told(at: Located, runner: git.Runner) -> tuple[str, ...]:
     data = _built(at)
     if data is None or not data.get("sha"):
-        return ""
+        return ()
     line = _shown_command(at.path, data["base"], data["sha"])
-    return (
-        CLIPBOARD.format(key=at.story["identifier"])
-        if clipboard.copied(line, runner)
-        else f"Run this in a terminal tab: {line}"
-    )
+    copied = clipboard.copied(line, runner)
+    return (f"Run this in a terminal tab: {line}", *([CLIPBOARD.format(key=at.story["identifier"])] if copied else []))
 
 
 def review_hunks(

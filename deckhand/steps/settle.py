@@ -62,3 +62,26 @@ class Settle(Review):
             share(store, subject)
         heads = sum(r.kind == learning.PLANNABLE for r in found)
         print(f"done: settled {heads} findings of {subject.label} {subject.stage} round {review.round_number(round)}")
+        fix, left = _named(subject, round, found)
+        if fix:
+            print(f"fix: {', '.join(fix)}")
+        if left:
+            print(f"left for sign-off, fix none: {', '.join(left)}")
+
+
+# This round's heads by their standing answers, so a finding raised again is named again.
+def _named(subject: Subject, round: Record, found: list[Record]) -> tuple[list[str], list[str]]:
+    records = [*subject.records, *found]
+    decisions = review.decisions(records)
+    accepted, proposed = review.accepted(records), review.proposed_heads(records)
+    settled = set(decisions) | review.waived(records, subject.prefix)
+    fix, left = [], []
+    for item in round.data["findings"]:
+        id = item["id"]
+        if item.get("group", id) != id:
+            continue
+        if decisions.get(id) is not None and decisions[id].data.get("left_unfixed"):
+            left.append(id)
+        elif id in accepted or (item["severity"] == "P1" and id not in settled | proposed):
+            fix.append(id)
+    return fix, left

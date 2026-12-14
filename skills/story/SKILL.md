@@ -41,8 +41,8 @@ commit with `deckhand build apply REF commit --message FOLDER/FILE`, then deckha
 committing its edits. Sync with `deckhand build apply REF sync`, committing resolved conflicts, then
 `deckhand checks apply REF` and `deckhand build apply REF push`.
 
-Review the branch likewise with `--stage branch`. After each round fix, commit, rerun checks and
-push; every new head owes a round until clean or proceeded.
+Review the branch likewise with `--stage branch`. Fix only what settle names, commit, rerun checks
+and push; each new head owes a round.
 
 Write the change summary by intent, shaped as `deckhand signoff context REF` prints, with
 `to_check` the riskiest lines and why each matters; save with
