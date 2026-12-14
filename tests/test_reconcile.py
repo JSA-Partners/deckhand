@@ -2048,3 +2048,18 @@ def test_an_unknown_head_keeps_the_change_held(clone: Path):
     store = alone()
     change_asked(store)
     assert lifted(store, None) == []
+
+
+def test_a_review_commit_built_for_tuicr_is_seeded_on_the_worker(tmp_path: Path):
+    from deckhand import signoff
+    from deckhand.actions import Seed
+    from tests.test_merged import alpha
+
+    store, clone = alpha(), tmp_path / "widgets"
+    store.put_record("s1", Record("worktree", "s1", "1", "agent:build", {"branch": "acme-1-one"}))
+    data = {"head": "c2", "base": "b0", "sha": "r1", "hunks": [{"path": "f.txt", "reason": "contract site"}]}
+    store.put_record("s1", Record(signoff.TUICR, "s1", "c2", "agent:signoff", data))
+    found = facts(store, clones={"widgets": clone}, policies={clone: Policy("widgets")})
+    seeds = [a for a in reconcile(found, store) if isinstance(a, Seed)]
+    worktree = clone / ".worktrees" / "acme-1-one"
+    assert seeds == [Seed("seed:ACME-1", "s1", worktree, "b0", "r1", (("f.txt", "contract site"),))]

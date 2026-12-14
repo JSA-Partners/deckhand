@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from deckhand import checks, gaps, reminder, review, settle, signoff, versions
+from deckhand import checks, gaps, reminder, review, seeding, settle, signoff, versions
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.summary import parse_summary
@@ -221,6 +221,31 @@ def test_a_permission_prompt_is_no_classifier_denial():
 def test_a_free_form_reason_is_never_shown():
     shown = lines(checked(), denied("Bash", "make", "the user said no to /Users/me/secret.txt"))
     assert "- Bash: make (no category given)" in shown
+
+
+def built(sha: str | None = "r1", head: str = "c2") -> Record:
+    hunks = [{"path": "f.txt", "reason": "contract site"}]
+    return Record(signoff.TUICR, "s1", head, "agent:signoff", {"head": head, "base": "b0", "sha": sha, "hunks": hunks})
+
+
+def said(*records: Record) -> list[str]:
+    return lines(checked(), *records)
+
+
+def test_the_reminder_says_how_many_reasons_were_seeded() -> None:
+    assert "tuicr: 1 reason is seeded as a comment" in said(
+        built(), Record(seeding.KIND, "s1", "r1", "e", {"seeded": 1})
+    )
+
+
+def test_the_reminder_says_comments_were_not_seeded_and_why() -> None:
+    skipped = Record(seeding.KIND, "s1", "r1", "e", {"seeded": 0, "why": "tuicr is not installed"})
+    assert "tuicr comments were not seeded: tuicr is not installed" in said(built(), skipped)
+    assert "tuicr comments were not seeded: the engine has not seeded them yet" in said(built())
+
+
+def test_the_reminder_says_nothing_of_seeding_without_a_review_commit_at_this_head() -> None:
+    assert not any("seeded" in line for line in said(built(head="c1")))
 
 
 def denial_line(command: str, reason: str = "[Data Exfiltration]") -> str:

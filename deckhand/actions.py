@@ -169,6 +169,16 @@ class Flush:
     heals: tuple[Heal, ...] = ()
 
 
+@dataclass(frozen=True)
+class Seed:
+    name: str
+    story: str
+    worktree: Path
+    base: str
+    sha: str
+    hunks: tuple[tuple[str, str], ...]
+
+
 # Reads the Claude Code version on the worker, so a hung CLI never holds the engine's tick.
 @dataclass(frozen=True)
 class CheckFloor:
@@ -194,4 +204,5 @@ Action = (
     | Close
     | Flush
     | CheckFloor
+    | Seed
 )

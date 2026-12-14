@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import gaps, review, screens, settle, signoff, versions, wording
+from deckhand import gaps, review, screens, seeding, settle, signoff, versions, wording
 from deckhand.checks import KIND as CHECKS
 from deckhand.features import Feature
 from deckhand.records import Record
@@ -12,7 +12,7 @@ ACCEPTED, DECLINED, LEFT_OPEN = "accepted", "declined", "left open"
 
 def chat(store: Store, feature: Feature, story: dict, records: list[Record], head: str, pr_url: str) -> list[str]:
     lines = [_purpose(feature, story, records), *_changed(store, story, records, head), *checks(records, story, head)]
-    lines += _digest(records, story["id"]) + gaps.denials(records)
+    lines += _digest(records, story["id"]) + gaps.denials(records) + seeding.said(records, story["id"], head)
     return lines + ([f"Pull request: {pr_url}"] if pr_url else [])
 
 
