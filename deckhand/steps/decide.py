@@ -198,7 +198,7 @@ class Decide(StoryStep):
             parsed.get("stage", ""),
             at.head if at is not None and at.head else "",
             link,
-            signing.told(at, self._runner) if at is not None and kind == signoff.IN_TUICR else "",
+            signing.told(at, self._runner) if at is not None and kind == signoff.IN_TUICR else (),
         )
         self._ask(kind, pin, parsed["json"], repo)
 

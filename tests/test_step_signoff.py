@@ -1300,14 +1300,17 @@ def reminded(store: FakeStore, url: str = "") -> list[str]:
     return reminder.chat(store, feature, store.issue("s1"), feature.records["s1"], "c2", url)
 
 
-def test_the_tuicr_chat_block_is_the_reminder_then_the_clipboard_line(
+def test_the_tuicr_chat_block_is_the_reminder_the_line_then_the_clipboard_note(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
     store, shell = reviewing(tmp_path, repo, state, capsys)
+    data = tuicr_held(store).data
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
-    assert chat[-1] == "The tuicr line for ACME-1 is on your clipboard; paste it in a terminal tab."
-    assert chat[:-1] == reminded(store)
+    worktree = shlex.quote(str(repo / ".worktrees" / BRANCH))
+    assert chat[-2] == f"Run this in a terminal tab: cd {worktree} && tuicr -r {data['base']}..{data['sha']}"
+    assert chat[-1] == "The tuicr line for ACME-1 is on your clipboard too."
+    assert chat[:-2] == reminded(store)
 
 
 @pytest.mark.parametrize("pbcopy", [None, "fails"])
