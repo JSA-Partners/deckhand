@@ -152,7 +152,7 @@ class BelowFloor(Refusal):
     pass
 
 
-CLAUDE_FLOOR = (2, 1, 333)
+CLAUDE_FLOOR = (2, 1, 345)
 VERSION = re.compile(r"\s*(\d+)\.(\d+)\.(\d+)")
 
 
@@ -163,7 +163,7 @@ def require_claude(version_output: str) -> None:
         shown = ".".join(map(str, version)) if version else next(iter(version_output.strip().splitlines()), "unknown")
         floor = ".".join(map(str, CLAUDE_FLOOR))
         raise BelowFloor(
-            f"Claude Code {shown} is older than {floor}, which a hand needs to keep your home unreadable; "
+            f"Claude Code {shown} is older than {floor}, which a hand's sandbox settings are written for; "
             "update Claude Code"
         )
 
@@ -223,6 +223,8 @@ def hand_settings(
     fresh = [path for path in reopened if path not in protected.state]
     deny += [_rule("Edit", path, "/**") for path in [*inputs, *fresh]]
     unwritable = [str(path / ".git") for path in clones + worktrees] + [str(path) for path in [*inputs, *fresh]]
+    # The sandbox reads a path as its whole subtree, so each ** entry is denied as its folder.
+    unwritable += [str(path / name.removesuffix("/**")) for path in worktrees for name in CLAUDE_CONFIG]
     denied = denied_env(os.environ if environ is None else environ)
     guarded = _guarded(protected, deny, unwritable, denied)
     filesystem = {"allowWrite": list(local.sandbox_write), "allowRead": [str(path) for path in [*reopened, *writable]]}

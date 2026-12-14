@@ -199,7 +199,7 @@ def test_a_rewound_clock_brings_every_mark_back_to_now():
     assert not lines.backing_off(close, 100.0 + RETRY_AFTER)
 
 
-OLD = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+OLD = "Claude Code 2.1.1 is older than 2.1.345; update Claude Code"
 
 
 def spike_launch() -> Launch:

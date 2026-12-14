@@ -371,7 +371,7 @@ def test_a_build_order_cycle_is_a_line_for_the_person(clone: Path, capsys: pytes
     assert json.loads(output(["--json"], capsys))["cycle"] == ["ACME-1", "ACME-2"]
 
 
-FLOOR = "Claude Code 2.1.1 is older than 2.1.333, which a hand needs to keep your home unreadable; update Claude Code"
+FLOOR = "Claude Code 2.1.1 is older than 2.1.345, which a hand's sandbox settings are written for; update Claude Code"
 
 
 def test_a_claude_code_below_the_floor_is_said_once_and_never_an_all_clear(

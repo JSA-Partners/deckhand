@@ -220,7 +220,7 @@ def test_an_unknown_person_is_never_an_all_clear_on_any_view():
 
 
 def test_a_claude_code_below_the_floor_is_never_an_all_clear_on_any_view():
-    floor = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+    floor = "Claude Code 2.1.1 is older than 2.1.345; update Claude Code"
     status = quiet() | {"floor": floor}
     shown, line, _ = counts_on_every_view(status)
     found = board.build(status, None, NOW, TODAY, brief.UNICODE)
