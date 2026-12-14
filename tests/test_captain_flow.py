@@ -155,7 +155,7 @@ def test_an_idle_hand_is_nudged_then_resumed_then_brought_to_the_person(
     flow.turn()
     flow.turn()
     [launched] = flow.world.rows
-    flow.hand(state="blocked", status="busy")
+    flow.hand(state="blocked", status="idle")
     flow.state.turn_ended(NAME)
     for _ in range(121):
         flow.turn()
@@ -177,7 +177,7 @@ def test_an_idle_hand_is_nudged_then_resumed_then_brought_to_the_person(
     assert any("--resume" in call for call in flow.world.calls)
     assert flow.state.pending(NAME)[0].delivered is not None
 
-    flow.hand(state="blocked", status="busy")
+    flow.hand(state="blocked", status="idle")
     flow.state.turn_ended(NAME)
     for _ in range(121):
         flow.turn()
