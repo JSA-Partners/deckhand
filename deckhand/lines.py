@@ -17,6 +17,7 @@ from deckhand.actions import (
     Remove,
     Resume,
     RetireMerge,
+    Seed,
     SettleMerge,
     Stop,
 )
@@ -139,7 +140,9 @@ class Lines:
         return found
 
     def backing_off(self, action: Action, now: float) -> bool:
-        backs = Stop | Remove | Attach | PutDocument | MarkApproved | ClosePull | Close | SettleMerge | RetireMerge
+        backs = (
+            Stop | Remove | Attach | PutDocument | MarkApproved | ClosePull | Close | SettleMerge | RetireMerge | Seed
+        )
         if not isinstance(action, backs):
             return False
         tries, last = self._tries.get(_key(action), (0, now))

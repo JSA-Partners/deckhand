@@ -12,6 +12,7 @@ from deckhand.step import Refusal
 from deckhand.summary import ChangeSummary, location
 
 REF_PREFIX = "refs/deckhand/review/"
+SEEDER = "deckhand"
 READ_TIMEOUT = 10.0
 _RANGE = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
@@ -182,6 +183,8 @@ def persons(comments: list[dict], reasons: list[dict]) -> list[dict]:
     found = []
     for comment in comments:
         key = (comment.get("path"), comment.get("content"))
+        if comment.get("author") == SEEDER:
+            continue
         if seeded[key]:
             seeded[key] -= 1
         else:

@@ -1239,3 +1239,14 @@ def test_an_untrusted_start_is_left_to_its_trust_item(clone: Path, rows: LocalSt
 def test_a_launch_failing_for_another_reason_writes_no_trust_row(clone: Path, rows: LocalState, db: Path):
     acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(spike(clone))
     assert rows.keyed(queue.UNTRUSTED) == {}
+
+
+def test_a_seed_records_on_this_machine_why_tuicr_was_not_seeded(rows: LocalState, db: Path, tmp_path: Path):
+    from deckhand import seeding
+    from deckhand.actions import Seed
+
+    records = LocalRecords(db)
+    seed = Seed("seed:ACME-1", "s1", tmp_path / "gone", "b0", "r1", (("f.txt", "contract site"),))
+    assert Acts(rows, records, lambda: FakeStore(), Shell()).run(seed) is None
+    [held] = [r for r in records.records("s1") if r.kind == seeding.KIND]
+    assert (held.version, held.data) == ("r1", {"seeded": 0, "why": "the worktree gone is gone"})

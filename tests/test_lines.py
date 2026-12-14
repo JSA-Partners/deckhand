@@ -261,3 +261,14 @@ def test_a_spike_launch_failure_clears_once_a_retry_lands():
     lines.heard(spike(), "the k1 spike starting, retrying", 100.0)
     lines.heard(spike(), None, 160.0)
     assert (lines.newest(), lines.backoff()) == ("", {})
+
+
+def test_a_seed_backs_off_only_when_it_failed():
+    from deckhand.actions import Seed
+
+    seed = Seed("seed:ACME-1", "s1", Path("/clone/.worktrees/acme-1-orders"), "b0", "r1", ())
+    lines = Lines()
+    lines.heard(seed, "seed:ACME-1: database is locked", 100.0)
+    assert lines.backing_off(seed, 101.0)
+    lines.heard(seed, None, 200.0)
+    assert not lines.backing_off(seed, 201.0)

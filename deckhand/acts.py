@@ -25,6 +25,7 @@ from deckhand import (
     planning,
     queue,
     reassign,
+    seeding,
     spikes,
     starts,
     strays,
@@ -46,6 +47,7 @@ from deckhand.actions import (
     Remove,
     Resume,
     RetireMerge,
+    Seed,
     SettleMerge,
     Stop,
     Withdraw,
@@ -201,6 +203,8 @@ class Acts:
                 merged.retire(self._app(), story)
         elif isinstance(action, Close):
             close.write(self._app(), action.team, action.feature, self._now())
+        elif isinstance(action, Seed):
+            seeding.run(self._records, action, self._runner)
         elif isinstance(action, CheckFloor):
             self._claude_checked = False
             self._require_claude()
