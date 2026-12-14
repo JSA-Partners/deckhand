@@ -10,6 +10,7 @@ from typing import Any
 
 MARK = "DECKHAND_STATUSLINE=1"
 LAUNCHER = "deckhand"
+SEGMENT = "statusline-segment"
 GUARD = "DECKHAND_STATUSLINE_WRAPPED"
 SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
 WIDGET = "deckhand-captain"
@@ -33,7 +34,8 @@ MISSING = 'echo "deckhand: no installed deckhand plugin was found" >&2; exit 1'
 PASS = 'exec "$bin" "$@"\n'
 
 
-BOUNDED = r"""out=$(mktemp "${TMPDIR:-/tmp}/deckhand-segment.XXXXXX") || exit 0
+BOUNDED = r"""exec 2>/dev/null
+out=$(mktemp "${TMPDIR:-/tmp}/deckhand-segment.XXXXXX") || exit 0
 "$bin" captain context --line "$@" </dev/null >"$out" 2>/dev/null &
 pid=$!
 (sleep 1; kill "$pid"; sleep 1; kill -9 "$pid") >/dev/null 2>&1 &
@@ -188,13 +190,17 @@ def ccline_block(segment: str) -> str:
 
 
 def ccline_owns(text: str, segment: str) -> bool:
+    return any(run == segment or _marked_path(run) == segment for run in _runs(text))
+
+
+def _runs(text: str) -> list[str]:
     try:
         lines = tomllib.loads(text).get("line")
     except tomllib.TOMLDecodeError:
-        return False
+        return []
     items = [item for line in lines or [] if isinstance(line, dict) for item in line.get("left", [])]
     runs = [item["options"].get("run") for item in items if isinstance(item, dict) and "options" in item]
-    return any(isinstance(run, str) and (run == segment or _marked_path(run) == segment) for run in runs)
+    return [run for run in runs if isinstance(run, str)]
 
 
 def _marked_path(command: str) -> str:
@@ -223,3 +229,67 @@ def cmd_item(raw: bytes | None, segment: str, ours: Callable[[str], bool]) -> tu
     except tomllib.TOMLDecodeError:
         valid = False
     return False, edited.encode() if valid else None
+
+
+# A path follows the mark at any quoting depth: bare, as claude-hud's --extra-cmd, or inside its sh -c script.
+def marked(command: str, depth: int = 2) -> list[str]:
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return []
+    found = []
+    for index, token in enumerate(tokens):
+        if token == MARK and index + 1 < len(tokens):
+            found.append(tokens[index + 1])
+        elif depth and MARK in token:
+            found += marked(token, depth - 1)
+    return found
+
+
+# A segment of another config is peeled back to the command setup first edited, or None when it cannot be.
+def peel(command: str) -> str | None:
+    for path in marked(command):
+        extra = f"{MARK} {shlex.quote(path)}"
+        if Path(path).name != SEGMENT:
+            continue
+        if command in (extra, f"{extra} --color"):
+            return ""
+        for quoted in (shlex.quote(extra), shlex.quote(extra).replace("'", "'\"'\"'")):
+            needle = f" --extra-cmd {quoted}"
+            original = command.replace(needle, "", 1).removeprefix(f"{HUD_OPT_IN} ")
+            if needle in command and hud(original, extra) == command:
+                return original
+    return None
+
+
+# A line that runs another config's segment reads as the line setup first edited; None when it cannot.
+def unstale_line(data: dict, raw: bytes | None, ours: set[str]) -> tuple[dict, bytes | None] | None:
+    line = data.get("statusLine") if isinstance(data.get("statusLine"), dict) else {}
+    command = line.get("command") if isinstance(line.get("command"), str) else ""
+    if MARK not in command or ours & set(marked(command)):
+        return data, raw
+    command = peel(command)
+    if command is None:
+        return None
+    line = {**line, "command": command} if command else {}
+    data = {**data, "statusLine": line} if line else {k: v for k, v in data.items() if k != "statusLine"}
+    return data, dump(data, raw)
+
+
+# A widget or cmd item that runs another config's segment is taken out, so the fit adds this config's.
+def unstale(kind: str, raw: bytes | None, segment: str) -> bytes | None:
+    text = (raw or b"").decode("utf-8", "replace")
+    if kind == "ccline":
+        runs = [run for run in _runs(text) if SEGMENT in (Path(run).name, Path(_marked_path(run)).name)]
+        if runs and not ccline_owns(text, segment):
+            return text.replace(ccline_block(runs[0]), "", 1).encode()
+        return raw
+    try:
+        rows = json.loads(text).get("lines") if raw else []
+    except (ValueError, AttributeError):
+        return raw
+    items = [item for row in rows if isinstance(row, list) for item in row if isinstance(item, dict)]
+    paths = [marked(str(item.get("commandPath", ""))) for item in items if item.get("id") == WIDGET]
+    if paths and not any(segment in found for found in paths):
+        return drop_widget(json.loads(text), raw) or raw
+    return raw

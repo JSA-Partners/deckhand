@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import time
 import tomllib
@@ -633,3 +634,99 @@ def test_installing_the_status_line_writes_the_launcher_too(places: Places):
     with_command(places, "printf 'my line'")
     statusline.install(places, NOW)
     assert launch(places, "captain", "context", "--line").stdout == PLAIN + "\n"
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("slow", [False, True])
+def test_the_segment_writes_nothing_to_stderr_fast_or_cut_off(places: Places, shell: str, slow: bool):
+    statusline.install(places, NOW)
+    if slow:
+        slow_deckhand(places)
+    result = subprocess.run(
+        [shell, str(places.config / "statusline-segment")], input=INPUT, capture_output=True, text=True, check=False
+    )
+    assert (result.stdout, result.stderr) == ("" if slow else PLAIN + "\n", "")
+
+
+def moved(places: Places, tmp_path: Path) -> Places:
+    statusline.install(places, NOW)
+    shutil.rmtree(places.config)
+    return Places(**{**places.__dict__, "config": tmp_path / "new cfg"})
+
+
+def deckhand_backups(places: Places) -> int:
+    return len(list(places.settings.parent.glob("*.deckhand-*")))
+
+
+@pytest.mark.parametrize("shape", ["posix", "bash -c"])
+def test_a_claude_hud_line_running_another_configs_segment_is_repaired_in_place(
+    places: Places, tmp_path: Path, shape: str
+):
+    node = fake_node(tmp_path)
+    posix = f"{shlex.quote(str(node))} '/x/.claude/plugins/claude-hud/statusline.mjs'"
+    original = posix if shape == "posix" else HUD_BASH_C.replace("NODE", str(node))
+    with_command(places, original)
+    fresh = moved(places, tmp_path)
+    assert not statusline.report(fresh).installed
+    statusline.install(fresh, NOW)
+    out = run(settings_line(fresh)["command"]).stdout.splitlines()
+    assert out[-1] == f"arg={segment(fresh)}"
+    assert run(segment(fresh)).stdout == PLAIN + "\n"
+    assert deckhand_backups(places) == 2
+    unchanged = snapshot(tmp_path)
+    assert statusline.report(fresh).installed
+    statusline.install(fresh, datetime(2026, 11, 21))
+    assert snapshot(tmp_path) == unchanged
+    statusline.remove(fresh, NOW)
+    assert settings_line(fresh)["command"] == original
+
+
+def test_deckhands_own_line_running_another_configs_segment_is_repaired(places: Places, tmp_path: Path):
+    owner_setup(places, "none")
+    fresh = moved(places, tmp_path)
+    statusline.install(fresh, NOW)
+    assert settings_line(fresh)["command"] == f"{segment(fresh)} --color"
+    assert run(settings_line(fresh)["command"]).stdout == COLORED + "\n"
+    statusline.remove(fresh, NOW)
+    assert json.loads(fresh.settings.read_text()) == {"model": "opus"}
+
+
+def test_a_ccstatusline_widget_running_another_configs_segment_is_repaired(places: Places, tmp_path: Path):
+    owner_setup(places, "ccstatusline")
+    fresh = moved(places, tmp_path)
+    statusline.install(fresh, NOW)
+    lines = json.loads(places.ccstatusline.read_text())["lines"]
+    assert lines[1] == [
+        {"id": "deckhand-captain", "type": "custom-command", "commandPath": segment(fresh), "timeout": 2000}
+    ]
+    statusline.remove(fresh, NOW)
+    assert json.loads(places.ccstatusline.read_text())["lines"] == ccstatusline_settings["lines"]
+
+
+def test_a_ccline_item_running_another_configs_segment_is_repaired(places: Places, tmp_path: Path):
+    owner_setup(places, "ccometixline")
+    fresh = moved(places, tmp_path)
+    statusline.install(fresh, NOW)
+    lines = tomllib.loads(places.ccline.read_text())["line"]
+    runs = [item["options"]["run"] for line in lines for item in line["left"] if isinstance(item, dict)]
+    assert runs == [str(fresh.config / "statusline-segment")]
+    statusline.remove(fresh, NOW)
+    assert places.ccline.read_text() == CCLINE
+
+
+def test_a_wrapper_of_another_config_is_refused_before_any_write(places: Places, tmp_path: Path):
+    with_command(places, "printf 'my line'")
+    fresh = moved(places, tmp_path)
+    before = snapshot(tmp_path)
+    with pytest.raises(Refusal, match="another config's"):
+        statusline.install(fresh, NOW)
+    assert snapshot(tmp_path) == before
+
+
+def test_a_bash_c_claude_hud_install_in_a_quoted_config_path_is_left_alone(places: Places, tmp_path: Path):
+    with_command(places, HUD_BASH_C.replace("NODE", str(fake_node(tmp_path))))
+    statusline.install(places, NOW)
+    first = snapshot(tmp_path)
+    assert statusline.report(places).installed
+    statusline.install(places, datetime(2026, 11, 21))
+    assert snapshot(tmp_path) == first

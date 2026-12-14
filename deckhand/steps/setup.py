@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import re
-import shlex
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -11,7 +10,6 @@ from typing import Any
 from deckhand import (
     answers,
     config,
-    fleet,
     gh,
     git,
     inputs,
@@ -28,6 +26,7 @@ from deckhand.linear.connect import connect
 from deckhand.linear.workspace import AUTOMATION, STATES, Workspace
 from deckhand.statusline import Places, Report
 from deckhand.step import Refusal, register
+from deckhand.steps.captain import launch_line
 from deckhand.store import Store
 from deckhand.store.open import Stores
 
@@ -177,12 +176,6 @@ def _configured_key() -> str:
     except Refusal as error:
         print(error)
         return ""
-
-
-def _launch_line() -> str:
-    settings = shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS))
-    name = fleet.qualified(fleet.CAPTAIN, config.local().operator)
-    return f'claude --settings {settings} --name {name} "/deckhand:captain"'
 
 
 def _report() -> Report:
@@ -360,7 +353,7 @@ class Setup:
         for path in facts["sandbox_read_suggestions"]:
             print(f"sandbox_read suggestion: {path}")
         print("\n".join(_statusline_lines(report)))
-        print(f"then launch: {_launch_line()}")
+        print(f"then launch: {launch_line()}")
 
     def apply(self, args: list[str]) -> None:
         parsed = _parse(args)
@@ -396,5 +389,5 @@ class Setup:
             print(f"policy {label}: pull request open {url}" if url else f"policy {label}: on origin")
         for line in statusline.launch(Places.here()):
             print(line)
-        print(_launch_line())
+        print(launch_line())
         sys.stdout.flush()
