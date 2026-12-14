@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from deckhand import review, settle
 
 STOPS = {
@@ -14,11 +16,15 @@ STOPS = {
 }
 
 
-def status(item: dict, declined: set[str], waived: set[str], accepted: set[str], by_agent: set[str]) -> str:
+def status(
+    item: dict, declined: set[str], waived: set[str], accepted: set[str], by_agent: set[str], left: Collection[str] = ()
+) -> str:
     if item["id"] in declined:
         return "declined by the agent" if item["id"] in by_agent else "declined by the person"
     if item["id"] in waived:
         return "waived by the person"
+    if item["id"] in left:
+        return "accepted, left for sign-off"
     return "accepted" if item["id"] in accepted else "open"
 
 

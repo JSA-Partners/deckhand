@@ -62,3 +62,21 @@ class Settle(Review):
             share(store, subject)
         heads = sum(r.kind == learning.PLANNABLE for r in found)
         print(f"done: settled {heads} findings of {subject.label} {subject.stage} round {review.round_number(round)}")
+        fix, left = _named(subject, round, found)
+        if fix:
+            print(f"fix: {', '.join(fix)}")
+        if left:
+            print(f"left for sign-off, fix none: {', '.join(left)}")
+
+
+# An agent Accept is fixed unless left for sign-off, and a P1 the agent only marked is the hand's to fix.
+def _named(subject: Subject, round: Record, found: list[Record]) -> tuple[list[str], list[str]]:
+    by_kind = {(r.kind, r.subject): r for r in found}
+    fix, left = [], []
+    for _, item in settle.heads(subject.records, subject.prefix, round):
+        id, decision = item["id"], by_kind.get((review.DECISION, item["id"]))
+        if decision is not None and decision.data["answer"] == review.ACCEPT:
+            (left if decision.data.get("left_unfixed") else fix).append(id)
+        elif item["severity"] == "P1" and (learning.PLANNABLE, id) in by_kind and (review.PROPOSAL, id) not in by_kind:
+            fix.append(id)
+    return fix, left
