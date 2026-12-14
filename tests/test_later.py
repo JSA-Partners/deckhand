@@ -53,7 +53,9 @@ SIGNING = item(signoff.KIND, "ACME-1", ["/deckhand:signoff ACME-1"])
 def shown(top: Item) -> None:
     write(answers.state_dir(), snapshot([top, OTHER]))
     beat(NOW)
-    Captain(Shell(), clock=lambda: NOW).context([])
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("DECKHAND_ROLE", "captain")
+        Captain(Shell(), clock=lambda: NOW).context([])
 
 
 def facts(capsys: pytest.CaptureFixture[str]) -> dict:
