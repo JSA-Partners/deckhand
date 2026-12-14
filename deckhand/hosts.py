@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from deckhand.step import Refusal
 
 MARK = "DECKHAND_STATUSLINE=1"
 LAUNCHER = "deckhand"
@@ -268,6 +271,7 @@ def unstale_line(data: dict, raw: bytes | None, ours: set[str]) -> tuple[dict, b
     command = line.get("command") if isinstance(line.get("command"), str) else ""
     if MARK not in command or ours & set(marked(command)):
         return data, raw
+    _refuse_live("statusLine", marked(command), next(path for path in ours if Path(path).name == SEGMENT))
     command = peel(command)
     if command is None:
         return None
@@ -282,6 +286,7 @@ def unstale(kind: str, raw: bytes | None, segment: str) -> bytes | None:
     if kind == "ccline":
         runs = [run for run in _runs(text) if SEGMENT in (Path(run).name, Path(_marked_path(run)).name)]
         if runs and not ccline_owns(text, segment):
+            _refuse_live("ccline", [run if Path(run).name == SEGMENT else _marked_path(run) for run in runs], segment)
             return text.replace(ccline_block(runs[0]), "", 1).encode()
         return raw
     try:
@@ -291,5 +296,13 @@ def unstale(kind: str, raw: bytes | None, segment: str) -> bytes | None:
     items = [item for row in rows if isinstance(row, list) for item in row if isinstance(item, dict)]
     paths = [marked(str(item.get("commandPath", ""))) for item in items if item.get("id") == WIDGET]
     if paths and not any(segment in found for found in paths):
+        _refuse_live("ccstatusline", [path for found in paths for path in found], segment)
         return drop_widget(json.loads(text), raw) or raw
     return raw
+
+
+# Another config's segment is repaired only once it no longer runs; a live one is that config's line.
+def _refuse_live(where: str, paths: list[str], segment: str) -> None:
+    for path in paths:
+        if Path(path).name == SEGMENT and Path(path).is_file() and os.access(path, os.X_OK):
+            raise Refusal(f"{where} runs {path}, another config's live segment, not {segment}; remove that one first")

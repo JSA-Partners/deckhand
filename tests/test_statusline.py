@@ -730,3 +730,29 @@ def test_a_bash_c_claude_hud_install_in_a_quoted_config_path_is_left_alone(place
     assert statusline.report(places).installed
     statusline.install(places, datetime(2026, 11, 21))
     assert snapshot(tmp_path) == first
+
+
+def beside(places: Places, tmp_path: Path) -> Places:
+    statusline.install(places, NOW)
+    return Places(**{**places.__dict__, "config": tmp_path / "other cfg"})
+
+
+@pytest.mark.parametrize("owner", ["none", "claude-hud", "ccstatusline", "ccometixline"])
+def test_a_live_segment_of_another_config_is_refused_naming_both(places: Places, tmp_path: Path, owner: str):
+    owner_setup(places, owner)
+    other = beside(places, tmp_path)
+    before = snapshot(tmp_path)
+    with pytest.raises(Refusal) as refused:
+        statusline.install(other, NOW)
+    assert str(places.config / "statusline-segment") in str(refused.value)
+    assert str(other.config / "statusline-segment") in str(refused.value)
+    assert snapshot(tmp_path) == before
+    assert statusline.remove(places, NOW)
+
+
+def test_a_segment_of_another_config_that_no_longer_runs_is_repaired(places: Places, tmp_path: Path):
+    owner_setup(places, "none")
+    other = beside(places, tmp_path)
+    (places.config / "statusline-segment").chmod(0o600)
+    statusline.install(other, NOW)
+    assert settings_line(other)["command"] == f"{segment(other)} --color"
