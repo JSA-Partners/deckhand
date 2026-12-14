@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from deckhand import (
     answers,
+    blocked,
     chat,
     commandline,
     decisions,
@@ -54,8 +55,11 @@ UNPENDING = "no deckhand question is pending with this text; run decide context 
 WORDS_CHANGED = "what you said in chat changed; run decide context again"
 NO_TOOL_USE_ID = "this Claude Code sends no tool_use_id to hooks; update Claude Code"
 POINTERS = {launch.STORY: spec.pointer, launch.DRAFT: spec.draft_pointer}
+NOTIFICATION = "Notification"
+PROMPTS = ("permission_prompt", "elicitation_dialog")
+COVERED = 30.0
 USAGE = (
-    "hook apply answer|ask|bash|fetch|permission reads one hook event as JSON on stdin; "
+    "hook apply answer|ask|bash|fetch|permission|prompt reads one hook event as JSON on stdin; "
     "hook apply session reads one in the captain role and none for a hand"
 )
 
@@ -68,11 +72,13 @@ def _read() -> dict:
 
 
 # Unreadable input still ends the turn, so it counts as a clean stop.
-def _failed() -> bool:
+def _stopped() -> tuple[bool, str]:
     try:
-        return _read().get("hook_event_name") == "StopFailure"
+        found = _read()
     except ValueError:
-        return False
+        return False, ""
+    error = found.get("error")
+    return found.get("hook_event_name") == "StopFailure", error if isinstance(error, str) else ""
 
 
 # Unreadable input still starts the captain, so it counts as a fresh start.
@@ -209,6 +215,15 @@ def _gap_fields(hook_input: dict) -> tuple:
     )
 
 
+def _now() -> str:
+    return records.iso(int(time.time() * 1000))
+
+
+# A Notification follows the prompt's PermissionRequest by seconds, and that gap already names the command.
+def _covered(tool: object, at: object) -> bool:
+    return bool(tool) and isinstance(at, str) and time.time() - records.epoch(at) < COVERED
+
+
 def _text(fields: tuple) -> list[str]:
     return [field if isinstance(field, str) else "" for field in fields]
 
@@ -251,18 +266,23 @@ class Hook(StoryStep):
         ref = own_ref()
         if hand_role() and ref:
             with LocalState(default_path()) as rows:
+                name = fleet.session_of(ref)
                 if action == "start":
-                    rows.turn_started(fleet.session_of(ref))
-                else:
-                    rows.turn_ended(fleet.session_of(ref), failed=_failed())
+                    rows.turn_started(name)
+                    return
+                failed, error = _stopped()
+                rows.turn_ended(name, failed=failed)
+                if error:
+                    rows.put(f"{blocked.STOP_ERROR}{name}", {"error": error, "at": _now()})
 
     def _spike_gap(self, hook_input: dict) -> None:
         event, tool, command, reason = _text(_gap_fields(hook_input))
         key = f"spike-gap:{os.environ['DECKHAND_SPIKE']}"
         with LocalState(default_path()) as rows:
             held = rows.get(key) or []
-            at = records.iso(int(time.time() * 1000))
-            held.append({"event": event, "tool": tool, "command": command, "reason": reason, "at": at})
+            if event == NOTIFICATION and held and _covered(held[-1].get("tool"), held[-1].get("at")):
+                return
+            held.append({"event": event, "tool": tool, "command": command, "reason": reason, "at": _now()})
             rows.put(key, held)
 
     def _permission(self, hook_input: dict) -> None:
@@ -278,9 +298,19 @@ class Hook(StoryStep):
         store = self._store_for_run()
         feature = features.owning(store, team_key({}), ref)
         story = features.story(store, feature, ref)
-        fields = _gap_fields(hook_input)
-        event, tool, command, reason = _text(fields)
-        ops.ensure_record(store, story["id"], gaps.record(story["id"], event, tool, command, reason))
+        event, tool, command, reason = _text(_gap_fields(hook_input))
+        gap = gaps.record(story["id"], event, tool, command, reason)
+        if event != NOTIFICATION:
+            ops.ensure_record(store, story["id"], gap)
+            return
+        latest = gaps.latest(store.records(story["id"]))
+        if latest is None or not _covered(latest.data.get("tool"), latest.at):
+            # Each prompt is written again, so its time says the block it explains is the current one.
+            store.put_record(story["id"], gap)
+
+    def _prompt(self, hook_input: dict) -> None:
+        if os.environ.get("DECKHAND_ROLE") != "captain" and hook_input.get("notification_type") in PROMPTS:
+            self._permission(hook_input)
 
     def context(self, args: list[str]) -> None:
         print(USAGE)
@@ -306,6 +336,8 @@ class Hook(StoryStep):
                 _check_fetch(hook_input, domains)
             elif action == "permission":
                 self._permission(hook_input)
+            elif action == "prompt":
+                self._prompt(hook_input)
             elif action == "answer":
                 answers.record(hook_input, answers.state_dir())
             elif action == "ask":

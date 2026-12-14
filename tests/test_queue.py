@@ -18,6 +18,7 @@ from deckhand import (
     features,
     fleet,
     gaps,
+    idle,
     implplan,
     planning,
     policy,
@@ -1179,3 +1180,59 @@ def test_an_old_finding_with_a_worktree_path_is_listed_relative_to_its_root(tmp_
     records = [done(1, "h1", held, stage="branch")]
     _, line = queue.finding_line(records, id_of(held, "branch"))
     assert line == "P2 correctness src/a.py:3 The total skips tax."
+
+
+def retrying_hand(since: float, status: str = "busy") -> Session:
+    return replace(hand("ACME-1", "blocked", status, None, iso(1795000000000)), since=iso(int(since * 1000)))
+
+
+def test_a_blocked_hand_with_a_fresh_prompt_notification_waits_on_its_prompt():
+    store = alpha()
+    note = "Claude needs network access to pypi.org"
+    store.put_record("s1", gaps.record("s1", "Notification", "", "", note))
+    [gap] = [r for r in store.records("s1") if r.kind == gaps.KIND]
+    since = datetime.fromisoformat(gap.at).timestamp() - 10
+    for status in ("busy", "waiting"):
+        [item] = prompts(waiting(store, sessions=(retrying_hand(since, status),), now=since + 20))
+        assert item.lines[1:] == ["hand-ACME-1 waits on a permission prompt", note, "claude attach id-ACME-1"]
+
+
+def test_a_retrying_hand_reaches_the_person_only_past_the_idle_window():
+    store = alpha()
+    since = 1795000100.0
+    early = waiting(store, sessions=(retrying_hand(since),), now=since + idle.WORKING_IDLE_AFTER - 1)
+    assert [i for i in early if i.ref == "ACME-1" and i.kind in ("prompt", "retrying")] == []
+    with LocalState(default_path()) as rows:
+        rows.put("stop-error:hand-ACME-1", {"error": "server_error", "at": iso(int(since * 1000))})
+    [item] = [i for i in waiting(store, sessions=(retrying_hand(since),), now=since + 900) if i.kind == "retrying"]
+    assert item.lines[1:] == [
+        "hand-ACME-1 is retrying, likely the network or the API (server_error), for 15m",
+        "claude attach id-ACME-1",
+    ]
+    assert (item.next, item.state) == ([], queue.ASKS)
+
+
+def test_an_old_stop_error_is_not_named_as_the_reason():
+    store = alpha()
+    since = 1795000100.0
+    with LocalState(default_path()) as rows:
+        rows.put("stop-error:hand-ACME-1", {"error": "rate_limit", "at": iso(int((since - 3600) * 1000))})
+    [item] = [i for i in waiting(store, sessions=(retrying_hand(since),), now=since + 900) if i.kind == "retrying"]
+    assert item.lines[1] == "hand-ACME-1 is retrying, likely the network or the API, for 15m"
+
+
+def test_a_gap_from_before_the_block_does_not_make_a_retry_a_prompt():
+    store = alpha()
+    store.put_record("s1", gaps.record("s1", "PermissionRequest", "Bash", "npm ci", ""))
+    [gap] = [r for r in store.records("s1") if r.kind == gaps.KIND]
+    since = datetime.fromisoformat(gap.at).timestamp() + 600
+    assert prompts(waiting(store, sessions=(retrying_hand(since),), now=since + 60)) == []
+
+
+def test_an_idle_hand_blocked_on_nothing_is_left_to_the_stall_item():
+    store = alpha()
+    since = 1795000100.0
+    feature = features.open_feature(store, "ACME")
+    read, when = Fleet([retrying_hand(since)]), datetime.fromtimestamp(since + 900, UTC)
+    found = queue.items(store, "ACME", feature, ME, read, lambda s: Policy("w"), now=when, idle=frozenset({"ACME-1"}))
+    assert [i for i in found if i.kind == "retrying"] == []

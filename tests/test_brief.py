@@ -192,7 +192,10 @@ def test_line_is_empty_with_no_feature():
 
 
 def test_line_for_a_stale_file():
-    assert brief.line(held([], written_at=at(12), stale_since=at(10)), NOW, brief.UNICODE) == "○ captain stale 12m"
+    assert (
+        brief.line(held([], written_at=at(12), stale_since=at(10)), NOW, brief.UNICODE)
+        == "○ Linear unreachable · state 12m old"
+    )
 
 
 def test_a_long_rate_limit_pause_names_its_end_not_a_stale_captain():

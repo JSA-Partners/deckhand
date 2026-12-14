@@ -70,3 +70,10 @@ def test_a_failed_fleet_read_keeps_what_was_seen():
         (Fleet([WAITING], read_at=300), frozenset()),
     ]
     assert since(reads) == [iso(100000), iso(100000)]
+
+
+def test_a_hand_blocked_on_nothing_is_stamped_from_the_read_that_first_saw_it():
+    retrying = replace(WAITING, status="busy", waiting_for=None)
+    working = replace(WAITING, state="working", status="busy", waiting_for=None)
+    reads = [(Fleet([s], read_at=at), frozenset()) for at, s in ((100, retrying), (200, retrying), (300, working))]
+    assert since(reads) == [iso(100000), iso(100000), ""]

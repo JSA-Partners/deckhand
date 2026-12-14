@@ -260,3 +260,9 @@ def test_a_feature_review_not_run_is_the_captains_planning_not_approval():
         mapped(store, story)
     [item] = planning_items(store)
     assert (item.state, item.lines) == (queue.PLANNING, ["planning", review_gaps.NOT_RUN])
+
+
+def test_a_blocked_spike_with_a_fresh_prompt_notification_is_a_prompt(state: Path):
+    note = {"event": "Notification", "tool": "", "command": "", "reason": "network", "at": iso(SINCE + 1000)}
+    key, found = blocked_spike(state, False, None, [note])
+    assert [i.kind for i in found if i.ref == key] == [queue.PROMPT]

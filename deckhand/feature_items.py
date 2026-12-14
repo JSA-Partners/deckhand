@@ -8,6 +8,7 @@ from deckhand import (
     answers,
     approval,
     asks,
+    blocked,
     clock,
     crew,
     drafts,
@@ -93,7 +94,7 @@ def _prompting(session: fleet.Session, held: list[dict]) -> bool:
         return False
     if session.waiting_for:
         return True
-    if session.state != "blocked" or not held or held[-1].get("event") != "PermissionRequest":
+    if session.state != fleet.BLOCKED or not held or held[-1].get("event") not in blocked.PROMPTS:
         return False
     since = session.since or session.started_at
     at = held[-1].get("at")

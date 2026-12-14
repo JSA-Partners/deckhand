@@ -22,6 +22,17 @@
         ]
       }
     ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt|elicitation_dialog",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$DECKHAND_ROLE\" ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply prompt"
+          }
+        ]
+      }
+    ],
     "PermissionDenied": [
       {
         "matcher": "*",

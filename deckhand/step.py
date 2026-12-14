@@ -15,6 +15,7 @@ def _any(rest: list[str]) -> bool:
     return True
 
 
+HOOK_ACTIONS = ("session", "permission", "prompt", "start", "stop", "bash", "fetch")
 HAND_APPLIES: dict[str, Callable[[list[str]], bool]] = {
     "build": _any,
     "implplan": _any,
@@ -28,7 +29,9 @@ HAND_APPLIES: dict[str, Callable[[list[str]], bool]] = {
     "draft": lambda rest: "take" not in rest,
     "mail": _any,
     "settle": _any,
-    "hook": lambda rest: rest[:1] in (["session"], ["permission"], ["start"], ["stop"], ["bash"], ["fetch"]),
+    "hook": lambda rest: (
+        rest[:1] in (["session"], ["permission"], ["start"], ["stop"], ["bash"], ["fetch"], ["prompt"])
+    ),
     "watch": lambda rest: rest[:1] == ["hand"],
 }
 UNREFERENCED = ("hook", "watch")

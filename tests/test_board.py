@@ -217,7 +217,7 @@ def test_an_unreachable_linear_is_the_only_stale_banner():
     assert not texts(shown())[1].strip()
     assert not texts(shown(sample(written_at=at(45))))[1].strip()
     banner = texts(shown(sample(written_at=at(5), stale_since=at(1))))[1]
-    assert banner == " - stale: Linear is unreachable, this is the state from 5m ago"
+    assert banner == " - Linear unreachable; this is the state from 5m ago"
 
 
 def test_no_snapshot_says_linear_is_being_read():
@@ -396,7 +396,7 @@ def test_the_engine_tab_shows_the_engines_count_and_a_reserved_hand_as_resuming(
 
 def test_a_rejected_key_names_the_key_on_the_board():
     banner = texts(shown(sample(written_at=at(5), stale_since=at(1), stale_why="unauthorized")))[1]
-    assert banner == " - stale: Linear refused the key, this is the state from 5m ago"
+    assert banner == " - Linear refused the key; this is the state from 5m ago"
 
 
 def test_the_header_says_past_its_deadline():
@@ -410,3 +410,37 @@ def test_a_merge_linear_lags_on_names_the_drift_in_its_details():
     lines = shown(status, selected="story:ACME-13", expanded="story:ACME-13")
     drift = "ACME-13 merged on GitHub; Linear still shows In Review, which is Linear's to move"
     assert section(lines, "done today")[-1].strip() == drift
+
+
+def test_a_hand_retrying_through_an_outage_reads_as_working_not_stopped():
+    sessions = [CAPTAIN, session("a1b2", "ACME-15"), session("c3d4", "ACME-17", state="blocked")]
+    found = shown(sample(written_at=at(5), stale_since=at(1), stale_why="offline"), sessions=sessions)
+    assert "stopped" not in " ".join(rules(found))
+    [row] = [row for row in section(found, "working") if "ACME-17" in row]
+    assert "building, retrying, likel" in row
+
+
+def test_a_filed_hand_retrying_reads_as_working():
+    hands = sample()["hands"]
+    hands[1] = hands[1] | {"state": "blocked", "status": "busy"}
+    rows = section(shown(sample(hands=hands), sessions=None), "working")
+    assert any("ACME-17" in row and "retrying" in row for row in rows)
+
+
+def test_a_hand_blocked_on_nothing_while_idle_still_reads_stopped():
+    sessions = [CAPTAIN, session("a1b2", "ACME-15"), session("c3d4", "ACME-17", state="blocked", status="idle")]
+    assert any("ACME-17" in row for row in section(shown(sessions=sessions), "stopped"))
+
+
+@pytest.mark.parametrize(
+    ("why", "words"),
+    [
+        ("offline", "offline or Linear down"),
+        ("unreachable", "Linear unreachable"),
+        ("unauthorized", "Linear refused the key"),
+    ],
+)
+def test_an_outage_is_named_in_the_header_and_the_banner(why, words):
+    lines = texts(shown(sample(written_at=at(5), stale_since=at(1), stale_why=why)))
+    assert lines[0].startswith(f" - {words} | state 5m old | Alpha")
+    assert lines[1] == f" - {words}; this is the state from 5m ago"

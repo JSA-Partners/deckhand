@@ -32,8 +32,14 @@ class Hand:
         return self.state in fleet.LIVE
 
     @property
+    def retrying(self) -> bool:
+        return fleet.retries(self.state, self.status or None, self.waiting_for or None, self.alive)
+
+    # A hand retrying on its own still works, though it holds no slot while it retries.
+    @property
     def holds(self) -> bool:
-        return self.resuming or (fleet.holds(self.state, self.waiting_for or None, self.alive) and not self.idle)
+        held = fleet.holds(self.state, self.waiting_for or None, self.alive) or self.retrying
+        return self.resuming or (held and not self.idle)
 
 
 @dataclass(frozen=True)
@@ -88,6 +94,7 @@ def filed(status: dict) -> dict[str, Hand]:
             text(h, "ref"),
             text(h, "state"),
             text(h, "name").startswith(fleet.SPIKE),
+            status=text(h, "status"),
             waiting_for=text(h, "waiting_for"),
             started_at=text(h, "started_at"),
             idle=h.get("idle") is True,

@@ -460,7 +460,8 @@ def test_a_record_written_while_linear_is_down_still_reaches_the_queue(rig: Rig)
     ("error", "why"),
     [
         (Unauthorized("Linear refused the key"), "unauthorized"),
-        (LinearError("network", "Linear is unreachable"), "unreachable"),
+        (LinearError("network", "Linear is unreachable"), "offline"),
+        (LinearError("http", "Linear answered HTTP 502"), "unreachable"),
     ],
 )
 def test_a_failed_link_stores_why_the_snapshot_is_stale(rig: Rig, error: Exception, why: str):

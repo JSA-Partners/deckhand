@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from deckhand import answers, brief, fleet, spikes, standing
+from deckhand import answers, blocked, brief, fleet, spikes, standing
 from deckhand.brief import Glyphs
 from deckhand.standing import Entry, Hand
 from deckhand.status import chores_line
@@ -15,6 +15,7 @@ TONES = {standing.NEEDS: "needs", standing.WORKING: "working", standing.STOPPED:
 TONES |= {standing.QUEUED: "queued", standing.TEAM: "team", standing.MERGED: "done"}
 
 Detail = tuple[str, str, str]
+RETRYING = f"{blocked.RETRYING}, {blocked.LIKELY}"
 
 
 @dataclass(frozen=True)
@@ -113,7 +114,7 @@ def _hand_row(entry: Entry, now: float) -> Row:
         f"{spikes.name(answers.state_dir(), ref)} spike" if hand and hand.spike else ""
     )
     if entry.kind == standing.WORKING and hand is not None:
-        own = "resuming" if hand.resuming else brief.clean(hand.status)
+        own = "resuming" if hand.resuming else RETRYING if hand.retrying else brief.clean(hand.status)
         state = ", ".join(part for part in (label, "" if own == "busy" else own) if part)
     else:
         gone = "idle" if hand and hand.idle else (brief.clean(hand.state) if hand else "") or "stopped"
@@ -179,8 +180,7 @@ def _stale(status: dict, since: float | None) -> str:
     if not status.get("stale_since"):
         return ""
     age = brief.age(since) if since is not None else "an unknown time"
-    why = "refused the key" if status.get("stale_why") == brief.REJECTED else "is unreachable"
-    return f"stale: Linear {why}, this is the state from {age} ago"
+    return f"{brief.outage(status)}; this is the state from {age} ago"
 
 
 def _captain(read: fleet.Fleet | None) -> str:
