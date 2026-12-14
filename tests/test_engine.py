@@ -21,6 +21,7 @@ from deckhand import (
     engine,
     features,
     fleet,
+    idle,
     implplan,
     linker,
     policy,
@@ -1677,3 +1678,24 @@ def test_reconcile_reads_a_worktree_head_through_the_engines_runner(rig: Rig, mo
     rig.ready()
     assert seen[-1].heads(Path("/w/acme-1")) is None
     assert (["git", "rev-parse", "HEAD"], Path("/w/acme-1")) in shell.calls
+
+
+def test_a_hand_retrying_through_a_linear_outage_reaches_the_person_past_its_window(rig: Rig):
+    def retrying() -> None:
+        rig.fleets.value = fleet.sessions(Shell(row("ACME-1", "blocked", "busy")), clock=rig.clock)
+        rig.landed()
+
+    rig.store.assign("s1", "viewer-1")
+    rig.store.assign("s2", "someone-else")
+    held_hand(rig)
+    retrying()
+    rig.ready()
+    rig.step()
+    assert "retrying" not in rig.kinds()
+    rig.down.down = True
+    rig.link()
+    for _ in range(int(idle.WORKING_IDLE_AFTER // 5) + 6):
+        retrying()
+        rig.step(5)
+    assert "retrying" in rig.kinds()
+    assert rig.shown()["stale_why"] == "offline"

@@ -15,7 +15,7 @@ TONES = {standing.NEEDS: "needs", standing.WORKING: "working", standing.STOPPED:
 TONES |= {standing.QUEUED: "queued", standing.TEAM: "team", standing.MERGED: "done"}
 
 Detail = tuple[str, str, str]
-RETRYING = f"{blocked.RETRYING}, {blocked.LIKELY}"
+RETRY_WHY = ("why", f"{blocked.LIKELY}, retrying on its own", "")
 
 
 @dataclass(frozen=True)
@@ -85,6 +85,7 @@ def _hand_detail(hand: Hand | None) -> tuple[Detail, ...]:
     if hand is None:
         return ()
     waiting = (("waiting for", brief.clean(hand.waiting_for), ""),) if hand.waiting_for else ()
+    waiting += (RETRY_WHY,) if hand.retrying and not hand.idle else ()
     return waiting + ((("hand", f"claude attach {brief.clean(hand.id)}", "command"),) if hand.id else ())
 
 
@@ -114,7 +115,7 @@ def _hand_row(entry: Entry, now: float) -> Row:
         f"{spikes.name(answers.state_dir(), ref)} spike" if hand and hand.spike else ""
     )
     if entry.kind == standing.WORKING and hand is not None:
-        own = "resuming" if hand.resuming else RETRYING if hand.retrying else brief.clean(hand.status)
+        own = "resuming" if hand.resuming else blocked.RETRYING if hand.retrying else brief.clean(hand.status)
         state = ", ".join(part for part in (label, "" if own == "busy" else own) if part)
     else:
         gone = "idle" if hand and hand.idle else (brief.clean(hand.state) if hand else "") or "stopped"

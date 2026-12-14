@@ -417,7 +417,10 @@ def test_a_hand_retrying_through_an_outage_reads_as_working_not_stopped():
     found = shown(sample(written_at=at(5), stale_since=at(1), stale_why="offline"), sessions=sessions)
     assert "stopped" not in " ".join(rules(found))
     [row] = [row for row in section(found, "working") if "ACME-17" in row]
-    assert "building, retrying, likel" in row
+    assert row.split()[-3:] == ["building,", "retrying", "1m"]
+    built = board.build(sample(), fleet.Fleet(sessions), NOW, TODAY, G)
+    [held] = [r for s in built.sections for r in s.rows if r.ref == "ACME-17"]
+    assert held.detail[0] == ("why", "likely the network or the API, retrying on its own", "")
 
 
 def test_a_filed_hand_retrying_reads_as_working():

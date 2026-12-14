@@ -162,3 +162,8 @@ def test_a_session_with_no_status_after_a_wake_waits_out_the_launch_grace() -> N
     silent, fresh = row("ACME-1", "working"), hand(turn_ended=None)
     assert unstarted_of(silent, fresh, T + 300, woke=T + 300 - fleet.LAUNCH_GRACE + 1) == {}
     assert unstarted_of(silent, fresh, T + 300, woke=T + 300 - fleet.LAUNCH_GRACE) == {NAME: "id-ACME-1"}
+
+
+def test_a_hand_retrying_mid_turn_is_not_idle() -> None:
+    assert found(blocked(), row_=hand(T - 300, T - 60), now=T + IDLE_AFTER + 1) == frozenset()
+    assert found(blocked(status="idle"), row_=hand(T - 300, T - 60), now=T + IDLE_AFTER + 1) == {NAME}

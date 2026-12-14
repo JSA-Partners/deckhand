@@ -246,6 +246,7 @@ def _prompt(
     rank: int,
     now: float | None = None,
     idle: bool = False,
+    read_at: float | None = None,
 ) -> list[Item]:
     from deckhand import blocked
 
@@ -254,7 +255,8 @@ def _prompt(
     gap = blocked.prompt_gap(session, records) if session.waiting_for in (None, fleet.PERMISSION) else None
     if not session.waiting_for and gap is None:
         # A hand idle past its turn end reaches the person as a stalled hand instead.
-        return [] if idle else blocked.items(story, session, rank, now)
+        # The retry is timed on the fleet's clock that stamped it, which runs on while Linear is down.
+        return [] if idle else blocked.items(story, session, rank, read_at or now)
     lines = [f"{session.name} waits on {session.waiting_for or 'a permission prompt'}"]
     if gap is not None:
         lines.append(blocked.gap_line(gap))
@@ -374,7 +376,7 @@ def _feature_items(
                 launch = DRAFT_HAND if drafting else STORY_HAND
                 ref = story["identifier"]
                 at = now.timestamp() if now is not None else None
-                found += _prompt(story, records, session, rank, at, ref in idle)
+                found += _prompt(story, records, session, rank, at, ref in idle, read.read_at or at)
                 if ref not in quiet:
                     turn = (restarts.get(ref), ref in idle, failures.get(ref, 0))
                     found += stalls.items(story, records, session, rank, launch, second, *turn, approved=approved)

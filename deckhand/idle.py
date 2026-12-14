@@ -56,7 +56,8 @@ def idle(
         if session is None or session.waiting_for or name in mailed or not row.turn_ended:
             continue
         working = session.state == fleet.WORKING
-        if working and not ended(row):
+        # A hand retrying an API call mid-turn is still in its turn, so only a finished turn counts.
+        if (working or fleet.retrying(session)) and not ended(row):
             continue
         if now - max(epoch(row.turn_ended), woke) > (WORKING_IDLE_AFTER if working else IDLE_AFTER):
             found.add(name)
