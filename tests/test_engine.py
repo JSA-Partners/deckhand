@@ -1571,7 +1571,7 @@ def test_a_prompt_that_clears_and_comes_back_on_one_session_is_a_new_item(clone:
     assert first != second
 
 
-FLOOR_RULE = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+FLOOR_RULE = "Claude Code 2.1.1 is older than 2.1.345; update Claude Code"
 
 
 def floored(clone: Path, shell: Shell) -> tuple[Rig, Launch]:

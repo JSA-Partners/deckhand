@@ -336,7 +336,7 @@ def test_a_merge_linear_lags_on_prints_its_drift_line():
     ]
 
 
-FLOOR = "Claude Code 2.1.1 is older than 2.1.333; update Claude Code"
+FLOOR = "Claude Code 2.1.1 is older than 2.1.345; update Claude Code"
 
 
 def test_the_floor_takes_only_the_place_of_nothing_needs_you():

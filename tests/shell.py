@@ -9,7 +9,7 @@ from tests import origin
 
 DOT = "\u00b7"
 REMOTE = "refs/remotes/origin/"
-CLAUDE = "2.1.333 (Claude Code)\n"
+CLAUDE = "2.1.345 (Claude Code)\n"
 LAUNCHED = (
     "Starting background service\u2026\nbackgrounded {dot} {short} {dot} {name}\n  claude agents    list sessions\n"
 )
