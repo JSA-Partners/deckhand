@@ -1001,7 +1001,7 @@ def test_the_snapshot_counts_a_slot_reserved_for_a_resume(rig: Rig):
     rig.store.assign("s1", "viewer-1")
     rig.store.assign("s2", "someone-else")
     held_hand(rig)
-    rig.sessions(row("ACME-1", "blocked", "busy"))
+    rig.sessions(row("ACME-1", "blocked", "busy") | {"waitingFor": "input needed"})
     rig.ready()
     rig.step()
     assert rig.shown()["slots"]["used"] == 0

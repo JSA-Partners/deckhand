@@ -35,10 +35,9 @@ class Hand:
     def retrying(self) -> bool:
         return fleet.retries(self.state, self.status or None, self.waiting_for or None, self.alive)
 
-    # A hand retrying on its own still works, though it holds no slot while it retries.
     @property
     def holds(self) -> bool:
-        held = fleet.holds(self.state, self.waiting_for or None, self.alive) or self.retrying
+        held = fleet.holds(self.state, self.status or None, self.waiting_for or None, self.alive)
         return self.resuming or (held and not self.idle)
 
 
