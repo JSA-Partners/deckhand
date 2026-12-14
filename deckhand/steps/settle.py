@@ -69,14 +69,19 @@ class Settle(Review):
             print(f"left for sign-off, fix none: {', '.join(left)}")
 
 
-# An agent Accept is fixed unless left for sign-off, and a P1 the agent only marked is the hand's to fix.
+# This round's heads by their standing answers, so a finding raised again is named again.
 def _named(subject: Subject, round: Record, found: list[Record]) -> tuple[list[str], list[str]]:
-    by_kind = {(r.kind, r.subject): r for r in found}
+    records = [*subject.records, *found]
+    decisions = review.decisions(records)
+    accepted, proposed = review.accepted(records), review.proposed_heads(records)
+    settled = set(decisions) | review.waived(records, subject.prefix)
     fix, left = [], []
-    for _, item in settle.heads(subject.records, subject.prefix, round):
-        id, decision = item["id"], by_kind.get((review.DECISION, item["id"]))
-        if decision is not None and decision.data["answer"] == review.ACCEPT:
-            (left if decision.data.get("left_unfixed") else fix).append(id)
-        elif item["severity"] == "P1" and (learning.PLANNABLE, id) in by_kind and (review.PROPOSAL, id) not in by_kind:
+    for item in round.data["findings"]:
+        id = item["id"]
+        if item.get("group", id) != id:
+            continue
+        if decisions.get(id) is not None and decisions[id].data.get("left_unfixed"):
+            left.append(id)
+        elif id in accepted or (item["severity"] == "P1" and id not in settled | proposed):
             fix.append(id)
     return fix, left

@@ -47,6 +47,19 @@ def test_settle_apply_names_an_open_p1_to_fix_and_never_a_decline(tmp_path: Path
     assert capsys.readouterr().out.splitlines()[1:] == [f"fix: {finding_id(p1)}"]
 
 
+def test_settle_names_a_re_raised_p1_and_accept_again(tmp_path: Path, repo: Path, capsys):
+    store = planned(tmp_path, repo)
+    step, settling = Review(store, Git(BASE), repo), Settle(store, Git(BASE), repo)
+    p1, p2 = raw(severity="P1", summary="Lost."), raw(summary="Gap.")
+    record_round(step, tmp_path, p1, p2)
+    settling.apply(SETTLE)
+    submit(store, tmp_path, repo, PLAN + "\nRevision 1.\n")
+    record_round(step, tmp_path, p1, p2)
+    capsys.readouterr()
+    settling.apply(SETTLE)
+    assert capsys.readouterr().out.splitlines()[1:] == [f"fix: {finding_id(p1)}, {finding_id(p2)}"]
+
+
 def test_settle_apply_twice_writes_nothing(tmp_path: Path, repo: Path):
     store = planned(tmp_path, repo)
     record_round(Review(store, Git(BASE), repo), tmp_path, raw(), raw(severity="P1", summary="Lost."))
