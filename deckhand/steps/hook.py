@@ -220,8 +220,10 @@ def _now() -> str:
 
 
 # A Notification follows the prompt's PermissionRequest by seconds, and that gap already names the command.
-def _covered(tool: object, at: object) -> bool:
-    return bool(tool) and isinstance(at, str) and time.time() - records.epoch(at) < COVERED
+def _covered(gap: dict) -> bool:
+    at = gap.get("at")
+    fresh = isinstance(at, str) and time.time() - records.epoch(at) < COVERED
+    return gap.get("event") == "PermissionRequest" and bool(gap.get("tool")) and fresh
 
 
 def _text(fields: tuple) -> list[str]:
@@ -280,7 +282,7 @@ class Hook(StoryStep):
         key = f"spike-gap:{os.environ['DECKHAND_SPIKE']}"
         with LocalState(default_path()) as rows:
             held = rows.get(key) or []
-            if event == NOTIFICATION and held and _covered(held[-1].get("tool"), held[-1].get("at")):
+            if event == NOTIFICATION and held and _covered(held[-1]):
                 return
             held.append({"event": event, "tool": tool, "command": command, "reason": reason, "at": _now()})
             rows.put(key, held)
@@ -304,7 +306,7 @@ class Hook(StoryStep):
             ops.ensure_record(store, story["id"], gap)
             return
         latest = gaps.latest(store.records(story["id"]))
-        if latest is None or not _covered(latest.data.get("tool"), latest.at):
+        if latest is None or not _covered(latest.data | {"at": latest.at}):
             # Each prompt is written again, so its time says the block it explains is the current one.
             store.put_record(story["id"], gap)
 

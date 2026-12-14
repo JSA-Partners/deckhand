@@ -98,7 +98,7 @@ def _prompting(session: fleet.Session, held: list[dict]) -> bool:
         return False
     since = session.since or session.started_at
     at = held[-1].get("at")
-    return bool(since and at) and datetime.fromisoformat(at) >= datetime.fromisoformat(since)
+    return bool(since and isinstance(at, str) and at) and epoch(at) >= epoch(since) - blocked.SLACK
 
 
 def _decisions(feature: Feature, at: str) -> list[queue.Item]:

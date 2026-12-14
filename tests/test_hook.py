@@ -1192,6 +1192,26 @@ def test_a_notification_right_after_its_permission_request_keeps_the_requests_co
     assert (held.data["tool"], held.data["command"]) == ("Bash", "git log")
 
 
+def test_a_notification_right_after_a_denial_is_recorded_as_the_prompt(monkeypatch, tmp_path: Path):
+    store = hand_on_story(monkeypatch, tmp_path)
+    hook_with(monkeypatch, store, ["permission"], GAP)
+    hook_with(monkeypatch, store, ["prompt"], prompt_note())
+    assert sorted(r.data["event"] for r in store.records("s1")) == ["Notification", "PermissionDenied"]
+
+
+def test_a_spike_notification_right_after_a_denial_is_kept(monkeypatch, tmp_path: Path):
+    from deckhand.store.local import default_path
+    from deckhand.store.state import LocalState
+
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_SPIKE", "abc123")
+    hook_with(monkeypatch, Raising(), ["permission"], GAP)
+    hook_with(monkeypatch, Raising(), ["prompt"], prompt_note())
+    with LocalState(default_path()) as rows:
+        held = rows.get("spike-gap:abc123") or []
+    assert [g["event"] for g in held] == ["PermissionDenied", "Notification"]
+
+
 def test_a_prompt_notification_is_recorded_again_with_a_new_time(monkeypatch, tmp_path: Path):
     store = hand_on_story(monkeypatch, tmp_path)
     hook_with(monkeypatch, store, ["prompt"], prompt_note())
