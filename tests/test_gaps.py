@@ -31,3 +31,19 @@ def test_latest_gap():
     other = Record("hand-question", "s1:q", "v", HAND, {}, at="2026-11-19T12:00:00.000Z")
     assert gaps.latest([new, other, old]) == new
     assert gaps.latest([other]) is None
+
+
+def test_a_tool_result_with_no_sandbox_refusal_records_nothing():
+    assert gaps.violation("s1", "ls", "ls: x: No such file") is None
+    assert gaps.violation("s1", "ls", "<sandbox_violations>\n</sandbox_violations>") is None
+
+
+def test_the_same_refused_command_records_one_violation():
+    stderr = "<sandbox_violations>\ndeny network-outbound a.io:443\n</sandbox_violations>"
+    first, again = gaps.violation("s1", "curl a.io", stderr), gaps.violation("s1", "curl a.io", stderr)
+    assert first is not None and again is not None
+    assert (first.kind, first.subject, first.data["denied"]) == (
+        gaps.VIOLATION,
+        again.subject,
+        ["network-outbound a.io:443"],
+    )

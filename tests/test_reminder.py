@@ -269,3 +269,18 @@ def test_a_denial_shows_no_argument_of_any_command(command: str, shown: str):
 
 def test_a_bracket_later_in_a_reason_is_no_category():
     assert denial_line("make", "blocked because [secret value] was seen").endswith("(no category given)")
+
+
+STDERR = (
+    "<sandbox_violations>\ndeny network-outbound example.com:443 (not in this command's allowed_domains)\n"
+    "deny file-write-create /Users/me/secret/x.txt\n</sandbox_violations>"
+)
+
+
+def test_a_sandbox_refusal_is_its_own_line_with_the_short_command_and_what_was_denied():
+    refused = gaps.violation("s1", "cd /Users/me && curl -sI https://example.com", STDERR)
+    assert refused is not None
+    shown = lines(checked(), refused)
+    start = shown.index(gaps.REFUSED)
+    assert shown[start + 1 :][:1] == ["- Bash: cd, curl (network-outbound example.com:443, file-write-create)"]
+    assert "/Users/me" not in "\n".join(shown)

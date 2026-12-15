@@ -33,8 +33,9 @@
   screen and its gaps; `queue.py` the person's ranked items, `fleet.py` the Claude Code sessions and
   their slots, `startable.py` which stories a hand may start and when one is due, `claims.py` who
   owns a story, `asks.py` a hand's questions and wakes, `wakes.py` the text of the messages a hand
-  is sent, `gaps.py` permission gaps, `spikes.py` spike questions and answers, `order.py` the build
-  order, `answers.py` the dialog answers the hook stores, `inputs.py` the files a hand may hand in;
+  is sent, `gaps.py` permission gaps and sandbox refusals, `spikes.py` spike questions and
+  answers, `order.py` the build order, `answers.py` the dialog answers the hook stores, `inputs.py`
+  the files a hand may hand in;
   `stage.py` where each story is in the build and its review round, `reading.py` the full read the
   engine makes, `spec.py` what the person approved for a story and how a hand's context fits its
   injection, `status.py` the snapshot kept in deckhand's local SQLite file, `standing.py` how the

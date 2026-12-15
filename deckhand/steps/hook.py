@@ -64,7 +64,7 @@ NOTIFICATION = "Notification"
 PROMPTS = ("permission_prompt", "elicitation_dialog")
 COVERED = 30.0
 USAGE = (
-    "hook apply answer|ask|bash|fetch|permission|prompt reads one hook event as JSON on stdin; "
+    "hook apply answer|ask|bash|fetch|permission|prompt|violation reads one hook event as JSON on stdin; "
     "hook apply session reads one in the captain role and none for a hand"
 )
 
@@ -327,6 +327,19 @@ class Hook(StoryStep):
             # Each prompt is written again, so its time says the block it explains is the current one.
             store.put_record(story["id"], gap)
 
+    def _violation(self, hook_input: dict) -> None:
+        ref, response = os.environ.get("DECKHAND_STORY", ""), hook_input.get("tool_response")
+        if not hand_role() or not ref or os.environ.get("DECKHAND_SPIKE"):
+            return
+        # Claude Code writes the block to stderr, or into a failed call's error; stdout is the hand's own text.
+        held = [response.get("stderr") if isinstance(response, dict) else None, hook_input.get("error")]
+        output = "\n".join(value for value in held if isinstance(value, str))
+        command = str((hook_input.get("tool_input") or {}).get("command") or "")
+        store = self._store_for_run()
+        story = features.story(store, features.owning(store, team_key({}), ref), ref)
+        if (found := gaps.violation(story["id"], command, output)) is not None:
+            ops.ensure_record(store, story["id"], found)
+
     def _prompt(self, hook_input: dict) -> None:
         if os.environ.get("DECKHAND_ROLE") != "captain" and hook_input.get("notification_type") in PROMPTS:
             self._permission(hook_input)
@@ -357,6 +370,8 @@ class Hook(StoryStep):
                 self._permission(hook_input)
             elif action == "prompt":
                 self._prompt(hook_input)
+            elif action == "violation":
+                self._violation(hook_input)
             elif action == "answer":
                 answers.record(hook_input, answers.state_dir())
             elif action == "ask":
