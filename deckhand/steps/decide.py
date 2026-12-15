@@ -243,7 +243,7 @@ class Decide(StoryStep):
     # Read before any write, so a Done whose comments cannot be read records nothing.
     def _change(self, store: Store, pending: decisions.Pending, state: Path, by: str, team: str) -> tuple[Record, ...]:
         found = decisions.check(pending, state)
-        if found.answer not in (signoff.DONE, signoff.SEND_WORDS):
+        if talk.words(pending, found) is None:
             return ()
         at = self.locate(pending.stories[0], team)
         built = signoff.built_for(at.records, at.story["id"], pending.version)

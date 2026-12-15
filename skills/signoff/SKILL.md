@@ -26,11 +26,11 @@ person's. A stage stopped at its cap is decided with
 shows no change summary, the hand is not done: stop here.
 
 Then run `deckhand signoff apply REF review` and show the tuicr line it prints, called copied only
-if it says so.
-When it selects no hunk, go to the sign-off question. Otherwise decide
-`deckhand decide context tuicr REF`, even when the person says tuicr is done. Its chat lines are the
-reminder: what the story was for, what changed, its checks and what the agent settled. Unless Done
-or Send my words is recorded, stop. Then `decide apply` reads what goes to the hand itself: when it
+if it says so. When it selects no hunk, go to the sign-off question. Otherwise decide `deckhand
+decide context tuicr REF`, even when the person says tuicr is done. Its chat lines are the reminder:
+what the story was for, what changed, its checks and what the agent settled, then the hand's plain
+answers to the person's comments, which the person may answer in their own words. Unless Done or
+Send my words is recorded, stop. Then `decide apply` reads what goes to the hand itself: when it
 says the story waits on its hand's change, tell the person the hand has it and stop; when it names
 the sign-off question, ask it.
 

@@ -23,6 +23,7 @@ from deckhand import (
     review,
     settings,
     signoff,
+    talk,
     versions,
     wakes,
 )
@@ -31,6 +32,7 @@ from deckhand.actions import Attach
 from deckhand.policy import ORIGIN
 from deckhand.records import Record
 from deckhand.step import Refusal
+from deckhand.steps.ask import Ask
 from deckhand.steps.checks import Checks
 from deckhand.steps.decide import Decide
 from deckhand.steps.merge import Merge
@@ -367,7 +369,9 @@ def test_a_sign_off_in_the_persons_own_words_is_not_yet_and_reaches_the_hand(
     assert not signoff.current(store.records("s1"), "s1", "c2")
     woken = asks.wake_due(store.records("s1"), "s1")
     assert woken == held
-    assert "Reason: Tax first, then ship it." in wakes.body(store.issue("s1"), [woken], store.records("s1"))
+    [item] = talk.items(woken)
+    body = wakes.body(store.issue("s1"), [woken], store.records("s1")).splitlines()
+    assert f"- {item['id']}: Tax first, then ship it." in body
 
 
 @pytest.mark.parametrize("words", ["Sign off, Not yet", ""])
@@ -1440,6 +1444,66 @@ def test_an_edited_comment_is_sent_again(tmp_path: Path, repo: Path, state: Path
     shell.comments = [said("p1", "Rename this to total.")]
     assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == HELD
     assert held_for_hand(store).data["note"] == "src/a.py:1: Rename this to total."
+
+
+QUESTIONS = [said("p1", "Why this name?"), {"id": "p2", "location": "src/a.py:1", "content": "Rename it."}]
+
+
+def replied(tmp_path: Path, store: FakeStore, repo: Path, answers: list[str]) -> None:
+    ids = [item["id"] for item in talk.items(held_for_hand(store))]
+    (tmp_path / "reply.json").write_text(json.dumps(dict(zip(ids, answers, strict=False))))
+    Ask(store, Shell(), repo).apply(["ACME-1", "--reply", "--file", str(tmp_path / "reply.json"), *TEAM])
+
+
+def test_the_hands_plain_answers_reach_the_persons_chat_once(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    replied(tmp_path, store, repo, ["It names the running total.", "Renamed it to total."])
+    handed_back(store)
+    chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
+    shown = chat[chat.index("ACME-1's hand answered you:") :]
+    assert shown[1:5] == [
+        "You: src/a.py:1: Why this name?",
+        "Hand: It names the running total.",
+        "You: src/a.py:1: Rename it.",
+        "Hand: Renamed it to total.",
+    ]
+    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == NEXT
+    assert not any(line.startswith("Hand:") for line in asked(store, shell, repo, capsys, "sign-off")["chat"])
+
+
+def test_a_reply_that_leaves_a_comment_unanswered_is_refused_and_writes_nothing(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    before = list(store.writes)
+    with pytest.raises(Refusal, match="answer every item"):
+        replied(tmp_path, store, repo, ["It names the running total."])
+    assert store.writes == before
+
+
+def test_a_reply_with_no_change_request_waiting_is_refused(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    (tmp_path / "reply.json").write_text(json.dumps({"x": "y"}))
+    with pytest.raises(Refusal, match="no comment from the person waits"):
+        Ask(store, Shell(), repo).apply(["ACME-1", "--reply", "--file", str(tmp_path / "reply.json"), *TEAM])
+
+
+def test_the_persons_typed_reply_in_tuicr_goes_to_the_hand_in_their_words(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    replied(tmp_path, store, repo, ["It names the running total.", "Renamed it to total."])
+    handed_back(store)
+    assert in_tuicr(store, shell, repo, state, capsys, "Then call it subtotal.").splitlines()[-1] == HELD
+    assert held_for_hand(store).data["note"] == "Then call it subtotal."
+    assert [i["content"] for i in talk.items(held_for_hand(store))] == ["Then call it subtotal."]
 
 
 def chat_words(monkeypatch: pytest.MonkeyPatch, words: str = "Use a matrix job") -> None:
