@@ -134,14 +134,9 @@ def test_a_peer_without_a_clone_or_key_refuses_and_leaves_no_worktree(tmp_path: 
         "so clone that repository and add it"
     )
     assert worktrees(gadgets) == 1
-    origin.publish(gadgets, {POLICY: WITHOUT_CONTRACT})
-    assert refused(tmp_path, ["gadgets"], {"gadgets": gadgets}) == (
-        "contract.test is not set in .claude/deckhand.toml of clone gadgets"
-    )
-    assert worktrees(gadgets) == 1
 
 
-def test_a_peer_without_the_key_never_adds_a_worktree(tmp_path: Path):
+def test_a_peer_that_declares_no_contract_is_not_a_side_and_adds_no_worktree(tmp_path: Path):
     gadgets = tmp_path / "gadgets"
     origin.publish(gadgets, {POLICY: WITHOUT_CONTRACT})
     ran: list[list[str]] = []
@@ -151,8 +146,8 @@ def test_a_peer_without_the_key_never_adds_a_worktree(tmp_path: Path):
         return git.run(argv, cwd, stdin)
 
     clones = {"gadgets": gadgets}
-    with pytest.raises(Refusal), contracts.other_sides(["gadgets"], clones, tmp_path, "widgets", recording):
-        pass
+    with contracts.other_sides(["gadgets"], clones, tmp_path, "widgets", recording) as sides:
+        assert sides == []
     assert [argv for argv in ran if argv[:2] == ["git", "worktree"]] == []
 
 
@@ -182,3 +177,50 @@ def test_an_error_in_the_body_removes_every_worktree(tmp_path: Path):
         assert worktrees(gadgets) == worktrees(sprockets) == 2
         raise ValueError
     assert worktrees(gadgets) == worktrees(sprockets) == 1
+
+
+def crossed_feature() -> tuple[FakeStore, Feature]:
+    held = store()
+    held.relate("b", "a")
+    stories = [story("a", 1, "widgets"), story("b", 2, "gadgets"), story("c", 3, "sprockets")]
+    return held, Feature(project(), stories)
+
+
+def test_a_crossing_to_a_repository_without_the_table_has_no_contract_test():
+    held, feature = crossed_feature()
+    policies = {"widgets": Policy("widgets", contract=ContractTools("g", "t")), "gadgets": Policy("gadgets")}
+    line = "no contract test between gadgets and widgets; gadgets declares no [contract] table"
+    assert contracts.untested(held, feature, feature.live[0], policies.get) == [line]
+    assert contracts.untested(held, feature, feature.live[1], policies.get) == [line]
+    assert contracts.untested(held, feature, feature.live[2], policies.get) == []
+
+
+def test_a_crossing_where_neither_side_declares_names_both():
+    held, feature = crossed_feature()
+    policies = {"widgets": Policy("widgets"), "gadgets": Policy("gadgets")}
+    assert contracts.untested(held, feature, feature.live[0], policies.get) == [
+        "no contract test between gadgets and widgets; gadgets and widgets declare no [contract] table"
+    ]
+
+
+def test_a_crossing_where_both_declare_or_a_policy_is_unknown_names_nothing():
+    held, feature = crossed_feature()
+    declared = ContractTools("g", "t")
+    both = {"widgets": Policy("widgets", contract=declared), "gadgets": Policy("gadgets", contract=declared)}
+    assert contracts.untested(held, feature, feature.live[0], both.get) == []
+    assert contracts.untested(held, feature, feature.live[0], lambda label: None) == []
+
+
+def test_lacking_names_the_repositories_whose_policy_has_no_table():
+    policies = {"widgets": Policy("widgets", contract=ContractTools("g", "t")), "gadgets": Policy("gadgets")}
+    assert contracts.lacking(["widgets", "gadgets", "gizmos"], policies.get) == ["gadgets"]
+
+
+def test_clone_policies_are_read_from_the_default_branch(tmp_path: Path):
+    gadgets = tmp_path / "gadgets"
+    origin.publish(gadgets, {POLICY: WITHOUT_CONTRACT})
+    (gadgets / POLICY).write_text(WITH_CONTRACT)
+    policy_of = contracts.at_clones({"gadgets": gadgets, "gizmos": tmp_path / "gizmos"})
+    found = policy_of("gadgets")
+    assert found is not None and found.contract is None
+    assert policy_of("gizmos") is None and policy_of("sprockets") is None

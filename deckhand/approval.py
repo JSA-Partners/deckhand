@@ -3,7 +3,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from deckhand import features, models, ops, order, planning, queue, review, review_gaps, sections, spec, versions
+from deckhand import (
+    contracts,
+    features,
+    git,
+    models,
+    ops,
+    order,
+    planning,
+    queue,
+    review,
+    review_gaps,
+    sections,
+    spec,
+    versions,
+)
 from deckhand.features import Feature
 from deckhand.records import Record, content_hash
 from deckhand.store import Store
@@ -39,10 +53,19 @@ def chat(store: Store, feature: Feature) -> list[str]:
         stories += f" in {next(iter(counts))}"
     elif counts:
         stories += ": " + ", ".join(f"{n} in {repo}" for repo, n in sorted(counts.items()))
-    lines = [*said.values(), stories]
+    lines = [*said.values(), stories, *contract_choices(store, feature)]
     contract = planning.document(store, feature, "Contract")
     links = (("Plan", feature.project.get("url")), ("Contract", contract.get("url") if contract else None))
     return lines + [f"{label}: {url}" for label, url in links if url]
+
+
+# Contract tests are a repository's own choice, so a crossing without one is the person's call, never a gap.
+def contract_choices(store: Store, feature: Feature, runner: git.Runner = git.run) -> list[str]:
+    policy_of = contracts.local_policies(runner)
+    found = dict.fromkeys(
+        line for story in feature.live for line in contracts.untested(store, feature, story, policy_of)
+    )
+    return [f"{line}: approve without one, or add a story that sets one up first" for line in found]
 
 
 def proof_lines(records: list[Record], story: str) -> list[str]:

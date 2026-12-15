@@ -40,17 +40,17 @@ def _status(answer: object) -> str:
 
 @register("ask")
 class Ask(StoryStep):
-    def _find(self, parsed: dict) -> tuple[dict, list]:
+    def _located(self, parsed: dict) -> tuple[dict, list, set[str]]:
         store = self._store_for_run()
         feature = features.owning(store, team_key(parsed), parsed["words"][0])
         story = features.story(store, feature, parsed["words"][0])
-        return story, feature.records.get(story["id"], [])
+        return story, feature.records.get(story["id"], []), {s["identifier"] for s in feature.live}
 
     def context(self, args: list[str]) -> None:
         parsed = _arguments(args)
         if not parsed["json"]:
             inputs.name_folder()
-        story, records = self._find(parsed)
+        story, records, _ = self._located(parsed)
         questions = [{"id": r.subject.rpartition(":")[2]} | r.data for r in records if r.kind == asks.QUESTION]
         edits = [{"id": r.subject.rpartition(":")[2]} | r.data for r in records if r.kind == asks.EDIT_REQUEST]
         for held in questions:
@@ -67,6 +67,7 @@ class Ask(StoryStep):
                         "story": story["identifier"],
                         "shape": shape,
                         "limits": {"question": asks.QUESTION_LIMIT},
+                        "options": asks.OPTIONS_RULE,
                         "questions": questions,
                         "edits": edits,
                         "reply": waiting,
@@ -77,6 +78,7 @@ class Ask(StoryStep):
             return
         print(f"ask {story['identifier']}: write a question as {json.dumps(asks.QUESTION_SHAPE)}")
         print(f"question: {asks.QUESTION_RULE}")
+        print(f"options: {asks.OPTIONS_RULE}")
         print(f"or a change to Claude Code's own config as {json.dumps(asks.EDIT_SHAPE)} with --edit")
         for held in questions:
             print(f"{held['id']} {held['question']} {_status(held['answer'])}")
@@ -89,7 +91,7 @@ class Ask(StoryStep):
 
     def apply(self, args: list[str]) -> None:
         parsed = _arguments(args)
-        story, records = self._find(parsed)
+        story, records, known = self._located(parsed)
         claims.owned(story, self.viewer())
         text = _read(parsed["file"])
         held, ref = talk.waiting(records, story["id"]), story["identifier"]
@@ -102,7 +104,9 @@ class Ask(StoryStep):
         elif parsed["edit"]:
             record = asks.edit_record(story["id"], asks.parse_edit(text))
         else:
-            record = asks.question_record(story["id"], asks.parse_question(text))
+            found = asks.parse_question(text)
+            asks.on_the_board(found, story["identifier"].rpartition("-")[0], known)
+            record = asks.question_record(story["id"], found)
         ops.ensure_record(self._store_for_run(), story["id"], record)
         print(f"done: recorded {record.kind} {record.subject.rpartition(':')[2]} on {story['identifier']}")
 

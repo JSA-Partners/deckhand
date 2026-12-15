@@ -664,3 +664,20 @@ def test_new_counts_a_teammates_start_the_cache_has_not_seen(tmp_path: Path, cap
     assert [f["id"] for f in json.loads(capsys.readouterr().out)["open"]] == [P2]
     with pytest.raises(Refusal, match="1 features are open against the team's limit of 1"):
         step(mine).apply(["new", *TEAM, "--name", "Gamma"])
+
+
+def test_context_notes_a_crossing_with_no_contract_test(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    from tests.test_approval import CHOICE, crossing
+
+    store = crossing(tmp_path, "")
+
+    class Showing(Git):
+        def __call__(self, argv, cwd=None, stdin=None):
+            shown = (
+                subprocess.run(argv, cwd=cwd, capture_output=True, text=True) if argv[:2] == ["git", "show"] else None
+            )
+            return shown if shown is not None else super().__call__(argv, cwd, stdin)
+
+    capsys.readouterr()
+    Feature(store, lambda: NOW, Showing()).context(TEAM)
+    assert f"note: {CHOICE}" in capsys.readouterr().out.splitlines()

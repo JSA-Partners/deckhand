@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from deckhand import gaps, review, screens, seeding, settle, signoff, terminal, versions, wording
 from deckhand.checks import KIND as CHECKS
+from deckhand.checks import untested
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.store import Store
@@ -48,7 +49,8 @@ def checks(records: list[Record], story: dict, head: str) -> list[str]:
     if held is None or held.version != head:
         return ["checks: not run at this head"]
     if held.data.get("passed"):
-        return ["checks: passed at this head" if held.data.get("commands") != [] else "checks: none configured"]
+        shown = "checks: passed at this head" if held.data.get("commands") != [] else "checks: none configured"
+        return [shown, *(f"checks: {line}" for line in untested(records, story["id"], head))]
     tail = screens.clean([str(held.data.get("tail") or "")])
     return [f"checks: {held.data.get('command')} failed", *(line.strip() for line in tail[-TAIL:])]
 

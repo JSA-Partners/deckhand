@@ -368,9 +368,15 @@ def test_a_crossing_story_runs_its_contract_after_its_checks(tmp_path: Path):
     }
 
 
-def test_a_crossing_story_without_a_contract_table_is_a_gap(tmp_path: Path):
+def test_runs_leave_out_a_peer_whose_policy_declares_no_contract(tmp_path: Path):
+    found = crossing(tmp_path, contract=CONTRACT)
+    shown = proof.runs(found, policy(contract=CONTRACT), {"gadgets": Policy("gadgets")}.get)
+    assert [run["key"] for run in shown] == ["checks", "contract.generate", "contract.test"]
+
+
+def test_a_crossing_story_without_a_contract_table_runs_its_checks_alone(tmp_path: Path):
     found = crossing(tmp_path)
-    assert found.gaps == ["contract.test is not set in .claude/deckhand.toml of clone widgets"]
+    assert (found.gaps, found.peers) == ([], [])
     assert [c.key for c in found.commands] == ["checks"]
 
 
@@ -412,19 +418,18 @@ def test_build_context_names_the_crossing(tmp_path: Path):
     assert facts["tools"] == [] and facts["gaps"] == []
     assert proof.lines(found, []) == [
         "This story crosses to gadgets: write the contract source from the Contract above, run contract.generate"
-        " and commit what it makes. Checks run contract.test here and each other side's contract.test at its"
-        " default branch against this worktree.",
+        " and commit what it makes. Checks run contract.test here and, on each other side whose policy has a"
+        " [contract] table, its contract.test at its default branch against this worktree.",
         "- contract.generate: make contract",
         "- contract.test: make contract-test",
     ]
 
 
-def test_a_crossing_without_a_contract_table_shows_the_gap_and_no_crossing(tmp_path: Path):
+def test_a_crossing_without_a_contract_table_shows_no_gap_and_no_crossing(tmp_path: Path):
     found = crossing(tmp_path)
-    gap = "contract.test is not set in .claude/deckhand.toml of clone widgets"
     facts = proof.context(found, [])
-    assert (facts["crossing"], facts["gaps"]) == (None, [gap])
-    assert proof.lines(found, []) == [f"gap: {gap}"]
+    assert (facts["crossing"], facts["gaps"]) == (None, [])
+    assert proof.lines(found, []) == []
     assert proof.runs(found, policy()) == [{"key": "checks", "command": "make lint"}]
     assert proof.context(lean_plan(tmp_path, None), [])["crossing"] is None
 

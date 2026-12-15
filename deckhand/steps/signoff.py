@@ -22,7 +22,7 @@ from deckhand import (
     versions,
     wakes,
 )
-from deckhand.checks import passing
+from deckhand.checks import passing, untested
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import DEFAULT_BASE, Located, StoryStep, branch_of
@@ -136,12 +136,14 @@ class Signoff(StoryStep):
         return {"screen": n, "lines": lines}
 
     def _named(self, at: Located) -> list[str]:
+        left = untested(at.records, at.story["id"], at.head or "")
         try:
             changed = git.changed_files(at.path or at.clone, DEFAULT_BASE, self._runner, head=at.head)
         except git.GitError:
-            return [f"the changed files cannot be read at {at.head}"]
+            return [f"the changed files cannot be read at {at.head}", *left]
         lines = [f"instruction file changed: {path}" for path in instruction_files(changed)]
-        return lines + [f"policy file changed: {path}" for path in policy_files(changed)]
+        lines += [f"policy file changed: {path}" for path in policy_files(changed)]
+        return lines + left
 
     def _to_check(self, at: Located) -> list[str]:
         summary = signoff.held_summary(at.records, at.story["id"], at.head)

@@ -68,6 +68,7 @@ def test_checks_record_pins_head(tmp_path: Path, repo: Path):
         "keys": ["checks", "checks"],
         "sides": [],
         "models": {},
+        "untested": [],
     }
 
 
@@ -415,6 +416,7 @@ def test_a_crossing_story_runs_both_sides_and_names_the_other_commit(tmp_path: P
     assert data["keys"] == ["checks", "contract.generate", "contract.test", "contract.test"]
     assert data["commands"] == ["make lint", "make contract", "make contract-test", "make api-test"]
     assert data["sides"] == [{"label": "gadgets", "commit": commit, "passed": True}]
+    assert data["untested"] == []
     other = commands.ran[-1]
     assert other.env == {"DECKHAND_CONTRACT_PEER": str(worktree), "DECKHAND_CONTRACT_PEER_LABEL": "widgets"}
     assert not other.cwd.is_relative_to(repo) and not other.cwd.exists()
@@ -508,16 +510,65 @@ def test_an_other_side_without_a_clone_refuses_before_any_write(tmp_path: Path, 
     assert worktrees(gadgets) == 1
 
 
-def test_an_other_side_without_a_contract_table_refuses_before_any_write(tmp_path: Path, repo: Path):
+def test_an_other_side_without_a_contract_table_is_not_checked(tmp_path: Path, repo: Path):
     store = labeled(tmp_path, repo)
     gadgets = crossing(store, tmp_path, repo)
     publish(gadgets, {".claude/deckhand.toml": 'repository_label = "gadgets"\n'})
-    commands, before = Commands(), list(store.writes)
-    with pytest.raises(Refusal) as refused:
-        Checks(store, routed(Shell(), repo), repo, commands).apply(["s1", *TEAM])
-    assert str(refused.value) == "contract.test is not set in .claude/deckhand.toml of clone gadgets"
-    assert commands.ran == [] and store.writes == before
+    commands = Commands()
+    Checks(store, routed(Shell(), repo), repo, commands).apply(["s1", *TEAM])
+    data = held(store).data
+    assert data["passed"] is True
+    assert data["commands"] == ["make lint", "make contract", "make contract-test"]
+    assert data["sides"] == []
+    assert data["untested"] == ["no contract test between gadgets and widgets; gadgets declares no [contract] table"]
     assert worktrees(gadgets) == 1
+
+
+def test_this_side_without_a_contract_table_runs_its_checks_alone(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    gadgets = crossing(store, tmp_path, repo)
+    configured(repo, "make lint")
+    commands = Commands()
+    Checks(store, routed(Shell(), repo), repo, commands).apply(["s1", *TEAM])
+    data = held(store).data
+    assert (data["passed"], data["commands"], data["sides"]) == (True, ["make lint"], [])
+    assert data["untested"] == ["no contract test between gadgets and widgets; widgets declares no [contract] table"]
+    assert worktrees(gadgets) == 1
+
+
+class Behind(Shell):
+    def __init__(self, repo: Path) -> None:
+        super().__init__()
+        self.repo = repo
+
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
+        if argv[:2] == ["git", "fetch"] and cwd is not None and Path(cwd) == self.repo:
+            (self.repo / ".claude" / "deckhand.toml").write_text(CROSSING)
+        return super().__call__(argv, cwd, stdin, timeout)
+
+
+def test_a_clone_behind_origin_runs_the_contract_its_origin_declares(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    crossing(store, tmp_path, repo)
+    configured(repo, "make lint")
+    commands = Commands()
+    Checks(store, routed(Behind(repo), repo), repo, commands).apply(["s1", *TEAM])
+    assert held(store).data["keys"] == ["checks", "contract.generate", "contract.test", "contract.test"]
+
+
+def test_checks_context_leaves_out_an_other_side_without_a_contract_table(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = labeled(tmp_path, repo)
+    gadgets = crossing(store, tmp_path, repo)
+    publish(gadgets, {".claude/deckhand.toml": 'repository_label = "gadgets"\n'})
+    capsys.readouterr()
+    Checks(store, routed(Shell(), repo), repo, Commands()).context(["s1", *TEAM, "--json"])
+    assert [run["key"] for run in json.loads(capsys.readouterr().out)["runs"]] == [
+        "checks",
+        "contract.generate",
+        "contract.test",
+    ]
 
 
 def test_checks_context_lists_each_other_side(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
@@ -533,7 +584,7 @@ def test_checks_context_lists_each_other_side(tmp_path: Path, repo: Path, capsys
     ]
 
 
-def test_checks_context_without_a_contract_table_shows_the_gap_and_no_other_side(
+def test_checks_context_without_a_contract_table_shows_no_gap_and_no_other_side(
     tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
 ):
     store = labeled(tmp_path, repo)
@@ -543,7 +594,7 @@ def test_checks_context_without_a_contract_table_shows_the_gap_and_no_other_side
     Checks(store, Shell(), repo, Commands()).context(["s1", *TEAM, "--json"])
     facts = json.loads(capsys.readouterr().out)
     assert facts["runs"] == [{"key": "checks", "command": "make lint"}]
-    assert facts["gaps"] == ["contract.test is not set in .claude/deckhand.toml of clone widgets"]
+    assert facts["gaps"] == []
 
 
 MOVED = "checks at {head} ran another version of the model of ACME-1; write the approved model files, commit them"

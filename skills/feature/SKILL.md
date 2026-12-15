@@ -20,7 +20,7 @@ Draft every section from the code, no interview; "your best guess" is final. Sav
 settled to the Frame after each answer. Use impeccable:impeccable for a story a person sees.
 For every decision, run `deckhand decide context KIND SUBJECT`, say its `chat:` lines, pass its
 JSON unchanged to the dialog, then `deckhand decide apply NONCE` once answered. At the Frame, ask
-`deckhand decide context budget PROJECT` (approval waits for it), and, while context reads No
+`deckhand decide context budget PROJECT`, and, while context reads No
 priority, `deckhand decide context priority PROJECT`.
 
 `deckhand plan context` lists the sections; save each with
@@ -39,9 +39,9 @@ Map the stories from `deckhand stories context`. Save the map with
 Take each saved Draft, unasked, with `deckhand draft apply REF take`; a Change dropping one runs
 `deckhand draft apply REF drop`.
 
-Settle each gap `deckhand feature context` names. For the feature review, pass the
-lens and target `deckhand feature-review context` prints to deckhand:reviewer, deckhand:confidence
-scores, groups and settles the list; save it with
+Settle each gap `deckhand feature context` names; ask each `note:` before approval. For the
+feature review, pass the lens and target `deckhand feature-review context` prints to
+deckhand:reviewer, deckhand:confidence scores, groups and settles the list; save it with
 `deckhand feature-review apply round --findings FILE --target TARGET_HASH`, then
 `deckhand settle apply PROJECT --stage feature`. Propose only P1s; decide a proposal
 with `deckhand decide context finding PROJECT --finding ID`, the cap with

@@ -264,3 +264,10 @@ def test_a_resolution_on_a_grouped_member_names_its_head():
     with pytest.raises(Refusal) as refusal:
         asks.resolutions([round], "s1:branch", [], [(member, "Decline")], "r", "ACME-1 branch", "ACME-1", "T")
     assert str(refusal.value) == f"{member} is grouped under {head}; resolve {head}, which decides the group"
+
+
+def test_an_option_naming_a_story_off_the_board_is_refused_whatever_its_case():
+    found = {"question": "Hold?", "options": ["hold on acme-4", "Hold on ACME-2", "Go on"], "why": "ACME-7 waits."}
+    with pytest.raises(Refusal, match="an option names ACME-4, which no story"):
+        asks.on_the_board(found, "ACME", {"ACME-1", "ACME-2"})
+    asks.on_the_board(found | {"options": ["Hold on ACME-2", "Go on"]}, "ACME", {"ACME-2"})

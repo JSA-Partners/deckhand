@@ -95,6 +95,7 @@ class Feature:
                     "stories": len(feature.stories),
                     "next_planning_step": planning.next_section(store, feature),
                     "gaps": approval.approval_gaps(store, team, feature, captain=True) if replanning else [],
+                    "contracts": approval.contract_choices(store, feature, self._runner) if replanning else [],
                     "approval_void": feature.reapproval_due,
                     "unread_spikes": _unread(store, feature) if current is Phase.PLANNING else [],
                     "story_hint": None
@@ -148,6 +149,8 @@ class Feature:
                 print("approval: the feature changed after it was approved; approve it again")
             for gap in held["gaps"]:
                 print(f"gap: {gap}")
+            for choice in held["contracts"]:
+                print(f"note: {choice}")
             for spike in held["unread_spikes"]:
                 key = spike["key"]
                 print(
