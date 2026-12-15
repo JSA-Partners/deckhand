@@ -104,7 +104,7 @@ class Clock:
 
 class FakePoller:
     def __init__(self, value: Any = None) -> None:
-        self.value, self.at, self.pokes, self.stopped = value, None, 0, False
+        self.value, self.at, self.pokes, self.stopped, self.interrupt = value, None, 0, False, False
 
     def latest(self) -> Any:
         return self.value
@@ -115,8 +115,12 @@ class FakePoller:
     def poke(self) -> None:
         self.pokes += 1
 
-    def stop(self) -> None:
+    def halt(self) -> None:
         self.stopped = True
+
+    def join(self, until: float) -> None:
+        if self.interrupt:
+            raise KeyboardInterrupt
 
 
 class FakeWorker:
@@ -124,6 +128,7 @@ class FakeWorker:
         self.submitted: list[Action] = []
         self.running: set[str] = set()
         self.done: list[tuple[Action, str | None]] = []
+        self.stopped = False
 
     def submit(self, action: Action) -> None:
         self.submitted.append(action)
@@ -141,7 +146,7 @@ class FakeWorker:
         self.done.append((action, line))
 
     def stop(self) -> None:
-        pass
+        self.stopped = True
 
     def working(self) -> bool:
         return False
@@ -553,6 +558,15 @@ def test_close_drops_the_heartbeat(rig: Rig):
     with LocalState(default_path()) as rows:
         assert rows.heartbeat() is None
     assert rig.fleets.stopped and rig.linear.stopped
+
+
+def test_a_ctrl_c_while_close_waits_on_a_read_still_stops_the_worker_and_the_state(rig: Rig):
+    rig.fleets.interrupt = True
+    with pytest.raises(KeyboardInterrupt):
+        rig.engine.close()
+    assert rig.fleets.stopped and rig.linear.stopped and rig.worker.stopped
+    with pytest.raises(Refusal, match="cannot be used"):
+        rig.state.heartbeat()
 
 
 def test_a_failed_fleet_read_submits_nothing(rig: Rig):
