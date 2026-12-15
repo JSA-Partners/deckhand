@@ -97,7 +97,11 @@ def test_copy_opens_no_second_engine_while_the_tab_setup_opened_starts(capsys, m
         rows.put(f"{terminal.STARTED}deckhand engine", {"at": NOW - 5})
     shell = Shell()
     Engine(shell, clock=lambda: NOW).apply(["copy"])
-    assert shell.calls == [] and capsys.readouterr().out == "engine: starting in the tab setup opened\n"
+    assert (
+        shell.calls == []
+        and capsys.readouterr().out
+        == f"engine: starting in the tab setup opened; if it is not there, run: {started()}\n"
+    )
     Engine(shell, clock=lambda: NOW + 120).apply(["copy"])
     assert len(shell.calls) == 1 and capsys.readouterr().out.startswith("opened in a new tab: ")
 

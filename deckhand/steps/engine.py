@@ -120,7 +120,8 @@ class Engine:
         if pid is not None:
             print(f"engine: running (pid {pid})")
         elif terminal.just_opened(TITLE, now):
-            print("engine: starting in the tab setup opened")
+            line = terminal.shown(start(), terminal.here())
+            print(f"engine: starting in the tab setup opened; if it is not there, run: {line}")
         else:
             print(terminal.open_tab(start(), terminal.here(), TITLE, self._runner))
 
