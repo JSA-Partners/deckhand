@@ -33,6 +33,13 @@ def canceled_id(key: str) -> str:
     return f"canceled-{key}"
 
 
+def status_id(kind: str) -> str:
+    return f"status-{kind}"
+
+
+PROJECT_STATUSES = ("backlog", "planned", "started", "completed", "canceled")
+
+
 def _no_status(fields: dict[str, Any]) -> None:
     assert "stateId" not in fields, "deckhand writes no issue status"
 
@@ -117,6 +124,8 @@ class FakeGraphQL:
             "startDate": project["start_date"],
             "targetDate": project["target_date"],
             "sortOrder": project["sort_order"],
+            "priority": project["priority"],
+            "status": {"type": project["status"]},
             "labels": _page([{"name": name} for name in project["labels"]]),
             "anyIssue": _page([{"id": s["id"]} for s in stories[:1]]),
             "unfinished": _page([] if project["finished"] else [{"id": s["id"]} for s in stories[:1]]),
@@ -175,6 +184,10 @@ class FakeGraphQL:
         more = end < len(projects)
         nodes = [self._project_node(p) for p in projects[start:end]]
         return {"nodes": nodes, "pageInfo": {"hasNextPage": more, "endCursor": str(end) if more else None}}
+
+    def _ProjectStatuses(self, variables: dict[str, Any]) -> dict[str, Any]:
+        nodes = [{"id": status_id(kind), "type": kind, "position": n} for n, kind in enumerate(PROJECT_STATUSES)]
+        return {"projectStatuses": _page(nodes)}
 
     def _Project(self, variables: dict[str, Any]) -> dict[str, Any]:
         found = self.store.project(variables["id"])
@@ -297,6 +310,10 @@ class FakeGraphQL:
             self.store.set_project_lead(id, fields["leadId"])
         if "startDate" in fields:
             self.store.set_project_dates(id, fields["startDate"], fields["targetDate"])
+        if "statusId" in fields:
+            self.store.set_project_status(id, fields["statusId"].removeprefix("status-"))
+        if "priority" in fields:
+            self.store.set_project_priority(id, fields["priority"])
         return {"projectUpdate": {"success": True}}
 
     def _AttachmentCreate(self, variables: dict[str, Any]) -> dict[str, Any]:

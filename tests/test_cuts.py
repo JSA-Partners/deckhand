@@ -7,8 +7,10 @@ import pytest
 from deckhand import asks, claims, clock, cuts, features, fleet, settings, startable, strays
 from deckhand.actions import ClosePull, Stop
 from deckhand.features import FEATURE_LABEL, Phase
+from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
 from deckhand.records import Record
+from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
 from tests.shell import Shell, row
 from tests.test_feature_approval import P1
@@ -104,7 +106,11 @@ def test_reshape_with_nothing_done_unlabels_the_old_project():
     store.writes.clear()
     into, moved = cuts.reshape(store, "ACME", feature(store), ME, "n1")
     assert [s["id"] for s in moved] == ["s1", "s2"]
-    assert store.writes[-2:] == [("set_project_dates", P1, None, None), ("set_project_labels", P1, [])]
+    assert store.writes[-3:] == [
+        ("set_project_dates", P1, None, None),
+        ("set_project_labels", P1, []),
+        ("set_project_status", P1, "canceled"),
+    ]
     assert [p["id"] for p in features.team_features(store, "ACME")] == [into]
     assert [p["id"] for p in features.parked(store, "ACME")] == [into]
     assert features.open_features(store, "ACME") == ([], [])
@@ -256,3 +262,45 @@ def test_an_unstamped_hand_is_stopped_for_a_cut_and_left_for_a_reshape(tmp_path:
     line = "ACME-2 was cut from Alpha"
     stop = Stop("hand-ACME-2", "id-ACME-2", line, say=line)
     assert cuts.actions(team(store), ME, unstamped(), {}, frozenset()) == [stop]
+
+
+def test_a_retired_feature_is_canceled_in_linear():
+    store = building()
+    cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1")
+    assert store.project(P1)["status"] == "canceled"
+
+
+def test_a_retirement_never_cancels_a_project_the_person_completed():
+    store = building()
+    store.set_project_status(P1, "completed")
+    cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1")
+    assert store.project(P1)["status"] == "completed"
+
+
+def _refusing(store: FakeStore) -> None:
+    def refused(project: str, kind: str) -> None:
+        raise Refusal("the workspace has no canceled project status")
+
+    store.set_project_status = refused
+
+
+def test_a_status_linear_refuses_is_noted_and_never_holds_the_retirement():
+    store = building()
+    _refusing(store)
+    notes: list[str] = []
+    cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1", notes)
+    assert features.team_features(store, "ACME") == []
+    assert notes == ["the project status of Alpha still reads started; set it to canceled in Linear"]
+
+
+def test_linear_down_on_the_status_is_noted_too_since_a_retired_feature_is_never_read_again():
+    store = building()
+
+    def down(project: str, kind: str) -> None:
+        raise LinearError("network", "Linear is unreachable")
+
+    store.set_project_status = down
+    notes: list[str] = []
+    cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1", notes)
+    assert features.team_features(store, "ACME") == []
+    assert len(notes) == 1

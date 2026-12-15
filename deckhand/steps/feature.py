@@ -17,6 +17,7 @@ from deckhand import (
     launch,
     ops,
     planning,
+    projects,
     sections,
     settings,
     spikes,
@@ -90,6 +91,7 @@ class Feature:
                     "id": feature.project["id"],
                     "name": feature.project["name"],
                     "phase": current.value,
+                    "priority": projects.priority_label(feature.project),
                     "stories": len(feature.stories),
                     "next_planning_step": planning.next_section(store, feature),
                     "gaps": approval.approval_gaps(store, team, feature, captain=True) if replanning else [],
@@ -139,6 +141,7 @@ class Feature:
         for held in facts["open"]:
             name = brief.clean(held["name"])
             print(f"open feature: {name} ({held['id']}), {held['phase']}, {held['stories']} stories")
+            print(f"priority: {held['priority']}")
             if held["next_planning_step"]:
                 print(f"next planning step: {held['next_planning_step']}")
             if held["approval_void"]:

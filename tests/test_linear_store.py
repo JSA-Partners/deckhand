@@ -416,6 +416,8 @@ PROJECT_NODE = {
     "startDate": "2026-11-01",
     "targetDate": None,
     "sortOrder": 2.5,
+    "priority": 2,
+    "status": {"type": "started"},
     "lead": {"id": "user-1", "name": "Ada"},
     "labels": {"nodes": [{"name": "deckhand"}], "pageInfo": {"hasNextPage": False}},
     "anyIssue": {"nodes": [{"id": "s1"}]},
@@ -429,6 +431,8 @@ PROJECT = {
     "start_date": "2026-11-01",
     "target_date": None,
     "sort_order": 2.5,
+    "status": "started",
+    "priority": 2,
     "lead": "user-1",
     "lead_name": "Ada",
     "labels": ["deckhand"],
@@ -1255,6 +1259,47 @@ def test_set_project_lead_sends_lead_id(records: LocalRecords) -> None:
     client = FakeClient(ProjectUpdate={"projectUpdate": {"success": True}})
     LinearStore(client, records).set_project_lead("proj-1", "user-1")
     assert client.calls == [("ProjectUpdate", {"id": "proj-1", "input": {"leadId": "user-1"}})]
+
+
+def _statuses(*nodes: tuple[str, str, float]) -> dict:
+    found = [{"id": id, "type": kind, "position": at} for id, kind, at in nodes]
+    return {"projectStatuses": {"nodes": found, "pageInfo": DONE}}
+
+
+def test_set_project_status_resolves_the_first_status_of_its_type_once(records: LocalRecords) -> None:
+    statuses = _statuses(("late", "started", 2.0), ("first", "started", 1.0), ("plan", "planned", 0.0))
+    client = FakeClient(ProjectStatuses=statuses, ProjectUpdate={"projectUpdate": {"success": True}})
+    store = LinearStore(client, records)
+    store.set_project_status("proj-1", "started")
+    store.set_project_status("proj-2", "planned")
+    assert client.calls == [
+        ("ProjectStatuses", {}),
+        ("ProjectUpdate", {"id": "proj-1", "input": {"statusId": "first"}}),
+        ("ProjectUpdate", {"id": "proj-2", "input": {"statusId": "plan"}}),
+    ]
+
+
+def test_set_project_status_without_a_status_of_its_type_refuses_before_any_write(records: LocalRecords) -> None:
+    client = FakeClient(ProjectStatuses=_statuses(("plan", "planned", 0.0)))
+    with pytest.raises(Refusal, match="no completed project status"):
+        LinearStore(client, records).set_project_status("proj-1", "completed")
+    assert client.names == ["ProjectStatuses"]
+
+
+def test_set_project_priority_sends_priority(records: LocalRecords) -> None:
+    client = FakeClient(ProjectUpdate={"projectUpdate": {"success": True}})
+    LinearStore(client, records).set_project_priority("proj-1", 3)
+    assert client.calls == [("ProjectUpdate", {"id": "proj-1", "input": {"priority": 3}})]
+
+
+def test_the_fake_linear_round_trips_project_status_and_priority(records: LocalRecords) -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "about")
+    linear = LinearStore(FakeGraphQL(store), records, {"ACME": team_id("ACME")})
+    linear.set_project_status("p1", "planned")
+    linear.set_project_priority("p1", 1)
+    found = linear.project("p1")
+    assert (found["status"], found["priority"]) == ("planned", 1)
 
 
 def test_the_fake_linear_serves_archived_issues_attachments_and_the_settings_issue(records: LocalRecords) -> None:

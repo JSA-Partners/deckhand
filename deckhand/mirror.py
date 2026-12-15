@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 
-from deckhand import chores, features, ops, signoff, versions
-from deckhand.actions import Attach, MarkApproved, Mirror, PutDocument
+from deckhand import chores, features, ops, projects, signoff, versions
+from deckhand.actions import Attach, MarkApproved, Mirror, ProjectStatus, PutDocument
 from deckhand.records import Record, content_hash
 
 PREFIX = "mirror:"
@@ -149,3 +149,16 @@ def leaving(
     gone = [f for f in before if f.project["id"] not in kept]
     fresh = [features.refreshed(f, {s["id"]: records(s["id"]) for s in f.stories}) for f in gone]
     return [f for f in fresh if due(f, "", mirrored, me)]
+
+
+# Each status deckhand wants is written once, so a status the person sets by hand afterwards stays theirs.
+def statuses(held: list[features.Feature], mirrored: Mapping[str, str], me: str) -> list[ProjectStatus]:
+    found: dict[str, ProjectStatus] = {}
+    for feature in held:
+        project, kind = feature.project, projects.wanted(feature)
+        key = f"{PREFIX}{project['id']}:status"
+        if kind is None or not _owns(feature, me) or mirrored.get(key) == kind:
+            continue
+        if projects.forward(project.get("status"), kind):
+            found[key] = ProjectStatus(f"{PREFIX}{project['id']}", key, kind, project["id"], kind)
+    return list(found.values())

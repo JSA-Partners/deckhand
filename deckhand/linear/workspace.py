@@ -18,7 +18,6 @@ COLORS = {
     "In Review": "#5e6ad2",
     "Done": "#4cb782",
     "Canceled": "#95a2b3",
-    "Duplicate": "#95a2b3",
 }
 STATES = {
     "Backlog": "backlog",
@@ -26,7 +25,6 @@ STATES = {
     "In Review": "started",
     "Done": "completed",
     "Canceled": "canceled",
-    "Duplicate": "duplicate",
 }
 AUTOMATION = {"draft": "In Progress", "start": "In Review", "merge": "Done"}
 ARCHIVE_MONTHS = 1

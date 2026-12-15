@@ -13,6 +13,7 @@ from deckhand.actions import (
     Flush,
     Launch,
     MarkApproved,
+    ProjectStatus,
     PutDocument,
     Remove,
     Resume,
@@ -29,7 +30,7 @@ LAUNCH = f"{START}:Launch"
 START_RETRY = "{} starting, retrying"
 # A failed mirror clears when it lands, or when a good Linear read no longer has it due.
 # A flush backs off per issue inside the store.
-MIRRORS = (Attach.__name__, PutDocument.__name__, MarkApproved.__name__)
+MIRRORS = (Attach.__name__, PutDocument.__name__, MarkApproved.__name__, ProjectStatus.__name__)
 FLUSH = Flush.__name__
 CLOSES = (ClosePull.__name__, Close.__name__)
 SETTLE, RETIRE = SettleMerge.__name__, RetireMerge.__name__
@@ -74,7 +75,7 @@ def _key(action: Action) -> tuple[str, str, str]:
         return f"{STOP}:{action.why}", action.name, action.short
     if isinstance(action, Remove):
         return REMOVE, action.name, action.short
-    if isinstance(action, Attach | PutDocument | MarkApproved):
+    if isinstance(action, Attach | PutDocument | MarkApproved | ProjectStatus):
         return type(action).__name__, action.name, action.key
     if isinstance(action, SettleMerge | RetireMerge):
         return type(action).__name__, action.name, action.ref
@@ -140,9 +141,8 @@ class Lines:
         return found
 
     def backing_off(self, action: Action, now: float) -> bool:
-        backs = (
-            Stop | Remove | Attach | PutDocument | MarkApproved | ClosePull | Close | SettleMerge | RetireMerge | Seed
-        )
+        mirrors = Attach | PutDocument | MarkApproved | ProjectStatus
+        backs = Stop | Remove | mirrors | ClosePull | Close | SettleMerge | RetireMerge | Seed
         if not isinstance(action, backs):
             return False
         tries, last = self._tries.get(_key(action), (0, now))

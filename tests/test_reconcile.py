@@ -44,6 +44,7 @@ from deckhand.actions import (
     Leave,
     MarkApproved,
     Post,
+    ProjectStatus,
     Remove,
     Resume,
     Stop,
@@ -2064,3 +2065,68 @@ def test_a_review_commit_built_for_tuicr_is_seeded_on_the_worker(tmp_path: Path)
     seeds = [a for a in reconcile(found, store) if isinstance(a, Seed)]
     worktree = clone / ".worktrees" / "acme-1-one"
     assert seeds == [Seed("seed:ACME-1", "s1", worktree, "b0", "r1", (("f.txt", "contract site"),))]
+
+
+def test_the_owners_engine_wants_an_approved_feature_planned_until_its_digest_is_kept(clone: Path):
+    store = building()
+    store.set_project_lead(P1, ME)
+    store.set_project_status(P1, "backlog")
+    [status] = [a for a in reconcile(facts(store, cap=0), store) if isinstance(a, ProjectStatus)]
+    assert (status.project, status.kind) == (P1, "planned")
+    kept = {status.key: status.digest}
+    assert [a for a in reconcile(facts(store, cap=0, mirrored=kept), store) if isinstance(a, ProjectStatus)] == []
+    assert [a for a in reconcile(facts(store, cap=0, me="viewer-3"), store) if isinstance(a, ProjectStatus)] == []
+
+
+def test_the_owners_engine_completes_a_released_feature_before_its_close():
+    store = released([])
+    store.set_project_lead(P1, ME)
+    store.set_project_status(P1, "started")
+    _, seen = seen_by(store, ME)
+    found = [(type(a).__name__, getattr(a, "kind", "")) for a in reconcile(seen, store)]
+    assert found.index(("ProjectStatus", "completed")) < found.index(("Close", ""))
+
+
+def test_an_urgent_feature_read_second_takes_the_one_free_slot(clone: Path):
+    store = building()
+    found = facts(store, cap=1)
+    alpha = found.reading.crewed[0]
+    low = replace(alpha, stories=[s for s in alpha.stories if s["id"] == "s1"])
+    urgent = replace(
+        alpha, project=alpha.project | {"priority": 1}, stories=[s for s in alpha.stories if s["id"] == "s2"]
+    )
+    both = replace(found, reading=replace(found.reading, crewed=[low, urgent]))
+    assert [a.ref for a in reconcile(both, store) if isinstance(a, Launch)] == ["ACME-2"]
+
+
+def test_a_project_status_never_takes_the_one_free_slot_from_a_launch(clone: Path):
+    store = building()
+    store.set_project_lead(P1, ME)
+    store.set_project_status(P1, "backlog")
+    found = reconcile(facts(store, cap=1), store)
+    assert [a.ref for a in found if isinstance(a, Launch)] == ["ACME-1"]
+    assert [a.kind for a in found if isinstance(a, ProjectStatus)] == ["planned"]
+
+
+# A second open feature keeps the read, so the closed one leaves it and no later tick moves its status.
+def test_a_close_beside_a_second_feature_leaves_the_closed_project_completed(clone: Path):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    store.set_project_status(P1, "started")
+    store.set_project_lead(opened_next(store), ME)
+    _, seen = seen_by(store, ME)
+    [closing] = [a for a in reconcile(seen, store) if isinstance(a, Close)]
+    close.write(store, "ACME", closing.feature, datetime(2026, 11, 17, 12, tzinfo=UTC))
+    _, seen = seen_by(store, ME)
+    assert [a for a in reconcile(seen, store) if isinstance(a, ProjectStatus) and a.project == P1] == []
+    assert store.project(P1)["status"] == "completed"
+
+
+def test_a_released_feature_with_open_chores_is_completed_by_the_mirror(clone: Path):
+    store = released()
+    store.set_project_lead(P1, ME)
+    store.set_project_status(P1, "started")
+    _, seen = seen_by(store, ME)
+    found = reconcile(seen, store)
+    assert [(a.project, a.kind) for a in found if isinstance(a, ProjectStatus)] == [(P1, "completed")]
+    assert [a for a in found if isinstance(a, Close)] == []

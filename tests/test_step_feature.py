@@ -274,6 +274,27 @@ def test_context_json_has_phase_budget_and_parked(capsys: pytest.CaptureFixture[
     assert facts["parked"] == [{"id": P2, "name": "Beta"}]
 
 
+def test_context_prints_the_priority_linear_holds(capsys: pytest.CaptureFixture[str]):
+    store = FakeStore()
+    parked(store, "Alpha")
+    step(store).apply(["pick", *TEAM, "--project", P1])
+    capsys.readouterr()
+    step(store).context(TEAM)
+    assert "priority: No priority" in capsys.readouterr().out.splitlines()
+    store.set_project_priority(P1, 2)
+    step(store).context([*TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["open"][0]["priority"] == "High"
+
+
+def test_parked_features_list_higher_priority_first(capsys: pytest.CaptureFixture[str]):
+    store = FakeStore()
+    parked(store, "Alpha")
+    parked(store, "Beta")
+    store.set_project_priority(P2, 1)
+    step(store).context([*TEAM, "--json"])
+    assert [p["name"] for p in json.loads(capsys.readouterr().out)["parked"]] == ["Beta", "Alpha"]
+
+
 def test_feature_context_prints_the_ready_line_while_reapproval_is_due(capsys: pytest.CaptureFixture[str]):
     store = approved_setup()
     approve_everything(store)

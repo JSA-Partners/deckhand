@@ -179,6 +179,8 @@ def test_project_round_trip() -> None:
         "start_date": None,
         "target_date": None,
         "sort_order": 0.0,
+        "status": "backlog",
+        "priority": 0,
         "labels": [],
         "url": "https://linear.invalid/project/p1",
         "finished": False,
@@ -523,3 +525,20 @@ def test_an_operator_view_shares_shared_kinds_and_not_machine_kinds() -> None:
         ("put_record", "i1", "hand-start", "i1"),
     ]
     assert store.flush(lambda _: None) == [] and other.flush(lambda _: None) == []
+
+
+def test_project_status_and_priority_are_written_and_recorded() -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "about")
+    store.set_project_status("p1", "started")
+    store.set_project_priority("p1", 2)
+    assert (store.project("p1")["status"], store.project("p1")["priority"]) == ("started", 2)
+    assert store.writes[1:] == [("set_project_status", "p1", "started"), ("set_project_priority", "p1", 2)]
+
+
+def test_a_snapshot_project_without_status_or_priority_reads_as_backlog_and_none() -> None:
+    store = FakeStore()
+    store.create_project("p1", "ACME", "Feature", "about")
+    for key in ("status", "priority"):
+        del store._projects["p1"][key]
+    assert (store.project("p1")["status"], store.project("p1")["priority"]) == ("backlog", 0)

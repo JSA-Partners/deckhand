@@ -43,6 +43,7 @@ from deckhand.actions import (
     Leave,
     MarkApproved,
     Post,
+    ProjectStatus,
     PutDocument,
     Remove,
     Resume,
@@ -59,6 +60,7 @@ from deckhand.reading import Reading
 from deckhand.reconcile import Facts, reconcile
 from deckhand.records import HAND, Record
 from deckhand.retry import RETRY_AFTER
+from deckhand.step import Refusal
 from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from deckhand.store.linear import LinearStore
@@ -1013,12 +1015,17 @@ def test_close_pull_closes_a_draft_says_a_ready_one_and_records(
 def test_close_writes_the_document_and_the_tally(rows: LocalState, db: Path):
     store = released([])
     store.set_project_lead(P1, ME)
+    store.set_project_status(P1, "started")
     store.writes.clear()
     now = datetime(2026, 11, 20, 15, tzinfo=UTC)
     executor = Acts(rows, LocalRecords(db), lambda: store, Shell(), now=lambda: now)
     assert executor.run(Close(P1, "ACME", features.of_project(store, "ACME", P1))) is None
     document, home = create_id(P1, close.PURPOSE), settings.issue_id("ACME")
-    assert store.writes == [("put_document", document), ("put_record", home, close.CLOSED, P1)]
+    assert store.writes == [
+        ("put_document", document),
+        ("set_project_status", P1, "completed"),
+        ("put_record", home, close.CLOSED, P1),
+    ]
     assert store.document(document)["body"].startswith("# Close report: Alpha\n")
     store.writes.clear()
     assert executor.run(Close(P1, "ACME", features.of_project(store, "ACME", P1))) is None
@@ -1039,6 +1046,7 @@ def test_close_writes_to_the_engine_teams_settings_issue(rows: LocalState, db: P
 def test_close_of_a_feature_with_no_done_story_retires_it(rows: LocalState, db: Path):
     store = released([])
     store.set_project_lead(P1, ME)
+    store.set_project_status(P1, "started")
     for id in ("s1", "s2"):
         store.set_issue_state(id, "Canceled")
     store.writes.clear()
@@ -1051,6 +1059,7 @@ def test_close_of_a_feature_with_no_done_story_retires_it(rows: LocalState, db: 
         ("put_record", home, "clock", P1),
         ("set_project_dates", P1, None, None),
         ("set_project_labels", P1, []),
+        ("set_project_status", P1, "canceled"),
     ]
     assert features.team_features(store, "ACME") == []
 
@@ -1250,3 +1259,38 @@ def test_a_seed_records_on_this_machine_why_tuicr_was_not_seeded(rows: LocalStat
     assert Acts(rows, records, lambda: FakeStore(), Shell()).run(seed) is None
     [held] = [r for r in records.records("s1") if r.kind == seeding.KIND]
     assert (held.version, held.data) == ("r1", {"seeded": 0, "why": "the worktree gone is gone"})
+
+
+def test_a_project_status_moves_the_project_forward_on_the_app_and_keeps_its_digest(rows: LocalState, db: Path):
+    app = FakeStore()
+    app.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
+    action = ProjectStatus(f"mirror:{P1}", f"mirror:{P1}:status", "started", P1, "started")
+    assert Acts(rows, LocalRecords(db), lambda: FakeStore(), Shell(), app=lambda: app).run(action) is None
+    assert app.writes[1:] == [("set_project_status", P1, "started")]
+    assert rows.keyed(mirror.PREFIX) == {action.key: {"digest": "started"}}
+
+
+def test_a_project_status_the_person_passed_is_kept_and_its_digest_still_written(rows: LocalState, db: Path):
+    app = FakeStore()
+    app.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
+    app.set_project_status(P1, "canceled")
+    app.writes.clear()
+    action = ProjectStatus(f"mirror:{P1}", f"mirror:{P1}:status", "completed", P1, "completed")
+    assert Acts(rows, LocalRecords(db), lambda: app, Shell(), app=lambda: app).run(action) is None
+    assert app.writes == []
+    assert rows.keyed(mirror.PREFIX) == {action.key: {"digest": "completed"}}
+
+
+def test_a_close_whose_completed_status_linear_refuses_says_so(rows: LocalState, db: Path):
+    store = released([])
+    store.set_project_lead(P1, ME)
+    store.set_project_status(P1, "started")
+
+    def refused(project: str, kind: str) -> None:
+        raise Refusal("the workspace has no completed project status")
+
+    store.set_project_status = refused
+    executor = Acts(rows, LocalRecords(db), lambda: store, Shell(), now=lambda: datetime(2026, 11, 20, tzinfo=UTC))
+    line = executor.run(Close(P1, "ACME", features.of_project(store, "ACME", P1)))
+    assert line == "the project status of Alpha still reads started; set it to completed in Linear"
+    assert isinstance(line, Said)

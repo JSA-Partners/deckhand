@@ -31,6 +31,8 @@ def project(node: dict[str, Any]) -> dict[str, Any]:
         "start_date": node["startDate"],
         "target_date": node["targetDate"],
         "sort_order": node["sortOrder"],
+        "status": node["status"]["type"],
+        "priority": node["priority"],
         "labels": sorted(
             n["name"] for n in nodes(node["labels"], node["id"], "project labels", queries.PROJECT_LABEL_LIMIT)
         ),

@@ -17,7 +17,8 @@ PROJECT_LABEL_LIMIT = 10
 PROJECT_LABEL_PAGE = f"(first: {PROJECT_LABEL_LIMIT})"
 PROJECT_LABELS_FIELD = f"labels{PROJECT_LABEL_PAGE} {{ nodes {{ name }} {MORE} }}"
 PROJECT_FIELDS = (
-    f"id name description url startDate targetDate sortOrder lead {{ id name }} {PROJECT_LABELS_FIELD} "
+    "id name description url startDate targetDate sortOrder priority status { type } lead { id name } "
+    f"{PROJECT_LABELS_FIELD} "
     "anyIssue: issues(first: 1) { nodes { id } } "
     "unfinished: issues(first: 1, filter: { state: { name: { nin: $finished } } }) { nodes { id } }"
 )
@@ -182,6 +183,12 @@ PROJECT_UPDATE = """
 mutation ProjectUpdate($id: String!, $input: ProjectUpdateInput!) {
   projectUpdate(id: $id, input: $input) { success }
 }
+"""
+
+PROJECT_STATUSES = f"""
+query ProjectStatuses {{
+  projectStatuses{PAGE} {{ nodes {{ id type position }} {MORE} }}
+}}
 """
 
 PROJECT_DELETE = """

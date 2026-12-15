@@ -225,7 +225,7 @@ def open_features(
     held = [p for p in started_features(store, team, named) if not p["finished"]]
     if limit is None or len(held) <= limit:
         return [f for f in (load(store, p) for p in held) if _open(f)], []
-    held = sorted(held, key=lambda p: (p["lead"] != me, p["id"]))
+    held = sorted(held, key=lambda p: (p["lead"] != me, by_priority(p), p["id"]))
     found: list[Feature] = []
     for n, project in enumerate(held):
         if len(found) >= limit:
@@ -305,9 +305,15 @@ def _last_merge(feature: Feature) -> str:
     return max((s.get("completed_at") or "" for s in feature.live), default="")
 
 
+# Linear's priority runs 1 Urgent to 4 Low, and 0 is No priority, which sorts last.
+def by_priority(project: dict) -> tuple[bool, int]:
+    level = project.get("priority") or 0
+    return level == 0, level
+
+
 def parked(store: Store, team: str) -> list[dict]:
     held = [p for p in team_features(store, team) if not p["start_date"]]
-    return sorted(held, key=lambda p: (p["sort_order"], p["name"], p["id"]))
+    return sorted(held, key=lambda p: (by_priority(p), p["sort_order"], p["name"], p["id"]))
 
 
 def describe(project: dict) -> str:

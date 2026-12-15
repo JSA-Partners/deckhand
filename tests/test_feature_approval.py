@@ -43,6 +43,8 @@ def setup(store: FakeStore | None = None, unsaved: tuple[str, ...] = ()) -> Fake
     settings.put(store, "ACME", settings.Settings())
     store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
     store.set_project_dates(P1, "2026-11-16", "2026-11-23")
+    # Linear already shows the feature started, so only tests of the project status see it move.
+    store.set_project_status(P1, "started")
     started(store, "2026-11-16T00:00:00Z", P1)
     budgeted(store, P1)
     feature = load(store)

@@ -17,6 +17,7 @@ from deckhand.store.cache import SharedCache
 from deckhand.store.canceled import CanceledStates
 from deckhand.store.local import LocalRecords
 from deckhand.store.snapshots import Snapshots
+from deckhand.store.statuses import ProjectStatuses
 
 
 class LinearStore(Store):
@@ -41,6 +42,7 @@ class LinearStore(Store):
         self._looked_up: set[str] = set()
         self._archived: dict[str, list[str]] = {}
         self._canceled = CanceledStates(client)
+        self._statuses = ProjectStatuses(client)
         self._viewer: dict | None = None
 
     def _paged(self, query: str, variables: dict[str, Any], path: tuple[str, str], keep: Keep = None) -> list[dict]:
@@ -133,12 +135,7 @@ class LinearStore(Store):
         labels: list[str],
     ) -> str:
         team_id = self._team_id(team)
-        fields: dict[str, Any] = {
-            "id": id,
-            "teamId": team_id,
-            "title": title,
-            "description": description,
-        }
+        fields: dict[str, Any] = {"id": id, "teamId": team_id, "title": title, "description": description}
         if project is not None:
             fields["projectId"] = project
         label_ids = self._label_ids(team_id, labels)
@@ -307,8 +304,7 @@ class LinearStore(Store):
         return id
 
     def set_project_labels(self, project: str, labels: list[str]) -> None:
-        fields = {"labelIds": self._project_label_ids(labels) if labels else []}
-        self._client.query(queries.PROJECT_UPDATE, {"id": project, "input": fields})
+        self._update_project(project, {"labelIds": self._project_label_ids(labels) if labels else []})
 
     def project(self, id: str) -> dict | None:
         try:
@@ -331,8 +327,16 @@ class LinearStore(Store):
         return [nodes.project(n) for n in found]
 
     def set_project_dates(self, project: str, start: str | None, target: str | None) -> None:
-        dates = {"startDate": start, "targetDate": target}
-        self._client.query(queries.PROJECT_UPDATE, {"id": project, "input": dates})
+        self._update_project(project, {"startDate": start, "targetDate": target})
+
+    def set_project_status(self, project: str, kind: str) -> None:
+        self._update_project(project, {"statusId": self._statuses.of(kind)})
+
+    def set_project_priority(self, project: str, priority: int) -> None:
+        self._update_project(project, {"priority": priority})
+
+    def _update_project(self, project: str, fields: dict[str, Any]) -> None:
+        self._client.query(queries.PROJECT_UPDATE, {"id": project, "input": fields})
 
     def delete_project(self, id: str) -> None:
         self._client.query(queries.PROJECT_DELETE, {"id": id})
@@ -375,7 +379,7 @@ class LinearStore(Store):
         return nodes.assignee(node)["assignee"] if node else None
 
     def set_project_lead(self, project: str, user: str) -> None:
-        self._client.query(queries.PROJECT_UPDATE, {"id": project, "input": {"leadId": user}})
+        self._update_project(project, {"leadId": user})
 
     def cancel_issue(self, issue: str) -> None:
         node = self._issue_node(issue)

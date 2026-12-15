@@ -234,3 +234,34 @@ def test_only_the_owners_engine_marks_the_sections_once_per_current_approval():
     assert mirror.marks(feature, {}, "viewer-3") == []
     planning.save_section(store, feature, "Contract", "POST /orders, then GET /orders.", False)
     assert load(store).reapproval_due and mirror.marks(load(store), {}, ME) == []
+
+
+def _status(store: FakeStore, mirrored: dict[str, str] | None = None, me: str = ME) -> list:
+    return mirror.statuses([load(store), load(store)], mirrored or {}, me)
+
+
+def test_the_owner_wants_an_approved_feature_planned_once():
+    store = led_by(building(), ME)
+    store.set_project_status(P1, "backlog")
+    [found] = _status(store)
+    assert (found.name, found.key, found.digest, found.project, found.kind) == (
+        f"mirror:{P1}",
+        f"mirror:{P1}:status",
+        "planned",
+        P1,
+        "planned",
+    )
+    assert _status(store, {found.key: "planned"}) == []
+    assert _status(store, me="viewer-3") == []
+
+
+def test_a_status_set_at_or_past_the_wanted_one_wants_nothing():
+    store = led_by(building(), ME)
+    store.set_project_status(P1, "started")
+    assert _status(store) == []
+
+
+def test_a_status_written_once_is_not_written_again_after_the_person_moves_it_back():
+    store = led_by(building(), ME)
+    store.set_project_status(P1, "backlog")
+    assert _status(store, {f"mirror:{P1}:status": "planned"}) == []

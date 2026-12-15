@@ -37,6 +37,8 @@ WRITES = frozenset(
         "create_project",
         "set_project_labels",
         "set_project_dates",
+        "set_project_status",
+        "set_project_priority",
         "delete_project",
         "assign",
         "attach",
@@ -179,6 +181,12 @@ class CachedStore(Store):
 
     def set_project_dates(self, project: str, start: str | None, target: str | None) -> None:
         self._write("set_project_dates", project, start, target)
+
+    def set_project_status(self, project: str, kind: str) -> None:
+        self._write("set_project_status", project, kind)
+
+    def set_project_priority(self, project: str, priority: int) -> None:
+        self._write("set_project_priority", project, priority)
 
     def project_issues(self, project: str) -> list[dict]:
         return self._read("project_issues", project)

@@ -15,6 +15,7 @@ from deckhand import (
     fleet,
     merged,
     mirror,
+    projects,
     queue,
     retry,
     review_gaps,
@@ -139,7 +140,7 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         for chore in reading.chores:
             found += turns.finished(tick, chore) + turns.answers(tick, chore) + turns.nudges(tick, store, chore)
         found += turns.prompted(tick) + delivery.deliver(tick, reading.held)
-        for feature in reading.worked:
+        for feature in projects.ordered(reading.worked):
             works = strays.guarded(store, feature, startable.startable(store, feature, tick.me, facts.clones))
             found += _start(tick, store, feature, crew.reach(feature, tick.me, works))
         for chore in reading.chores:
@@ -198,7 +199,8 @@ def _mirrors(facts: Facts, reading: Reading) -> list[Mirror]:
         return []
     held = [(f, facts.contracts.get(f.project["id"], "")) for f in [*reading.held, *reading.leaving]]
     due = [action for feature, contract in held for action in mirror.due(feature, contract, facts.mirrored, reading.me)]
-    return due + [action for feature in reading.held for action in mirror.marks(feature, facts.mirrored, reading.me)]
+    due += [action for feature in reading.held for action in mirror.marks(feature, facts.mirrored, reading.me)]
+    return due + mirror.statuses([*reading.held, *reading.leaving, *reading.closing], facts.mirrored, reading.me)
 
 
 # The keys of the mirrors still due, known only while Linear reads well and names me.

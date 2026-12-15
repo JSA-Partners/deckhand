@@ -54,8 +54,9 @@
   engine takes from that thread, `lines.py` the failures the engine shows, `shown.py` the snapshot
   the engine writes and the stories, slots and resuming hands it holds, and `engine.py` is the loop,
   its lock and its heartbeat; `delivery.py` which message goes to which hand and when a hand is
-  resumed for it, `mirror.py` what Linear shows a person of an approval, a sign-off and the story
-  map, written by its owner's engine from the shared records and never read
+  resumed for it, `mirror.py` what Linear shows a person of an approval, a sign-off, the story
+  map and the project status, written by its owner's engine from the shared records and never read;
+  `projects.py` a feature's project status, its priority and the order priority gives features
 - Several operators: `crew.py` who crews a feature and its join item, `settings.py` the team's
   settings issue and its flags, `reassign.py` a story that changed hands mid-build and the hand it
   stops, `feature_items.py` the items of a feature, by whether the reader plans or only crews it,
@@ -74,7 +75,7 @@
   and chat block, `chat.py` the person's own chat words read from the captain's transcript,
   `later.py` an item answered Later or Back, or whose dialog was dismissed, held until the
   person's next message, `hand_pins.py` the decisions a hand raises (its box, a prompt, a stalled spike), `timing.py` the
-  queue time recorded for each answer
+  queue time recorded for each answer, `effects.py` what an answer writes and the notes it leaves
 - `improve` reads recent transcripts in `transcripts.py`, their signals in `evidence.py`, deckhand's own
   state and the wait on the queue in `pulse.py`, and keeps the findings in `candidates.py`
 - `frame.py` lays the board out to a width and `tui.py` draws it full screen, row by row in plain
@@ -90,7 +91,8 @@
   read and the outbox of writes Linear has not taken; `local.py` the machine's records in deckhand's
   local SQLite file, `state.py` its message, hand and engine rows; `nodes.py` the shape of a
   Linear node, `attachments.py` an issue's attachments in a read, `canceled.py` a team's canceled
-  state; `ops.py` the idempotent ensure operations over any store, with deterministic ids
+  state, `statuses.py` the workspace's project status of each type; `ops.py` the idempotent
+  ensure operations over any store, with deterministic ids
 - `git.py` every git call, `process.py` the environment each program runs with and which PATH
   entries are trusted, which environment names are secret and where the SSH agent's socket is kept,
   and `gh.py` every `gh` call, each behind an injected runner; `policy.py` a repository's
@@ -172,8 +174,9 @@ install reaches them when the next fix or feature does.
 ## Common Mistakes
 
 - Do not fetch context by instruction when `deckhand` can inject it
-- A status is never written by deckhand; Linear moves a story from the pull request: draft to In
-  Progress, ready to In Review, merged to Done
+- A story's status is never written by deckhand; Linear moves a story from the pull request: draft
+  to In Progress, ready to In Review, merged to Done. A feature's project status is the one deckhand
+  writes, only forward and once per step, so a status the person sets by hand stays theirs
 - Every decision comes from a recorded dialog answer in the person's session, never from anything
   else; a hand never asks, it records a question with `ask` and stops until its message arrives
 - A hand is a background session per story, draft or spike, under settings that hold no

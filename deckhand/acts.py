@@ -23,6 +23,7 @@ from deckhand import (
     merged,
     ops,
     planning,
+    projects,
     queue,
     reassign,
     seeding,
@@ -43,6 +44,7 @@ from deckhand.actions import (
     Leave,
     MarkApproved,
     Post,
+    ProjectStatus,
     PutDocument,
     Remove,
     Resume,
@@ -193,6 +195,9 @@ class Acts:
         elif isinstance(action, MarkApproved):
             planning.mark_project(self._app(), action.project, action.approver, dict(action.sections))
             self._state.put(action.key, {"digest": action.digest})
+        elif isinstance(action, ProjectStatus):
+            projects.advance(self._app(), action.project, action.kind)
+            self._state.put(action.key, {"digest": action.digest})
         elif isinstance(action, ClosePull):
             return self._close_pull(action)
         elif isinstance(action, SettleMerge):
@@ -202,7 +207,8 @@ class Acts:
             if story is not None:
                 merged.retire(self._app(), story)
         elif isinstance(action, Close):
-            close.write(self._app(), action.team, action.feature, self._now())
+            notes = close.write(self._app(), action.team, action.feature, self._now())
+            return Said("; ".join(notes)) if notes else None
         elif isinstance(action, Seed):
             seeding.run(self._records, action, self._runner)
         elif isinstance(action, CheckFloor):

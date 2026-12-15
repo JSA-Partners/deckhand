@@ -76,6 +76,6 @@ def test_a_story_merged_on_github_while_linear_lags_is_neither_counted_open_nor_
     merged.settle(store, issue, {"number": 7, "url": "https://github.com/acme/widgets/pull/7", "headRefOid": "c2"})
     [one] = deadline.items(store, "ACME", feature(store), ME, OVER)
     assert one.lines[0] == "Alpha passed its 7-day budget with 1 story open"
-    made = deadline.made(store, "ACME", feature(store), deadline.CUT, ME, "n1", OVER)
+    made = deadline.made(store, "ACME", feature(store), deadline.CUT, ME, "n1", OVER, [])
     assert made["stories"] == ["s2"]
     assert [s["id"] for s in store.project_issues(P1)] == ["s1"]

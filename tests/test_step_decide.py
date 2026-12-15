@@ -984,6 +984,43 @@ def test_a_budget_answered_after_approval_is_refused(state: Path, capsys):
     assert store.writes == []
 
 
+def test_the_priority_answer_sets_the_project_priority_in_linear(state: Path, capsys):
+    store = FakeStore()
+    settings.put(store, "ACME", settings.Settings())
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    clock.start(store, "ACME", store.project(P1), STARTED)
+    Decide(store, now=lambda: STARTED).context(["priority", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    asked = shown["tool_input"]["questions"][0]
+    assert [o["label"] for o in asked["options"]] == ["Urgent", "High", "Medium", "Low"]
+    assert (asked["question"], asked["header"]) == ("Which priority does Alpha take?", "Priority")
+    record_answer(state, asked, "High")
+    store.writes.clear()
+    Decide(store).apply([shown["nonce"], *TEAM])
+    settled = settings.issue_id("ACME")
+    assert without_times(store.writes) == [
+        ("set_project_priority", P1, 2),
+        ("put_record", settled, "priority", P1),
+    ]
+    assert store.project(P1)["priority"] == 2
+    [held] = [r for r in store.records(settled) if r.kind == "priority"]
+    assert (held.data["answer"], held.data["priority"]) == ("High", 2)
+
+
+def test_an_answer_off_the_priority_options_is_refused(state: Path, capsys):
+    store = FakeStore()
+    settings.put(store, "ACME", settings.Settings())
+    store.create_project(P1, "ACME", "Alpha", "", [FEATURE_LABEL])
+    clock.start(store, "ACME", store.project(P1), STARTED)
+    Decide(store, now=lambda: STARTED).context(["priority", P1, *TEAM, "--json"])
+    shown = json.loads(capsys.readouterr().out)
+    record_answer(state, shown["tool_input"]["questions"][0], "Whenever")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="not one of Urgent, High, Medium, Low"):
+        Decide(store).apply([shown["nonce"], *TEAM])
+    assert store.writes == []
+
+
 @pytest.mark.parametrize(
     "extra,named",
     [(["--story", "ACME-1"], "--story"), (["--item", "1"], "--item"), (["--stage", "plan"], "--stage")],
@@ -1029,6 +1066,21 @@ def test_cut_drops_every_open_story(state: Path, capsys):
     [timed] = [r for r in store.records(settled) if r.kind == learning.QUEUE_TIME]
     assert timed.data["project"] == P1
     assert learning.queue_times(store, "ACME", features.of_project(store, "ACME", P1)) == [timed]
+
+
+def test_a_cut_whose_canceled_status_linear_refuses_is_recorded_with_a_note(state: Path, capsys):
+    store = alpha()
+    nonce = cut_asked(store, capsys, state, deadline.CUT)
+
+    def refused(project: str, kind: str) -> None:
+        raise Refusal("the workspace has no canceled project status")
+
+    store.set_project_status = refused
+    Decide(store, now=lambda: OVER).apply([nonce, *TEAM])
+    out = capsys.readouterr().out
+    assert "note: the project status of Alpha still reads started; set it to canceled in Linear" in out
+    assert f"done: recorded cut for {P1}" in out
+    assert [r.kind for r in store.records(settings.issue_id("ACME")) if r.kind == deadline.KIND] == [deadline.KIND]
 
 
 def test_a_cut_before_the_deadline_is_a_withdrawal(state: Path, capsys):

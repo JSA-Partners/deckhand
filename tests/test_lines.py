@@ -4,7 +4,19 @@ from dataclasses import replace
 from pathlib import Path
 
 from deckhand import fleet
-from deckhand.actions import Attach, CheckFloor, Close, ClosePull, Flush, Launch, Resume, RetireMerge, SettleMerge, Stop
+from deckhand.actions import (
+    Attach,
+    CheckFloor,
+    Close,
+    ClosePull,
+    Flush,
+    Launch,
+    ProjectStatus,
+    Resume,
+    RetireMerge,
+    SettleMerge,
+    Stop,
+)
 from deckhand.features import Feature
 from deckhand.lines import Floor, Lines, Said, Stories, Waiting
 from deckhand.retry import RETRY_AFTER
@@ -77,6 +89,17 @@ def test_a_failed_mirror_no_longer_due_clears_on_a_good_read_and_one_still_due_s
     assert lines.newest() == "mirror:s1: network: Linear is unreachable"
     lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()), mirrors=frozenset())
     assert lines.newest() == "" and not lines.backing_off(old, 101.0)
+
+
+def test_a_refused_project_status_backs_off_keeps_its_line_while_due_and_clears_once_shown():
+    lines = Lines()
+    status = ProjectStatus("mirror:p1", "mirror:p1:status", "started", "p1", "started")
+    lines.heard(status, "mirror:p1: the workspace has no started project status", 100.0)
+    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()), mirrors=frozenset({status.key}))
+    assert lines.backing_off(status, 110.0)
+    assert lines.newest() == "mirror:p1: the workspace has no started project status"
+    lines.settle(fleet.Fleet([]), Stories(frozenset(), frozenset(), frozenset()), mirrors=frozenset())
+    assert lines.newest() == "" and not lines.backing_off(status, 111.0)
 
 
 # The last held feature has left the read, so only a leaving feature's mirrors are known.

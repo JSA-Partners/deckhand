@@ -65,7 +65,9 @@ def pin(store: Store, team: str, feature: Feature, now: datetime) -> Pin:
 
 
 # A rerun of the same answer finds its own story-cut records and finishes what an earlier failure left.
-def made(store: Store, team: str, feature: Feature, answer: str, by: str, nonce: str, now: datetime) -> dict:
+def made(
+    store: Store, team: str, feature: Feature, answer: str, by: str, nonce: str, now: datetime, notes: list[str]
+) -> dict:
     project, name = feature.project["id"], feature.project["name"]
     held = answered(store, team, project)
     if held is not None:
@@ -76,11 +78,11 @@ def made(store: Store, team: str, feature: Feature, answer: str, by: str, nonce:
     if not prior and not cuts.open_stories(feature):
         raise Refusal(f"no open story is left in {name}; it was already cut or reshaped")
     if answer == RESHAPE:
-        into, moved = cuts.reshape(store, team, feature, by, nonce)
+        into, moved = cuts.reshape(store, team, feature, by, nonce, notes)
     else:
         cause = "deadline" if _over(store, team, feature, now) is not None else "withdrawn"
-        into, moved = "", cuts.cut(store, team, feature, cause, by, nonce)
+        into, moved = "", cuts.cut(store, team, feature, cause, by, nonce, notes)
     if not moved:
-        cuts.retire(store, team, feature)
+        cuts.retire(store, team, feature, notes)
     stories = sorted({r.subject.partition(":")[2] for r in prior} | {s["id"] for s in moved})
     return {"stories": stories, "into": into or next((str(r.data.get("into", "")) for r in prior), "")}

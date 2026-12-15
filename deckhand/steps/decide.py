@@ -9,14 +9,13 @@ from pathlib import Path
 
 from deckhand import (
     answers,
-    chores,
-    claims,
     clock,
     close,
     crew,
     deadline,
     decisions,
     dialogs,
+    effects,
     features,
     fleet,
     gaps,
@@ -27,6 +26,7 @@ from deckhand import (
     ops,
     pins,
     planning,
+    projects,
     queue,
     review,
     settings,
@@ -62,7 +62,7 @@ USAGE = (
     " config-edit takes a story and --item ID, stalled takes a story or a spike's key,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
     " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as,"
-    " crew-join, budget, cut and close take the feature id, spike-box takes the spike's key,"
+    " crew-join, budget, priority, cut and close take the feature id, spike-box takes the spike's key,"
     " check-offer takes the class;"
     " apply NONCE"
 )
@@ -88,42 +88,9 @@ def _parse(args: list[str]) -> dict:
 
 
 PROJECT_KINDS, CLOSE_KINDS = timing.PROJECT_KINDS, timing.CLOSE_KINDS
+PINNED = {clock.BUDGET: clock.budget_pin, projects.PRIORITY: projects.priority_pin}
 UNTIMED = "the answer time is not recorded, since Linear could not be reached; the hand is still nudged"
 UNMARKED = "the drafted sections still read as not approved; the owner's engine marks them on its next read"
-
-
-def _made(store: Store, pending: decisions.Pending, team: str, by: str, now: datetime, answer: str) -> dict:
-    if pending.kind == signoff.KIND:
-        return claims.stamp(store.records(pending.stories[0]))
-    # A feature a cut retired keeps its project, so the same answer can finish what a failure left.
-    if pending.kind == deadline.KIND:
-        project = store.project(pending.subject)
-        if project is None:
-            raise Refusal(f"no feature {pending.subject} is left to cut")
-        return deadline.made(store, team, features.load(store, project), answer, by, pending.nonce, now)
-    if pending.kind == clock.BUDGET:
-        feature = features.of_project(store, team, pending.subject)
-        clock.settable(feature)
-        return clock.set_weeks(store, team, feature.project, clock.WEEKS[answer])
-    if pending.kind == timebox.KIND:
-        timebox.unanswered(store, spikes.feature_of(store, team, by, pending.subject), pending.subject)
-        with LocalState(default_path()) as rows:
-            timebox.made(rows, pending.subject, answer)
-        return {}
-    if pending.kind == close.OFFER:
-        held = store.records(settings.issue_id(team))
-        return {"project": close.make_check(store, team, pending.subject, held)} if answer == close.MAKE else {}
-    if pending.kind != chores.AFTER:
-        return {}
-    story = store.issue(pending.stories[0])
-    records, n = store.records(story["id"]), int(pending.subject.rpartition(":")[2])
-    if answer != chores.MAKE_STORY:
-        chores.unmake_story(store, team, story, n)
-        return {}
-    text = chores.after_items(records, story["id"])[n - 1]
-    _, left = chores.after_status(records, story["id"], n, text)
-    why = str(left.data.get("why", "")) if left is not None else ""
-    return {"project": chores.make_story(store, team, story, n, text, why)}
 
 
 @register("decide")
@@ -169,8 +136,8 @@ class Decide(StoryStep):
             feature = _feature(store, team_key(parsed), kind, subject, parsed)
         if feature is None:
             raise Refusal("no feature is open")
-        if kind == clock.BUDGET:
-            self._ask(kind, clock.budget_pin(team_key(parsed), feature, self._now()), parsed["json"])
+        if kind in PINNED:
+            self._ask(kind, PINNED[kind](team_key(parsed), feature, self._now()), parsed["json"])
             return
         if kind in CLOSE_KINDS:
             held = store.records(settings.issue_id(team_key(parsed)))
@@ -284,8 +251,11 @@ class Decide(StoryStep):
         store = self._store_for_run()
         by, name = self._viewer()
         change = self._change(store, pending, state, by, team_key(parsed)) if pending.kind == signoff.IN_TUICR else ()
-        made = partial(_made, store, pending, team_key(parsed), by, self._now())
+        notes: list[str] = []
+        made = partial(effects.made, store, pending, team_key(parsed), by, self._now(), notes)
         recorded = decisions.decide(store, pending, state, by, name, made=made)
+        for note in notes:
+            print(f"note: {note}")
         timing.record(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))
         if recorded:
             decisions.pending_path(nonce, state).unlink(missing_ok=True)
@@ -351,7 +321,7 @@ def _no_flags(kind: str, parsed: dict) -> None:
 def _where(pending: decisions.Pending) -> str:
     if pending.kind == timebox.KIND:
         return "the spike's time box"
-    if pending.kind in shared.TEAM_KINDS:
+    if pending.kind in (*shared.TEAM_KINDS, projects.PRIORITY):
         return "the team's settings issue"
     if pending.kind in shared.FEATURE_KINDS:
         return (pending.story_labels or pending.stories)[0]
