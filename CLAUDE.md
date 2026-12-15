@@ -22,14 +22,13 @@
   and their checks, review rounds and their stops, lenses, checks, the change summary and its lines
   to check, tuicr and the sign-off; `screens.py` the lines of the change summary, the evidence and
   the folded findings, cleaned of escape codes; `reminder.py` the sign-off reminder said in chat
-  before tuicr; `clipboard.py` copying a line for the person, proved by
-  reading it back, or left for the engine to copy; `talk.py` the person's tuicr comments, each sent
-  to the hand once as an item it answers in plain words or changes, and those answers shown to the
-  person; `places.py` a finding's file as its
-  repository and path; `groups.py` the findings that share one fix and the head of each;
-  `review_facts.py` the review context's stops and lines; `settle.py` the agent's settle of P2 and
-  P3 findings and its shape; `texts.py` the reviewed plan texts kept for the next round's diff;
-  `review_gaps.py` the review's gaps, worded for the hand or the person, and the
+  before tuicr; `clipboard.py` copying a line for the person, proved by reading it back, or left for
+  the engine to copy; `talk.py` the person's tuicr comments, each sent to the hand once as an item
+  it answers in plain words or changes, and those answers shown to the person; `places.py` a
+  finding's file as its repository and path; `groups.py` the findings that share one fix and the
+  head of each; `review_facts.py` the review context's stops and lines; `settle.py` the agent's
+  settle of P2 and P3 findings and its shape; `texts.py` the reviewed plan texts kept for the next
+  round's diff; `review_gaps.py` the review's gaps, worded for the hand or the person, and the
   shared outcome of the feature review they are read from, and `approval.py` the feature's approval
   screen and its gaps; `queue.py` the person's ranked items, `fleet.py` the Claude Code sessions and
   their slots, `startable.py` which stories a hand may start and when one is due, `claims.py` who

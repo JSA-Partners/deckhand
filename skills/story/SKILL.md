@@ -12,16 +12,16 @@ allowed-tools: Bash Read Write Edit Grep Glob Agent Skill(superpowers:*) Skill(i
 
 !`deckhand build context $story`
 
-Above: your worktree and what the person approved; build to it, in its words. REF is $story.
-Never ask or address the person, nor name a command in text: their decision, or a choice you
-would settle in prose, goes to `deckhand ask apply REF --file FOLDER/QUESTION.json`, shaped as
-`deckhand ask context REF` prints; then stop. A Claude Code config change adds `--edit`. On
-`deckhand: a message waits`, or a turn opening with message text, do what
-`deckhand mail context REF` says, then `deckhand mail apply REF ack SEQ`.
-A rerun resumes at the first step the contexts show undone; `deckhand merge context REF` shows a
-sign-off. Fix the rule a refusing command names; on RATELIMITED, wait in-turn and rerun.
-Write input files in the context's input folder, FOLDER, by literal path, never a variable. Never
-narrate reviewer returns or reread a context.
+Above: your worktree and what the person approved; build to it. REF is $story. Never ask or address
+the person, nor name a command in text. Answer sign-off items with `--reply`, never a question;
+their decision, or a choice you would settle in prose, goes to `deckhand ask apply REF --file
+FOLDER/QUESTION.json`, shaped as `deckhand ask context REF` prints; then stop. A Claude Code config
+change adds `--edit`. On `deckhand: a message waits`, or a turn opening with a message, do what
+`deckhand mail context REF` says, then `deckhand mail apply REF ack SEQ`. A rerun resumes at the
+first step contexts show undone; `deckhand merge context REF` shows a sign-off. Fix the rule a
+refusing command names; on RATELIMITED, wait in-turn and rerun. Write input files in the context's
+input folder, FOLDER, by literal path, never a variable. Never narrate reviewer returns or reread
+contexts.
 
 Plan with superpowers:writing-plans and a manifest shaped as
 `deckhand implplan context REF` prints; save both with `deckhand implplan apply REF --plan FOLDER/PLAN.md --manifest FOLDER/MANIFEST.json`.

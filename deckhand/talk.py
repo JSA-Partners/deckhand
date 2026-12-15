@@ -22,6 +22,7 @@ ANSWER_RULE = (
     " deckhand ask apply {ref} --reply --file FILE, a file in your input folder, before you stop."
 )
 ANSWERED = "{key}'s hand answered you:"
+UNANSWERED = "{key}'s hand stopped without answering you:"
 TO_REPLY = "To answer the hand, type your reply as your answer to the dialog."
 
 
@@ -77,6 +78,22 @@ def asked(records: Sequence[Record], story: str) -> Record | None:
     return held
 
 
+# A change request still open, the one a hand may answer.
+def waiting(records: Sequence[Record], story: str) -> Record | None:
+    held = asked(records, story)
+    return held if held is not None and not signoff.lifted(records, held) else None
+
+
+def answer_of(records: Sequence[Record], story: str, held: Record) -> Record | None:
+    reply = versions.held(list(records), REPLY, story)
+    return reply if reply is not None and reply.version == _nonce(held) else None
+
+
+def owed(records: Sequence[Record], story: str) -> bool:
+    held = waiting(records, story)
+    return held is not None and answer_of(records, story, held) is None
+
+
 def _nonce(record: Record) -> str:
     return str(record.data.get("nonce") or record.version)
 
@@ -100,19 +117,23 @@ def reply_record(story: str, record: Record, answers: dict[str, str]) -> Record:
     return Record(REPLY, story, _nonce(record), HAND, {"answers": answers})
 
 
-# Shown until the person answers tuicr again, so a reply is read once rather than at every question.
-def replied(records: Sequence[Record], story: str, key: str) -> list[str]:
+# Shown until the person answers tuicr again, so an answer, or its absence, is read once.
+def replied(records: Sequence[Record], story: str, key: str, head: str) -> list[str]:
     held = asked(records, story)
-    reply = versions.held(list(records), REPLY, story)
-    if held is None or reply is None or reply.version != _nonce(held):
+    if held is None:
+        return []
+    reply = answer_of(records, story, held)
+    ended = signoff.lifted(records, held) or signoff.signed_head(held) != head
+    if reply is None and not ended:
         return []
     done = versions.held(list(records), signoff.IN_TUICR, story)
-    if done is not None and epoch(done.at) >= epoch(reply.at):
+    since = reply if reply is not None else held
+    if done is not None and epoch(done.at) >= epoch(since.at):
         return []
-    answers = reply.data.get("answers") or {}
-    lines = [ANSWERED.format(key=key)]
+    answers = reply.data.get("answers") or {} if reply is not None else {}
+    lines = [(ANSWERED if reply is not None else UNANSWERED).format(key=key)]
     for item in items(held):
-        lines += [f"You: {item_line(item)}", f"Hand: {answers.get(item['id'], '')}"]
+        lines += [f"You: {item_line(item)}", *([f"Hand: {answers.get(item['id'], '')}"] if reply else [])]
     return [*lines, TO_REPLY]
 
 

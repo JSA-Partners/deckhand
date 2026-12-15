@@ -58,7 +58,7 @@ class Ask(StoryStep):
         for held in edits:
             held["answer"] = _answer(records, held["id"], asks.EDIT)
         shape = {"question": asks.QUESTION_SHAPE, "edit": asks.EDIT_SHAPE, "reply": talk.REPLY_SHAPE}
-        held = talk.asked(records, story["id"])
+        held = talk.waiting(records, story["id"])
         waiting = talk.items(held) if held is not None else []
         if parsed["json"]:
             print(
@@ -92,9 +92,11 @@ class Ask(StoryStep):
         story, records = self._find(parsed)
         claims.owned(story, self.viewer())
         text = _read(parsed["file"])
-        held = talk.asked(records, story["id"])
+        held, ref = talk.waiting(records, story["id"]), story["identifier"]
         if parsed["reply"] and held is None:
-            raise Refusal(f"no comment from the person waits for a reply on {story['identifier']}")
+            raise Refusal(f"no comment from the person waits for a reply on {ref}")
+        if not parsed["reply"] and not parsed["edit"] and talk.owed(records, story["id"]):
+            raise Refusal(f"answer the person's sign-off items first, in plain words, with ask apply {ref} --reply")
         if parsed["reply"] and held is not None:
             record = talk.reply_record(story["id"], held, talk.parse_reply(text, held))
         elif parsed["edit"]:
