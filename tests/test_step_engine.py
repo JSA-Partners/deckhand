@@ -275,9 +275,9 @@ def test_a_second_ctrl_c_during_close_exits_quietly(monkeypatch: pytest.MonkeyPa
     stopped = []
 
     class Recording(Poller):
-        def stop(self) -> None:
+        def halt(self) -> None:
             stopped.append(self)
-            super().stop()
+            super().halt()
 
     monkeypatch.setattr("deckhand.steps.engine.Poller", Recording)
 

@@ -18,7 +18,7 @@ from deckhand.store.fake import FakeStore
 ROOT = Path(__file__).resolve().parent.parent
 
 
-# Torn down before the test's patches are undone, so a leaked engine thread cannot reach the real Linear.
+# Joined before the test's patches are undone, so an engine thread ends under the test's environment.
 @pytest.fixture(autouse=True)
 def no_leaked_threads(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     before = set(threading.enumerate())
