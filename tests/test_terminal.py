@@ -326,34 +326,48 @@ def test_the_kitty_command_writes_the_password_and_the_lines_once_in_any_shell(t
 ENGINE, CAPTAIN = ["deckhand", "engine", "apply", "run"], ["claude", "--name", "captain", "/deckhand:captain"]
 
 
-def test_setup_opens_the_engine_then_the_captain():
+def test_setup_opens_the_engine_then_the_captain_in_its_folder():
     shell = Terminal()
-    said = terminal.start_tabs([(ENGINE, "deckhand engine"), (CAPTAIN, "deckhand captain")], shell, KITTY)
+    said = terminal.start_tabs([(ENGINE, "deckhand engine"), (CAPTAIN, "deckhand captain")], ODD, shell, KITTY)
     assert said == [
         "tabs: deckhand opens them in kitty",
-        f"opened in a new tab: {shlex.join(ENGINE)}",
-        f"opened in a new tab: {shlex.join(CAPTAIN)}",
+        f"opened in a new tab: cd {shlex.quote(str(ODD))} && {shlex.join(ENGINE)}",
+        f"opened in a new tab: cd {shlex.quote(str(ODD))} && {shlex.join(CAPTAIN)}",
     ]
     assert [argv[-4:] for argv in shell.calls] == [
         ENGINE,
         CAPTAIN,
     ]
     assert [argv[argv.index("--tab-title") + 1] for argv in shell.calls] == ["deckhand engine", "deckhand captain"]
+    assert [argv[argv.index("--cwd") + 1] for argv in shell.calls] == [str(ODD), str(ODD)]
+
+
+def test_a_tab_setup_opened_counts_as_just_opened_for_a_minute():
+    shell = Terminal()
+    terminal.start_tabs([(ENGINE, "deckhand engine")], None, shell, KITTY, now=100.0)
+    assert terminal.just_opened("deckhand engine", 159.0)
+    assert not terminal.just_opened("deckhand engine", 161.0)
+    assert not terminal.just_opened("deckhand captain", 101.0)
+
+
+def test_a_tab_setup_only_copied_never_counts_as_opened():
+    terminal.start_tabs([(CAPTAIN, "deckhand captain")], None, Terminal(), {}, now=100.0)
+    assert not terminal.just_opened("deckhand captain", 101.0)
 
 
 def test_setup_copies_only_the_last_line_where_no_tab_opens():
     shell = Terminal()
-    said = terminal.start_tabs([(ENGINE, "deckhand engine"), (CAPTAIN, "deckhand captain")], shell, {})
+    said = terminal.start_tabs([(ENGINE, "deckhand engine"), (CAPTAIN, "deckhand captain")], None, shell, {})
     assert said[1:] == [f"copy this: {shlex.join(ENGINE)}", f"copied: {shlex.join(CAPTAIN)}"]
     assert shell.held == shlex.join(CAPTAIN)
 
 
 def test_setup_in_kitty_without_remote_control_copies_the_one_time_command_and_opens_nothing():
     shell = Terminal()
-    said = terminal.start_tabs([(CAPTAIN, "deckhand captain")], shell, {"KITTY_WINDOW_ID": "3"})
+    said = terminal.start_tabs([(CAPTAIN, "deckhand captain")], Path("/w"), shell, {"KITTY_WINDOW_ID": "3"})
     assert said == [
         terminal.KITTY_OFF,
-        f"copy this: {shlex.join(CAPTAIN)}",
+        f"copy this: cd /w && {shlex.join(CAPTAIN)}",
         f"{terminal.KITTY_ONCE}; copied: {terminal.KITTY_SETUP}",
         terminal.KITTY_RESTART,
     ]
@@ -373,7 +387,7 @@ def test_tmux_inside_kitty_opens_through_tmux_and_offers_no_kitty_command():
     env = {"TMUX": "/tmp/tmux-501/default,1,0", "KITTY_WINDOW_ID": "3"}
     assert terminal.kitty_setup(env) is None and terminal.report(env) == ["tabs: deckhand opens them in tmux"]
     shell = Terminal()
-    assert terminal.start_tabs([(CAPTAIN, "deckhand captain")], shell, env)[1].startswith("opened in a new tab:")
+    assert terminal.start_tabs([(CAPTAIN, "deckhand captain")], None, shell, env)[1].startswith("opened in a new tab:")
     assert shell.calls[0][0] == "tmux"
 
 

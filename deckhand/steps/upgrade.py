@@ -10,7 +10,7 @@ NOTICE = (
     "deckhand 6.0 replaces the 5.x process:",
     "- Linear holds the stories and their features, in place of GitHub issues and the project board.",
     "- The captain, the engine and its hands do the work /deckhand:next used to step through.",
-    "- To start, run /deckhand:setup, then launch /deckhand:captain with the line setup prints.",
+    "- To start, run /deckhand:setup; it opens the engine and captain tabs.",
     "In-flight 5.x stories: finish or park them on 5.1.2 first, or pin 5.1.2 until they are done"
     " (see Upgrading from 5.x in the README). 6.0 starts nothing for them.",
 )

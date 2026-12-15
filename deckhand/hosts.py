@@ -7,9 +7,12 @@ import shlex
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from deckhand.step import Refusal
+
+if TYPE_CHECKING:
+    from deckhand.statusline import Report
 
 MARK = "DECKHAND_STATUSLINE=1"
 LAUNCHER = "deckhand"
@@ -306,3 +309,36 @@ def _refuse_live(where: str, paths: list[str], segment: str) -> None:
     for path in paths:
         if Path(path).name == SEGMENT and Path(path).is_file() and os.access(path, os.X_OK):
             raise Refusal(f"{where} runs {path}, another config's live segment, not {segment}; remove that one first")
+
+
+OWNERS = {"ccometixline": "CCometixLine"}
+METHODS = {
+    "statusLine": "deckhand's own status line",
+    "extra-cmd": "claude-hud's --extra-cmd",
+    "widget": "a ccstatusline Custom Command widget",
+    "cmd item": "a CCometixLine cmd item",
+    "wrapper": "a wrapper that prints the current line first and the segment below it",
+}
+
+
+def facts(report: Report) -> dict[str, Any]:
+    return {
+        "owner": report.owner,
+        "method": report.method,
+        "installed": report.installed,
+        "changes": [str(path) for path in report.changes],
+        "notes": list(report.notes),
+        "blocked": report.blocked,
+    }
+
+
+def described(report: Report) -> list[str]:
+    lines = [f"status line: {OWNERS.get(report.owner, report.owner)}"]
+    if report.blocked:
+        lines.append(f"status line: {report.blocked}")
+    elif report.installed:
+        lines.append("status line: the deckhand segment is installed")
+    else:
+        lines.append(f"status line: --statusline adds the segment by {METHODS[report.method]}")
+        lines += [f"status line: would write {path}" for path in report.changes]
+    return lines + [f"status line note: {note}" for note in report.notes]

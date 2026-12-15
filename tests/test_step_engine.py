@@ -50,6 +50,10 @@ def test_context_with_a_malformed_heartbeat_says_not_running(capsys):
     assert context(capsys)[0] == "engine: not running"
 
 
+def started() -> str:
+    return f"cd {shlex.quote(str(Path.cwd()))} && {command()}"
+
+
 def test_copy_pipes_the_start_command_to_pbcopy(capsys, monkeypatch: pytest.MonkeyPatch):
     piped = []
     shell = Shell()
@@ -60,8 +64,8 @@ def test_copy_pipes_the_start_command_to_pbcopy(capsys, monkeypatch: pytest.Monk
         return shell(argv, cwd, stdin)
 
     Engine(runner).apply(["copy"])
-    assert [argv for argv, _ in shell.calls] == [["pbcopy"], ["pbpaste"]] and piped == [command(), None]
-    assert capsys.readouterr().out == f"copied: {command()}\n"
+    assert [argv for argv, _ in shell.calls] == [["pbcopy"], ["pbpaste"]] and piped == [started(), None]
+    assert capsys.readouterr().out == f"copied: {started()}\n"
 
 
 def test_copy_opens_the_engine_in_a_new_kitty_tab(capsys, monkeypatch: pytest.MonkeyPatch):
@@ -72,10 +76,10 @@ def test_copy_opens_the_engine_in_a_new_kitty_tab(capsys, monkeypatch: pytest.Mo
     Engine(shell, clock=lambda: NOW).apply(["copy"])
     assert [argv for argv, _ in shell.calls] == [
         ["kitten", "@", "--to", "unix:/tmp/kitty-7", "launch", "--type=tab", "--keep-focus", "--hold"]
-        + ["--tab-title", "deckhand engine", "--", "/usr/bin/env", "PATH=/usr/bin:/bin"]
+        + ["--cwd", str(Path.cwd()), "--tab-title", "deckhand engine", "--", "/usr/bin/env", "PATH=/usr/bin:/bin"]
         + invocation("engine", "apply", "run")
     ]
-    assert capsys.readouterr().out == f"opened in a new tab: {command()}\n"
+    assert capsys.readouterr().out == f"opened in a new tab: {started()}\n"
 
 
 def test_copy_opens_no_second_engine(capsys, monkeypatch: pytest.MonkeyPatch):
@@ -85,6 +89,21 @@ def test_copy_opens_no_second_engine(capsys, monkeypatch: pytest.MonkeyPatch):
     shell = Shell()
     Engine(shell, clock=lambda: NOW).apply(["copy"])
     assert shell.calls == [] and capsys.readouterr().out == "engine: running (pid 4242)\n"
+
+
+def test_copy_opens_no_second_engine_while_the_tab_setup_opened_starts(capsys, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
+    with LocalState(default_path()) as rows:
+        rows.put(f"{terminal.STARTED}deckhand engine", {"at": NOW - 5})
+    shell = Shell()
+    Engine(shell, clock=lambda: NOW).apply(["copy"])
+    assert (
+        shell.calls == []
+        and capsys.readouterr().out
+        == f"engine: starting in the tab setup opened; if it is not there, run: {started()}\n"
+    )
+    Engine(shell, clock=lambda: NOW + 120).apply(["copy"])
+    assert len(shell.calls) == 1 and capsys.readouterr().out.startswith("opened in a new tab: ")
 
 
 def test_by_default_the_engine_runs_each_command_in_its_own_session(capsys, monkeypatch: pytest.MonkeyPatch):
@@ -104,7 +123,7 @@ def test_copy_without_pbcopy_prints_the_command(capsys, monkeypatch: pytest.Monk
     shell = Shell()
     monkeypatch.setattr(shutil, "which", lambda name: None)
     Engine(shell).apply(["copy"])
-    assert shell.calls == [] and capsys.readouterr().out == f"copy this: {command()}\n"
+    assert shell.calls == [] and capsys.readouterr().out == f"copy this: {started()}\n"
 
 
 def test_engine_copy_uses_the_shared_clipboard(capsys, monkeypatch: pytest.MonkeyPatch):
@@ -114,7 +133,7 @@ def test_engine_copy_uses_the_shared_clipboard(capsys, monkeypatch: pytest.Monke
         return subprocess.CompletedProcess(argv, 1, "", "no pasteboard")
 
     Engine(refused).apply(["copy"])
-    assert capsys.readouterr().out == f"copy this: {command()}\n"
+    assert capsys.readouterr().out == f"copy this: {started()}\n"
 
 
 def tty(monkeypatch: pytest.MonkeyPatch, terminal: bool = True) -> None:

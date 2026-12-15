@@ -115,10 +115,15 @@ class Engine:
         if words == ["run"]:
             self._run(_parse(args))
             return
-        pid = running(self._clock())
-        print(
-            f"engine: running (pid {pid})" if pid is not None else terminal.open_tab(start(), None, TITLE, self._runner)
-        )
+        now = self._clock()
+        pid = running(now)
+        if pid is not None:
+            print(f"engine: running (pid {pid})")
+        elif terminal.just_opened(TITLE, now):
+            line = terminal.shown(start(), terminal.here())
+            print(f"engine: starting in the tab setup opened; if it is not there, run: {line}")
+        else:
+            print(terminal.open_tab(start(), terminal.here(), TITLE, self._runner))
 
     def _run(self, parsed: dict) -> None:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
