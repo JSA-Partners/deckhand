@@ -234,17 +234,18 @@ it prints, which starts Claude Code under the captain's own settings, in focus v
 line summing up its tool calls, and its reply. Without a prompt, the captain runs deckhand, reads
 files, writes in deckhand's own input folders and asks you. Anything else is denied with a message
 rather than prompted, and it never messages another session. It runs the feature and sign-off
-skills for you when an item needs them. Typed in any other session, `/deckhand:captain` only copies
+skills for you when an item needs them. Typed in any other session, `/deckhand:captain` only prints
 that line for you to quit and relaunch with.
 Hands run `story`, `spike` and `draft` on their own; you never type those.
 
-When the engine is not running, the captain copies its start command for you: open a new terminal
-tab, paste and press Enter. Setup writes a `deckhand` launcher in `~/.config/deckhand/` that runs
-the newest installed version, and the command goes through it. The engine reads the fleet every
-five seconds and Linear every minute, and keeps working while you are away. Its tab shows the
-board: every story of the feature, full screen, under needs you, working, stopped, queued, team
-(the stories a teammate owns) and done today. Press `r` to read Linear at once. Press `q` to leave:
-it asks whether to leave the hands running or stop them all.
+When the engine is not running, the captain prints its start command: open a new terminal tab and
+run it. Every line deckhand offers to copy is printed too. The engine puts the tuicr line on your
+clipboard, and the captain says so only once the engine has read it back. Setup writes a `deckhand`
+launcher in `~/.config/deckhand/` that runs the newest installed version, and the command goes
+through it. The engine reads the fleet every five seconds and Linear every minute, and keeps working
+while you are away. Its tab shows the board: every story of the feature, full screen, under needs
+you, working, stopped, queued, team (the stories a teammate owns) and done today. Press `r` to read
+Linear at once. Press `q` to leave: it asks whether to leave the hands running or stop them all.
 
 Each session runs a small watcher, a plugin monitor that prints one line when a row for that
 session appears: an item for the captain, or a message for a hand. Sessions never message each

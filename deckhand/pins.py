@@ -20,6 +20,7 @@ from deckhand import (
     signoff,
     stalls,
     startable,
+    talk,
     timebox,
     versions,
     wording,
@@ -156,7 +157,11 @@ def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, l
     asked = signoff.signed(records, story["id"])
     if asked is not None and asked.data.get("note") and signoff.lifted(records, asked):
         chat = [UNCHANGED.format(key=key), *str(asked.data["note"]).splitlines()]
-    return _story_pin(story, story["id"], version, chat=chat)
+    # An unanswered stop at the same head already reads as unchanged here.
+    told = asked is not None and talk.answer_of(records, story["id"], asked) is not None
+    told = told or (asked is not None and signoff.signed_head(asked) != head)
+    shown = talk.replied(records, story["id"], key, head) if told else []
+    return _story_pin(story, story["id"], version, chat=shown or chat)
 
 
 def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str, told: tuple[str, ...]) -> Pin:
@@ -167,8 +172,9 @@ def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str, lin
     if not held.data.get("sha"):
         ref = story["identifier"]
         raise Refusal(f"no hunk of {ref} is selected for review at {head}, so tuicr has nothing to show")
-    chat = [*_reminded(store, feature, story, head, link), *told]
-    return _story_pin(story, story["id"], held.data["sha"], chat=chat)
+    replied = talk.replied(feature.records.get(story["id"], []), story["id"], story["identifier"], head)
+    chat = [*_reminded(store, feature, story, head, link), *replied, *told]
+    return _story_pin(story, story["id"], held.data["sha"], chat=chat, replied=bool(replied))
 
 
 def _second_pin(store: Store, feature: features.Feature, ref: str, link: str) -> Pin:

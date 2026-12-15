@@ -84,6 +84,11 @@ def _aside(path: Path) -> Iterator[None]:
         os.close(saved)
 
 
+# A copy the engine cannot make leaves the line printed in the captain, so its failure is only skipped.
+def _unserved(error: Exception) -> None:
+    return None
+
+
 @register("engine")
 class Engine:
     def __init__(self, runner: git.Runner = git.alone, clock: Callable[[], float] = time.time) -> None:
@@ -126,6 +131,8 @@ class Engine:
         # The first Linear read waits for the first fleet read, so a hand is never read as missing.
         def linked() -> linker.Linked:
             fleets.wait(engine.FLEET_EVERY)
+            if fleets.stopped():
+                return linker.Linked(None, None, clock(), "the engine stopped")
             return link()
 
         linear = Poller(
@@ -135,14 +142,16 @@ class Engine:
             "deckhand-linear",
             clock,
         )
+        copies = Poller(lambda: clipboard.serve(runner, clock()), clipboard.EVERY, _unserved, "deckhand-copy", clock)
         worker = Worker(lambda: opened_acts(runner))
         rows = LocalState(default_path())
         # A snapshot from an earlier engine is frozen; the captain must not ask from it.
         rows.drop(status.SNAPSHOT)
-        running = engine.Engine(team, rows, fleets, linear, worker, clock, runner=runner)
+        running = engine.Engine(team, rows, fleets, linear, worker, clock, runner=runner, copies=copies)
         with _aside(state_dir / engine.STDERR):
             try:
                 fleets.start()
+                copies.start()
                 worker.start()
                 linear.start()
                 g = brief.glyphs(getattr(sys.stdout, "encoding", None))

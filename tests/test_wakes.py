@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import review, signoff, wakes
+from deckhand import review, signoff, talk, wakes
 from deckhand.records import Record
 from deckhand.store.state import Message
 from tests.test_review import done, id_of, person, raw
@@ -35,10 +35,14 @@ def test_a_bare_not_yet_body_still_says_what_to_do():
     ]
 
 
-def test_a_body_carries_the_reason_when_the_record_has_one():
-    assert wakes.body(STORY, [not_yet(note="Tax first.")], []).splitlines() == [
+def test_a_sign_off_note_reaches_the_hand_as_items_to_answer_or_change():
+    note = not_yet(note="Tax first.")
+    [item] = talk.items(note)
+    assert wakes.body(STORY, [note], []).splitlines() == [
         "The person decided sign-off: Not yet",
-        "Reason: Tax first.",
+        talk.ITEMS,
+        f"- {item['id']}: Tax first.",
+        talk.ANSWER_RULE.format(ref="ACME-1"),
     ]
 
 
@@ -72,10 +76,16 @@ def test_a_spike_prompt_acks_by_the_spike_key():
 
 
 def test_two_decisions_are_named_in_turn_with_one_closing():
-    other = Record(signoff.KIND, "s1:n2", "c3", "person:pat", {"answer": "Not yet", "note": "Then docs."})
-    assert wakes.body(STORY, [not_yet(note="Tax first."), other], []).splitlines() == [
+    first, other = not_yet(note="Tax first."), not_yet(note="Then docs.")
+    rule = talk.ANSWER_RULE.format(ref="ACME-1")
+    [one], [two] = talk.items(first), talk.items(other)
+    assert wakes.body(STORY, [first, other], []).splitlines() == [
         "The person decided sign-off: Not yet",
-        "Reason: Tax first.",
+        talk.ITEMS,
+        f"- {one['id']}: Tax first.",
+        rule,
         "The person decided sign-off: Not yet",
-        "Reason: Then docs.",
+        talk.ITEMS,
+        f"- {two['id']}: Then docs.",
+        rule,
     ]

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 
-from deckhand import fleet, tui
+from deckhand import fleet, poller, tui
 from deckhand.poller import Poller
 from tests.test_board import LIVE
 
@@ -95,3 +96,47 @@ def test_a_landed_read_says_when_it_began():
     assert poller.wait(5)
     poller.stop()
     assert poller.began() == 10.0
+
+
+def test_stop_ends_a_sleeping_thread_at_once():
+    poller = poller_of(lambda: fleet.Fleet([]))
+    poller.start()
+    assert poller.wait(5)
+    began = time.monotonic()
+    poller.stop()
+    assert time.monotonic() - began < 1
+    assert "deckhand-fleet" not in {thread.name for thread in threading.enumerate()}
+
+
+def test_stop_releases_a_caller_waiting_on_the_first_read():
+    said: list[bool] = []
+    poller = poller_of(lambda: fleet.Fleet([]))
+    waiter = threading.Thread(target=lambda: said.append(poller.wait(30)))
+    waiter.start()
+    poller.stop()
+    waiter.join(1)
+    assert not waiter.is_alive() and said == [False] and poller.stopped()
+
+
+def test_a_poller_stopped_before_its_thread_runs_never_reads():
+    reads: list[int] = []
+    poller = poller_of(lambda: reads.append(1) or fleet.Fleet([]))
+    poller.stop()
+    poller.start()
+    poller.stop()
+    assert reads == [] and "deckhand-fleet" not in {thread.name for thread in threading.enumerate()}
+
+
+def test_stopping_pollers_together_waits_for_the_slowest_read_and_not_the_sum(monkeypatch):
+    gate = threading.Event()
+    monkeypatch.setattr(poller, "STOP_WAIT", 0.3)
+    reading = [poller_of(lambda: gate.wait(5) and fleet.Fleet([])) for _ in range(2)]
+    for each in reading:
+        each.start()
+    began = time.monotonic()
+    poller.stop_all(*reading)
+    took = time.monotonic() - began
+    gate.set()
+    for each in reading:
+        each.stop()
+    assert 0.3 <= took < 0.5 and all(each.stopped() for each in reading)

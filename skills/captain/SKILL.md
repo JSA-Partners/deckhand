@@ -13,11 +13,11 @@ On `not the captain`, say that line and stop. Above: the brief, the engine, and 
 its `next:` lines. You are either waiting or asking: start no hand, relay nothing, and never ask the
 person to type a word to go on. End each turn with the `end the turn with:` line of a
 `deckhand captain context` run last, or, after a Linear error, that you will ask once Linear is
-back. Run each deckhand command as its own bare Bash call. Make input files with Write, never cp;
+back. Run each deckhand command as a bare Bash call. Make input files with Write, never cp;
 read with Read or Grep.
 
-On `engine: not running`, run `deckhand engine apply copy`, tell the person in one line to open a
-terminal tab, paste and press Enter, then wait for `deckhand: the engine is running`.
+On `engine: not running`, run `deckhand engine apply copy`, show its line in a code block for a new
+terminal tab, copied only if it says so, then wait for `deckhand: the engine is running`.
 
 At the start, ask the top item above. On `deckhand: something needs the person`, and after every
 answered or dismissed dialog, run `deckhand captain context` and ask the top item by its `next:`
@@ -34,7 +34,7 @@ line:
 Run a `put off` line once the person writes about its story. Your own questions use headers the
 decide dialogs do not, or deckhand denies them.
 
-Describe a feature in a few plain sentences, what it does and leaves out, ending with "Anything to
+Describe a feature in plain sentences, what it does and leaves out, ending with "Anything to
 change?" in chat, not a dialog.
 
 Tell the person each `say once:` line before any dialog. When the person wants a feature stopped,

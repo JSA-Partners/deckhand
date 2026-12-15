@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import features, fleet, queue, review, versions
+from deckhand import features, fleet, queue, review, signoff, talk, versions
 from deckhand.records import Record
 from deckhand.store.state import Message
 
@@ -21,7 +21,9 @@ def body(story: dict, decisions: list[Record], records: list[Record]) -> str:
     lines: list[str] = []
     for decision in decisions:
         lines.append(f"The person decided {decision.kind}: {decision.data.get('answer', '')}")
-        if decision.data.get("note"):
+        if decision.kind == signoff.KIND and decision.data.get("note"):
+            lines += talk.wake_lines(decision, story["identifier"])
+        elif decision.data.get("note"):
             lines.append(f"Reason: {decision.data['note']}")
         if decision.kind == review.DECISION:
             lines.append(queue.finding_line(records, decision.subject)[1])
