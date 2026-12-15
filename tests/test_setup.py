@@ -255,14 +255,9 @@ def test_existing_states_kept_and_missing_added():
     setup.apply(ARGS)
     names = [state["name"] for state in linear.teams["ACME"]["states"]]
     assert names[:3] == ["Backlog", "Triage", "Done"]
-    assert sorted(names[3:]) == ["Canceled", "Duplicate", "In Progress", "In Review"]
+    assert sorted(names[3:]) == ["Canceled", "In Progress", "In Review"]
     created = {w[1]["input"]["name"]: w[1]["input"]["type"] for w in linear.writes if w[0] == "WorkflowStateCreate"}
-    assert created == {
-        "In Progress": "started",
-        "In Review": "started",
-        "Canceled": "canceled",
-        "Duplicate": "duplicate",
-    }
+    assert created == {"In Progress": "started", "In Review": "started", "Canceled": "canceled"}
 
 
 def test_context_lists_planned_changes_without_writing(capsys: pytest.CaptureFixture[str]):
@@ -372,7 +367,7 @@ def test_rerun_after_partial_apply_writes_only_what_is_missing():
     before = len(linear.writes)
     setup.apply(ARGS)
     assert len(linear.writes) == before
-    assert len(linear.teams["ACME"]["states"]) == 6
+    assert len(linear.teams["ACME"]["states"]) == 5
 
 
 def test_context_without_team_prints_message_and_does_not_raise(capsys: pytest.CaptureFixture[str]):
