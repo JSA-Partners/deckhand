@@ -877,6 +877,20 @@ def test_a_running_captain_gets_no_second_tab(
     assert shell.calls == [] and capsys.readouterr().out.endswith("; copy this: " + relaunched() + "\n")
 
 
+def test_a_running_captain_leaves_the_clipboard_alone_outside_it(
+    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.delenv("DECKHAND_ROLE")
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    with LocalState(default_path()) as rows:
+        rows.put(watch.WATCHER, {"at": NOW})
+    shell = Shell()
+    shell.pasteboard = "the person's own copy"
+    Captain(shell, clock=lambda: NOW).context([])
+    assert shell.pasteboard == "the person's own copy" and shell.calls == []
+    assert capsys.readouterr().out == f"{captain.RELAUNCH}; copy this: {relaunched()}\n"
+
+
 @pytest.mark.parametrize("args", [["--line"], ["--board"], ["--json"]])
 def test_the_line_the_board_and_the_json_read_in_any_session(
     state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], args: list[str]
