@@ -3,7 +3,21 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from deckhand import asks, chores, clock, close, crew, deadline, places, queue, review, signoff, stalls, timebox
+from deckhand import (
+    asks,
+    chores,
+    clock,
+    close,
+    crew,
+    deadline,
+    places,
+    projects,
+    queue,
+    review,
+    signoff,
+    stalls,
+    timebox,
+)
 
 if TYPE_CHECKING:
     from deckhand.decisions import Pin
@@ -157,6 +171,7 @@ LINES = {
     asks.EDIT: "Made the Claude Code config change {} asks for?",
     crew.JOIN: "Join {} and start its unassigned stories?",
     clock.BUDGET: "Give {} one week or two?",
+    projects.PRIORITY: "Which priority does {} take?",
     deadline.KIND: "{} is past its budget: cut or reshape its open stories?",
     close.KIND: "Read the close report of {}?",
 }

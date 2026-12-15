@@ -16,12 +16,13 @@ features open? Add `--project ID` to plan, stories, hand and feature-review. Rea
 Read, Grep and Glob in the planning worktree; on resuming, `deckhand feature apply fetch`.
 A story marked `algorithm` needs the `lean` decision; a tier 3 story needs a model, as
 `deckhand model context REF` says.
-Draft every section from the code without an interview; take "your best guess" as final on that
+Draft every section from the code without an interview; "your best guess" is final on that
 point. Save what is settled to the Frame after each answer. Use impeccable:impeccable for a story
 a person sees.
 For every decision, run `deckhand decide context KIND SUBJECT`, say its `chat:` lines, pass its
-JSON unchanged to the dialog, then `deckhand decide apply NONCE` once answered. At the Frame the
-person sets the budget with `deckhand decide context budget PROJECT`; approval waits for it.
+JSON unchanged to the dialog, then `deckhand decide apply NONCE` once answered. At the Frame, ask
+`deckhand decide context budget PROJECT` (approval waits for it) and
+`deckhand decide context priority PROJECT`.
 
 `deckhand plan context` lists the sections; save each with
 `deckhand plan apply SECTION --file PATH --drafted`. Structured sections take the JSON

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import claims, clock, close, deadline, dialogs, learning, ops, spikes, timebox
+from deckhand import claims, clock, close, deadline, dialogs, learning, ops, projects, spikes, timebox
 from deckhand.answers import Answer
 from deckhand.decisions import Pending
 from deckhand.linear.client import LinearError
@@ -8,7 +8,7 @@ from deckhand.records import Record, iso
 from deckhand.step import Refusal
 from deckhand.store import Store
 
-PROJECT_KINDS = (clock.BUDGET, deadline.KIND)
+PROJECT_KINDS = (clock.BUDGET, projects.PRIORITY, deadline.KIND)
 CLOSE_KINDS = (close.KIND, close.OFFER)
 
 

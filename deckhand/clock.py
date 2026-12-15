@@ -154,6 +154,12 @@ def budget_pin(team: str, feature: features.Feature, now: datetime) -> Pin:
     return Pin(feature.project["id"], stamp(now), [settings.issue_id(team)], "", name, [name], key=name)
 
 
+def made(store: Store, team: str, project: str, answer: str) -> dict:
+    feature = features.of_project(store, team, project)
+    settable(feature)
+    return set_weeks(store, team, feature.project, WEEKS[answer])
+
+
 def set_weeks(store: Store, team: str, project: dict, weeks: int) -> dict:
     started, _ = _started(store, team, project)
     if started is not None:

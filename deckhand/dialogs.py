@@ -2,7 +2,22 @@ from __future__ import annotations
 
 import re
 
-from deckhand import asks, chores, clock, close, crew, deadline, fleet, queue, review, signoff, stalls, tiers, timebox
+from deckhand import (
+    asks,
+    chores,
+    clock,
+    close,
+    crew,
+    deadline,
+    fleet,
+    projects,
+    queue,
+    review,
+    signoff,
+    stalls,
+    tiers,
+    timebox,
+)
 from deckhand.questions import MARK
 
 ITEM = "decision-item"
@@ -23,6 +38,7 @@ KINDS = (
     queue.PROMPT,
     crew.JOIN,
     clock.BUDGET,
+    projects.PRIORITY,
     deadline.KIND,
     timebox.KIND,
     close.KIND,
@@ -45,6 +61,7 @@ HEADERS = {
     queue.PROMPT: "Prompt",
     crew.JOIN: "Join",
     clock.BUDGET: "Budget",
+    projects.PRIORITY: "Priority",
     deadline.KIND: "Deadline",
     timebox.KIND: "Time box",
     close.KIND: "Close",
@@ -87,6 +104,7 @@ OPTIONS = {
     queue.PROMPT: [signoff.DONE, signoff.LATER],
     crew.JOIN: crew.OPTIONS,
     clock.BUDGET: clock.OPTIONS,
+    projects.PRIORITY: projects.OPTIONS,
     deadline.KIND: deadline.OPTIONS_DUE,
     timebox.KIND: timebox.OPTIONS,
     close.KIND: close.OPTIONS,
@@ -131,6 +149,7 @@ DESCRIPTIONS = {
     ],
     crew.JOIN: crew.DESCRIPTIONS,
     clock.BUDGET: clock.DESCRIPTIONS,
+    projects.PRIORITY: projects.DESCRIPTIONS,
     timebox.KIND: timebox.DESCRIPTIONS,
     close.KIND: close.DESCRIPTIONS,
     close.OFFER: close.OFFER_DESCRIPTIONS,
@@ -157,6 +176,7 @@ RECORDED = (
     stalls.STALLED,
     crew.JOIN,
     clock.BUDGET,
+    projects.PRIORITY,
     timebox.KIND,
     close.OFFER,
 )
@@ -172,6 +192,7 @@ CHOSEN = (
     queue.PROMPT,
     crew.JOIN,
     clock.BUDGET,
+    projects.PRIORITY,
     deadline.KIND,
     timebox.KIND,
     close.KIND,

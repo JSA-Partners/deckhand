@@ -2,7 +2,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from deckhand import answers, clock, decisions, dialogs, features, fleet, queue, review, signoff, status, versions
+from deckhand import (
+    answers,
+    clock,
+    decisions,
+    dialogs,
+    features,
+    fleet,
+    projects,
+    queue,
+    review,
+    signoff,
+    status,
+    versions,
+)
 from deckhand.decisions import Pin
 from deckhand.records import iso
 from deckhand.step import Refusal
@@ -12,7 +25,15 @@ from deckhand.store.state import LocalState
 ITEM = f"{fleet.LATER}item:"
 PASTED = "<pasted_content"
 HOLDS = (signoff.LATER, signoff.BACK)
-PLANNED = (dialogs.ITEM, features.APPROVAL, *versions.STORY_KINDS, clock.BUDGET, "finding", review.CAP_DECISION)
+PLANNED = (
+    dialogs.ITEM,
+    features.APPROVAL,
+    *versions.STORY_KINDS,
+    clock.BUDGET,
+    projects.PRIORITY,
+    "finding",
+    review.CAP_DECISION,
+)
 # A finding or a review cap belongs to the planning item only when it is the feature's own; pin.key names it.
 REVIEWED = ("finding", review.CAP_DECISION)
 
