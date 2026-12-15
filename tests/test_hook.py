@@ -28,12 +28,14 @@ def asked(header: str, labels: list[str], question: str = "Q?", tool_use_id: str
     return payload
 
 
-def pending_for(state: Path, nonce: str, question: str, options: list[str], at: int = 0) -> None:
+def pending_for(
+    state: Path, nonce: str, question: str, options: list[str], at: int = 0, replied: object = False
+) -> None:
     folder = state / "pending"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{nonce}.json"
     fields = {"nonce": nonce, "kind": "tuicr", "subject": "s", "version": "v", "stories": ["s1"]}
-    fields |= {"question": question, "options": options, "descriptions": [""] * len(options)}
+    fields |= {"question": question, "options": options, "descriptions": [""] * len(options), "replied": replied}
     path.write_text(json.dumps(fields))
     if at:
         os.utime(path, ns=(at, at))
@@ -82,6 +84,25 @@ def test_the_ask_hook_binds_a_matching_dialog_to_its_pending_nonce(monkeypatch, 
     assert run(monkeypatch, ["ask"], asked("tuicr", ["Wide", "Narrow"])) == 0
     assert capsys.readouterr().out == ""
     assert answers.bound("toolu_1", tmp_path) == "abcd1234"
+
+
+REPLIED = ["ACME-1's hand answered you:", "You: a.py:1: Why?", "Hand: Because.", "To answer the hand, type it."]
+
+
+def test_the_ask_hook_shows_the_person_the_hands_answers_with_the_dialog(monkeypatch, tmp_path: Path, capsys):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    pending_for(tmp_path, "abcd1234", "Q?", ["Done", "Later"], replied=REPLIED)
+    assert run(monkeypatch, ["ask"], asked("tuicr", ["Done", "Later"])) == 0
+    assert json.loads(capsys.readouterr().out) == {"systemMessage": "\n".join(REPLIED)}
+    assert answers.bound("toolu_1", tmp_path) == "abcd1234"
+
+
+@pytest.mark.parametrize("replied", [False, True, []])
+def test_the_ask_hook_shows_nothing_without_the_hands_answer_lines(monkeypatch, tmp_path: Path, capsys, replied):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    pending_for(tmp_path, "abcd1234", "Q?", ["Done", "Later"], replied=replied)
+    assert run(monkeypatch, ["ask"], asked("tuicr", ["Done", "Later"])) == 0
+    assert capsys.readouterr().out == ""
 
 
 def test_the_ask_hook_binds_the_newest_pending_question_of_the_same_line(monkeypatch, tmp_path: Path, capsys):
