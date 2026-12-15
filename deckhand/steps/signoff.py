@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -245,7 +246,8 @@ class Signoff(StoryStep):
             print(f"done: no hunk of {at.story['identifier']} is selected for review")
             return
         first, command, *reasons = _tuicr_lines(at.path, held.data)
-        print(f"done: {first}", clipboard.copy(command, self._runner), *reasons, sep="\n")
+        clipboard.ask_engine(command, time.time())
+        print(f"done: {first}", f"copy this: {command}", *reasons, sep="\n")
 
 
 def pull_request(at: Located, runner: git.Runner) -> tuple[str, dict | None]:
@@ -262,17 +264,17 @@ def pull_request_url(at: Located, runner: git.Runner) -> str:
         return ""
 
 
-CLIPBOARD = "The tuicr line for {key} is on your clipboard too."
+CLIPBOARD = "deckhand put the tuicr line for {key} on your clipboard."
 
 
-# Copied again as the dialog is built; the line is printed either way, since the clipboard can change.
-def told(at: Located, runner: git.Runner) -> tuple[str, ...]:
+# The captain's own copy can fail unseen, so only a copy deckhand read back, here or in the engine, is told.
+def told(at: Located) -> tuple[str, ...]:
     data = _built(at)
     if data is None or not data.get("sha"):
         return ()
     line = _shown_command(at.path, data["base"], data["sha"])
-    copied = clipboard.copied(line, runner)
-    return (f"Run this in a terminal tab: {line}", *([CLIPBOARD.format(key=at.story["identifier"])] if copied else []))
+    shown = [CLIPBOARD.format(key=at.story["identifier"])] if clipboard.engine_copied(line) else []
+    return (f"Run this in a terminal tab: {line}", *shown)
 
 
 def review_hunks(

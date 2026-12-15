@@ -33,9 +33,9 @@ from deckhand import (
     signoff,
     spikes,
     stalls,
+    talk,
     timebox,
     timing,
-    tuicr,
     wakes,
     watch,
     wording,
@@ -198,7 +198,7 @@ class Decide(StoryStep):
             parsed.get("stage", ""),
             at.head if at is not None and at.head else "",
             link,
-            signing.told(at, self._runner) if at is not None and kind == signoff.IN_TUICR else (),
+            signing.told(at) if at is not None and kind == signoff.IN_TUICR else (),
         )
         self._ask(kind, pin, parsed["json"], repo)
 
@@ -241,21 +241,18 @@ class Decide(StoryStep):
         return at, repo
 
     # Read before any write, so a Done whose comments cannot be read records nothing.
-    def _change(self, store: Store, pending: decisions.Pending, state: Path, by: str, team: str) -> Record | None:
+    def _change(self, store: Store, pending: decisions.Pending, state: Path, by: str, team: str) -> tuple[Record, ...]:
         found = decisions.check(pending, state)
-        if found.answer not in (signoff.DONE, signoff.SEND_WORDS):
-            return None
+        if talk.words(pending, found) is None:
+            return ()
         at = self.locate(pending.stories[0], team)
         built = signoff.built_for(at.records, at.story["id"], pending.version)
         if at.path is None or built is None:
             raise Refusal(f"{pending.key} has no tuicr review of {pending.version[:12]} on this machine to read")
         try:
-            said = tuicr.person_comments(at.path, built, self._runner)
+            return talk.change(store, pending, found, by, at.path, built, at.records, self._runner)
         except (git.GitError, ValueError):
             raise Refusal(f"the tuicr comments on {pending.key} cannot be read; answer again once tuicr runs") from None
-        words = pending.words.splitlines() if found.answer == signoff.SEND_WORDS else []
-        note = "\n".join([*words, *map(tuicr.comment_line, said)])
-        return decisions.change_request(store, pending, by, found.session_id, note) if note else None
 
     # A second signer may work from another clone, so a story it cannot locate only loses its link.
     def _second(self, ref: str, team: str) -> Located | None:
@@ -286,7 +283,7 @@ class Decide(StoryStep):
             return
         store = self._store_for_run()
         by, name = self._viewer()
-        change = self._change(store, pending, state, by, team_key(parsed)) if pending.kind == signoff.IN_TUICR else None
+        change = self._change(store, pending, state, by, team_key(parsed)) if pending.kind == signoff.IN_TUICR else ()
         made = partial(_made, store, pending, team_key(parsed), by, self._now())
         recorded = decisions.decide(store, pending, state, by, name, made=made)
         timing.record(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))
@@ -300,8 +297,9 @@ class Decide(StoryStep):
                 except LinearError:
                     print(UNMARKED)
             print(f"done: recorded {pending.kind} for {pending.subject} on {_where(pending)}")
-            if change is not None:
-                ops.ensure_record(store, change.subject, change)
+            if change:
+                for record in change:
+                    ops.ensure_record(store, record.subject, record)
                 print(f"done: {pending.key} waits on its hand's change; sign-off is asked again when the hand stops")
             elif pending.kind == signoff.IN_TUICR:
                 print(f"next: decide context sign-off {pending.key}")

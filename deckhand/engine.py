@@ -89,8 +89,10 @@ class Engine:
         clock: Callable[[], float] = time.time,
         pid: int | None = None,
         runner: git.Runner = git.run,
+        copies: Polled[None] | None = None,
     ) -> None:
         self._state, self._fleets, self._linear, self._worker = state, fleets, linear, worker
+        self._copies = (copies,) if copies is not None else ()
         self._clock, self._pid = clock, pid if pid is not None else os.getpid()
         self._runner = runner
         self._first, self._legacy = upgrade.start(state, self._iso(clock()), runner)
@@ -380,7 +382,7 @@ class Engine:
             closing.callback(self._state.close)
             closing.callback(self._worker.stop)
             # Fleets halt first: the first Linear read waits on the first fleet read until that halt frees it.
-            closing.callback(stop_all, self._fleets, self._linear)
+            closing.callback(stop_all, self._fleets, self._linear, *self._copies)
             self._state.drop(HEARTBEAT)
 
     def _iso(self, at: float) -> str:

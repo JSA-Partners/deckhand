@@ -58,6 +58,7 @@ class Pending:
     reason: str = ""
     words: str = ""
     item: str = ""
+    replied: bool = False
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,7 @@ class Pin:
     reason: str = ""
     words: str = ""
     item: str = ""
+    replied: bool = False
 
 
 def make_question(kind: str, pin: Pin) -> Question:
@@ -207,6 +209,9 @@ def _saw_the_options(pending: Pending, found: Answer) -> bool:
 def in_own_words(pending: Pending, answer: str) -> bool:
     picked = [*pending.options, *(dialogs.recorded(pending.kind, o) for o in pending.options)]
     if pending.kind not in dialogs.OWN_WORDS or not answer.strip() or answer in picked:
+        return False
+    # Typed tuicr text is a reply only where the hand's answer was shown, so a typed "finished" stays no answer.
+    if pending.kind == signoff.IN_TUICR and not pending.replied:
         return False
     return not answers.only_labels(answer, [*dialogs.SIGN_OFF_LABELS, *picked])
 

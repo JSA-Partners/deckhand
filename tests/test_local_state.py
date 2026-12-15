@@ -51,6 +51,14 @@ def test_a_state_used_in_a_with_block_closes_its_connection(tmp_path: Path) -> N
         rows.get("x")
 
 
+def test_a_swap_writes_only_over_the_row_it_read(tmp_path: Path) -> None:
+    rows = state(tmp_path)
+    rows.put("x", {"n": 1})
+    assert rows.swap("x", {"n": 1}, {"n": 2}) and rows.get("x") == {"n": 2}
+    assert not rows.swap("x", {"n": 1}, {"n": 3}) and rows.get("x") == {"n": 2}
+    assert not rows.swap("missing", {"n": 1}, {"n": 3}) and rows.get("missing") is None
+
+
 def test_a_new_file_is_owner_only(tmp_path: Path) -> None:
     state(tmp_path)
     assert stat.S_IMODE((tmp_path / "deckhand.db").stat().st_mode) == 0o600

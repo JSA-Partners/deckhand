@@ -786,7 +786,7 @@ def test_a_session_not_launched_as_the_captain_is_told_to_relaunch_with_the_line
 
     Captain(runner, clock=lambda: NOW).context([])
     line = LAUNCH.format(shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS)))
-    assert piped == [line]
+    assert piped == [line, None] and shell.pasteboard == line
     assert capsys.readouterr().out == (
         f"this session is not the captain: quit it and start the captain with its launch line; copied: {line}\n"
     )

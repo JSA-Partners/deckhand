@@ -178,7 +178,12 @@ CHOSEN = (
     close.OFFER,
 )
 
-OWN_WORDS = {signoff.KIND: signoff.NOT_YET, signoff.SECOND: signoff.NOT_YET, chores.AFTER: chores.DROP}
+OWN_WORDS = {
+    signoff.KIND: signoff.NOT_YET,
+    signoff.SECOND: signoff.NOT_YET,
+    chores.AFTER: chores.DROP,
+    signoff.IN_TUICR: signoff.SEND_WORDS,
+}
 WORDS = {
     signoff.KIND: signoff.NOT_YET,
     signoff.SECOND: signoff.NOT_YET,

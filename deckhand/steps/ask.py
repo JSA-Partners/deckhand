@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 
-from deckhand import asks, claims, features, inputs, ops
+from deckhand import asks, claims, features, inputs, ops, talk
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import StoryStep, parse
 
 USAGE = (
-    "ask takes REF and [--team-key KEY]; context [--json], apply --file QUESTION.json, or apply --edit --file EDIT.json"
+    "ask takes REF and [--team-key KEY]; context [--json], apply --file QUESTION.json, apply --edit --file EDIT.json,"
+    " or apply --reply --file REPLY.json"
 )
 
 
@@ -16,11 +17,11 @@ def _read(path: str) -> str:
 
 
 def _arguments(args: list[str]) -> dict:
-    rest, flags = [], {"edit": False, "file": ""}
+    rest, flags = [], {"edit": False, "reply": False, "file": ""}
     it = iter(args)
     for arg in it:
-        if arg == "--edit":
-            flags["edit"] = True
+        if arg in ("--edit", "--reply"):
+            flags[arg[2:]] = True
         elif arg == "--file":
             flags["file"] = next(it, "")
         else:
@@ -28,6 +29,8 @@ def _arguments(args: list[str]) -> dict:
     parsed = parse(rest, USAGE)
     if len(parsed["words"]) != 1:
         raise Refusal(f"ask takes one story REF; {USAGE}")
+    if flags["edit"] and flags["reply"]:
+        raise Refusal(f"--edit and --reply are two kinds of file; {USAGE}")
     return parsed | flags
 
 
@@ -54,7 +57,9 @@ class Ask(StoryStep):
             held["answer"] = _answer(records, held["id"], asks.ANSWER)
         for held in edits:
             held["answer"] = _answer(records, held["id"], asks.EDIT)
-        shape = {"question": asks.QUESTION_SHAPE, "edit": asks.EDIT_SHAPE}
+        shape = {"question": asks.QUESTION_SHAPE, "edit": asks.EDIT_SHAPE, "reply": talk.REPLY_SHAPE}
+        held = talk.waiting(records, story["id"])
+        waiting = talk.items(held) if held is not None else []
         if parsed["json"]:
             print(
                 json.dumps(
@@ -64,6 +69,7 @@ class Ask(StoryStep):
                         "limits": {"question": asks.QUESTION_LIMIT},
                         "questions": questions,
                         "edits": edits,
+                        "reply": waiting,
                     },
                     indent=2,
                 )
@@ -76,13 +82,24 @@ class Ask(StoryStep):
             print(f"{held['id']} {held['question']} {_status(held['answer'])}")
         for held in edits:
             print(f"{held['id']} {held['path']} {_status(held['answer'])}")
+        if waiting:
+            print(f"or plain answers to the person's items as {json.dumps(talk.REPLY_SHAPE)} with --reply:")
+        for item in waiting:
+            print(f"{item['id']} {talk.item_line(item)}")
 
     def apply(self, args: list[str]) -> None:
         parsed = _arguments(args)
-        story, _ = self._find(parsed)
+        story, records = self._find(parsed)
         claims.owned(story, self.viewer())
         text = _read(parsed["file"])
-        if parsed["edit"]:
+        held, ref = talk.waiting(records, story["id"]), story["identifier"]
+        if parsed["reply"] and held is None:
+            raise Refusal(f"no comment from the person waits for a reply on {ref}")
+        if not parsed["reply"] and not parsed["edit"] and talk.owed(records, story["id"]):
+            raise Refusal(f"answer the person's sign-off items first, in plain words, with ask apply {ref} --reply")
+        if parsed["reply"] and held is not None:
+            record = talk.reply_record(story["id"], held, talk.parse_reply(text, held))
+        elif parsed["edit"]:
             record = asks.edit_record(story["id"], asks.parse_edit(text))
         else:
             record = asks.question_record(story["id"], asks.parse_question(text))
