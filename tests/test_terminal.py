@@ -12,11 +12,17 @@ import pytest
 from deckhand import config, terminal
 from deckhand.process import GitError
 from deckhand.store.local import default_path
+from deckhand.store.state import LocalState
 
 TUICR = ["tuicr", "-r", "a..b"]
 ODD = Path('/src/it\'s "my" repo')
 INSTALLED, SEARCHED = shutil.which, os.environ.get("PATH", "")
 KITTY = {"KITTY_LISTEN_ON": "unix:/tmp/kitty-7", "KITTY_WINDOW_ID": "3"}
+
+
+def engine_up(at: float) -> None:
+    with LocalState(default_path()) as rows:
+        rows.beat(4242, at)
 
 
 class Terminal:
@@ -187,6 +193,7 @@ def test_the_engine_opens_a_requested_tab_once_and_stamps_it():
     shell = Terminal()
     terminal.ask_engine(TUICR, Path("/w"), "tuicr ACME-1", now=100.0)
     line = terminal.shown(TUICR, Path("/w"))
+    engine_up(100.0)
     assert terminal.engine_said(line, now=100.0) == terminal.PENDING
     terminal.serve(shell, now=101.0, env=KITTY)
     terminal.serve(shell, now=102.0, env=KITTY)
@@ -400,8 +407,18 @@ def test_an_unset_socket_or_config_folder_is_left_out():
 
 def test_a_fresh_request_the_engine_has_not_served_is_pending_until_it_is_stale():
     terminal.ask_engine(TUICR, None, "tuicr", now=100.0)
+    engine_up(100.0)
     assert terminal.engine_said("tuicr -r a..b", now=101.0) == terminal.PENDING
     assert terminal.engine_said("tuicr -r a..b", now=100.0 + terminal.FRESH_FOR + 1) == ""
+
+
+def test_with_no_engine_running_a_request_is_never_pending(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(terminal, "SETTLE_FOR", 3.0)
+    terminal.ask_engine(TUICR, None, "tuicr", now=time.time())
+    assert terminal.engine_said("tuicr -r a..b") == ""
+    engine_up(time.time() - 3600)
+    clock = Clock()
+    assert terminal.settled("tuicr -r a..b", clock.sleep, lambda: clock.at) == "" and clock.slept == []
 
 
 def test_a_tab_the_engine_opened_stays_told():
@@ -424,6 +441,7 @@ class Clock:
 def test_settled_waits_for_the_engine_to_serve(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(terminal, "SETTLE_FOR", 3.0)
     terminal.ask_engine(TUICR, None, "tuicr", now=time.time())
+    engine_up(time.time())
     clock = Clock(serve_after=2)
     assert terminal.settled("tuicr -r a..b", clock.sleep, lambda: clock.at) == terminal.OPEN
     assert len(clock.slept) == 2
@@ -432,6 +450,7 @@ def test_settled_waits_for_the_engine_to_serve(monkeypatch: pytest.MonkeyPatch):
 def test_settled_gives_up_after_a_few_seconds(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(terminal, "SETTLE_FOR", 3.0)
     terminal.ask_engine(TUICR, None, "tuicr", now=time.time())
+    engine_up(time.time())
     clock = Clock()
     assert terminal.settled("tuicr -r a..b", clock.sleep, lambda: clock.at) == terminal.PENDING
     assert 3.0 <= sum(clock.slept) < 3.0 + 2 * terminal.POLL

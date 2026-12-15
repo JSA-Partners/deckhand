@@ -136,7 +136,8 @@ class Captain:
         now = self._clock()
         if chat.captain():
             later.dismissed(answers.state_dir(), now)
-            # A captain that runs is the relaunch done, so the next session outside it opens a tab again.
+        # A captain heard running is the relaunch done, so the next session outside it opens a tab again.
+        if chat.captain() and heard(now):
             terminal.forget(RELAUNCH_KEY)
         shown, beat, held = _read()
         facts = _facts(shown, alive(beat, now), now, held) | {"settings": _outdated()}

@@ -39,6 +39,8 @@ from deckhand.steps.merge import Merge
 from deckhand.steps.review import Review
 from deckhand.steps.signoff import ENGINE, SCREENS, Signoff
 from deckhand.store.fake import FakeStore
+from deckhand.store.local import default_path
+from deckhand.store.state import LocalState
 from deckhand.summary import SHAPE, digest
 from tests import origin
 from tests.test_feature_approval import reapprove
@@ -1331,6 +1333,9 @@ def test_review_never_claims_a_copy_and_leaves_the_tuicr_line_to_the_engine(
     line = f"cd {shlex.quote(str(repo / '.worktrees' / BRANCH))} && tuicr -r {data['base']}..{data['sha']}"
     assert capsys.readouterr().out.splitlines()[1] == f"{ENGINE}: {line}"
     assert shell.ran("pbcopy") == [] and shell.pasteboard == ""
+    assert asked(store, shell, repo, capsys, "tuicr")["chat"][-1] == f"Run this in a terminal tab: {line}"
+    with LocalState(default_path()) as rows:
+        rows.beat(4242, time.time())
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
     assert chat[-1] == f"The engine is opening the tuicr line for ACME-1 in a new tab, or copying it: {line}"
     assert not any("clipboard" in said or said.startswith("Run this") for said in chat)

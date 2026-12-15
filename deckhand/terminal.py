@@ -9,7 +9,7 @@ from pathlib import Path
 from deckhand import clipboard, config, git, process
 from deckhand.step import Refusal, hand_role
 from deckhand.store.local import default_path
-from deckhand.store.state import LocalState
+from deckhand.store.state import LocalState, alive
 
 OPENED = "opened in a new tab: {}"
 WAIT = 5.0
@@ -262,14 +262,16 @@ def _hand_off(held: dict, runner: git.Runner, env: Mapping[str, str] | None) -> 
 def engine_said(line: str, now: float | None = None) -> str:
     try:
         with LocalState(default_path()) as rows:
-            held = rows.get(REQUEST)
+            held, beat = rows.get(REQUEST), rows.heartbeat()
     except Refusal:
         return ""
     if held is None or held.get("text") != line:
         return ""
     at, said = time.time() if now is None else now, held.get("said")
+    # Only an engine that runs will serve the request, so without one the person runs the line.
     if said is None:
-        return PENDING if at - float(held.get("at", 0)) <= FRESH_FOR else ""
+        fresh = at - float(held.get("at", 0)) <= FRESH_FOR
+        return PENDING if fresh and beat is not None and alive(beat[1], at) else ""
     if said == OPEN:
         return OPEN
     return COPY if said == COPY and at - float(held.get("said_at", 0)) <= FRESH_FOR else ""

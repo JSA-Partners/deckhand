@@ -844,12 +844,22 @@ def test_a_captain_that_runs_lets_the_next_relaunch_open_a_tab_again(
     monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
     beat()
     shell = Shell()
-    Captain(shell, clock=lambda: NOW).context([])
-    monkeypatch.setenv("DECKHAND_ROLE", "captain")
-    Captain(shell, clock=lambda: NOW).context([])
-    monkeypatch.delenv("DECKHAND_ROLE")
-    Captain(shell, clock=lambda: NOW).context([])
-    assert len([argv for argv, _ in shell.calls if argv[0] == "kitten"]) == 2
+
+    def run(role: str | None, watcher: float | None = None) -> int:
+        if watcher is not None:
+            with LocalState(default_path()) as rows:
+                rows.put(watch.WATCHER, {"at": watcher})
+        if role is None:
+            monkeypatch.delenv("DECKHAND_ROLE", raising=False)
+        else:
+            monkeypatch.setenv("DECKHAND_ROLE", role)
+        Captain(shell, clock=lambda: NOW).context([])
+        return len([argv for argv, _ in shell.calls if argv[0] == "kitten"])
+
+    assert run(None) == 1
+    assert run("captain") == 1 and run(None) == 1
+    assert run("captain", watcher=NOW) == 1
+    assert run(None, watcher=NOW - STALE_AFTER - 1) == 2
 
 
 def test_a_running_captain_gets_no_second_tab(
