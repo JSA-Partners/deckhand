@@ -669,7 +669,7 @@ def test_the_tuicr_command_is_printed_from_the_story_worktree(
     worktree = shlex.quote(str(spaced / ".worktrees" / BRANCH))
     capsys.readouterr()
     Signoff(store, Diffing(), spaced).apply(["s1", "review", *TEAM])
-    assert capsys.readouterr().out.splitlines()[1] == f"copied: cd {worktree} && tuicr -r c1..c2"
+    assert capsys.readouterr().out.splitlines()[1] == f"copy this: cd {worktree} && tuicr -r c1..c2"
     Signoff(store, Diffing(), spaced).context(["s1", *TEAM, "--screen", "5"])
     assert capsys.readouterr().out.splitlines()[2] == f"cd {worktree} && tuicr -r c1..c2"
 
@@ -1320,56 +1320,25 @@ def test_the_tuicr_chat_block_is_the_reminder_the_line_then_the_clipboard_note(
     assert chat[:-2] == reminded(store)
 
 
-class Sandboxed(Diffing):
-    def __init__(self, pbcopy: str) -> None:
-        super().__init__(sessions=[{"slug": SLUG}], comments=[said("p1", "Rename this.")])
-        self.pbcopy = pbcopy
-
-    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
-        if argv == ["pbcopy"] and self.pbcopy == "fails":
-            return subprocess.CompletedProcess(argv, 1, "", "no pasteboard")
-        if argv == ["pbcopy"]:
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        return super().__call__(argv, cwd, stdin)
-
-
-@pytest.mark.parametrize("pbcopy", [None, "fails", "unseen"])
-def test_a_line_that_never_reached_the_clipboard_is_given_as_text_until_the_engine_copies_it(
-    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch, pbcopy: str | None
+def test_review_never_claims_a_copy_and_leaves_the_tuicr_line_to_the_engine(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(shutil, "which", lambda name: None if pbcopy is None else f"/usr/bin/{name}")
-    store, shell = ready(tmp_path, repo, state, capsys, tuicr=False), Sandboxed(pbcopy or "")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    store, shell = ready(tmp_path, repo, state, capsys, tuicr=False), Diffing(sessions=[{"slug": SLUG}])
     capsys.readouterr()
     Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
     data = tuicr_held(store).data
     line = f"cd {shlex.quote(str(repo / '.worktrees' / BRANCH))} && tuicr -r {data['base']}..{data['sha']}"
     assert capsys.readouterr().out.splitlines()[1] == f"copy this: {line}"
+    assert shell.ran("pbcopy") == [] and shell.pasteboard == ""
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
     assert chat[-1] == f"Run this in a terminal tab: {line}" and not any("clipboard" in said for said in chat)
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     engine = Diffing()
     clipboard.serve(engine, time.time())
     assert engine.pasteboard == line
     assert asked(store, shell, repo, capsys, "tuicr")["chat"][-1] == (
         "deckhand put the tuicr line for ACME-1 on your clipboard."
     )
-
-
-def test_review_copies_the_tuicr_line_and_reads_it_back(
-    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-):
-    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
-    store = ready(tmp_path, repo, state, capsys, tuicr=False)
-    shell, calls = Diffing(), []
-
-    def runner(argv, cwd=None, stdin=None, timeout=None):
-        calls.append((argv, cwd, stdin))
-        return shell(argv, cwd, stdin)
-
-    Signoff(store, runner, repo).apply(["s1", "review", *TEAM])
-    data = tuicr_held(store).data
-    assert [argv for argv, _, _ in calls[-2:]] == [["pbcopy"], ["pbpaste"]]
-    assert shell.pasteboard.endswith(f"tuicr -r {data['base']}..{data['sha']}")
 
 
 def test_a_sign_off_with_no_hunk_to_review_carries_the_reminder_and_its_link(

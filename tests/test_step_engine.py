@@ -123,12 +123,12 @@ def test_the_engine_reads_the_fleet_every_five_seconds_and_linear_every_minute(m
 
 
 def test_the_engine_puts_a_line_the_captain_could_not_copy_on_the_clipboard(monkeypatch: pytest.MonkeyPatch):
-    reads = []
+    reads = {}
 
     class Recording(Poller):
-        def __init__(self, read, *rest):
-            reads.append(read)
-            super().__init__(read, *rest)
+        def __init__(self, read, every, failed, name, *rest):
+            reads[name] = read
+            super().__init__(read, every, failed, name, *rest)
 
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr("deckhand.steps.engine.Poller", Recording)
@@ -136,8 +136,8 @@ def test_the_engine_puts_a_line_the_captain_could_not_copy_on_the_clipboard(monk
     with pytest.raises(RuntimeError):
         run(monkeypatch, lambda *args: (_ for _ in ()).throw(RuntimeError("screen")), shell)
     clipboard.ask_engine("tuicr -r a..b", NOW)
-    reads[2]()
-    assert shell.pasteboard == "tuicr -r a..b" and clipboard.engine_copied("tuicr -r a..b")
+    reads["deckhand-copy"]()
+    assert shell.pasteboard == "tuicr -r a..b" and clipboard.engine_copied("tuicr -r a..b", NOW)
 
 
 def test_the_engine_reads_a_resumed_hand_under_a_title_of_its_own_as_the_hand(monkeypatch: pytest.MonkeyPatch):

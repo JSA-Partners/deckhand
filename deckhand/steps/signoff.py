@@ -246,7 +246,8 @@ class Signoff(StoryStep):
             print(f"done: no hunk of {at.story['identifier']} is selected for review")
             return
         first, command, *reasons = _tuicr_lines(at.path, held.data)
-        print(f"done: {first}", clipboard.copy_or_ask(command, self._runner, time.time()), *reasons, sep="\n")
+        clipboard.ask_engine(command, time.time())
+        print(f"done: {first}", f"copy this: {command}", *reasons, sep="\n")
 
 
 def pull_request(at: Located, runner: git.Runner) -> tuple[str, dict | None]:

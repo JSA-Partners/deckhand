@@ -25,14 +25,14 @@ person's. A stage stopped at its cap is decided with
 `deckhand decide context review-cap REF --stage branch`, or `--stage plan`. When the context above
 shows no change summary, the hand is not done: stop here.
 
-Then run `deckhand signoff apply REF review` and show the tuicr line it prints, called copied only
-if it says so. When it selects no hunk, go to the sign-off question. Otherwise decide `deckhand
-decide context tuicr REF`, even when the person says tuicr is done. Its chat lines are the reminder:
-what the story was for, what changed, its checks and what the agent settled, then the hand's plain
-answers to the person's comments, which the person may answer in their own words. Unless Done or
-Send my words is recorded, stop. Then `decide apply` reads what goes to the hand itself: when it
-says the story waits on its hand's change, tell the person the hand has it and stop; when it names
-the sign-off question, ask it.
+Then run `deckhand signoff apply REF review` and show the tuicr line it prints. When it selects no
+hunk, go to the sign-off question. Otherwise decide `deckhand decide context tuicr REF`, even when
+the person says tuicr is done. Its chat lines are the reminder: what the story was for, what
+changed, its checks and what the agent settled, then the hand's plain answers to the person's
+comments, which the person may answer in their own words. Unless Done or Send my words is recorded,
+stop. Then `decide apply` reads what goes to the hand itself: when it says the story waits on its
+hand's change, tell the person the hand has it and stop; when it names the sign-off question, ask
+it.
 
 Last, decide `deckhand decide context sign-off REF`. While anything is missing it offers
 "Not yet" and "Back"; "Back" records nothing. "Not yet" reaches the hand only as the person's own

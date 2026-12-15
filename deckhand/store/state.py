@@ -195,6 +195,15 @@ class LocalState:
             (key, json.dumps(body, sort_keys=True), self._now()),
         )
 
+    # One UPDATE compares and writes, so a row another session rewrote in between is left as it is.
+    def swap(self, key: str, held: dict, body: dict) -> bool:
+        with self._write() as db:
+            cursor = db.execute(
+                "UPDATE engine SET body = ?, written = ? WHERE key = ? AND body = ?",
+                (json.dumps(body, sort_keys=True), self._now(), key, json.dumps(held, sort_keys=True)),
+            )
+            return cursor.rowcount == 1
+
     def get(self, key: str) -> dict | None:
         rows = self._read("SELECT body FROM engine WHERE key = ?", (key,))
         return json.loads(rows[0][0]) if rows else None
