@@ -31,7 +31,12 @@ def _gap_line(tool: object, command: object, reason: object) -> str:
     return f"{tool}: {command}" if command else str(tool)
 
 
-def prompt_pin(short: str, usage: str, story_gap: Callable[[str], Record | None]) -> Pin:
+def prompt_pin(
+    short: str,
+    usage: str,
+    story_gap: Callable[[str], Record | None],
+    attach: Callable[[str], str] = "claude attach {}".format,
+) -> Pin:
     with LocalState(default_path()) as rows:
         hand = next((row for row in rows.hands().values() if row.short == short), None)
         spiked = hand is not None and hand.kind == launch.SPIKE
@@ -41,7 +46,7 @@ def prompt_pin(short: str, usage: str, story_gap: Callable[[str], Record | None]
     found = held if spiked else (story_gap(hand.ref) or Record("", "", "", "", {})).data
     chat = [
         line
-        for line in (_gap_line(found.get("tool"), found.get("command"), found.get("reason")), f"claude attach {short}")
+        for line in (_gap_line(found.get("tool"), found.get("command"), found.get("reason")), attach(short))
         if line
     ]
     shown = {"name": spikes.name(answers.state_dir(), hand.ref)} if spiked else {"key": hand.ref}

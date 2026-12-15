@@ -1,23 +1,23 @@
 from __future__ import annotations
 
 import json
-import shlex
 import time
 from dataclasses import replace
 from pathlib import Path
 
 from deckhand import (
     claims,
-    clipboard,
     gh,
     git,
     implplan,
     inputs,
     ops,
     proof,
+    reminder,
     review,
     screens,
     signoff,
+    terminal,
     tuicr,
     versions,
     wakes,
@@ -246,8 +246,10 @@ class Signoff(StoryStep):
             print(f"done: no hunk of {at.story['identifier']} is selected for review")
             return
         first, command, *reasons = _tuicr_lines(at.path, held.data)
-        clipboard.ask_engine(command, time.time())
-        print(f"done: {first}", f"copy this: {command}", *reasons, sep="\n")
+        terminal.ask_engine(
+            tuicr.command(held.data["base"], sha), at.path, f"tuicr {at.story['identifier']}", time.time()
+        )
+        print(f"done: {first}", f"{ENGINE}: {command}", *reasons, sep="\n")
 
 
 def pull_request(at: Located, runner: git.Runner) -> tuple[str, dict | None]:
@@ -264,17 +266,14 @@ def pull_request_url(at: Located, runner: git.Runner) -> str:
         return ""
 
 
-CLIPBOARD = "deckhand put the tuicr line for {key} on your clipboard."
+ENGINE = "the engine opens it in a new tab, or copies it"
 
 
-# The captain's own copy can fail unseen, so only a copy deckhand read back, here or in the engine, is told.
 def told(at: Located) -> tuple[str, ...]:
     data = _built(at)
     if data is None or not data.get("sha"):
         return ()
-    line = _shown_command(at.path, data["base"], data["sha"])
-    shown = [CLIPBOARD.format(key=at.story["identifier"])] if clipboard.engine_copied(line) else []
-    return (f"Run this in a terminal tab: {line}", *shown)
+    return reminder.tuicr(terminal.shown(tuicr.command(data["base"], data["sha"]), at.path), at.story["identifier"])
 
 
 def review_hunks(
@@ -312,10 +311,6 @@ def _plan_open(records: list[Record], story: dict) -> tuple[list[str], list[dict
     return lines, found
 
 
-def _shown_command(worktree: Path | None, base: str, sha: str) -> str:
-    return f"cd {shlex.quote(str(worktree))} && {shlex.join(tuicr.command(base, sha))}"
-
-
 def _built(at: Located) -> dict | None:
     held = versions.held(at.records, signoff.TUICR, at.story["id"])
     return held.data if held is not None and held.data.get("head") == at.head else None
@@ -349,7 +344,7 @@ def _tuicr_lines(worktree: Path | None, data: dict) -> list[str]:
     left_out = data.get("left_out") or []
     out = f"left out: {', '.join(left_out)}" if left_out else "nothing left out"
     shows = f"tuicr shows a review commit of {len(hunks)} of {data.get('total', len(hunks))} hunks"
-    command = _shown_command(worktree, data["base"], data["sha"])
+    command = terminal.shown(tuicr.command(data["base"], data["sha"]), worktree)
     return [f"{shows} from head {data['head']}; {out}", command, *_reasons(data)]
 
 

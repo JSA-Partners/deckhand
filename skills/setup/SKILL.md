@@ -41,5 +41,5 @@ dialog run `deckhand setup apply --statusline`. It backs up each file first, and
 nothing. `deckhand setup apply --statusline-remove` puts every file back as it was. When managed
 settings block the status line, say so and leave it.
 
-Say what setup did, then give the launch line it printed last, as a plain message the person
-copies to a terminal. This session is done.
+Say what setup did and give each printed line that did not open in a tab, for the person to copy.
+This session is done.

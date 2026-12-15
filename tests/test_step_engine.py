@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, clipboard, config, engine, fleet, linker, ops, poller, process, status, tui
+from deckhand import answers, config, engine, fleet, linker, ops, poller, process, status, terminal, tui
 from deckhand.linear.client import LinearError, Unauthorized
 from deckhand.linker import Linked
 from deckhand.poller import Poller
@@ -62,6 +62,29 @@ def test_copy_pipes_the_start_command_to_pbcopy(capsys, monkeypatch: pytest.Monk
     Engine(runner).apply(["copy"])
     assert [argv for argv, _ in shell.calls] == [["pbcopy"], ["pbpaste"]] and piped == [command(), None]
     assert capsys.readouterr().out == f"copied: {command()}\n"
+
+
+def test_copy_opens_the_engine_in_a_new_kitty_tab(capsys, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
+    shell = Shell()
+    Engine(shell, clock=lambda: NOW).apply(["copy"])
+    assert [argv for argv, _ in shell.calls] == [
+        ["kitten", "@", "--to", "unix:/tmp/kitty-7", "launch", "--type=tab", "--keep-focus", "--hold"]
+        + ["--tab-title", "deckhand engine", "--", "/usr/bin/env", "PATH=/usr/bin:/bin"]
+        + invocation("engine", "apply", "run")
+    ]
+    assert capsys.readouterr().out == f"opened in a new tab: {command()}\n"
+
+
+def test_copy_opens_no_second_engine(capsys, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
+    with LocalState(default_path()) as rows:
+        rows.beat(4242, NOW - 10)
+    shell = Shell()
+    Engine(shell, clock=lambda: NOW).apply(["copy"])
+    assert shell.calls == [] and capsys.readouterr().out == "engine: running (pid 4242)\n"
 
 
 def test_by_default_the_engine_runs_each_command_in_its_own_session(capsys, monkeypatch: pytest.MonkeyPatch):
@@ -135,9 +158,9 @@ def test_the_engine_puts_a_line_the_captain_could_not_copy_on_the_clipboard(monk
     shell = Shell()
     with pytest.raises(RuntimeError):
         run(monkeypatch, lambda *args: (_ for _ in ()).throw(RuntimeError("screen")), shell)
-    clipboard.ask_engine("tuicr -r a..b", NOW)
+    terminal.ask_engine(["tuicr", "-r", "a..b"], None, "tuicr", NOW)
     reads["deckhand-copy"]()
-    assert shell.pasteboard == "tuicr -r a..b" and clipboard.engine_copied("tuicr -r a..b", NOW)
+    assert shell.pasteboard == "tuicr -r a..b" and terminal.engine_said("tuicr -r a..b", NOW) == terminal.COPY
 
 
 def test_the_engine_reads_a_resumed_hand_under_a_title_of_its_own_as_the_hand(monkeypatch: pytest.MonkeyPatch):
@@ -338,7 +361,7 @@ def test_the_start_command_carries_the_folders_like_the_board_line(monkeypatch: 
     launcher.chmod(0o700)
     places = [f"DECKHAND_CONFIG_DIR={config.config_dir()}", f"DECKHAND_STATE_DIR={answers.state_dir()}"]
     assert command() == shlex.join(["env", *places, str(launcher), "engine", "apply", "run"])
-    assert command() == invocation("engine", "apply", "run")
+    assert command() == shlex.join(invocation("engine", "apply", "run"))
 
 
 def test_the_start_command_carries_no_folders_at_their_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):

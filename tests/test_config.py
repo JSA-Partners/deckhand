@@ -203,6 +203,13 @@ def test_source_names_the_deckhand_clone(tmp_path):
         LocalConfig.load(write_config(tmp_path, "source = 1\n"))
 
 
+def test_tabs_open_unless_the_config_turns_them_off(tmp_path):
+    assert LocalConfig.load(write_config(tmp_path, "slot_cap = 1\n")).open_tabs is True
+    assert LocalConfig.load(write_config(tmp_path, "open_tabs = false\n")).open_tabs is False
+    with pytest.raises(Refusal, match="open_tabs must be true or false"):
+        LocalConfig.load(write_config(tmp_path, 'open_tabs = "no"\n'))
+
+
 @pytest.mark.parametrize("value", ['"Ana"', '"2ana"', '"ana.b"', '"ana b"', f'"a{"b" * 32}"', "7"])
 def test_operator_must_be_a_lowercase_slug(tmp_path, value):
     path = write_config(tmp_path, f"operator = {value}\n")
