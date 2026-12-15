@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import process, seeding, signoff, tuicr
+from deckhand import git, process, seeding, signoff, tuicr
 from deckhand.actions import Seed
 from deckhand.features import Feature
 from deckhand.records import Record
@@ -112,6 +112,12 @@ def test_seeding_opens_the_review_range_and_adds_each_reason_on_its_lines(fake: 
         + ["new here: g"],
     ]
     assert (record.kind, record.subject, record.version, record.data) == (seeding.KIND, "s1", sha, {"seeded": 2})
+
+
+def test_seeding_works_through_the_runner_the_engine_uses(fake: Path, repo: tuple) -> None:
+    work, base, sha = repo
+    record = seeding.seed(action(work, base, sha), git.alone)
+    assert record.data == {"seeded": 2}
 
 
 def test_a_session_the_person_opened_is_seeded_without_opening_another(fake: Path, repo: tuple) -> None:

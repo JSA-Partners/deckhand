@@ -312,3 +312,8 @@ def test_git_runs_without_a_socket_when_the_state_holds_none(monkeypatch: pytest
     (tmp_path / "missing").mkdir()
     (tmp_path / "missing" / process.AGENT_FILE).mkdir()
     assert "SSH_AUTH_SOCK" not in process.environment("git", "/usr/bin")
+
+
+def test_alone_honors_a_time_limit():
+    with pytest.raises(process.GitError):
+        process.alone(["sleep", "5"], timeout=0.2)
