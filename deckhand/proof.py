@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextlib
 import os
 import secrets
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
@@ -249,7 +249,7 @@ def write(worktree: Path, found: Plan) -> list[str]:
     return sorted(files)
 
 
-def runs(found: Plan, policy: Policy) -> list[dict]:
+def runs(found: Plan, policy: Policy, policy_of: Callable[[str], Policy | None] = lambda label: None) -> list[dict]:
     listed = [{"key": c.key, "command": c.run} for c in found.commands]
     if policy.model is not None:
         listed += [
@@ -258,6 +258,7 @@ def runs(found: Plan, policy: Policy) -> list[dict]:
     return listed + [
         {"key": contracts.TEST, "command": f"{contracts.TEST} of {label} at {ORIGIN} against this worktree"}
         for label in found.peers
+        if not contracts.lacking([label], policy_of)
     ]
 
 

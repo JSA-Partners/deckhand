@@ -536,6 +536,41 @@ def test_this_side_without_a_contract_table_runs_its_checks_alone(tmp_path: Path
     assert worktrees(gadgets) == 1
 
 
+class Behind(Shell):
+    def __init__(self, repo: Path) -> None:
+        super().__init__()
+        self.repo = repo
+
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
+        if argv[:2] == ["git", "fetch"] and cwd is not None and Path(cwd) == self.repo:
+            (self.repo / ".claude" / "deckhand.toml").write_text(CROSSING)
+        return super().__call__(argv, cwd, stdin, timeout)
+
+
+def test_a_clone_behind_origin_runs_the_contract_its_origin_declares(tmp_path: Path, repo: Path):
+    store = labeled(tmp_path, repo)
+    crossing(store, tmp_path, repo)
+    configured(repo, "make lint")
+    commands = Commands()
+    Checks(store, routed(Behind(repo), repo), repo, commands).apply(["s1", *TEAM])
+    assert held(store).data["keys"] == ["checks", "contract.generate", "contract.test", "contract.test"]
+
+
+def test_checks_context_leaves_out_an_other_side_without_a_contract_table(
+    tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = labeled(tmp_path, repo)
+    gadgets = crossing(store, tmp_path, repo)
+    publish(gadgets, {".claude/deckhand.toml": 'repository_label = "gadgets"\n'})
+    capsys.readouterr()
+    Checks(store, routed(Shell(), repo), repo, Commands()).context(["s1", *TEAM, "--json"])
+    assert [run["key"] for run in json.loads(capsys.readouterr().out)["runs"]] == [
+        "checks",
+        "contract.generate",
+        "contract.test",
+    ]
+
+
 def test_checks_context_lists_each_other_side(tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]):
     store = labeled(tmp_path, repo)
     crossing(store, tmp_path, repo)

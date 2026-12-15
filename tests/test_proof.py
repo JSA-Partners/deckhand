@@ -368,6 +368,12 @@ def test_a_crossing_story_runs_its_contract_after_its_checks(tmp_path: Path):
     }
 
 
+def test_runs_leave_out_a_peer_whose_policy_declares_no_contract(tmp_path: Path):
+    found = crossing(tmp_path, contract=CONTRACT)
+    shown = proof.runs(found, policy(contract=CONTRACT), {"gadgets": Policy("gadgets")}.get)
+    assert [run["key"] for run in shown] == ["checks", "contract.generate", "contract.test"]
+
+
 def test_a_crossing_story_without_a_contract_table_runs_its_checks_alone(tmp_path: Path):
     found = crossing(tmp_path)
     assert (found.gaps, found.peers) == ([], [])
