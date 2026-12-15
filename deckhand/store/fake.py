@@ -341,6 +341,8 @@ class FakeStore(Store):
             "start_date": None,
             "target_date": None,
             "sort_order": 0.0,
+            "status": "backlog",
+            "priority": 0,
             "labels": sorted(labels or []),
             "url": f"{PROJECT_URL}{id}",
         }
@@ -357,7 +359,8 @@ class FakeStore(Store):
     def _project(self, project: dict[str, Any]) -> dict[str, Any]:
         states = [i["state"] for i in self._issues.values() if i["project"] == project["id"]]
         finished = bool(states) and all(state in FINISHED for state in states)
-        return {key: copy.deepcopy(value) for key, value in project.items() if key != "team"} | {"finished": finished}
+        held = {"status": "backlog", "priority": 0} | project
+        return {key: copy.deepcopy(value) for key, value in held.items() if key != "team"} | {"finished": finished}
 
     def project(self, id: str) -> dict | None:
         found = self._projects.get(id)
@@ -375,6 +378,14 @@ class FakeStore(Store):
         self._projects[project]["start_date"] = start
         self._projects[project]["target_date"] = target
         self._wrote("set_project_dates", project, start, target)
+
+    def set_project_status(self, project: str, kind: str) -> None:
+        self._projects[project]["status"] = kind
+        self._wrote("set_project_status", project, kind)
+
+    def set_project_priority(self, project: str, priority: int) -> None:
+        self._projects[project]["priority"] = priority
+        self._wrote("set_project_priority", project, priority)
 
     def delete_project(self, id: str) -> None:
         del self._projects[id]
