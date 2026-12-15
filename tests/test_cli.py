@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -584,3 +585,41 @@ def test_a_context_with_two_features_open_lists_them_and_exits_0(registry, capsy
     ]
     assert main([name, "apply", "--team-key", "ACME"]) == 1
     assert store.writes == []
+
+
+ROLE_GUARD = re.compile(r'\[ (?:-n "\$DECKHAND_ROLE"|"\$DECKHAND_ROLE" = (\w+)) \]')
+DECKHAND_RUN = re.compile(r'bin/deckhand"? ((?:hook|watch) apply [\w"$]+)')
+
+
+def plugin_runs() -> list[tuple[str, str, list[str]]]:
+    hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
+    found = []
+    for event, entries in hooks.items():
+        for entry in entries:
+            for hook in entry["hooks"]:
+                guard = ROLE_GUARD.search(hook["command"])
+                # A hand is denied the question dialog, so an unguarded dialog hook never runs for one.
+                roles = [guard.group(1)] if guard and guard.group(1) else ["hand", "captain"]
+                if not guard and entry.get("matcher") == "AskUserQuestion":
+                    roles = ["captain"]
+                [run] = DECKHAND_RUN.findall(hook["command"])
+                found += [(f"{event} {entry.get('matcher')}", role, run.split()) for role in roles]
+    monitor = json.loads((ROOT / "monitors" / "monitors.json").read_text())[0]
+    watched = (ROOT / monitor["command"].split("/", 1)[1].rstrip('"')).read_text()
+    [run] = DECKHAND_RUN.findall(watched)
+    found += [("monitor watch", role, run.replace('"$DECKHAND_ROLE"', role).split()) for role in ("hand", "captain")]
+    return found
+
+
+@pytest.mark.parametrize(("where", "role", "argv"), plugin_runs(), ids=lambda v: str(v))
+def test_every_hook_and_monitor_command_passes_the_role_gate_of_the_role_it_runs_for(
+    monkeypatch, capsys, where: str, role: str, argv: list[str]
+):
+    _load_steps()
+    called = []
+    command = REGISTRY[argv[0]]
+    monkeypatch.setattr(type(command), "apply", lambda self, args: called.append(args))
+    monkeypatch.setenv("DECKHAND_ROLE", role)
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    assert main(argv) in (0, None), where
+    assert called == [argv[2:]], f"{where}: {capsys.readouterr().err}"
