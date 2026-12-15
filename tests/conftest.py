@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import http.client
 import os
+import threading
+import time
 import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -14,6 +16,20 @@ from deckhand.linear.client import URL, default_transport
 from deckhand.store.fake import FakeStore
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+# Joined before the test's patches are undone, so an engine thread ends under the test's environment.
+@pytest.fixture(autouse=True)
+def no_leaked_threads(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    before = set(threading.enumerate())
+    yield
+    deadline = time.monotonic() + 1.0
+    for thread in set(threading.enumerate()) - before:
+        if thread.name.startswith("deckhand-"):
+            thread.join(max(0.0, deadline - time.monotonic()))
+    left = sorted(t.name for t in set(threading.enumerate()) - before if t.name.startswith("deckhand-"))
+    if left:
+        pytest.fail(f"the test left threads running: {', '.join(left)}")
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +62,8 @@ def isolated_sandbox_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
 def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "isolated-home").mkdir()
     monkeypatch.setenv("HOME", str(tmp_path / "isolated-home"))
-    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    for name in ("XDG_CACHE_HOME", "CLAUDE_CONFIG_DIR", "CCLINE_HOME"):
+        monkeypatch.delenv(name, raising=False)
 
 
 # A seed a test reaches never opens the person's real tuicr; tests of seeding open a fake one.

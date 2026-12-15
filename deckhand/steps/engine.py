@@ -131,6 +131,8 @@ class Engine:
         # The first Linear read waits for the first fleet read, so a hand is never read as missing.
         def linked() -> linker.Linked:
             fleets.wait(engine.FLEET_EVERY)
+            if fleets.stopped():
+                return linker.Linked(None, None, clock(), "the engine stopped")
             return link()
 
         linear = Poller(
@@ -145,7 +147,7 @@ class Engine:
         rows = LocalState(default_path())
         # A snapshot from an earlier engine is frozen; the captain must not ask from it.
         rows.drop(status.SNAPSHOT)
-        running = engine.Engine(team, rows, fleets, linear, worker, clock, runner=runner)
+        running = engine.Engine(team, rows, fleets, linear, worker, clock, runner=runner, copies=copies)
         with _aside(state_dir / engine.STDERR):
             try:
                 fleets.start()
@@ -155,7 +157,6 @@ class Engine:
                 g = brief.glyphs(getattr(sys.stdout, "encoding", None))
                 said = tui.watch(lambda: status.read(state_dir), fleets, clock, brief.colored(os.environ), g, running)
             finally:
-                copies.stop()
                 if running.finishing():
                     print(tui.FINISHING.strip(), flush=True)
                 try:

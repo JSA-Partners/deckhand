@@ -4,6 +4,7 @@ import fcntl
 import os
 import time
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from typing import IO
@@ -34,7 +35,7 @@ from deckhand.actions import CheckFloor, Launch, Remove, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines, Stories
 from deckhand.linker import Linked
-from deckhand.poller import Polled
+from deckhand.poller import Polled, stop_all
 from deckhand.reading import Reading
 from deckhand.reconcile import Facts, mirrors_due, reconcile
 from deckhand.records import Record, epoch, iso
@@ -88,8 +89,10 @@ class Engine:
         clock: Callable[[], float] = time.time,
         pid: int | None = None,
         runner: git.Runner = git.run,
+        copies: Polled[None] | None = None,
     ) -> None:
         self._state, self._fleets, self._linear, self._worker = state, fleets, linear, worker
+        self._copies = (copies,) if copies is not None else ()
         self._clock, self._pid = clock, pid if pid is not None else os.getpid()
         self._runner = runner
         self._first, self._legacy = upgrade.start(state, self._iso(clock()), runner)
@@ -375,12 +378,12 @@ class Engine:
         return ""
 
     def close(self) -> None:
-        try:
+        with ExitStack() as closing:
+            closing.callback(self._state.close)
+            closing.callback(self._worker.stop)
+            # Fleets halt first: the first Linear read waits on the first fleet read until that halt frees it.
+            closing.callback(stop_all, self._fleets, self._linear, *self._copies)
             self._state.drop(HEARTBEAT)
-        finally:
-            for running in (self._fleets, self._linear, self._worker):
-                running.stop()
-            self._state.close()
 
     def _iso(self, at: float) -> str:
         return iso(int(at * 1000))
