@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import posixpath
+import re
 from dataclasses import replace
 from pathlib import PurePosixPath
 
@@ -20,6 +21,11 @@ WAKE = "wake"
 EDIT_OPTIONS = ["Done", "Not doing it"]
 QUESTION_LIMIT = 64
 QUESTION_RULE = f"one sentence ending in ?, at most {QUESTION_LIMIT} characters"
+WAIVER = re.compile(r"\bwaiv", re.IGNORECASE)
+OPTIONS_RULE = (
+    f"{MIN_OPTIONS} to {MAX_OPTIONS}, each one deckhand can carry out: checks take no waiver, and a hold"
+    " waits only on a story of this feature in the same repository, whose merge wakes the hand"
+)
 QUESTION_SHAPE = {"question": "TEXT", "options": ["TWO TO FOUR OPTIONS"], "why": "TEXT"}
 EDIT_SHAPE = {"path": "PATH", "change": "TEXT", "why": "TEXT"}
 WAITING = (ANSWER, review.DECISION, review.CAP_DECISION, signoff.KIND, signoff.SECOND, EDIT)
@@ -71,7 +77,20 @@ def parse_question(text: str) -> dict:
         raise Refusal("a question takes no duplicate option")
     if any(RECOMMENDED.search(text) for text in [found["question"], found["why"], *options]):
         raise Refusal("a question names no recommended option; the person chooses without a lean")
+    if any(WAIVER.search(option) for option in options):
+        raise Refusal("a question offers no waiver; deckhand has none a hand can ask for")
     return found
+
+
+# An option to hold on a story nothing will finish leaves the hand waiting on nothing.
+def on_the_board(found: dict, team: str, known: set[str]) -> None:
+    named = re.compile(rf"\b{re.escape(team)}-[1-9][0-9]*\b", re.IGNORECASE)
+    refs = sorted({ref.upper() for option in found["options"] for ref in named.findall(option)} - known)
+    if refs:
+        raise Refusal(
+            f"an option names {', '.join(refs)}, which no story of this feature is;"
+            " offer only what deckhand can carry out"
+        )
 
 
 def question_record(story: str, found: dict) -> Record:

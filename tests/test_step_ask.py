@@ -178,3 +178,36 @@ def test_ask_context_prints_the_question_limit(capsys: pytest.CaptureFixture[str
 
 def test_ask_context_json_names_the_question_limit(capsys: pytest.CaptureFixture[str]):
     assert listing(feature_store(), capsys)["limits"] == {"question": 64}
+
+
+def test_an_option_naming_a_story_off_the_board_is_refused_with_no_write(tmp_path: Path):
+    store = feature_store()
+    held = QUESTION | {"options": ["Hold until ACME-3 lands", "Hold until ACME-9 lands", "Go on"]}
+    with pytest.raises(Refusal) as refusal:
+        Ask(store).apply(["ACME-1", "--file", filed(tmp_path, held), *TEAM])
+    assert str(refusal.value) == (
+        "an option names ACME-3, ACME-9, which no story of this feature is; offer only what deckhand can carry out"
+    )
+    assert puts(store) == []
+
+
+def test_an_option_naming_a_story_of_the_feature_is_recorded(tmp_path: Path):
+    store = feature_store()
+    held = QUESTION | {"options": ["Hold until ACME-2 merges", "Go on"]}
+    Ask(store).apply(["ACME-1", "--file", filed(tmp_path, held), *TEAM])
+    assert [r.kind for r in store.records("s1")] == [asks.QUESTION]
+
+
+def test_ask_context_names_what_an_option_may_offer(capsys: pytest.CaptureFixture[str]):
+    Ask(feature_store()).context(["ACME-1", *TEAM])
+    assert f"options: {asks.OPTIONS_RULE}" in capsys.readouterr().out.splitlines()
+    assert listing(feature_store(), capsys)["options"] == asks.OPTIONS_RULE
+
+
+@pytest.mark.parametrize("option", ["Waive it for this story", "Record the waiver so lint runs alone"])
+def test_an_option_offering_a_waiver_is_refused_with_no_write(tmp_path: Path, option: str):
+    store = feature_store()
+    with pytest.raises(Refusal) as refusal:
+        Ask(store).apply(["ACME-1", "--file", filed(tmp_path, QUESTION | {"options": [option, "Go on"]}), *TEAM])
+    assert str(refusal.value) == "a question offers no waiver; deckhand has none a hand can ask for"
+    assert puts(store) == []
