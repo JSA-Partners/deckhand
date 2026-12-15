@@ -22,7 +22,7 @@ ANSWER_RULE = (
     " deckhand ask apply {ref} --reply --file FILE, a file in your input folder, before you stop."
 )
 ANSWERED = "{key}'s hand answered you:"
-UNANSWERED = "{key}'s hand stopped without answering you:"
+UNANSWERED = "{key}'s hand has not answered you yet:"
 TO_REPLY = "To answer the hand, type your reply as your answer to the dialog."
 
 
@@ -78,10 +78,14 @@ def asked(records: Sequence[Record], story: str) -> Record | None:
     return held
 
 
-# A change request still open, the one a hand may answer.
+# A change request still open, the one a hand may answer; a summary at a newer head moves past it.
 def waiting(records: Sequence[Record], story: str) -> Record | None:
     held = asked(records, story)
-    return held if held is not None and not signoff.lifted(records, held) else None
+    if held is None or signoff.lifted(records, held):
+        return None
+    summary = versions.held(list(records), signoff.SUMMARY, story)
+    head = summary.data.get("head") if summary is not None else None
+    return held if head in (None, signoff.signed_head(held)) else None
 
 
 def answer_of(records: Sequence[Record], story: str, held: Record) -> Record | None:

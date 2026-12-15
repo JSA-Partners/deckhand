@@ -1520,7 +1520,7 @@ def test_a_hand_that_stops_without_answering_is_shown_and_the_person_can_follow_
     in_tuicr(store, shell, repo, state, capsys, "Done")
     handed_back(store)
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
-    shown = chat[chat.index("ACME-1's hand stopped without answering you:") :]
+    shown = chat[chat.index("ACME-1's hand has not answered you yet:") :]
     assert shown[1:3] == ["You: src/a.py:1: Why this name?", "You: src/a.py:1: Rename it."]
     assert in_tuicr(store, shell, repo, state, capsys, "Please answer why.").splitlines()[-1] == HELD
     assert [i["content"] for i in talk.items(held_for_hand(store))] == ["Please answer why."]
@@ -1539,6 +1539,37 @@ def test_the_sign_off_question_carries_the_hands_answers_when_tuicr_had_nothing_
         "You: Why does tax come first?",
         "Hand: Tax changes the total the discount reads.",
     ]
+
+
+def moved_on(store: FakeStore, tmp_path: Path, repo: Path) -> Diffing:
+    shell = Diffing(diff=QUEUE_HUNK)
+    shell.head = "c3"
+    checked(store, "c3")
+    branch_round(store, n=2, head="c3")
+    (tmp_path / "moved.json").write_text(json.dumps(summary(1)))
+    Signoff(store, shell, repo).apply(["s1", "summary", "--summary", str(tmp_path / "moved.json"), *TEAM])
+    built(store, "c3")
+    return shell
+
+
+def test_a_head_moved_with_no_answer_is_told_at_sign_off_and_frees_the_hand(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys, "Why does tax come first?")
+    shell = moved_on(store, tmp_path, repo)
+    assert asked(store, shell, repo, capsys, "sign-off")["chat"][:2] == [
+        "ACME-1's hand has not answered you yet:",
+        "You: Why does tax come first?",
+    ]
+    before = list(store.writes)
+    with pytest.raises(Refusal, match="no comment from the person waits"):
+        replied(tmp_path, store, repo, ["Tax changes the total the discount reads."])
+    assert store.writes == before
+    question = {"question": "Keep both as they are?", "options": ["Keep", "Merge"], "why": "Both work."}
+    (tmp_path / "question.json").write_text(json.dumps(question))
+    Ask(store, Shell(), repo).apply(["ACME-1", "--file", str(tmp_path / "question.json"), *TEAM])
+    assert any(r.kind == asks.QUESTION for r in store.records("s1"))
 
 
 def chat_words(monkeypatch: pytest.MonkeyPatch, words: str = "Use a matrix job") -> None:

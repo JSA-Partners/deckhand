@@ -157,9 +157,10 @@ def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, l
     asked = signoff.signed(records, story["id"])
     if asked is not None and asked.data.get("note") and signoff.lifted(records, asked):
         chat = [UNCHANGED.format(key=key), *str(asked.data["note"]).splitlines()]
-    # An unanswered stop already reads as unchanged here, so only the hand's answers replace it.
-    answered = asked is not None and talk.answer_of(records, story["id"], asked) is not None
-    shown = talk.replied(records, story["id"], key, head) if answered else []
+    # An unanswered stop at the same head already reads as unchanged here.
+    told = asked is not None and talk.answer_of(records, story["id"], asked) is not None
+    told = told or (asked is not None and signoff.signed_head(asked) != head)
+    shown = talk.replied(records, story["id"], key, head) if told else []
     return _story_pin(story, story["id"], version, chat=shown or chat)
 
 

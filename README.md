@@ -240,12 +240,12 @@ Hands run `story`, `spike` and `draft` on their own; you never type those.
 
 When the engine is not running, the captain prints its start command: open a new terminal tab and
 run it. Every line deckhand offers to copy is printed too. The engine puts the tuicr line on your
-clipboard, and the captain says so only once the engine has read it back. Setup writes a `deckhand` launcher in `~/.config/deckhand/` that runs
-the newest installed version, and the command goes through it. The engine reads the fleet every
-five seconds and Linear every minute, and keeps working while you are away. Its tab shows the
-board: every story of the feature, full screen, under needs you, working, stopped, queued, team
-(the stories a teammate owns) and done today. Press `r` to read Linear at once. Press `q` to leave:
-it asks whether to leave the hands running or stop them all.
+clipboard, and the captain says so only once the engine has read it back. Setup writes a `deckhand`
+launcher in `~/.config/deckhand/` that runs the newest installed version, and the command goes
+through it. The engine reads the fleet every five seconds and Linear every minute, and keeps working
+while you are away. Its tab shows the board: every story of the feature, full screen, under needs
+you, working, stopped, queued, team (the stories a teammate owns) and done today. Press `r` to read
+Linear at once. Press `q` to leave: it asks whether to leave the hands running or stop them all.
 
 Each session runs a small watcher, a plugin monitor that prints one line when a row for that
 session appears: an item for the captain, or a message for a hand. Sessions never message each
