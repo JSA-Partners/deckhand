@@ -14,6 +14,18 @@ HEREDOC = re.compile(r"<<(-?)[ \t]*(\\?)(['\"]?)([^\s'\"<>|&;()]+)\3")
 CD_WORD = re.compile(r"(?<![^\s;|&(){}`!\"])(?:cd|pushd)(?![^\s;|&()`\"])")
 
 
+# A deckhand word where bash would run it: first, after a separator, a keyword or a wrapper, or after assignments.
+RUNS = re.compile(
+    r"(?:^|[;|&(`{!\n]|\b(?:then|do|else|elif|time|command|builtin|exec|env|timeout|nice|nohup|xargs)[ \t])"
+    r"[ \t]*(?:(?:-\S*|\d\S*)[ \t]+)*(?:\w+=\S*[ \t]+)*(?:\S*/)?deckhand(?![^\s;|&()`])"
+)
+# Bash runs a substitution inside double quotes too, so it is looked for outside single quotes only.
+SUBSTITUTION = re.compile(r"\$\(|`")
+DUPLICATION = re.compile(r"\d*[<>]&\d*-?")
+# Claude Code exempts a compound command whose every part is a lone deckhand call.
+PARTS = re.compile(r"&&|\|\||;|\n")
+
+
 # A heredoc body is text, not commands, so its lines are dropped before the rest is read.
 def without_heredocs(command: str) -> str:
     kept: list[str] = []
@@ -97,3 +109,16 @@ def traced(commands: str, words: int) -> list[str]:
     except ValueError:
         return []
     return targets if len(targets) == words else []
+
+
+# Only lone deckhand calls match the sandbox's exempt pattern; a redirect, a substitution or another program does not.
+def chains_deckhand(command: str) -> bool:
+    commands = without_heredocs(command)
+    blank, outside = unquoted(commands, double=True), unquoted(commands)
+    substituted = SUBSTITUTION.search(outside) is not None
+    if not RUNS.search(blank) and not (substituted and RUNS.search(outside)):
+        return False
+    plain = DUPLICATION.sub(" ", blank)
+    if substituted or set("<>|&(){}`!") & set(PARTS.sub(" ", plain)):
+        return True
+    return any(part.split(maxsplit=1)[:1] != ["deckhand"] for part in PARTS.split(plain) if part.strip())

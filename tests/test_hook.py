@@ -1286,3 +1286,24 @@ def test_a_clean_stop_keeps_no_error(monkeypatch, tmp_path: Path):
     turn_marked(tmp_path, monkeypatch, "hand", "stop", '{"hook_event_name": "Stop"}')
     with LocalState(tmp_path / "deckhand.db") as rows:
         assert rows.get(f"{blocked.STOP_ERROR}hand-ACME-1") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["deckhand build apply ACME-1 commit --message F && git show --stat HEAD", "git status; deckhand build context X"],
+)
+def test_a_hand_that_chains_a_deckhand_call_is_told_to_run_it_alone(monkeypatch, capsys, worktree, command):
+    assert run(monkeypatch, ["bash"], hand_bash(command, worktree)) == 0
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert (out["permissionDecision"], out["permissionDecisionReason"]) == ("deny", hook.CHAINED)
+
+
+def test_a_hands_lone_deckhand_call_passes(monkeypatch, capsys, worktree):
+    assert run(monkeypatch, ["bash"], hand_bash("deckhand build context ACME-1 2>&1", worktree)) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_a_hands_chain_of_lone_deckhand_calls_passes(monkeypatch, capsys, worktree):
+    command = "deckhand build context ACME-1 && deckhand implplan context ACME-1"
+    assert run(monkeypatch, ["bash"], hand_bash(command, worktree)) == 0
+    assert capsys.readouterr().out == ""

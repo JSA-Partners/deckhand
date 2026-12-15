@@ -203,8 +203,9 @@ install reaches them when the next fix or feature does.
   JSON tail a section keeps in a `deckhand` fenced block
 - Never parse prose to decide; read typed records, and print prose only for people
 - Every skill calls the bare `deckhand`, its injection line included, which the plugin puts on
-  the path, so each call matches the sandbox's exempt `deckhand *` pattern; a chained, piped or
-  prefixed call runs sandboxed and fails, and hooks keep the full plugin path
+  the path, so each call matches the sandbox's exempt `deckhand *` pattern; a piped, redirected or
+  prefixed call, or one chained with another program, runs sandboxed and fails, so a hand's Bash
+  hook denies one, and hooks keep the full plugin path
 - Never print a credential or the text of an unexpected exception; a `Refusal` rule carries no
   secret
 - Do not hardcode organization, team, or repository values in code or tests; only the plugin

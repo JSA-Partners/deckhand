@@ -48,6 +48,11 @@ AWAY = (
     " and a command that must run in a folder of the worktree as sh -c 'cd folder && command';"
     " quote the word 'cd' where it is only text"
 )
+CHAINED = (
+    "run each deckhand command as its own Bash call: a deckhand call redirected, piped, prefixed, holding"
+    " a $( or backtick, or chained with anything but another deckhand call is not exempt from the sandbox,"
+    " where deckhand cannot run"
+)
 FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {}"
 ANSWERS_SET = "a deckhand dialog is asked with no answers filled in; pass decide context's JSON unchanged"
 CHANGED = "{} differs from the pending question; pass decide context's JSON unchanged"
@@ -171,6 +176,9 @@ def _check_captain_bash(hook_input: dict) -> None:
 # A hand whose cd strays stalls on a prompt nobody watches, so it is told to name paths from its root instead.
 def _check_hand_bash(hook_input: dict) -> None:
     worktree, command = os.environ.get("DECKHAND_WORKTREE"), (hook_input.get("tool_input") or {}).get("command")
+    if isinstance(command, str) and commandline.chains_deckhand(command):
+        _pre_tool_denial(CHAINED)
+        return
     if not worktree or not isinstance(command, str):
         return
     cwd = Path(str(hook_input.get("cwd") or worktree))
