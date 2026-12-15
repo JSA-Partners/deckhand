@@ -207,7 +207,8 @@ class Acts:
             if story is not None:
                 merged.retire(self._app(), story)
         elif isinstance(action, Close):
-            close.write(self._app(), action.team, action.feature, self._now())
+            notes = close.write(self._app(), action.team, action.feature, self._now())
+            return Said("; ".join(notes)) if notes else None
         elif isinstance(action, Seed):
             seeding.run(self._records, action, self._runner)
         elif isinstance(action, CheckFloor):

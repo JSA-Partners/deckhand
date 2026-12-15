@@ -15,7 +15,7 @@ from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from tests.conftest import CountingStore
 from tests.test_clock import started
-from tests.test_feature_approval import TEAM, approve_everything, setup
+from tests.test_feature_approval import P1, TEAM, approve_everything, setup
 from tests.test_implplan import manifest
 from tests.test_step_after import CHORES, statuses
 from tests.test_step_build import state
@@ -36,6 +36,7 @@ def released(items: list[str] = CHORES, store: FakeStore | None = None) -> FakeS
     store.assign("s1", me)
     for story in ("s1", "s2"):
         store.set_issue_state(story, "Done")
+    store.set_project_status(P1, "completed")
     return store
 
 

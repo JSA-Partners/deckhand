@@ -46,6 +46,7 @@ from deckhand.actions import (
     Launch,
     Leave,
     Post,
+    ProjectStatus,
     PutDocument,
     Remove,
     Resume,
@@ -1092,6 +1093,40 @@ def test_a_mirror_result_pokes_no_fleet_read_and_a_failing_one_backs_off(clone: 
     tries = [a for a in rig.worker.submitted if a.name == "mirror:s1"]
     assert 2 <= len(tries) <= 4
     assert notes[-1].endswith("network: Linear is unreachable")
+
+
+def owned_backlog(clone: Path) -> Rig:
+    configure(clone, 1)
+    store = building()
+    store.set_project_lead(P1, store.viewer()["id"])
+    store.set_project_status(P1, "backlog")
+    return Rig(store)
+
+
+def test_the_owners_engine_moves_the_project_status_once_and_keeps_its_digest(clone: Path):
+    rig = owned_backlog(clone)
+    rig.ready()
+    [status] = [a for a in rig.worker.submitted if isinstance(a, ProjectStatus)]
+    assert (status.project, status.kind) == (P1, "planned")
+    rig.store.set_project_status(P1, "planned")
+    landed(rig, status)
+    rig.link()
+    rig.wait(60)
+    assert [a for a in rig.worker.submitted if isinstance(a, ProjectStatus)] == [status]
+
+
+def test_a_refused_project_status_backs_off_and_its_line_clears_once_linear_shows_it(clone: Path):
+    rig = owned_backlog(clone)
+    rig.ready()
+    line = f"mirror:{P1}: the workspace has no planned project status"
+    notes = fail_every_submitted(rig, 300, line, f"mirror:{P1}")
+    tries = [a for a in rig.worker.submitted if isinstance(a, ProjectStatus)]
+    assert 2 <= len(tries) <= 4
+    assert notes[-1] == line
+    rig.store.set_project_status(P1, "planned")
+    rig.link()
+    rig.wait(10)
+    assert rig.engine.note() == ""
 
 
 def landed(rig: Rig, action: Attach) -> None:

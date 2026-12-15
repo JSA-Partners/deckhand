@@ -225,7 +225,7 @@ def open_features(
     held = [p for p in started_features(store, team, named) if not p["finished"]]
     if limit is None or len(held) <= limit:
         return [f for f in (load(store, p) for p in held) if _open(f)], []
-    held = sorted(held, key=lambda p: (p["lead"] != me, p["id"]))
+    held = sorted(held, key=lambda p: (p["lead"] != me, by_priority(p), p["id"]))
     found: list[Feature] = []
     for n, project in enumerate(held):
         if len(found) >= limit:

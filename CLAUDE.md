@@ -73,7 +73,7 @@
   and chat block, `chat.py` the person's own chat words read from the captain's transcript,
   `later.py` an item answered Later or Back, or whose dialog was dismissed, held until the
   person's next message, `hand_pins.py` the decisions a hand raises (its box, a prompt, a stalled spike), `timing.py` the
-  queue time recorded for each answer
+  queue time recorded for each answer, `effects.py` what an answer writes and the notes it leaves
 - `improve` reads recent transcripts in `transcripts.py`, their signals in `evidence.py`, deckhand's own
   state and the wait on the queue in `pulse.py`, and keeps the findings in `candidates.py`
 - `frame.py` lays the board out to a width and `tui.py` draws it full screen, row by row in plain

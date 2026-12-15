@@ -9,14 +9,13 @@ from pathlib import Path
 
 from deckhand import (
     answers,
-    chores,
-    claims,
     clock,
     close,
     crew,
     deadline,
     decisions,
     dialogs,
+    effects,
     features,
     fleet,
     gaps,
@@ -90,41 +89,8 @@ def _parse(args: list[str]) -> dict:
 
 PROJECT_KINDS, CLOSE_KINDS = timing.PROJECT_KINDS, timing.CLOSE_KINDS
 PINNED = {clock.BUDGET: clock.budget_pin, projects.PRIORITY: projects.priority_pin}
-MADE = {clock.BUDGET: clock.made, projects.PRIORITY: projects.made}
 UNTIMED = "the answer time is not recorded, since Linear could not be reached; the hand is still nudged"
 UNMARKED = "the drafted sections still read as not approved; the owner's engine marks them on its next read"
-
-
-def _made(store: Store, pending: decisions.Pending, team: str, by: str, now: datetime, answer: str) -> dict:
-    if pending.kind == signoff.KIND:
-        return claims.stamp(store.records(pending.stories[0]))
-    # A feature a cut retired keeps its project, so the same answer can finish what a failure left.
-    if pending.kind == deadline.KIND:
-        project = store.project(pending.subject)
-        if project is None:
-            raise Refusal(f"no feature {pending.subject} is left to cut")
-        return deadline.made(store, team, features.load(store, project), answer, by, pending.nonce, now)
-    if pending.kind in MADE:
-        return MADE[pending.kind](store, team, pending.subject, answer)
-    if pending.kind == timebox.KIND:
-        timebox.unanswered(store, spikes.feature_of(store, team, by, pending.subject), pending.subject)
-        with LocalState(default_path()) as rows:
-            timebox.made(rows, pending.subject, answer)
-        return {}
-    if pending.kind == close.OFFER:
-        held = store.records(settings.issue_id(team))
-        return {"project": close.make_check(store, team, pending.subject, held)} if answer == close.MAKE else {}
-    if pending.kind != chores.AFTER:
-        return {}
-    story = store.issue(pending.stories[0])
-    records, n = store.records(story["id"]), int(pending.subject.rpartition(":")[2])
-    if answer != chores.MAKE_STORY:
-        chores.unmake_story(store, team, story, n)
-        return {}
-    text = chores.after_items(records, story["id"])[n - 1]
-    _, left = chores.after_status(records, story["id"], n, text)
-    why = str(left.data.get("why", "")) if left is not None else ""
-    return {"project": chores.make_story(store, team, story, n, text, why)}
 
 
 @register("decide")
@@ -288,8 +254,11 @@ class Decide(StoryStep):
         store = self._store_for_run()
         by, name = self._viewer()
         change = self._change(store, pending, state, by, team_key(parsed)) if pending.kind == signoff.IN_TUICR else None
-        made = partial(_made, store, pending, team_key(parsed), by, self._now())
+        notes: list[str] = []
+        made = partial(effects.made, store, pending, team_key(parsed), by, self._now(), notes)
         recorded = decisions.decide(store, pending, state, by, name, made=made)
+        for note in notes:
+            print(f"note: {note}")
         timing.record(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))
         if recorded:
             decisions.pending_path(nonce, state).unlink(missing_ok=True)

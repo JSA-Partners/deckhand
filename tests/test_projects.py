@@ -5,13 +5,12 @@ from datetime import UTC, datetime
 
 import pytest
 
-from deckhand import asks, claims, features, projects, queue, settings
+from deckhand import asks, claims, cuts, features, projects, queue, settings
 from deckhand.store.fake import FakeStore
 from tests.test_feature_approval import P1, load, setup
 from tests.test_step_hand import building
 
 NOW = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
-pytestmark = pytest.mark.statuses
 
 
 @pytest.mark.parametrize(
@@ -80,6 +79,16 @@ def test_a_draft_claim_alone_leaves_the_feature_planned():
     store = building()
     claims.claim(store, store.issue("s1"), "viewer-2", "Bea", "acme-1-orders", queue.DRAFT_HAND, 1)
     assert projects.wanted(load(store)) == projects.PLANNED
+
+
+def test_a_reshaped_feature_in_planning_ignores_the_claims_its_stories_carried_over():
+    store = building()
+    claims.claim(store, store.issue("s1"), "viewer-1", "Ada", "acme-1-orders", queue.STORY_HAND, 1)
+    into, _ = cuts.reshape(store, "ACME", features.of_project(store, "ACME", P1), "viewer-1", "n1")
+    store.set_project_dates(into, "2026-11-20", "2026-11-27")
+    feature = features.load(store, store.project(into))
+    assert features.phase(feature) is features.Phase.PLANNING
+    assert projects.wanted(feature) is None
 
 
 def test_a_released_feature_with_a_merge_wants_completed():

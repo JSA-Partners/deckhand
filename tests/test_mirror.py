@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-import pytest
-
 from deckhand import chores, features, implplan, mirror, ops, planning, signoff, spikes, versions
 from deckhand.actions import Attach, PutDocument
 from deckhand.records import Record
@@ -242,9 +240,9 @@ def _status(store: FakeStore, mirrored: dict[str, str] | None = None, me: str = 
     return mirror.statuses([load(store), load(store)], mirrored or {}, me)
 
 
-@pytest.mark.statuses
 def test_the_owner_wants_an_approved_feature_planned_once():
     store = led_by(building(), ME)
+    store.set_project_status(P1, "backlog")
     [found] = _status(store)
     assert (found.name, found.key, found.digest, found.project, found.kind) == (
         f"mirror:{P1}",
@@ -257,14 +255,12 @@ def test_the_owner_wants_an_approved_feature_planned_once():
     assert _status(store, me="viewer-3") == []
 
 
-@pytest.mark.statuses
 def test_a_status_set_at_or_past_the_wanted_one_wants_nothing():
     store = led_by(building(), ME)
     store.set_project_status(P1, "started")
     assert _status(store) == []
 
 
-@pytest.mark.statuses
 def test_a_status_written_once_is_not_written_again_after_the_person_moves_it_back():
     store = led_by(building(), ME)
     store.set_project_status(P1, "backlog")

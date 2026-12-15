@@ -7,6 +7,7 @@ import pytest
 from deckhand import asks, claims, clock, cuts, features, fleet, settings, startable, strays
 from deckhand.actions import ClosePull, Stop
 from deckhand.features import FEATURE_LABEL, Phase
+from deckhand.linear.client import LinearError
 from deckhand.ops import create_id
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -276,13 +277,30 @@ def test_a_retirement_never_cancels_a_project_the_person_completed():
     assert store.project(P1)["status"] == "completed"
 
 
-def test_a_status_linear_refuses_never_holds_the_retirement():
-    store = building()
-
+def _refusing(store: FakeStore) -> None:
     def refused(project: str, kind: str) -> None:
         raise Refusal("the workspace has no canceled project status")
 
     store.set_project_status = refused
-    with pytest.raises(Refusal):
-        cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1")
+
+
+def test_a_status_linear_refuses_is_noted_and_never_holds_the_retirement():
+    store = building()
+    _refusing(store)
+    notes: list[str] = []
+    cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1", notes)
     assert features.team_features(store, "ACME") == []
+    assert notes == ["the project status of Alpha still reads started; set it to canceled in Linear"]
+
+
+def test_linear_down_on_the_status_is_noted_too_since_a_retired_feature_is_never_read_again():
+    store = building()
+
+    def down(project: str, kind: str) -> None:
+        raise LinearError("network", "Linear is unreachable")
+
+    store.set_project_status = down
+    notes: list[str] = []
+    cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1", notes)
+    assert features.team_features(store, "ACME") == []
+    assert len(notes) == 1

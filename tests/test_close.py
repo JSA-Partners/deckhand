@@ -5,6 +5,8 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from deckhand import close, cuts, features, learning, merged, reading, review, settings
 from deckhand.config import LocalConfig
 from deckhand.fleet import Fleet
@@ -13,6 +15,7 @@ from deckhand.ops import create_id
 from deckhand.queue import Item
 from deckhand.records import HAND, Record
 from deckhand.retry import RETRY_AFTER
+from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
 from deckhand.store.linear import LinearStore
 from tests.fake_graphql import Rewriting
@@ -322,3 +325,39 @@ def test_the_close_goes_quiet_once_the_refusals_end(tmp_path: Path):
     assert sent(client, *DOCUMENT_WRITES) == ["DocumentCreate"]
     assert [n for n in client.names[landed:] if n in (*DOCUMENT_WRITES, "AttachmentCreate")] == []
     assert [r.subject for r in store.records(SETTINGS) if r.kind == close.CLOSED] == [P1]
+
+
+def test_the_close_completes_the_project_before_it_records_the_close():
+    store = closed_feature()
+    store.set_project_status(P1, "started")
+    store.writes.clear()
+    assert close.write(store, "ACME", alpha(store), NOW) == []
+    names = [w[0] if w[0] != "put_record" else w[2] for w in store.writes]
+    assert names.index("set_project_status") < names.index(close.CLOSED)
+    assert store.project(P1)["status"] == "completed"
+
+
+def test_a_completed_status_linear_refuses_is_said_and_the_close_goes_on():
+    store = closed_feature()
+    store.set_project_status(P1, "started")
+
+    def refused(project: str, kind: str) -> None:
+        raise Refusal("the workspace has no completed project status")
+
+    store.set_project_status = refused
+    notes = close.write(store, "ACME", alpha(store), NOW)
+    assert notes == ["the project status of Alpha still reads started; set it to completed in Linear"]
+    assert close.closed(team_records(store), P1)
+
+
+def test_linear_down_on_the_completed_status_holds_the_close_for_its_retry():
+    store = closed_feature()
+    store.set_project_status(P1, "started")
+
+    def down(project: str, kind: str) -> None:
+        raise LinearError("network", "Linear is unreachable")
+
+    store.set_project_status = down
+    with pytest.raises(LinearError):
+        close.write(store, "ACME", alpha(store), NOW)
+    assert not close.closed(team_records(store), P1)

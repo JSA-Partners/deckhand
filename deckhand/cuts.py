@@ -6,7 +6,9 @@ from pathlib import Path
 from deckhand import asks, claims, clock, features, fleet, ops, projects, settings
 from deckhand.actions import ClosePull, Stop
 from deckhand.features import Feature
+from deckhand.linear.client import LinearError
 from deckhand.records import Record, epoch
+from deckhand.step import Refusal
 from deckhand.store import Store
 
 KIND = "story-cut"
@@ -88,7 +90,7 @@ def note(store: Store, team: str, feature: Feature, story: dict, cause: str, by:
 
 
 # A feature left with no Done story has nothing to release, so it leaves every read and its documents stay.
-def retire(store: Store, team: str, feature: Feature) -> None:
+def retire(store: Store, team: str, feature: Feature, notes: list[str] | None = None) -> None:
     project = store.project(feature.project["id"])
     if project is None or any(features.done(s) for s in features.viewed(store, project["id"])):
         return
@@ -96,16 +98,27 @@ def retire(store: Store, team: str, feature: Feature) -> None:
     if features.FEATURE_LABEL in project["labels"]:
         labels = sorted(set(project["labels"]) - {features.FEATURE_LABEL})
         store.set_project_labels(project["id"], labels)
-    # Last, so a status Linear refuses never holds the retirement itself.
-    projects.advance(store, project["id"], projects.CANCELED)
+    # The feature leaves every read once unlabeled, so a refused Canceled is said once and never retried.
+    note = projects.best_effort(store, project, projects.CANCELED, (Refusal, LinearError))
+    if note is not None and notes is not None:
+        notes.append(note)
 
 
-def cut(store: Store, team: str, feature: Feature, cause: str, by: str, nonce: str, **why: str) -> list[dict]:
+def cut(
+    store: Store,
+    team: str,
+    feature: Feature,
+    cause: str,
+    by: str,
+    nonce: str,
+    notes: list[str] | None = None,
+    **why: str,
+) -> list[dict]:
     held = open_stories(feature)
     for story in held:
         note(store, team, feature, story, cause, by, nonce, **why)
         drop(store, story)
-    retire(store, team, feature)
+    retire(store, team, feature, notes)
     return held
 
 
@@ -113,7 +126,9 @@ def reshaped_name(name: str) -> str:
     return f"{name} (reshaped)"
 
 
-def reshape(store: Store, team: str, feature: Feature, by: str, nonce: str) -> tuple[str, list[dict]]:
+def reshape(
+    store: Store, team: str, feature: Feature, by: str, nonce: str, notes: list[str] | None = None
+) -> tuple[str, list[dict]]:
     held = open_stories(feature)
     if not held:
         return "", []
@@ -127,7 +142,7 @@ def reshape(store: Store, team: str, feature: Feature, by: str, nonce: str) -> t
         note(store, team, feature, story, "reshaped", by, nonce, into=into)
         ops.ensure_record(store, story["id"], Record(RESHAPED, into, nonce, AUTHOR, {"from": project, "by": by}))
         store.set_issue_project(story["id"], into)
-    retire(store, team, feature)
+    retire(store, team, feature, notes)
     return into, held
 
 

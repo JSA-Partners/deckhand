@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from deckhand import chores, clock, crew, cuts, features, ops, review, settings, signoff
+from deckhand import chores, clock, crew, cuts, features, ops, projects, review, settings, signoff
 from deckhand.features import Feature, Phase
 from deckhand.records import Record, epoch
 from deckhand.step import Refusal
@@ -192,14 +192,15 @@ def report(store: Store, team: str, feature: Feature, team_records: Iterable[Rec
 
 
 # A stale read can send the close again, so a feature already closed is left as it is.
-def write(store: Store, team: str, feature: Feature, now: datetime) -> None:
+def write(store: Store, team: str, feature: Feature, now: datetime) -> list[str]:
+    notes: list[str] = []
     if not any(features.done(s) for s in feature.live):
-        cuts.retire(store, team, feature)
-        return
+        cuts.retire(store, team, feature, notes)
+        return notes
     home, project = settings.issue_id(team), feature.project["id"]
     held = store.records(home)
     if closed(held, project):
-        return
+        return notes
     found = tally(store, team, feature, held, now)
     body = _report(store, team, feature, cuts.of(held, project), found, now)
     id = ops.ensure_document(store, project, PURPOSE, project, TITLE, body, project=True)
@@ -220,7 +221,10 @@ def write(store: Store, team: str, feature: Feature, now: datetime) -> None:
         "owner": features.owner(feature)[0] or "",
         "owner_name": features.owner_name(feature) or "",
     }
+    # The feature leaves the engine's read once closed, so Completed lands first; Linear down retries the close.
+    note = projects.best_effort(store, feature.project, projects.COMPLETED, (Refusal,))
     ops.ensure_record(store, home, Record(CLOSED, project, at, chores.ENGINE, data))
+    return [note] if note is not None else []
 
 
 def closed(team_records: Iterable[Record], project: str) -> bool:

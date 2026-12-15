@@ -26,7 +26,7 @@ needs you, one item at a time.
 
 A feature is one Linear project and one release, planned for a week and never more than two. A story
 is one Linear issue inside it, built by a hand: a background Claude Code session in the story's
-worktree. Linear moves each story from its pull request, and deckhand writes no status.
+worktree. Linear moves each story from its pull request; deckhand moves only the feature's project status.
 
 ```mermaid
 flowchart TB

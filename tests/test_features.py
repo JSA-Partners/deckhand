@@ -143,6 +143,20 @@ def test_open_features_past_the_limit_are_named_not_loaded(counting_store: Calla
     assert (sorted(f.project["name"] for f in found), left) == (["Alpha", "Beta", "Gamma"], [])
 
 
+def test_open_features_past_the_limit_load_higher_priority_first_after_my_own():
+    store = FakeStore()
+    alpha, beta, gamma = (opened_feature(store, name) for name in ("Alpha", "Beta", "Gamma"))
+    store.set_project_lead(gamma, "viewer-1")
+    for id in (alpha, beta, gamma):
+        store.create_issue(f"s-{id}", "ACME", "Story", "", id, [])
+    low, urgent = sorted((alpha, beta))
+    store.set_project_priority(urgent, 1)
+    found, left = features.open_features(store, "ACME", "viewer-1", 2)
+    names = {alpha: "Alpha", beta: "Beta"}
+    assert [f.project["name"] for f in found] == ["Gamma", names[urgent]]
+    assert left == [names[low]]
+
+
 def test_current_never_refuses_on_more_than_one_open_feature():
     store = FakeStore()
     opened_feature(store, "Alpha")

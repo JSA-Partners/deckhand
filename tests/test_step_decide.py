@@ -1068,6 +1068,21 @@ def test_cut_drops_every_open_story(state: Path, capsys):
     assert learning.queue_times(store, "ACME", features.of_project(store, "ACME", P1)) == [timed]
 
 
+def test_a_cut_whose_canceled_status_linear_refuses_is_recorded_with_a_note(state: Path, capsys):
+    store = alpha()
+    nonce = cut_asked(store, capsys, state, deadline.CUT)
+
+    def refused(project: str, kind: str) -> None:
+        raise Refusal("the workspace has no canceled project status")
+
+    store.set_project_status = refused
+    Decide(store, now=lambda: OVER).apply([nonce, *TEAM])
+    out = capsys.readouterr().out
+    assert "note: the project status of Alpha still reads started; set it to canceled in Linear" in out
+    assert f"done: recorded cut for {P1}" in out
+    assert [r.kind for r in store.records(settings.issue_id("ACME")) if r.kind == deadline.KIND] == [deadline.KIND]
+
+
 def test_a_cut_before_the_deadline_is_a_withdrawal(state: Path, capsys):
     store = alpha()
     store.set_issue_state("s1", "Done")

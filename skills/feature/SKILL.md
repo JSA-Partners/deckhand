@@ -16,13 +16,12 @@ features open? Add `--project ID` to plan, stories, hand and feature-review. Rea
 Read, Grep and Glob in the planning worktree; on resuming, `deckhand feature apply fetch`.
 A story marked `algorithm` needs the `lean` decision; a tier 3 story needs a model, as
 `deckhand model context REF` says.
-Draft every section from the code without an interview; "your best guess" is final on that
-point. Save what is settled to the Frame after each answer. Use impeccable:impeccable for a story
-a person sees.
+Draft every section from the code, no interview; "your best guess" is final. Save what is
+settled to the Frame after each answer. Use impeccable:impeccable for a story a person sees.
 For every decision, run `deckhand decide context KIND SUBJECT`, say its `chat:` lines, pass its
 JSON unchanged to the dialog, then `deckhand decide apply NONCE` once answered. At the Frame, ask
-`deckhand decide context budget PROJECT` (approval waits for it) and
-`deckhand decide context priority PROJECT`.
+`deckhand decide context budget PROJECT` (approval waits for it), and, while context reads No
+priority, `deckhand decide context priority PROJECT`.
 
 `deckhand plan context` lists the sections; save each with
 `deckhand plan apply SECTION --file PATH --drafted`. Structured sections take the JSON
@@ -31,7 +30,7 @@ JSON unchanged to the dialog, then `deckhand decide apply NONCE` once answered. 
 At Facts, spike each fact that needs a command run, its question in a file:
 `deckhand hand apply spike --repository LABEL --name NAME --file QUESTION.md`; its fact names
 the printed KEY. Draft the rest and end the turn. Fill each fact's verified_by from its unread
-spike, `deckhand plan context spike KEY`; keep the fact even if moot.
+spike, `deckhand plan context spike KEY`; keep a moot fact.
 
 Map the stories from `deckhand stories context`. Save the map with
 `deckhand stories apply --file MAP.json`, which names each REF; ask each item with
