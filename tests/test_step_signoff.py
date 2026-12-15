@@ -1774,3 +1774,24 @@ def test_what_to_check_names_a_crossing_that_checks_left_without_a_contract_test
     capsys.readouterr()
     Signoff(store, Shell(), repo).context(["s1", *TEAM, "--screen", "4"])
     assert line in capsys.readouterr().out.splitlines()
+
+
+class Unreadable(Showing):
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:5] == [*QUOTED, "diff", "--name-only"]:
+            return subprocess.CompletedProcess(argv, 128, "", "fatal: bad revision\n")
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_what_to_check_names_an_untested_crossing_when_the_changed_files_cannot_be_read(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    line = "no contract test between gadgets and widgets; widgets declares no [contract] table"
+    store.put_record(
+        "s1", Record("checks", "s1", "c2", "agent:checks", {"head": "c2", "passed": True, "untested": [line]})
+    )
+    capsys.readouterr()
+    Signoff(store, Unreadable(), repo).context(["s1", *TEAM, "--screen", "4"])
+    shown = capsys.readouterr().out.splitlines()
+    assert "the changed files cannot be read at c2" in shown and line in shown
