@@ -13,7 +13,6 @@ from deckhand import (
     board,
     brief,
     chat,
-    clipboard,
     config,
     fleet,
     frame,
@@ -24,9 +23,11 @@ from deckhand import (
     signoff,
     standing,
     status,
+    terminal,
     watch,
 )
 from deckhand.step import Refusal, register
+from deckhand.steps import engine
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState, alive
 
@@ -43,10 +44,37 @@ OUTDATED = f"the captain's settings are out of date; {brief.SETUP}, then restart
 RELAUNCH = "this session is not the captain: quit it and start the captain with its launch line"
 
 
+TITLE = "deckhand captain"
+
+
+def launch_argv() -> list[str]:
+    settings = str(config.config_dir() / launch.CAPTAIN_SETTINGS)
+    return [
+        "claude",
+        "--settings",
+        settings,
+        "--name",
+        fleet.qualified(fleet.CAPTAIN, config.local().operator),
+        "/deckhand:captain",
+    ]
+
+
 def launch_line() -> str:
-    settings = shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS))
-    name = fleet.qualified(fleet.CAPTAIN, config.local().operator)
-    return f'claude --settings {settings} --name {name} "/deckhand:captain"'
+    return shlex.join(launch_argv())
+
+
+def heard(now: float) -> bool:
+    try:
+        with LocalState(default_path()) as rows:
+            return alive(watch.heard(rows), now)
+    except Refusal:
+        return False
+
+
+# A rerun of setup opens no second engine and no second captain.
+def starts(now: float) -> list[tuple[list[str], str]]:
+    found = [] if engine.running(now) else [(engine.start(), engine.TITLE)]
+    return found + ([] if heard(now) else [(launch_argv(), TITLE)])
 
 
 def say_again(found: answers.Answer | None, rule: str = signoff.AGAIN) -> None:
@@ -97,7 +125,13 @@ class Captain:
             self._board(not parsed["no-color"] and brief.colored(os.environ))
             return
         if not parsed["json"] and not chat.captain():
-            print(f"{RELAUNCH}; {clipboard.copy_once(launch_line(), 'relaunch', self._runner)}")
+            running = heard(self._clock())
+            said = (
+                f"copy this: {launch_line()}"
+                if running
+                else terminal.open_once(launch_argv(), None, TITLE, "relaunch", self._runner)
+            )
+            print(f"{RELAUNCH}; {said}")
             return
         now = self._clock()
         if chat.captain():

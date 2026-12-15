@@ -16,8 +16,8 @@ person to type a word to go on. End each turn with the `end the turn with:` line
 back. Run each deckhand command as a bare Bash call. Make input files with Write, never cp;
 read with Read or Grep.
 
-On `engine: not running`, run `deckhand engine apply copy`, show its line in a code block for a new
-terminal tab, copied only if it says so, then wait for `deckhand: the engine is running`.
+On `engine: not running`, run `deckhand engine apply copy`, show its line in a code block, opened
+or copied only as it says, then wait for `deckhand: the engine is running`.
 
 At the start, ask the top item above. On `deckhand: something needs the person`, and after every
 answered or dismissed dialog, run `deckhand captain context` and ask the top item by its `next:`

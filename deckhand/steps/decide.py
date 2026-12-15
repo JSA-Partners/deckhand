@@ -34,6 +34,7 @@ from deckhand import (
     spikes,
     stalls,
     talk,
+    terminal,
     timebox,
     timing,
     wakes,
@@ -119,7 +120,7 @@ class Decide(StoryStep):
         if kind in (*PROJECT_KINDS, *CLOSE_KINDS):
             _no_flags(kind, parsed)
         if kind == queue.PROMPT:
-            self._ask(kind, hand_pins.prompt_pin(subject, USAGE, self._story_gap), parsed["json"])
+            self._ask(kind, hand_pins.prompt_pin(subject, USAGE, self._story_gap, self._attach), parsed["json"])
             return
         store = self._store_for_run()
         if kind == stalls.STALLED and not _a_ref(subject):
@@ -184,6 +185,13 @@ class Decide(StoryStep):
             print(line)
         print(f"nonce: {question.nonce}")
         print(json.dumps(tool_input, indent=2))
+
+    # The person answers a hand's prompt in its session, so that session opens once; the line is never copied.
+    def _attach(self, short: str) -> str:
+        said = terminal.open_once(
+            ["claude", "attach", short], None, f"claude {short}", "attach", self._runner, copy=False
+        )
+        return said.removeprefix("copy this: ")
 
     # A story hand's last permission gap lives in Linear, so an unreachable store leaves only the attach line.
     def _story_gap(self, ref: str) -> Record | None:

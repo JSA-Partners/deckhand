@@ -56,7 +56,7 @@ class Shell:
         self.calls: list[tuple[list[str], Path | None]] = []
         self.pasteboard = ""
 
-    def __call__(self, argv, cwd=None, stdin=None):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
         self.calls.append((argv, cwd))
         shown = origin.answer(argv, cwd)
         if shown is not None:
@@ -121,7 +121,7 @@ class World:
         self.ignores_stop = False
         self.reads_before_failing: int | None = None
 
-    def __call__(self, argv, cwd=None, stdin=None):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
         self.calls.append(argv)
         shown = origin.answer(argv, cwd)
         if shown is not None:

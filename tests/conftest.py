@@ -38,6 +38,9 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         if name.startswith("DECKHAND_"):
             monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    # A test run inside a terminal deckhand can open would otherwise open a tab through a fake runner's success.
+    for name in ("TMUX", "TMUX_PANE", "KITTY_LISTEN_ON", "KITTY_WINDOW_ID", "WEZTERM_PANE", "TERM_PROGRAM"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

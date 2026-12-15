@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -49,6 +50,7 @@ from deckhand.store import open as store_open
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
+from tests.shell import Shell
 from tests.test_chores import released as chores_released
 from tests.test_clock import budgeted
 from tests.test_clock import started as clocked
@@ -607,6 +609,20 @@ def ask_prompt(capsys: pytest.CaptureFixture[str]) -> dict:
     capsys.readouterr()
     Decide(FakeStore()).context(["prompt", "1c8696c0", "--json"])
     return json.loads(capsys.readouterr().out)
+
+
+def test_a_hands_prompt_opens_its_session_once_and_never_copies_it(
+    state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    prompting_spike()
+    monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    shell = Shell()
+    for said in ("opened in a new tab: claude attach 1c8696c0", "claude attach 1c8696c0"):
+        capsys.readouterr()
+        Decide(FakeStore(), runner=shell).context(["prompt", "1c8696c0", "--json"])
+        assert json.loads(capsys.readouterr().out)["chat"][-1] == said
+    assert [argv[-3:] for argv, _ in shell.calls] == [["/usr/bin/claude", "attach", "1c8696c0"]]
 
 
 def test_done_on_a_hands_prompt_is_recorded_for_the_engine_with_no_open_feature(state: Path, capsys):
@@ -1234,7 +1250,6 @@ def test_a_failed_mark_keeps_the_approval_drops_the_hold_and_the_owners_engine_m
     from deckhand.linear.client import LinearError
     from deckhand.steps.decide import UNMARKED
     from deckhand.store.local import LocalRecords
-    from tests.shell import Shell
 
     def down(*args: object, **kwargs: object) -> None:
         raise LinearError("INTERNAL_ERROR", "the document write failed")

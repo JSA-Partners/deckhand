@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from deckhand import answers, brief, clipboard, config, engine, fleet, git, hosts, linker, process, status
+from deckhand import answers, brief, config, engine, fleet, git, hosts, linker, process, status, terminal
 from deckhand.poller import Poller
 from deckhand.step import Refusal, register, team_key
 from deckhand.store.local import default_path
@@ -19,18 +19,23 @@ from deckhand.worker import Worker, opened_acts, problem
 USAGE = "engine takes [--team-key KEY]; context [--json], apply run, or apply copy"
 ACTIONS = ("run", "copy")
 PLACES = ("DECKHAND_CONFIG_DIR", "DECKHAND_STATE_DIR")
+TITLE = "deckhand engine"
 
 
-def invocation(*words: str) -> str:
+def invocation(*words: str) -> list[str]:
     launcher = config.config_dir() / hosts.LAUNCHER
     program = launcher if os.access(launcher, os.X_OK) else Path(sys.argv[0]).resolve()
     places = [f"{name}={os.environ[name]}" for name in PLACES if os.environ.get(name)]
     prefix = ["env", *places] if places else []
-    return shlex.join([*prefix, str(program), *words])
+    return [*prefix, str(program), *words]
+
+
+def start() -> list[str]:
+    return invocation("engine", "apply", "run")
 
 
 def command() -> str:
-    return invocation("engine", "apply", "run")
+    return shlex.join(start())
 
 
 def _parse(args: list[str]) -> dict:
@@ -46,7 +51,7 @@ def _parse(args: list[str]) -> dict:
     return found
 
 
-def _running(now: float) -> int | None:
+def running(now: float) -> int | None:
     try:
         with LocalState(default_path()) as rows:
             beat = rows.heartbeat()
@@ -84,7 +89,7 @@ def _aside(path: Path) -> Iterator[None]:
         os.close(saved)
 
 
-# A copy the engine cannot make leaves the line printed in the captain, so its failure is only skipped.
+# A tab the engine cannot open or copy leaves the line printed in the captain, so its failure is only skipped.
 def _unserved(error: Exception) -> None:
     return None
 
@@ -96,7 +101,7 @@ class Engine:
         self._clock = clock
 
     def context(self, args: list[str]) -> None:
-        pid = _running(self._clock())
+        pid = running(self._clock())
         if "--json" in args:
             print(json.dumps({"running": pid is not None, "pid": pid, "start": command()}, indent=2))
             return
@@ -110,7 +115,7 @@ class Engine:
         if words == ["run"]:
             self._run(_parse(args))
             return
-        print(clipboard.copy(command(), self._runner))
+        print(terminal.open_tab(start(), None, TITLE, self._runner))
 
     def _run(self, parsed: dict) -> None:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
@@ -142,7 +147,7 @@ class Engine:
             "deckhand-linear",
             clock,
         )
-        copies = Poller(lambda: clipboard.serve(runner, clock()), clipboard.EVERY, _unserved, "deckhand-copy", clock)
+        copies = Poller(lambda: terminal.serve(runner, clock()), terminal.EVERY, _unserved, "deckhand-copy", clock)
         worker = Worker(lambda: opened_acts(runner))
         rows = LocalState(default_path())
         # A snapshot from an earlier engine is frozen; the captain must not ask from it.

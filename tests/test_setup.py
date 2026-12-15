@@ -4,12 +4,14 @@ import http.client
 import json
 import os
 import re
+import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, launch, policyfile, process, sandbox, settings
+from deckhand import answers, launch, policyfile, process, sandbox, settings, watch
 from deckhand.cli import main
 from deckhand.config import LocalConfig
 from deckhand.linear import client
@@ -21,6 +23,8 @@ from deckhand.step import Refusal
 from deckhand.steps import setup as setup_step
 from deckhand.steps.setup import Setup
 from deckhand.store.fake import FakeStore
+from deckhand.store.local import default_path
+from deckhand.store.state import LocalState
 from tests.test_upgrade import named
 
 
@@ -142,7 +146,7 @@ class Shell:
         self.unset, self.no_gh = kinds.get("unset", set()), kinds.get("no_gh", False)
         self.argvs: list[list[str]] = []
 
-    def __call__(self, argv, cwd=None, stdin=None):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
         self.argvs.append(argv)
         out, code = "", 0
         if argv[0] == "gh" and self.no_gh:
@@ -565,7 +569,9 @@ def test_setup_writes_config_once(tmp_path: Path, capsys: pytest.CaptureFixture[
     captain = json.loads((config_dir / "captain-settings.json").read_text())
     clones = [Path("/elsewhere"), clone]
     assert captain == launch.captain_settings(launch.protected(config_dir, answers.state_dir()), clones=clones)
-    launch_line = f'claude --settings {config_dir / "captain-settings.json"} --name captain "/deckhand:captain"'
+    launch_line = (
+        f"copy this: claude --settings {config_dir / 'captain-settings.json'} --name captain /deckhand:captain"
+    )
     assert out.splitlines()[-1] == launch_line
     assert f"wrote {config_dir / 'config.toml'}" in out
     assert f"wrote {config_dir / 'deckhand'}" in out
@@ -587,9 +593,50 @@ def test_setup_names_the_captain_with_the_operator(tmp_path: Path, capsys: pytes
     make(FakeLinear("ACME")).apply([*ARGS, "--clone", f"widgets={clone}"])
     settings_file = config_dir / "captain-settings.json"
     assert capsys.readouterr().out.splitlines()[-1] == (
-        f'claude --settings {settings_file} --name ana.captain "/deckhand:captain"'
+        f"copy this: claude --settings {settings_file} --name ana.captain /deckhand:captain"
     )
     assert LocalConfig.load(config_dir / "config.toml").operator == "ana"
+
+
+@pytest.mark.parametrize(
+    ("running", "opened"),
+    [
+        ((), ["deckhand engine", "deckhand captain"]),
+        (("engine",), ["deckhand captain"]),
+        (("engine", "captain"), []),
+    ],
+)
+def test_setup_opens_the_engine_then_the_captain_unless_each_runs(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    running: tuple[str, ...],
+    opened: list[str],
+):
+    monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    with LocalState(default_path()) as rows:
+        if "engine" in running:
+            rows.beat(4242, time.time())
+        if "captain" in running:
+            rows.put(watch.WATCHER, {"at": time.time()})
+    clone, shell = tmp_path / "widgets", Shell()
+    clone.mkdir()
+    make(FakeLinear("ACME"), shell).apply([*ARGS, "--clone", f"widgets={clone}"])
+    assert [argv[argv.index("--tab-title") + 1] for argv in shell.argvs if argv[0] == "kitten"] == opened
+    last = capsys.readouterr().out.splitlines()[-1]
+    assert last == "tabs: deckhand opens them in kitty" if not opened else last.startswith("opened in a new tab: ")
+
+
+def test_setup_keeps_tabs_turned_off(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    config_dir = Path(os.environ["DECKHAND_CONFIG_DIR"])
+    config_dir.mkdir(parents=True)
+    (config_dir / "config.toml").write_text("open_tabs = false\n")
+    clone = tmp_path / "widgets"
+    clone.mkdir()
+    make(FakeLinear("ACME")).apply([*ARGS, "--clone", f"widgets={clone}"])
+    assert LocalConfig.load(config_dir / "config.toml").open_tabs is False
+    assert "tabs: off in config, so deckhand copies each line" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

@@ -14,7 +14,6 @@ from deckhand import (
     answers,
     asks,
     claims,
-    clipboard,
     decisions,
     features,
     implplan,
@@ -24,6 +23,7 @@ from deckhand import (
     settings,
     signoff,
     talk,
+    terminal,
     versions,
     wakes,
 )
@@ -37,7 +37,7 @@ from deckhand.steps.checks import Checks
 from deckhand.steps.decide import Decide
 from deckhand.steps.merge import Merge
 from deckhand.steps.review import Review
-from deckhand.steps.signoff import SCREENS, Signoff
+from deckhand.steps.signoff import ENGINE, SCREENS, Signoff
 from deckhand.store.fake import FakeStore
 from deckhand.summary import SHAPE, digest
 from tests import origin
@@ -669,7 +669,7 @@ def test_the_tuicr_command_is_printed_from_the_story_worktree(
     worktree = shlex.quote(str(spaced / ".worktrees" / BRANCH))
     capsys.readouterr()
     Signoff(store, Diffing(), spaced).apply(["s1", "review", *TEAM])
-    assert capsys.readouterr().out.splitlines()[1] == f"copy this: cd {worktree} && tuicr -r c1..c2"
+    assert capsys.readouterr().out.splitlines()[1] == f"{ENGINE}: cd {worktree} && tuicr -r c1..c2"
     Signoff(store, Diffing(), spaced).context(["s1", *TEAM, "--screen", "5"])
     assert capsys.readouterr().out.splitlines()[2] == f"cd {worktree} && tuicr -r c1..c2"
 
@@ -1312,7 +1312,7 @@ def test_the_tuicr_chat_block_is_the_reminder_the_line_then_the_clipboard_note(
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     store, shell = reviewing(tmp_path, repo, state, capsys)
     data = tuicr_held(store).data
-    clipboard.serve(Diffing(), time.time())
+    terminal.serve(Diffing(), time.time())
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
     worktree = shlex.quote(str(repo / ".worktrees" / BRANCH))
     assert chat[-2] == f"Run this in a terminal tab: cd {worktree} && tuicr -r {data['base']}..{data['sha']}"
@@ -1329,16 +1329,37 @@ def test_review_never_claims_a_copy_and_leaves_the_tuicr_line_to_the_engine(
     Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
     data = tuicr_held(store).data
     line = f"cd {shlex.quote(str(repo / '.worktrees' / BRANCH))} && tuicr -r {data['base']}..{data['sha']}"
-    assert capsys.readouterr().out.splitlines()[1] == f"copy this: {line}"
+    assert capsys.readouterr().out.splitlines()[1] == f"{ENGINE}: {line}"
     assert shell.ran("pbcopy") == [] and shell.pasteboard == ""
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
     assert chat[-1] == f"Run this in a terminal tab: {line}" and not any("clipboard" in said for said in chat)
     engine = Diffing()
-    clipboard.serve(engine, time.time())
+    terminal.serve(engine, time.time())
     assert engine.pasteboard == line
     assert asked(store, shell, repo, capsys, "tuicr")["chat"][-1] == (
         "deckhand put the tuicr line for ACME-1 on your clipboard."
     )
+
+
+def test_a_tuicr_tab_the_engine_opened_is_told_once_with_its_line(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    store, shell = ready(tmp_path, repo, state, capsys, tuicr=False), Diffing(sessions=[{"slug": SLUG}])
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+    data, worktree = tuicr_held(store).data, repo / ".worktrees" / BRANCH
+    engine = Diffing()
+    kitty = {"KITTY_LISTEN_ON": "unix:/tmp/kitty-7", "KITTY_WINDOW_ID": "3"}
+    terminal.serve(engine, time.time(), kitty)
+    terminal.serve(engine, time.time(), kitty)
+    opened = [argv for argv in engine.ran("kitten")]
+    assert len(opened) == 1 and opened[0][-3:] == ["/usr/bin/tuicr", "-r", f"{data['base']}..{data['sha']}"]
+    assert opened[0][opened[0].index("--cwd") + 1] == str(worktree)
+    line = f"cd {shlex.quote(str(worktree))} && tuicr -r {data['base']}..{data['sha']}"
+    chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
+    assert chat[-1] == f"deckhand opened the tuicr line for ACME-1 in a new tab: {line}"
+    assert not any(said.startswith("Run this") for said in chat)
 
 
 def test_a_sign_off_with_no_hunk_to_review_carries_the_reminder_and_its_link(

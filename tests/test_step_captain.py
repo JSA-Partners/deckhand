@@ -765,7 +765,7 @@ def test_an_item_fixed_outside_the_session_is_said_once_and_never_asked(
     assert captain.SAY not in output([], capsys)
 
 
-LAUNCH = 'claude --settings {} --name captain "/deckhand:captain"'
+LAUNCH = "claude --settings {} --name captain /deckhand:captain"
 
 
 @pytest.mark.parametrize("role", [None, "plain", "hand"])
@@ -817,6 +817,38 @@ def test_without_a_clipboard_the_relaunch_line_is_printed_to_copy(
     line = LAUNCH.format(shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS)))
     assert shell.calls == []
     assert capsys.readouterr().out.endswith(f"; copy this: {line}\n")
+
+
+def test_outside_the_captain_the_captains_tab_opens_once_then_its_line_is_printed(
+    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.delenv("DECKHAND_ROLE")
+    monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    shell = Shell()
+    Captain(shell, clock=lambda: NOW).context([])
+    Captain(shell, clock=lambda: NOW).context([])
+    line = LAUNCH.format(shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS)))
+    opened = [argv for argv, _ in shell.calls if argv[0] == "kitten"]
+    assert len(opened) == 1 and opened[0][-5:] == line.split()[1:]
+    assert capsys.readouterr().out.splitlines() == [
+        f"{captain.RELAUNCH}; opened in a new tab: {line}",
+        f"{captain.RELAUNCH}; copy this: {line}",
+    ]
+
+
+def test_a_running_captain_gets_no_second_tab(
+    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.delenv("DECKHAND_ROLE")
+    monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
+    with LocalState(default_path()) as rows:
+        rows.put(watch.WATCHER, {"at": NOW})
+    shell = Shell()
+    Captain(shell, clock=lambda: NOW).context([])
+    assert shell.calls == [] and capsys.readouterr().out.endswith(
+        "; copy this: " + LAUNCH.format(shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS))) + "\n"
+    )
 
 
 @pytest.mark.parametrize("args", [["--line"], ["--board"], ["--json"]])

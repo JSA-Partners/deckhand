@@ -167,8 +167,8 @@ a Lean file or a model can run code while it is checked. Plain `checks` keep the
 default branch that holds no contract yet. When a story crosses to another repository, each operator
 needs a clone of that repository in `config.toml`.
 
-Three keys in `~/.config/deckhand/config.toml` are yours alone. `operator` names you in a shared
-team, and is described under Several operators. `sandbox_read` lists absolute paths a hand may also
+Four keys in `~/.config/deckhand/config.toml` are yours alone. `operator` names you in a shared
+team, and is described under Several operators. `open_tabs` is described under Opening tabs. `sandbox_read` lists absolute paths a hand may also
 read, and `sandbox_write` lists absolute paths it may also write. Each entry starts with `/` or `~/`
 and holds no `..` and no control character. Deckhand refuses a `sandbox_read` entry that opens home
 itself or a credential folder, or that would make a clone, a worktree or a `sandbox_write` path
@@ -222,7 +222,7 @@ These are slash commands, typed in a Claude Code session in one of your reposito
 
 | Command | What it does |
 | --- | --- |
-| `/deckhand:setup` | Fits a Linear team to the process, names its repositories and clones, removes the attachments an older version left on the team, offers the status line, and prints the captain's launch line |
+| `/deckhand:setup` | Fits a Linear team to the process, names its repositories and clones, removes the attachments an older version left on the team, offers the status line, and opens the engine's and the captain's tabs |
 | `/deckhand:captain` | Brings you the queue one item at a time, and gives you the command that starts the engine |
 | `/deckhand:feature` | Opens, picks or parks a feature, and plans it with you a screen at a time |
 | `/deckhand:signoff REF` | Walks you through story REF's sign-off, from the summary screens to tuicr |
@@ -230,18 +230,18 @@ These are slash commands, typed in a Claude Code session in one of your reposito
 | `/deckhand:document` | Records what a branch taught in `docs/claude/` |
 | `/deckhand:improve` | Finds where deckhand made someone work by hand in recent sessions, and keeps the findings for the next release |
 
-Run setup once per machine, and again when a repository joins. Then launch the captain with the line
-it prints, which starts Claude Code under the captain's own settings, in focus view: your prompt, a
+Run setup once per machine, and again when a repository joins. It opens the engine's tab and then
+the captain's, or prints their lines when it cannot. The captain's line starts Claude Code under the captain's own settings, in focus view: your prompt, a
 line summing up its tool calls, and its reply. Without a prompt, the captain runs deckhand, reads
 files, writes in deckhand's own input folders and asks you. Anything else is denied with a message
 rather than prompted, and it never messages another session. It runs the feature and sign-off
-skills for you when an item needs them. Typed in any other session, `/deckhand:captain` only prints
-that line for you to quit and relaunch with.
+skills for you when an item needs them. Typed in any other session, `/deckhand:captain` only opens
+the captain's tab, once, and prints its line, so you can quit that session.
 Hands run `story`, `spike` and `draft` on their own; you never type those.
 
-When the engine is not running, the captain prints its start command: open a new terminal tab and
-run it. Every line deckhand offers to copy is printed too. The engine puts the tuicr line on your
-clipboard, and the captain says so only once the engine has read it back. Setup writes a `deckhand`
+When the engine is not running, the captain opens it in a new tab. The engine opens the tuicr line
+in a new tab, or puts it on your clipboard, and the captain says which only once the engine has
+done it. Setup writes a `deckhand`
 launcher in `~/.config/deckhand/` that runs the newest installed version, and the command goes
 through it. The engine reads the fleet every five seconds and Linear every minute, and keeps working
 while you are away. Its tab shows the board: every story of the feature, full screen, under needs
@@ -256,6 +256,34 @@ The status line follows the captain without asking it anything: one segment, suc
 with the top item's kind, story and wait. On your yes, setup adds it to Claude Code's own, or to
 claude-hud, ccstatusline or CCometixLine, and puts it on a second line under any other. It backs up
 each file first, and setup can take it out again, removing only what it added.
+
+### Opening tabs
+
+deckhand opens the engine, the captain, tuicr and a hand's session waiting on a permission prompt
+in new tabs of the terminal it runs in. In kitty and tmux the focus stays where you are. Every line
+it opens is printed too, so you can run it by hand. Setup says which terminal it found, and opens no
+second engine or captain. Where no tab opens, the line goes to your clipboard instead, except a
+hand's attach line, which is only printed.
+
+- **tmux and WezTerm.** Nothing to enable. Inside tmux, deckhand opens a tmux window.
+- **Ghostty, iTerm2 and Terminal.app.** macOS asks once to let deckhand control the terminal.
+  Terminal.app opens a window rather than a tab.
+- **kitty.** Remote control is off by default. Setup prints this command and copies it; run it
+  once in any shell:
+
+  ```sh
+  sh -c 'dir="$HOME/.config/kitty"; if grep -qs "^allow_remote_control" "$dir/kitty.conf"; then echo "kitty.conf already sets allow_remote_control; left as is"; exit 0; fi; umask 077; mkdir -p "$dir" && pw=$(openssl rand -hex 24) && printf "%s\n" "$pw" > "$dir/rc-pass" && chmod 600 "$dir/rc-pass" && printf "\n# deckhand opens tabs\nallow_remote_control password\nlisten_on unix:kitty\nremote_control_password \"%s\" launch\n" "$pw" >> "$dir/kitty.conf"'
+  ```
+
+  It writes a random password to `~/.config/kitty/rc-pass`, readable by you alone, and adds
+  `allow_remote_control password`, `listen_on unix:kitty` and `remote_control_password "PASSWORD"
+  launch` to `kitty.conf`. It changes nothing when `kitty.conf` already sets
+  `allow_remote_control`. Then quit kitty fully and reopen it. The password lets a program open a
+  tab and nothing else; any other request makes kitty ask you. Any program running as you can read
+  the file, so any such program can open a kitty tab running any command. deckhand never reads
+  the password and never edits a terminal's config.
+
+To turn it off, set `open_tabs = false` in `~/.config/deckhand/config.toml`.
 
 ### The budget and the deadline
 

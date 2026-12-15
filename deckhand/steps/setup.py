@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,7 @@ from deckhand import (
     sandbox,
     settings,
     statusline,
+    terminal,
     upgrade,
 )
 from deckhand.credentials import Credentials
@@ -26,7 +29,7 @@ from deckhand.linear.connect import connect
 from deckhand.linear.workspace import AUTOMATION, STATES, Workspace
 from deckhand.statusline import Places, Report
 from deckhand.step import Refusal, register
-from deckhand.steps.captain import launch_line
+from deckhand.steps import captain
 from deckhand.store import Store
 from deckhand.store.open import Stores
 
@@ -146,6 +149,7 @@ def _config_text(
         lines.append(f"sandbox_read = {json.dumps(current.sandbox_read)}")
     if source is not None:
         lines.append(f"source = {json.dumps(str(source))}")
+    lines += [] if current.open_tabs else ["open_tabs = false"]
     if clones:
         lines += _table("clones", {label: str(path) for label, path in clones.items()})
     return "\n".join([*lines, *_table("teams", teams)]) + "\n"
@@ -353,7 +357,8 @@ class Setup:
         for path in facts["sandbox_read_suggestions"]:
             print(f"sandbox_read suggestion: {path}")
         print("\n".join(_statusline_lines(report)))
-        print(f"then launch: {launch_line()}")
+        print("\n".join(terminal.report(os.environ)))
+        print(f"then launch: {captain.launch_line()}")
 
     def apply(self, args: list[str]) -> None:
         parsed = _parse(args)
@@ -389,5 +394,5 @@ class Setup:
             print(f"policy {label}: pull request open {url}" if url else f"policy {label}: on origin")
         for line in statusline.launch(Places.here()):
             print(line)
-        print(launch_line())
+        print("\n".join(terminal.start_tabs(captain.starts(time.time()), self._runner)))
         sys.stdout.flush()
