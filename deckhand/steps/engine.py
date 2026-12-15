@@ -126,6 +126,8 @@ class Engine:
         # The first Linear read waits for the first fleet read, so a hand is never read as missing.
         def linked() -> linker.Linked:
             fleets.wait(engine.FLEET_EVERY)
+            if fleets.stopped():
+                return linker.Linked(None, None, clock(), "the engine stopped")
             return link()
 
         linear = Poller(

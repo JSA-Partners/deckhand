@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, config, engine, linker, ops, process, status, tui
+from deckhand import answers, config, engine, fleet, linker, ops, poller, process, status, tui
 from deckhand.linear.client import LinearError, Unauthorized
 from deckhand.linker import Linked
 from deckhand.poller import Poller
@@ -138,6 +138,24 @@ def test_the_engine_reads_a_resumed_hand_under_a_title_of_its_own_as_the_hand(mo
     with pytest.raises(RuntimeError):
         run(monkeypatch, lambda *args: (_ for _ in ()).throw(RuntimeError("screen")), Shell(titled))
     assert [s.name for s in reads[0]().sessions] == ["hand-ACME-1"]
+
+
+def test_an_engine_closed_before_the_first_fleet_read_never_reads_linear(monkeypatch: pytest.MonkeyPatch):
+    gate, links = threading.Event(), []
+    monkeypatch.setattr(poller, "STOP_WAIT", 0.1)
+    monkeypatch.setattr(fleet, "read", lambda *args: gate.wait(5) and fleet.Fleet([]))
+
+    def watch(*args):
+        monkeypatch.setattr(linker, "link", lambda *args, **named: links.append(1))
+        raise RuntimeError("screen")
+
+    with pytest.raises(RuntimeError):
+        run(monkeypatch, watch)
+    gate.set()
+    for thread in threading.enumerate():
+        if thread.name.startswith("deckhand-"):
+            thread.join(5)
+    assert links == []
 
 
 def test_a_failed_linear_read_says_why_by_its_code(monkeypatch: pytest.MonkeyPatch):
