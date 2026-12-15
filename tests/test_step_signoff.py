@@ -1762,3 +1762,15 @@ def test_a_change_summary_carries_the_tenure_of_the_claim(tmp_path: Path, repo: 
     save_summary(store, tmp_path, repo)
     [held] = [r for r in store.records("s1") if r.kind == signoff.SUMMARY]
     assert held.data[claims.TENURE] == 5
+
+
+def test_what_to_check_names_a_crossing_that_checks_left_without_a_contract_test(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    line = "no contract test between gadgets and widgets; widgets declares no [contract] table"
+    data = {"head": "c2", "passed": True, "untested": [line]}
+    store.put_record("s1", Record("checks", "s1", "c2", "agent:checks", data))
+    capsys.readouterr()
+    Signoff(store, Shell(), repo).context(["s1", *TEAM, "--screen", "4"])
+    assert line in capsys.readouterr().out.splitlines()

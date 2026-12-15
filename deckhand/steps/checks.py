@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from deckhand import claims, commands, git, ops, proof, running, signoff, versions
+from deckhand import claims, commands, contracts, git, ops, proof, running, signoff, versions
 from deckhand.checks import KIND, passing
 from deckhand.contracts import Side
 from deckhand.records import Record
@@ -79,10 +79,22 @@ class Checks(StoryStep):
             with proof.sides(planned, path, policy.repository_label, self._runner) as sides:
                 ran = proof.run(planned, policy, path, self._checker, self._runner, sides)
             live.confirm()
-            failed = self._record(store, story, records, head, ran, sides, planned)
+            policy_of = contracts.local_policies(self._runner)
+            label = policy.repository_label
+            left = contracts.untested(
+                store, at.feature, story, lambda name: policy if name == label else policy_of(name)
+            )
+            failed = self._record(store, story, records, head, ran, sides, planned, left)
         if failed:
             raise Refusal(proof.refusal(failed, policy.repository_label, head, sides))
         print(f"done: {len(ran) or 'no'} checks passed for {story['identifier']} at {head}")
+
+    # Read after the run, which fetched each other side, so the record says what this run left untested.
+    def _untested(self, store: Store, at: Located) -> list[str]:
+        others, label = contracts.local_policies(self._runner), at.policy.repository_label
+        return contracts.untested(
+            store, at.feature, at.story, lambda name: at.policy if name == label else others(name)
+        )
 
     def _record(
         self,
@@ -93,6 +105,7 @@ class Checks(StoryStep):
         ran: list[commands.Outcome],
         sides: list[Side],
         planned: proof.Plan,
+        left: list[str],
     ) -> commands.Outcome | None:
         failed = ran[-1] if ran and not ran[-1].passed else None
         data = {
@@ -104,6 +117,7 @@ class Checks(StoryStep):
             "keys": [outcome.command.key for outcome in ran],
             "sides": proof.crossed(sides, ran),
             "models": proof.stamps(planned.models),
+            "untested": left,
         } | claims.stamp(records)
         store.put_record(story["id"], Record(KIND, story["id"], head, "agent:checks", data))
         if failed:

@@ -139,8 +139,8 @@ branch and never from a checkout. The keys:
   (files in a temporary directory), `DECKHAND_REPOSITORY` (a checkout of the repository) and, for
   the runs of one invariant, `DECKHAND_INVARIANT`. `violation` lists the exit codes that mean an
   invariant was violated
-- `contract`: `generate` makes the contract tests of a story that crosses to another repository,
-  and `test` runs them. On this side both receive `DECKHAND_REPOSITORY`, an empty
+- `contract`: optional. `generate` makes the contract tests of a story that crosses to another
+  repository, and `test` runs them. On this side both receive `DECKHAND_REPOSITORY`, an empty
   `DECKHAND_CONTRACT_PEER` and `DECKHAND_CONTRACT_PEERS` (the labels of the other sides). The other
   side's `test` receives `DECKHAND_CONTRACT_PEER` (this story's worktree) and
   `DECKHAND_CONTRACT_PEER_LABEL`
@@ -165,7 +165,9 @@ deckhand's access, like `checks`, but without secrets or the SSH agent in their 
 a Lean file or a model can run code while it is checked. Plain `checks` keep their environment.
 `contract.test` with an empty `DECKHAND_CONTRACT_PEER` tests this side alone and must pass on a
 default branch that holds no contract yet. When a story crosses to another repository, each operator
-needs a clone of that repository in `config.toml`.
+needs a clone of that repository in `config.toml`. A repository opts in with the `contract` table on
+its default branch. A crossing where either side has none gets no contract test, and approval and
+sign-off name it, so you can add a story that sets one up.
 
 Four keys in `~/.config/deckhand/config.toml` are yours alone. `operator` names you in a shared
 team, and is described under Several operators. `open_tabs` is described under Opening tabs.

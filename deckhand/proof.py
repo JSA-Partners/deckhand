@@ -33,7 +33,8 @@ CHANGED = f"{contracts.GENERATE} changed the worktree; commit what it generates"
 REWROTE = "{} changed the worktree: {}; commit what it changed, or ignore what it wrote, and run checks again"
 CROSSING = (
     "This story crosses to {labels}: write the contract source from the Contract above, run {generate} and commit"
-    " what it makes. Checks run {test} here and each other side's {test} at its default branch against this worktree."
+    " what it makes. Checks run {test} here and, on each other side whose policy has a [contract] table, its {test}"
+    " at its default branch against this worktree."
 )
 
 
@@ -83,11 +84,11 @@ def plan(policy: Policy, store: Store, feature: Feature, story: dict, worktree: 
     gaps = [key_gap(LEAN_KEY, policy.repository_label)] if lean and not policy.tier_tools.get(tiers.LEAN) else []
     gaps += [key_gap(models.KEY, policy.repository_label)] if carried and policy.model is None else []
     peers = contracts.peers(store, feature, story)
-    if peers and policy.contract is None:
-        gaps.append(key_gap(contracts.TEST, policy.repository_label))
+    label = policy.repository_label
+    if peers and contracts.lacking([label], {label: policy}.get):
         peers = []
     elif peers:
-        found += contracts.own(policy, policy.repository_label, worktree, peers)
+        found += contracts.own(policy, label, worktree, peers)
     return Plan(story["identifier"], found, carried, gaps, lean, peers)
 
 

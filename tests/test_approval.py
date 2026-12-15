@@ -150,3 +150,42 @@ def test_approval_chat_leaves_out_a_link_the_store_does_not_give():
     feature = load(store)
     feature.project.pop("url")
     assert approval.chat(store, feature) == ["2 stories in widgets"]
+
+
+CONTRACT = '[contract]\ngenerate = "make contract"\ntest = "make contract-test"\n'
+
+
+def crossing(tmp_path, gadgets: str) -> object:
+    from deckhand import config
+    from tests.origin import publish
+
+    store = setup()
+    for label in ("widgets", "gadgets"):
+        store.add_repository_label("ACME", label)
+    store.set_labels("s2", ["gadgets"])
+    store.relate("s1", "s2")
+    clones = {label: tmp_path / label for label in ("widgets", "gadgets")}
+    publish(clones["widgets"], {".claude/deckhand.toml": f'repository_label = "widgets"\n{CONTRACT}'})
+    publish(clones["gadgets"], {".claude/deckhand.toml": f'repository_label = "gadgets"\n{gadgets}'})
+    config.config_dir().mkdir(parents=True, exist_ok=True)
+    listed = "".join(f'{label} = "{path}"\n' for label, path in clones.items())
+    (config.config_dir() / config.FILE).write_text(f"[clones]\n{listed}")
+    return store
+
+
+CHOICE = (
+    "no contract test between gadgets and widgets; gadgets declares no [contract] table:"
+    " approve without one, or add a story that sets one up first"
+)
+
+
+def test_a_crossing_without_a_contract_table_is_a_choice_in_the_approval_chat_not_a_gap(tmp_path):
+    store = crossing(tmp_path, "")
+    assert approval.contract_choices(store, load(store)) == [CHOICE]
+    assert CHOICE in approval.chat(store, load(store))
+    assert not any("contract" in gap for gap in approval.plain_gaps(store, "ACME", load(store)))
+
+
+def test_a_crossing_where_both_repositories_declare_a_contract_names_no_choice(tmp_path):
+    store = crossing(tmp_path, CONTRACT)
+    assert approval.contract_choices(store, load(store)) == []

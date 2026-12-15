@@ -89,6 +89,13 @@ def test_the_reminder_says_what_failed_and_its_tail_copy_safe():
     assert all(line.isprintable() for line in shown)
 
 
+def test_the_reminder_names_a_crossing_that_checks_left_without_a_contract_test():
+    line = "no contract test between api and web; web declares no [contract] table"
+    record = checked()
+    record = replace(record, data=record.data | {"untested": [line]})
+    assert reminder.checks([record], STORY, "c2") == ["checks: passed at this head", f"checks: {line}"]
+
+
 def test_the_checks_lines_stand_alone_for_a_dialog_that_is_not_the_reminder():
     assert reminder.checks([checked(passed=False)], STORY, "c2")[0] == "checks: uv run pytest failed"
 
