@@ -25,7 +25,8 @@ person's. A stage stopped at its cap is decided with
 `deckhand decide context review-cap REF --stage branch`, or `--stage plan`. When the context above
 shows no change summary, the hand is not done: stop here.
 
-Then run `deckhand signoff apply REF review`, which puts the tuicr line on the person's clipboard.
+Then run `deckhand signoff apply REF review` and show the tuicr line it prints, called copied only
+if it says so.
 When it selects no hunk, go to the sign-off question. Otherwise decide
 `deckhand decide context tuicr REF`, even when the person says tuicr is done. Its chat lines are the
 reminder: what the story was for, what changed, its checks and what the agent settled. Unless Done

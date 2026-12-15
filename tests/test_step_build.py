@@ -61,6 +61,7 @@ class Shell:
         self.pushed = pushed
         self.argvs: list[list[str]] = []
         self.created = False
+        self.pasteboard = ""
 
     def __call__(self, argv, cwd=None, stdin=None, timeout=None):
         self.argvs.append(argv)
@@ -68,7 +69,11 @@ class Shell:
         if shown is not None:
             return shown
         out, code = "", 0
-        if argv[:2] == ["git", "rev-parse"] and argv[-1].startswith(REMOTE):
+        if argv == ["pbcopy"]:
+            self.pasteboard = stdin or ""
+        elif argv == ["pbpaste"]:
+            out = self.pasteboard
+        elif argv[:2] == ["git", "rev-parse"] and argv[-1].startswith(REMOTE):
             code = 0 if self.pushed else 1
         elif argv[:2] == ["git", "rev-parse"] and "--verify" in argv:
             code = 0 if self.origin else 128

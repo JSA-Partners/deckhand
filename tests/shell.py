@@ -54,6 +54,7 @@ class Shell:
         self.forgets = forgets
         self.fail = fail
         self.calls: list[tuple[list[str], Path | None]] = []
+        self.pasteboard = ""
 
     def __call__(self, argv, cwd=None, stdin=None):
         self.calls.append((argv, cwd))
@@ -63,6 +64,10 @@ class Shell:
         out, err, code = "", "", 0
         if any(tuple(argv[: len(prefix)]) == prefix for prefix in self.fail):
             err, code = "fatal: unable to access origin\n", 1
+        elif argv == ["pbcopy"]:
+            self.pasteboard = stdin or ""
+        elif argv == ["pbpaste"]:
+            out = self.pasteboard
         elif argv[:2] == ["claude", "--version"]:
             out = self.version
         elif argv[:2] == ["claude", "agents"]:

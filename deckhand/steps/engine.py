@@ -84,6 +84,11 @@ def _aside(path: Path) -> Iterator[None]:
         os.close(saved)
 
 
+# A copy the engine cannot make leaves the line printed in the captain, so its failure is only skipped.
+def _unserved(error: Exception) -> None:
+    return None
+
+
 @register("engine")
 class Engine:
     def __init__(self, runner: git.Runner = git.alone, clock: Callable[[], float] = time.time) -> None:
@@ -135,6 +140,7 @@ class Engine:
             "deckhand-linear",
             clock,
         )
+        copies = Poller(lambda: clipboard.serve(runner, clock()), clipboard.EVERY, _unserved, "deckhand-copy", clock)
         worker = Worker(lambda: opened_acts(runner))
         rows = LocalState(default_path())
         # A snapshot from an earlier engine is frozen; the captain must not ask from it.
@@ -143,11 +149,13 @@ class Engine:
         with _aside(state_dir / engine.STDERR):
             try:
                 fleets.start()
+                copies.start()
                 worker.start()
                 linear.start()
                 g = brief.glyphs(getattr(sys.stdout, "encoding", None))
                 said = tui.watch(lambda: status.read(state_dir), fleets, clock, brief.colored(os.environ), g, running)
             finally:
+                copies.stop()
                 if running.finishing():
                     print(tui.FINISHING.strip(), flush=True)
                 try:

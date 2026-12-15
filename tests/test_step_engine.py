@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, config, engine, linker, ops, process, status, tui
+from deckhand import answers, clipboard, config, engine, linker, ops, process, status, tui
 from deckhand.linear.client import LinearError, Unauthorized
 from deckhand.linker import Linked
 from deckhand.poller import Poller
@@ -60,7 +60,7 @@ def test_copy_pipes_the_start_command_to_pbcopy(capsys, monkeypatch: pytest.Monk
         return shell(argv, cwd, stdin)
 
     Engine(runner).apply(["copy"])
-    assert [argv for argv, _ in shell.calls] == [["pbcopy"]] and piped == [command()]
+    assert [argv for argv, _ in shell.calls] == [["pbcopy"], ["pbpaste"]] and piped == [command(), None]
     assert capsys.readouterr().out == f"copied: {command()}\n"
 
 
@@ -74,7 +74,7 @@ def test_by_default_the_engine_runs_each_command_in_its_own_session(capsys, monk
 
     monkeypatch.setattr(subprocess, "run", recorded)
     Engine().apply(["copy"])
-    assert started == [(["/usr/bin/pbcopy"], True)]
+    assert started == [(["/usr/bin/pbcopy"], True), (["/usr/bin/pbpaste"], True)]
 
 
 def test_copy_without_pbcopy_prints_the_command(capsys, monkeypatch: pytest.MonkeyPatch):
@@ -119,7 +119,25 @@ def test_the_engine_reads_the_fleet_every_five_seconds_and_linear_every_minute(m
     monkeypatch.setattr("deckhand.steps.engine.Poller", Recording)
     with pytest.raises(RuntimeError):
         run(monkeypatch, lambda *args: (_ for _ in ()).throw(RuntimeError("screen")))
-    assert intervals == [5.0, 60.0]
+    assert intervals == [5.0, 60.0, 1.0]
+
+
+def test_the_engine_puts_a_line_the_captain_could_not_copy_on_the_clipboard(monkeypatch: pytest.MonkeyPatch):
+    reads = []
+
+    class Recording(Poller):
+        def __init__(self, read, *rest):
+            reads.append(read)
+            super().__init__(read, *rest)
+
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("deckhand.steps.engine.Poller", Recording)
+    shell = Shell()
+    with pytest.raises(RuntimeError):
+        run(monkeypatch, lambda *args: (_ for _ in ()).throw(RuntimeError("screen")), shell)
+    clipboard.ask_engine("tuicr -r a..b", NOW)
+    reads[2]()
+    assert shell.pasteboard == "tuicr -r a..b" and clipboard.engine_copied("tuicr -r a..b")
 
 
 def test_the_engine_reads_a_resumed_hand_under_a_title_of_its_own_as_the_hand(monkeypatch: pytest.MonkeyPatch):
@@ -277,7 +295,7 @@ def test_a_second_ctrl_c_during_close_exits_quietly(monkeypatch: pytest.MonkeyPa
     run(monkeypatch, watch)
     assert "Traceback" not in capsys.readouterr().err
     assert engine.lock(answers.state_dir()) is not None
-    assert len(stopped) == 2
+    assert len(stopped) == 3
 
 
 def test_leaving_says_it_finishes_an_action_in_flight(monkeypatch: pytest.MonkeyPatch, capsys):

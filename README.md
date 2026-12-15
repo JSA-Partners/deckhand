@@ -234,12 +234,13 @@ it prints, which starts Claude Code under the captain's own settings, in focus v
 line summing up its tool calls, and its reply. Without a prompt, the captain runs deckhand, reads
 files, writes in deckhand's own input folders and asks you. Anything else is denied with a message
 rather than prompted, and it never messages another session. It runs the feature and sign-off
-skills for you when an item needs them. Typed in any other session, `/deckhand:captain` only copies
+skills for you when an item needs them. Typed in any other session, `/deckhand:captain` only prints
 that line for you to quit and relaunch with.
 Hands run `story`, `spike` and `draft` on their own; you never type those.
 
-When the engine is not running, the captain copies its start command for you: open a new terminal
-tab, paste and press Enter. Setup writes a `deckhand` launcher in `~/.config/deckhand/` that runs
+When the engine is not running, the captain prints its start command: open a new terminal tab and
+run it. deckhand says a line is copied only once it reads it back from the clipboard, since the
+captain's sandbox can drop a copy without an error; the engine copies the tuicr line for you. Setup writes a `deckhand` launcher in `~/.config/deckhand/` that runs
 the newest installed version, and the command goes through it. The engine reads the fleet every
 five seconds and Linear every minute, and keeps working while you are away. Its tab shows the
 board: every story of the feature, full screen, under needs you, working, stopped, queued, team

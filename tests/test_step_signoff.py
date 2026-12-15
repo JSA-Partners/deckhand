@@ -5,6 +5,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from deckhand import (
     answers,
     asks,
     claims,
+    clipboard,
     decisions,
     features,
     implplan,
@@ -1303,39 +1305,55 @@ def reminded(store: FakeStore, url: str = "") -> list[str]:
 def test_the_tuicr_chat_block_is_the_reminder_the_line_then_the_clipboard_note(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     store, shell = reviewing(tmp_path, repo, state, capsys)
     data = tuicr_held(store).data
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
     worktree = shlex.quote(str(repo / ".worktrees" / BRANCH))
     assert chat[-2] == f"Run this in a terminal tab: cd {worktree} && tuicr -r {data['base']}..{data['sha']}"
-    assert chat[-1] == "The tuicr line for ACME-1 is on your clipboard too."
+    assert chat[-1] == "deckhand put the tuicr line for ACME-1 on your clipboard."
     assert chat[:-2] == reminded(store)
 
 
-@pytest.mark.parametrize("pbcopy", [None, "fails"])
-def test_a_line_that_never_reached_the_clipboard_is_given_as_text(
+class Sandboxed(Diffing):
+    def __init__(self, pbcopy: str) -> None:
+        super().__init__(sessions=[{"slug": SLUG}], comments=[said("p1", "Rename this.")])
+        self.pbcopy = pbcopy
+
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
+        if argv == ["pbcopy"] and self.pbcopy == "fails":
+            return subprocess.CompletedProcess(argv, 1, "", "no pasteboard")
+        if argv == ["pbcopy"]:
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return super().__call__(argv, cwd, stdin)
+
+
+@pytest.mark.parametrize("pbcopy", [None, "fails", "unseen"])
+def test_a_line_that_never_reached_the_clipboard_is_given_as_text_until_the_engine_copies_it(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch, pbcopy: str | None
 ):
-    monkeypatch.setattr(shutil, "which", lambda name: None if pbcopy is None else "/usr/bin/pbcopy")
-    store, shell = reviewing(tmp_path, repo, state, capsys)
+    monkeypatch.setattr(shutil, "which", lambda name: None if pbcopy is None else f"/usr/bin/{name}")
+    store, shell = ready(tmp_path, repo, state, capsys, tuicr=False), Sandboxed(pbcopy or "")
+    capsys.readouterr()
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
     data = tuicr_held(store).data
+    line = f"cd {shlex.quote(str(repo / '.worktrees' / BRANCH))} && tuicr -r {data['base']}..{data['sha']}"
+    assert capsys.readouterr().out.splitlines()[1] == f"copy this: {line}"
+    chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
+    assert chat[-1] == f"Run this in a terminal tab: {line}" and not any("clipboard" in said for said in chat)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    engine = Diffing()
+    clipboard.serve(engine, time.time())
+    assert engine.pasteboard == line
+    assert asked(store, shell, repo, capsys, "tuicr")["chat"][-1] == (
+        "deckhand put the tuicr line for ACME-1 on your clipboard."
+    )
 
-    def refusing(argv, cwd=None, stdin=None, timeout=None):
-        if argv == ["pbcopy"]:
-            return subprocess.CompletedProcess(argv, 1, "", "no pasteboard")
-        return shell(argv, cwd, stdin)
 
-    chat = asked(store, refusing, repo, capsys, "tuicr")["chat"]
-    worktree = shlex.quote(str(repo / ".worktrees" / BRANCH))
-    assert chat[-1] == f"Run this in a terminal tab: cd {worktree} && tuicr -r {data['base']}..{data['sha']}"
-    assert not any("clipboard" in line for line in chat)
-
-
-def test_review_copies_the_tuicr_line(
+def test_review_copies_the_tuicr_line_and_reads_it_back(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     store = ready(tmp_path, repo, state, capsys, tuicr=False)
     shell, calls = Diffing(), []
 
@@ -1345,7 +1363,8 @@ def test_review_copies_the_tuicr_line(
 
     Signoff(store, runner, repo).apply(["s1", "review", *TEAM])
     data = tuicr_held(store).data
-    assert calls[-1][0] == ["pbcopy"] and calls[-1][2].endswith(f"tuicr -r {data['base']}..{data['sha']}")
+    assert [argv for argv, _, _ in calls[-2:]] == [["pbcopy"], ["pbpaste"]]
+    assert shell.pasteboard.endswith(f"tuicr -r {data['base']}..{data['sha']}")
 
 
 def test_a_sign_off_with_no_hunk_to_review_carries_the_reminder_and_its_link(
