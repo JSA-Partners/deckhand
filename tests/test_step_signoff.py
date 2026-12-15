@@ -1312,6 +1312,7 @@ def test_the_tuicr_chat_block_is_the_reminder_the_line_then_the_clipboard_note(
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     store, shell = reviewing(tmp_path, repo, state, capsys)
     data = tuicr_held(store).data
+    clipboard.serve(Diffing(), time.time())
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
     worktree = shlex.quote(str(repo / ".worktrees" / BRANCH))
     assert chat[-2] == f"Run this in a terminal tab: cd {worktree} && tuicr -r {data['base']}..{data['sha']}"

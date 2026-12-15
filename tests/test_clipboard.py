@@ -70,3 +70,10 @@ def test_a_request_the_engine_cannot_copy_is_tried_once_and_never_stamped(pbcopy
     clipboard.serve(board, now=101.0)
     clipboard.serve(board, now=102.0)
     assert len(board.calls) == 2 and not clipboard.engine_copied("tuicr -r a..b")
+
+
+def test_a_copy_this_session_read_back_is_still_left_for_the_engine(pbcopy):
+    assert clipboard.copy_or_ask("tuicr -r a..b", Pasteboard(), now=100.0) == "copied: tuicr -r a..b"
+    assert not clipboard.engine_copied("tuicr -r a..b")
+    clipboard.serve(Pasteboard(), now=101.0)
+    assert clipboard.engine_copied("tuicr -r a..b")

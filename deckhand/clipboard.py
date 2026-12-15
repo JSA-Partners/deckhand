@@ -28,16 +28,16 @@ def copy(text: str, runner: git.Runner) -> str:
 
 
 # The engine runs in the person's own terminal tab, where the clipboard is reachable.
-def ask_engine(text: str, now: float, done: bool = False) -> None:
+def ask_engine(text: str, now: float) -> None:
     with LocalState(default_path()) as rows:
-        rows.put(REQUEST, {"text": text, "at": now, "tried": done, "copied": done})
+        rows.put(REQUEST, {"text": text, "at": now, "tried": False, "copied": False})
 
 
-# A copy this session cannot make is left for the engine, and the line is printed either way.
+# A sandbox may read back what it never reached, so the engine copies the line whatever this session saw.
 def copy_or_ask(text: str, runner: git.Runner, now: float) -> str:
-    done = copied(text, runner)
-    ask_engine(text, now, done)
-    return f"copied: {text}" if done else f"copy this: {text}"
+    said = copy(text, runner)
+    ask_engine(text, now)
+    return said
 
 
 def serve(runner: git.Runner, now: float) -> None:
