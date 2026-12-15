@@ -1552,7 +1552,7 @@ def moved_on(store: FakeStore, tmp_path: Path, repo: Path) -> Diffing:
     return shell
 
 
-def test_a_head_moved_with_no_answer_is_told_at_sign_off_and_frees_the_hand(
+def test_a_head_moved_with_no_answer_is_told_at_sign_off_and_still_owed(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
     store = ready(tmp_path, repo, state, capsys)
@@ -1562,14 +1562,18 @@ def test_a_head_moved_with_no_answer_is_told_at_sign_off_and_frees_the_hand(
         "ACME-1's hand has not answered you yet:",
         "You: Why does tax come first?",
     ]
-    before = list(store.writes)
-    with pytest.raises(Refusal, match="no comment from the person waits"):
-        replied(tmp_path, store, repo, ["Tax changes the total the discount reads."])
-    assert store.writes == before
     question = {"question": "Keep both as they are?", "options": ["Keep", "Merge"], "why": "Both work."}
     (tmp_path / "question.json").write_text(json.dumps(question))
-    Ask(store, Shell(), repo).apply(["ACME-1", "--file", str(tmp_path / "question.json"), *TEAM])
-    assert any(r.kind == asks.QUESTION for r in store.records("s1"))
+    before = list(store.writes)
+    with pytest.raises(Refusal, match="--reply"):
+        Ask(store, Shell(), repo).apply(["ACME-1", "--file", str(tmp_path / "question.json"), *TEAM])
+    assert store.writes == before
+    replied(tmp_path, store, repo, ["Tax changes the total the discount reads."])
+    assert asked(store, shell, repo, capsys, "sign-off")["chat"][:3] == [
+        "ACME-1's hand answered you:",
+        "You: Why does tax come first?",
+        "Hand: Tax changes the total the discount reads.",
+    ]
 
 
 def chat_words(monkeypatch: pytest.MonkeyPatch, words: str = "Use a matrix job") -> None:
