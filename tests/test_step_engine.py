@@ -91,6 +91,17 @@ def test_copy_opens_no_second_engine(capsys, monkeypatch: pytest.MonkeyPatch):
     assert shell.calls == [] and capsys.readouterr().out == "engine: running (pid 4242)\n"
 
 
+def test_copy_opens_no_second_engine_while_the_tab_setup_opened_starts(capsys, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
+    with LocalState(default_path()) as rows:
+        rows.put(f"{terminal.STARTED}deckhand engine", {"at": NOW - 5})
+    shell = Shell()
+    Engine(shell, clock=lambda: NOW).apply(["copy"])
+    assert shell.calls == [] and capsys.readouterr().out == "engine: starting in the tab setup opened\n"
+    Engine(shell, clock=lambda: NOW + 120).apply(["copy"])
+    assert len(shell.calls) == 1 and capsys.readouterr().out.startswith("opened in a new tab: ")
+
+
 def test_by_default_the_engine_runs_each_command_in_its_own_session(capsys, monkeypatch: pytest.MonkeyPatch):
     started = []
     monkeypatch.setattr(shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
