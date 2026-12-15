@@ -1389,6 +1389,40 @@ def test_done_with_tuicr_comments_holds_sign_off_for_the_hand(
     assert record.author == "person:sess" and record.data["by"] == "viewer-1"
 
 
+def handed_back(store: FakeStore) -> None:
+    store.put_record("s1", signoff.change_ended("s1", held_for_hand(store), "c2"))
+
+
+def test_a_second_done_never_sends_comments_the_hand_already_has(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    handed_back(store)
+    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == NEXT
+    assert signoff.lifted(store.records("s1"), held_for_hand(store))
+
+
+def test_a_second_done_sends_only_the_comments_added_since(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    handed_back(store)
+    shell.comments = [said("p1", "Rename this."), said("p2", "Thanks, keep it.")]
+    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == HELD
+    assert held_for_hand(store).data["note"] == "src/a.py:1: Thanks, keep it."
+
+
+def test_an_edited_comment_is_sent_again(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
+    store, shell = reviewing(tmp_path, repo, state, capsys)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    handed_back(store)
+    shell.comments = [said("p1", "Rename this to total.")]
+    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == HELD
+    assert held_for_hand(store).data["note"] == "src/a.py:1: Rename this to total."
+
+
 def chat_words(monkeypatch: pytest.MonkeyPatch, words: str = "Use a matrix job") -> None:
     monkeypatch.setattr(chats, "offered", lambda kind: words if kind == signoff.IN_TUICR else "")
 
