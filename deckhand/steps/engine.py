@@ -117,7 +117,9 @@ class Engine:
             return
         pid = running(self._clock())
         print(
-            f"engine: running (pid {pid})" if pid is not None else terminal.open_tab(start(), None, TITLE, self._runner)
+            f"engine: running (pid {pid})"
+            if pid is not None
+            else terminal.open_tab(start(), terminal.here(), TITLE, self._runner)
         )
 
     def _run(self, parsed: dict) -> None:

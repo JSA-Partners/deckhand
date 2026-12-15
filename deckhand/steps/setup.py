@@ -358,7 +358,7 @@ class Setup:
             print(f"sandbox_read suggestion: {path}")
         print("\n".join(_statusline_lines(report)))
         print("\n".join(terminal.report(os.environ)))
-        print(f"then launch: {captain.launch_line()}")
+        print(captain.ahead(time.time()))
 
     def apply(self, args: list[str]) -> None:
         parsed = _parse(args)
@@ -394,5 +394,5 @@ class Setup:
             print(f"policy {label}: pull request open {url}" if url else f"policy {label}: on origin")
         for line in statusline.launch(Places.here()):
             print(line)
-        print("\n".join(terminal.start_tabs(captain.starts(time.time()), self._runner)))
+        print("\n".join(terminal.start_tabs(captain.starts(time.time()), terminal.here(), self._runner)))
         sys.stdout.flush()

@@ -202,19 +202,26 @@ def report(env: Mapping[str, str]) -> list[str]:
     return [readiness(env), *([f"{KITTY_ONCE}: {setup}", KITTY_RESTART] if setup else [])]
 
 
+def here() -> Path | None:
+    try:
+        return Path.cwd()
+    except OSError:
+        return None
+
+
 # Only the last line is copied, so an earlier copy is never overwritten unseen.
 def start_tabs(
-    tabs: list[tuple[list[str], str]], runner: git.Runner, env: Mapping[str, str] | None = None
+    tabs: list[tuple[list[str], str]], cwd: Path | None, runner: git.Runner, env: Mapping[str, str] | None = None
 ) -> list[str]:
     env = os.environ if env is None else env
     setup = kitty_setup(env)
     if setup is not None:
-        lines = [f"copy this: {shown(argv, None)}" for argv, _ in tabs]
+        lines = [f"copy this: {shown(argv, cwd)}" for argv, _ in tabs]
         return [KITTY_OFF, *lines, f"{KITTY_ONCE}; {clipboard.copy(setup, runner)}", KITTY_RESTART]
     last = len(tabs) - 1
     return [
         readiness(env),
-        *(open_tab(argv, None, title, runner, env, i == last) for i, (argv, title) in enumerate(tabs)),
+        *(open_tab(argv, cwd, title, runner, env, i == last) for i, (argv, title) in enumerate(tabs)),
     ]
 
 

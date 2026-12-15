@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -570,7 +571,8 @@ def test_setup_writes_config_once(tmp_path: Path, capsys: pytest.CaptureFixture[
     clones = [Path("/elsewhere"), clone]
     assert captain == launch.captain_settings(launch.protected(config_dir, answers.state_dir()), clones=clones)
     launch_line = (
-        f"copy this: claude --settings {config_dir / 'captain-settings.json'} --name captain /deckhand:captain"
+        f"copy this: cd {shlex.quote(str(Path.cwd()))} && "
+        f"claude --settings {config_dir / 'captain-settings.json'} --name captain /deckhand:captain"
     )
     assert out.splitlines()[-1] == launch_line
     assert f"wrote {config_dir / 'config.toml'}" in out
@@ -593,7 +595,8 @@ def test_setup_names_the_captain_with_the_operator(tmp_path: Path, capsys: pytes
     make(FakeLinear("ACME")).apply([*ARGS, "--clone", f"widgets={clone}"])
     settings_file = config_dir / "captain-settings.json"
     assert capsys.readouterr().out.splitlines()[-1] == (
-        f"copy this: claude --settings {settings_file} --name ana.captain /deckhand:captain"
+        f"copy this: cd {shlex.quote(str(Path.cwd()))} && "
+        f"claude --settings {settings_file} --name ana.captain /deckhand:captain"
     )
     assert LocalConfig.load(config_dir / "config.toml").operator == "ana"
 
@@ -623,9 +626,54 @@ def test_setup_opens_the_engine_then_the_captain_unless_each_runs(
     clone, shell = tmp_path / "widgets", Shell()
     clone.mkdir()
     make(FakeLinear("ACME"), shell).apply([*ARGS, "--clone", f"widgets={clone}"])
-    assert [argv[argv.index("--tab-title") + 1] for argv in shell.argvs if argv[0] == "kitten"] == opened
+    tabs = [argv for argv in shell.argvs if argv[0] == "kitten"]
+    assert [argv[argv.index("--tab-title") + 1] for argv in tabs] == opened
+    assert {argv[argv.index("--cwd") + 1] for argv in tabs} <= {str(Path.cwd())}
     last = capsys.readouterr().out.splitlines()[-1]
-    assert last == "tabs: deckhand opens them in kitty" if not opened else last.startswith("opened in a new tab: ")
+    assert last == "tabs: deckhand opens them in kitty" if not opened else last.startswith("opened in a new tab: cd ")
+
+
+def kitty(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+
+
+def test_an_apply_with_nothing_to_change_still_opens_the_tabs_in_its_folder(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    kitty(monkeypatch)
+    linear = FakeLinear("ACME")
+    make(linear).apply(ARGS)
+    capsys.readouterr()
+    shell = Shell()
+    make(linear, shell).apply(ARGS)
+    tabs = [argv for argv in shell.argvs if argv[0] == "kitten"]
+    assert [argv[argv.index("--tab-title") + 1] for argv in tabs] == ["deckhand engine", "deckhand captain"]
+    assert [argv[argv.index("--cwd") + 1] for argv in tabs] == [str(Path.cwd())] * 2
+    assert "no changes" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("running", "said"),
+    [
+        ((), "tabs to open when setup applies: deckhand engine, deckhand captain, in {}"),
+        (("engine", "captain"), "tabs to open when setup applies: none, the engine runs and the captain is heard"),
+    ],
+)
+def test_context_opens_no_tab_and_says_which_open_when_setup_applies(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, running: tuple[str, ...], said: str
+):
+    kitty(monkeypatch)
+    with LocalState(default_path()) as rows:
+        if running:
+            rows.beat(4242, time.time())
+            rows.put(watch.WATCHER, {"at": time.time()})
+    shell = Shell()
+    make(FakeLinear("ACME"), shell).context(ARGS)
+    assert not [argv for argv in shell.argvs if argv[0] in ("kitten", "pbcopy")]
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1] == said.format(Path.cwd())
+    assert "then launch" not in out
 
 
 def test_setup_keeps_tabs_turned_off(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
