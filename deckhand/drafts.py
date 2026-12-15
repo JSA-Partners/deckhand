@@ -56,6 +56,11 @@ def gaps(records: list[Record], ref: str, due: bool) -> list[str]:
     return [f"{ref}: it has no draft yet"] if due else []
 
 
+def left_stopped(records: list[Record]) -> bool:
+    start = queue.last_start(records, queue.DRAFT_HAND)
+    return start is not None and any(r.kind == queue.DROPPED_DRAFT and r.version == start.at for r in records)
+
+
 # Leaving a draft hand stopped settles its story's draft for every machine, as dropping a saved one does.
 def left(store: Store, story: str, version: str) -> None:
     records = store.records(story)

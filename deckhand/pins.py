@@ -9,6 +9,7 @@ from deckhand import (
     chores,
     crew,
     dialogs,
+    drafts,
     features,
     hand_pins,
     planning,
@@ -238,9 +239,11 @@ def _stalled_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
     records = feature.records.get(story["id"], [])
     launch = startable.launch_of(startable.kind(feature, story))
     start = queue.last_start(records, launch)
+    if (start is None or launch == queue.DRAFT_HAND) and drafts.left_stopped(records):
+        raise Refusal(f"{story['identifier']} dropped its draft when its hand was left stopped")
     if start is None:
         raise Refusal(f"{story['identifier']} has no hand started")
-    if stalls.stall_answer(records, launch) is not None:
+    if stalls.stall_answer(records, launch) == stalls.RESTART:
         raise Refusal(f"the stop of {story['identifier']}'s hand since it last started is already settled")
     chat = [f"the hand of {story['identifier']} has written nothing since it last started"]
     return _story_pin(story, story["id"], start.at, chat=chat)
