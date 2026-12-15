@@ -66,14 +66,25 @@ def test_copy_pipes_the_start_command_to_pbcopy(capsys, monkeypatch: pytest.Monk
 
 def test_copy_opens_the_engine_in_a_new_kitty_tab(capsys, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
-    monkeypatch.setattr(shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
     shell = Shell()
-    Engine(shell).apply(["copy"])
+    Engine(shell, clock=lambda: NOW).apply(["copy"])
     assert [argv for argv, _ in shell.calls] == [
-        ["kitten", "@", "--to", "unix:/tmp/kitty-7", "launch", "--type=tab", "--keep-focus"]
-        + ["--tab-title", "deckhand engine", "--", "/usr/bin/env", *invocation("engine", "apply", "run")[1:]]
+        ["kitten", "@", "--to", "unix:/tmp/kitty-7", "launch", "--type=tab", "--keep-focus", "--hold"]
+        + ["--tab-title", "deckhand engine", "--", "/usr/bin/env", "PATH=/usr/bin:/bin"]
+        + invocation("engine", "apply", "run")
     ]
     assert capsys.readouterr().out == f"opened in a new tab: {command()}\n"
+
+
+def test_copy_opens_no_second_engine(capsys, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
+    with LocalState(default_path()) as rows:
+        rows.beat(4242, NOW - 10)
+    shell = Shell()
+    Engine(shell, clock=lambda: NOW).apply(["copy"])
+    assert shell.calls == [] and capsys.readouterr().out == "engine: running (pid 4242)\n"
 
 
 def test_by_default_the_engine_runs_each_command_in_its_own_session(capsys, monkeypatch: pytest.MonkeyPatch):

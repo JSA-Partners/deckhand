@@ -44,7 +44,7 @@ OUTDATED = f"the captain's settings are out of date; {brief.SETUP}, then restart
 RELAUNCH = "this session is not the captain: quit it and start the captain with its launch line"
 
 
-TITLE = "deckhand captain"
+TITLE, RELAUNCH_KEY = "deckhand captain", "relaunch"
 
 
 def launch_argv() -> list[str]:
@@ -129,13 +129,15 @@ class Captain:
             said = (
                 f"copy this: {launch_line()}"
                 if running
-                else terminal.open_once(launch_argv(), None, TITLE, "relaunch", self._runner)
+                else terminal.open_once(launch_argv(), None, TITLE, RELAUNCH_KEY, self._runner)
             )
             print(f"{RELAUNCH}; {said}")
             return
         now = self._clock()
         if chat.captain():
             later.dismissed(answers.state_dir(), now)
+            # A captain that runs is the relaunch done, so the next session outside it opens a tab again.
+            terminal.forget(RELAUNCH_KEY)
         shown, beat, held = _read()
         facts = _facts(shown, alive(beat, now), now, held) | {"settings": _outdated()}
         if parsed["json"]:

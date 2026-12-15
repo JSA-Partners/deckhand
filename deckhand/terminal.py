@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import shlex
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from deckhand import clipboard, config, git, process
@@ -17,7 +17,10 @@ REQUEST = "clipboard"
 ONCE = "opened-once:"
 EVERY = 1.0
 FRESH_FOR = 60.0
-OPEN, COPY = "opened", "copied"
+OPEN, COPY, PENDING = "opened", "copied", "pending"
+CARRIED = ("SSH_AUTH_SOCK", "CLAUDE_CONFIG_DIR")
+SETTLE_FOR = 3.0
+POLL = 0.2
 
 NAMES = {"tmux": "tmux", "kitty": "kitty", "wezterm": "WezTerm"}
 SCRIPTED = {"ghostty": "Ghostty", "iTerm.app": "iTerm2", "Apple_Terminal": "Terminal"}
@@ -79,7 +82,16 @@ def opener(argv: list[str], cwd: Path | None, title: str, env: Mapping[str, str]
         return ["tmux", "new-window", "-d", *after, *_flag("-c", there), "-n", title, "--", *argv]
     if name == "kitty":
         match = ["--match", f"window_id:{env['KITTY_WINDOW_ID']}"] if env.get("KITTY_WINDOW_ID") else []
-        launch = ["launch", "--type=tab", "--keep-focus", *match, *_flag("--cwd", there), "--tab-title", title]
+        launch = [
+            "launch",
+            "--type=tab",
+            "--keep-focus",
+            "--hold",
+            *match,
+            *_flag("--cwd", there),
+            "--tab-title",
+            title,
+        ]
         return ["kitten", "@", "--to", env["KITTY_LISTEN_ON"], *launch, "--", *argv]
     if name == "wezterm":
         return ["wezterm", "cli", "spawn", *_flag("--cwd", there), "--", *argv]
@@ -96,12 +108,10 @@ def _flag(name: str, there: list[str]) -> list[str]:
     return [name, *there] if there else []
 
 
-# A tab starts with the terminal's own PATH, so the program is named by the path deckhand trusts here.
-def _resolved(argv: Sequence[str]) -> list[str]:
-    try:
-        return [process.program(argv[0], process.trusted_path()), *argv[1:]]
-    except git.GitError:
-        return list(argv)
+# A terminal started from the Dock gives a tab a bare PATH, so the tab gets the PATH deckhand trusts here.
+def _resolved(argv: Sequence[str], env: Mapping[str, str]) -> list[str]:
+    kept = [f"{name}={env[name]}" for name in CARRIED if env.get(name)]
+    return ["/usr/bin/env", f"PATH={process.trusted_path()}", *kept, *argv]
 
 
 def _wanted() -> bool:
@@ -121,7 +131,7 @@ def opened(
     env = os.environ if env is None else env
     if not ready(env):
         return False
-    command = opener(_resolved(argv), cwd, title, env)
+    command = opener(_resolved(argv, env), cwd, title, env)
     if command is None:
         return False
     try:
@@ -231,7 +241,7 @@ def serve(runner: git.Runner, now: float, env: Mapping[str, str] | None = None) 
             return
         # A request the engine reaches late is dropped, so no tab opens and no clipboard is overwritten minutes on.
         if now - float(held.get("at", 0)) > FRESH_FOR:
-            rows.swap(REQUEST, held, held | {"tried": True})
+            rows.swap(REQUEST, held, held | {"tried": True, "said": ""})
             return
         claimed = held | {"tried": True}
         if not rows.swap(REQUEST, held, claimed):
@@ -248,13 +258,35 @@ def _hand_off(held: dict, runner: git.Runner, env: Mapping[str, str] | None) -> 
     return COPY if clipboard.copied(text, runner) else ""
 
 
+# A tab the engine opened for this line stays told; a copy is told only while it is fresh.
 def engine_said(line: str, now: float | None = None) -> str:
     try:
         with LocalState(default_path()) as rows:
             held = rows.get(REQUEST)
     except Refusal:
         return ""
-    if held is None or held.get("text") != line or held.get("said") not in (OPEN, COPY):
+    if held is None or held.get("text") != line:
         return ""
-    at = time.time() if now is None else now
-    return str(held["said"]) if at - float(held.get("said_at", 0)) <= FRESH_FOR else ""
+    at, said = time.time() if now is None else now, held.get("said")
+    if said is None:
+        return PENDING if at - float(held.get("at", 0)) <= FRESH_FOR else ""
+    if said == OPEN:
+        return OPEN
+    return COPY if said == COPY and at - float(held.get("said_at", 0)) <= FRESH_FOR else ""
+
+
+# The engine polls once a second, so a dialog built just after the request waits briefly for its answer.
+def settled(line: str, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> str:
+    end, said = clock() + SETTLE_FOR, engine_said(line)
+    while said == PENDING and clock() < end:
+        sleep(POLL)
+        said = engine_said(line)
+    return said
+
+
+def forget(key: str) -> None:
+    try:
+        with LocalState(default_path()) as rows:
+            rows.drop(f"{ONCE}{key}")
+    except Refusal:
+        return

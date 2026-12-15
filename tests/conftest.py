@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from deckhand import launch, process, sandbox, seeding
+from deckhand import launch, process, sandbox, seeding, terminal
 from deckhand.linear.client import URL, default_transport
 from deckhand.store.fake import FakeStore
 
@@ -41,6 +41,8 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     # A test run inside a terminal deckhand can open would otherwise open a tab through a fake runner's success.
     for name in ("TMUX", "TMUX_PANE", "KITTY_LISTEN_ON", "KITTY_WINDOW_ID", "WEZTERM_PANE", "TERM_PROGRAM"):
         monkeypatch.delenv(name, raising=False)
+    # A dialog never waits on an engine no test runs.
+    monkeypatch.setattr(terminal, "SETTLE_FOR", 0.0)
 
 
 @pytest.fixture(autouse=True)

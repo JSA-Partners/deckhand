@@ -837,6 +837,21 @@ def test_outside_the_captain_the_captains_tab_opens_once_then_its_line_is_printe
     ]
 
 
+def test_a_captain_that_runs_lets_the_next_relaunch_open_a_tab_again(
+    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.delenv("DECKHAND_ROLE")
+    monkeypatch.setenv("KITTY_LISTEN_ON", "unix:/tmp/kitty-7")
+    beat()
+    shell = Shell()
+    Captain(shell, clock=lambda: NOW).context([])
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    Captain(shell, clock=lambda: NOW).context([])
+    monkeypatch.delenv("DECKHAND_ROLE")
+    Captain(shell, clock=lambda: NOW).context([])
+    assert len([argv for argv, _ in shell.calls if argv[0] == "kitten"]) == 2
+
+
 def test_a_running_captain_gets_no_second_tab(
     state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):

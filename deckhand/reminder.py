@@ -10,6 +10,7 @@ CHANGED, DECIDED, TAIL = 3, 5, 5
 ACCEPTED, DECLINED, LEFT_OPEN = "accepted", "declined", "left open"
 OPENED = "deckhand opened the tuicr line for {key} in a new tab: {line}"
 CLIPBOARD = "deckhand put the tuicr line for {key} on your clipboard."
+PENDING = "The engine is opening the tuicr line for {key} in a new tab, or copying it: {line}"
 
 
 def chat(store: Store, feature: Feature, story: dict, records: list[Record], head: str, pr_url: str) -> list[str]:
@@ -87,7 +88,7 @@ def _digest(records: list[Record], story: str) -> list[str]:
 
 # The captain's own copy can fail unseen, so only what the engine did, and stamped, is told.
 def tuicr(line: str, key: str) -> tuple[str, ...]:
-    said = terminal.engine_said(line)
-    if said == terminal.OPEN:
-        return (OPENED.format(key=key, line=line),)
+    said = terminal.settled(line)
+    if said in (terminal.OPEN, terminal.PENDING):
+        return ((OPENED if said == terminal.OPEN else PENDING).format(key=key, line=line),)
     return (f"Run this in a terminal tab: {line}", *([CLIPBOARD.format(key=key)] if said == terminal.COPY else []))

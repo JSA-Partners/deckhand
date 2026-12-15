@@ -622,7 +622,12 @@ def test_a_hands_prompt_opens_its_session_once_and_never_copies_it(
         capsys.readouterr()
         Decide(FakeStore(), runner=shell).context(["prompt", "1c8696c0", "--json"])
         assert json.loads(capsys.readouterr().out)["chat"][-1] == said
-    assert [argv[-3:] for argv, _ in shell.calls] == [["/usr/bin/claude", "attach", "1c8696c0"]]
+    assert [argv[-3:] for argv, _ in shell.calls] == [["claude", "attach", "1c8696c0"]]
+    with LocalState(default_path()) as rows:
+        rows.want("spike-k2", "k2", "", "spike", "/w/.worktrees/spike-k2")
+        rows.adopt("spike-k2", "2d9797d1", "sid-2")
+    Decide(FakeStore(), runner=shell).context(["prompt", "2d9797d1", "--json"])
+    assert [argv[-1] for argv, _ in shell.calls] == ["1c8696c0", "2d9797d1"]
 
 
 def test_done_on_a_hands_prompt_is_recorded_for_the_engine_with_no_open_feature(state: Path, capsys):

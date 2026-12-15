@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
 import shlex
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -13,7 +15,7 @@ from deckhand.store.local import default_path
 
 TUICR = ["tuicr", "-r", "a..b"]
 ODD = Path('/src/it\'s "my" repo')
-INSTALLED = shutil.which
+INSTALLED, SEARCHED = shutil.which, os.environ.get("PATH", "")
 KITTY = {"KITTY_LISTEN_ON": "unix:/tmp/kitty-7", "KITTY_WINDOW_ID": "3"}
 
 
@@ -38,6 +40,10 @@ class Terminal:
 @pytest.fixture(autouse=True)
 def programs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+
+
+ENV = ["/usr/bin/env", "PATH=/usr/bin:/bin"]
 
 
 def opens(env: dict[str, str], cwd: Path | None = Path("/w"), argv: list[str] = TUICR) -> list[str]:
@@ -50,7 +56,7 @@ def opens(env: dict[str, str], cwd: Path | None = Path("/w"), argv: list[str] = 
 def test_tmux_opens_a_window_beside_the_opener_and_keeps_focus():
     assert opens({"TMUX": "/tmp/tmux-501/default,1,0", "TMUX_PANE": "%4"}) == [
         "tmux", "new-window", "-d", "-a", "-t", "%4", "-c", "/w", "-n", "tuicr ACME-1", "--",
-        "/usr/bin/tuicr", "-r", "a..b",
+        *ENV, "tuicr", "-r", "a..b",
     ]  # fmt: skip
 
 
@@ -60,9 +66,9 @@ def test_tmux_wins_over_the_terminal_it_runs_in():
 
 def test_kitty_opens_a_tab_in_the_openers_window_through_its_socket():
     assert opens(KITTY) == [
-        "kitten", "@", "--to", "unix:/tmp/kitty-7", "launch", "--type=tab", "--keep-focus",
+        "kitten", "@", "--to", "unix:/tmp/kitty-7", "launch", "--type=tab", "--keep-focus", "--hold",
         "--match", "window_id:3", "--cwd", "/w", "--tab-title", "tuicr ACME-1", "--",
-        "/usr/bin/tuicr", "-r", "a..b",
+        *ENV, "tuicr", "-r", "a..b",
     ]  # fmt: skip
 
 
@@ -80,21 +86,22 @@ def test_wezterm_spawns_a_tab_in_the_cwd():
         "--cwd",
         "/w",
         "--",
-        "/usr/bin/tuicr",
+        *ENV,
+        "tuicr",
         "-r",
         "a..b",
     ]
 
 
 def test_without_a_cwd_no_backend_is_given_one():
-    assert opens({"WEZTERM_PANE": "0"}, cwd=None) == ["wezterm", "cli", "spawn", "--", "/usr/bin/tuicr", "-r", "a..b"]
+    assert opens({"WEZTERM_PANE": "0"}, cwd=None) == ["wezterm", "cli", "spawn", "--", *ENV, *TUICR]
 
 
 def test_ghostty_takes_the_command_and_the_cwd_as_script_arguments_never_as_script_text():
     called = opens({"TERM_PROGRAM": "ghostty"}, cwd=ODD)
     script, rest = called[:-2], called[-2:]
     assert script[0] == "osascript" and all(word == "-e" for word in script[1::2])
-    assert rest == [shlex.join(["/usr/bin/tuicr", "-r", "a..b"]), str(ODD)]
+    assert rest == [shlex.join([*ENV, *TUICR]), str(ODD)]
     assert str(ODD) not in " ".join(script) and 'application "Ghostty"' in " ".join(script)
 
 
@@ -108,7 +115,8 @@ def test_iterm2_and_terminal_run_a_shell_that_enters_the_cwd(program: str, app: 
         str(ODD),
         "&&",
         "exec",
-        "/usr/bin/tuicr",
+        *ENV,
+        "tuicr",
         "-r",
         "a..b",
     ]
@@ -179,7 +187,7 @@ def test_the_engine_opens_a_requested_tab_once_and_stamps_it():
     shell = Terminal()
     terminal.ask_engine(TUICR, Path("/w"), "tuicr ACME-1", now=100.0)
     line = terminal.shown(TUICR, Path("/w"))
-    assert terminal.engine_said(line, now=100.0) == ""
+    assert terminal.engine_said(line, now=100.0) == terminal.PENDING
     terminal.serve(shell, now=101.0, env=KITTY)
     terminal.serve(shell, now=102.0, env=KITTY)
     assert [argv[0] for argv in shell.calls] == ["kitten"] and "--cwd" in shell.calls[0]
@@ -289,7 +297,7 @@ def _kitty_home(tmp_path: Path, shell: list[str]) -> tuple[Path, subprocess.Comp
 
 @pytest.mark.parametrize("shell", [["/bin/sh", "-c"], ["/bin/zsh", "-f", "-c"], ["fish", "--no-config", "-c"]])
 def test_the_kitty_command_writes_the_password_and_the_lines_once_in_any_shell(tmp_path: Path, shell: list[str]):
-    if (found := INSTALLED(shell[0])) is None or INSTALLED("openssl") is None:
+    if (found := INSTALLED(shell[0], path=SEARCHED)) is None or INSTALLED("openssl", path=SEARCHED) is None:
         pytest.skip(f"{shell[0]} or openssl is not installed")
     shell = [found, *shell[1:]]
     kitty, done = _kitty_home(tmp_path, shell)
@@ -320,8 +328,8 @@ def test_setup_opens_the_engine_then_the_captain():
         f"opened in a new tab: {shlex.join(CAPTAIN)}",
     ]
     assert [argv[-4:] for argv in shell.calls] == [
-        ["/usr/bin/deckhand", *ENGINE[1:]],
-        ["/usr/bin/claude", *CAPTAIN[1:]],
+        ENGINE,
+        CAPTAIN,
     ]
     assert [argv[argv.index("--tab-title") + 1] for argv in shell.calls] == ["deckhand engine", "deckhand captain"]
 
@@ -374,3 +382,64 @@ def test_open_once_without_copy_leaves_the_clipboard_alone():
     shell = Terminal()
     assert terminal.open_once(TUICR, None, "t", "line", shell, {}, copy=False) == "copy this: tuicr -r a..b"
     assert shell.calls == []
+
+
+@pytest.mark.parametrize(
+    "env", [KITTY, {"TMUX": "x"}, {"WEZTERM_PANE": "0"}, {"TERM_PROGRAM": "ghostty"}, {"TERM_PROGRAM": "iTerm.app"}]
+)
+def test_every_tab_gets_the_trusted_path_and_the_agent_socket_but_no_token(env: dict[str, str]):
+    carried = {"SSH_AUTH_SOCK": "/tmp/agent.sock", "CLAUDE_CONFIG_DIR": "/c", "GH_TOKEN": "ghp_secret"}
+    called = " ".join(opens(env | carried, cwd=None))
+    prefix = "/usr/bin/env PATH=/usr/bin:/bin SSH_AUTH_SOCK=/tmp/agent.sock CLAUDE_CONFIG_DIR=/c tuicr -r a..b"
+    assert prefix in called and "ghp_secret" not in called and "--copy-env" not in called
+
+
+def test_an_unset_socket_or_config_folder_is_left_out():
+    assert opens({"WEZTERM_PANE": "0"}, cwd=None)[-5:] == [*ENV, *TUICR]
+
+
+def test_a_fresh_request_the_engine_has_not_served_is_pending_until_it_is_stale():
+    terminal.ask_engine(TUICR, None, "tuicr", now=100.0)
+    assert terminal.engine_said("tuicr -r a..b", now=101.0) == terminal.PENDING
+    assert terminal.engine_said("tuicr -r a..b", now=100.0 + terminal.FRESH_FOR + 1) == ""
+
+
+def test_a_tab_the_engine_opened_stays_told():
+    terminal.ask_engine(TUICR, None, "tuicr", now=100.0)
+    terminal.serve(Terminal(), now=101.0, env=KITTY)
+    assert terminal.engine_said("tuicr -r a..b", now=10_000.0) == terminal.OPEN
+
+
+class Clock:
+    def __init__(self, serve_after: int | None = None) -> None:
+        self.at, self.slept, self.serve_after = 0.0, [], serve_after
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.at += seconds
+        if len(self.slept) == self.serve_after:
+            terminal.serve(Terminal(), now=time.time(), env=KITTY)
+
+
+def test_settled_waits_for_the_engine_to_serve(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(terminal, "SETTLE_FOR", 3.0)
+    terminal.ask_engine(TUICR, None, "tuicr", now=time.time())
+    clock = Clock(serve_after=2)
+    assert terminal.settled("tuicr -r a..b", clock.sleep, lambda: clock.at) == terminal.OPEN
+    assert len(clock.slept) == 2
+
+
+def test_settled_gives_up_after_a_few_seconds(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(terminal, "SETTLE_FOR", 3.0)
+    terminal.ask_engine(TUICR, None, "tuicr", now=time.time())
+    clock = Clock()
+    assert terminal.settled("tuicr -r a..b", clock.sleep, lambda: clock.at) == terminal.PENDING
+    assert 3.0 <= sum(clock.slept) < 3.0 + 2 * terminal.POLL
+
+
+def test_forget_lets_a_line_open_again():
+    shell = Terminal()
+    terminal.open_once(TUICR, None, "t", "line", shell, KITTY)
+    terminal.forget("line")
+    assert terminal.open_once(TUICR, None, "t", "line", shell, KITTY).startswith("opened")
+    assert len(shell.calls) == 2

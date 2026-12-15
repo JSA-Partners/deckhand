@@ -1332,7 +1332,8 @@ def test_review_never_claims_a_copy_and_leaves_the_tuicr_line_to_the_engine(
     assert capsys.readouterr().out.splitlines()[1] == f"{ENGINE}: {line}"
     assert shell.ran("pbcopy") == [] and shell.pasteboard == ""
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
-    assert chat[-1] == f"Run this in a terminal tab: {line}" and not any("clipboard" in said for said in chat)
+    assert chat[-1] == f"The engine is opening the tuicr line for ACME-1 in a new tab, or copying it: {line}"
+    assert not any("clipboard" in said or said.startswith("Run this") for said in chat)
     engine = Diffing()
     terminal.serve(engine, time.time())
     assert engine.pasteboard == line
@@ -1354,7 +1355,7 @@ def test_a_tuicr_tab_the_engine_opened_is_told_once_with_its_line(
     terminal.serve(engine, time.time(), kitty)
     terminal.serve(engine, time.time(), kitty)
     opened = [argv for argv in engine.ran("kitten")]
-    assert len(opened) == 1 and opened[0][-3:] == ["/usr/bin/tuicr", "-r", f"{data['base']}..{data['sha']}"]
+    assert len(opened) == 1 and opened[0][-3:] == ["tuicr", "-r", f"{data['base']}..{data['sha']}"]
     assert opened[0][opened[0].index("--cwd") + 1] == str(worktree)
     line = f"cd {shlex.quote(str(worktree))} && tuicr -r {data['base']}..{data['sha']}"
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]

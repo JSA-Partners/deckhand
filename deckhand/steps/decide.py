@@ -189,7 +189,7 @@ class Decide(StoryStep):
     # The person answers a hand's prompt in its session, so that session opens once; the line is never copied.
     def _attach(self, short: str) -> str:
         said = terminal.open_once(
-            ["claude", "attach", short], None, f"claude {short}", "attach", self._runner, copy=False
+            ["claude", "attach", short], None, f"claude {short}", f"attach:{short}", self._runner, copy=False
         )
         return said.removeprefix("copy this: ")
 

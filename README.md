@@ -168,15 +168,16 @@ default branch that holds no contract yet. When a story crosses to another repos
 needs a clone of that repository in `config.toml`.
 
 Four keys in `~/.config/deckhand/config.toml` are yours alone. `operator` names you in a shared
-team, and is described under Several operators. `open_tabs` is described under Opening tabs. `sandbox_read` lists absolute paths a hand may also
-read, and `sandbox_write` lists absolute paths it may also write. Each entry starts with `/` or `~/`
-and holds no `..` and no control character. Deckhand refuses a `sandbox_read` entry that opens home
-itself or a credential folder, or that would make a clone, a worktree or a `sandbox_write` path
-unwritable. It refuses a `sandbox_write` entry that is home itself, that holds or sits inside a
-credential folder, deckhand's config, state or plugin, a clone, `~/.gitconfig`, `~/.config/git`, a
-shell startup file or folder, `~/.local/share/fish/vendor_conf.d` or `~/Library/LaunchAgents`, or
-that holds a directory on a hand's PATH. A `sandbox_write` entry must exist, and must not sit inside
-another, a clone's `.worktrees` folder or a system temp folder, where a hand could make it a link.
+team, and is described under Several operators. `open_tabs` is described under Opening tabs.
+`sandbox_read` lists absolute paths a hand may also read, and `sandbox_write` lists absolute paths
+it may also write. Each entry starts with `/` or `~/` and holds no `..` and no control character.
+Deckhand refuses a `sandbox_read` entry that opens home itself or a credential folder, or that would
+make a clone, a worktree or a `sandbox_write` path unwritable. It refuses a `sandbox_write` entry
+that is home itself, that holds or sits inside a credential folder, deckhand's config, state or
+plugin, a clone, `~/.gitconfig`, `~/.config/git`, a shell startup file or folder,
+`~/.local/share/fish/vendor_conf.d` or `~/Library/LaunchAgents`, or that holds a directory on a
+hand's PATH. A `sandbox_write` entry must exist, and must not sit inside another, a clone's
+`.worktrees` folder or a system temp folder, where a hand could make it a link.
 
 A PATH program that is a link into another folder under home, such as a toolchain manager's
 versions folder, needs that folder in `sandbox_read`. Setup prints a `sandbox_read suggestion:`
@@ -231,12 +232,13 @@ These are slash commands, typed in a Claude Code session in one of your reposito
 | `/deckhand:improve` | Finds where deckhand made someone work by hand in recent sessions, and keeps the findings for the next release |
 
 Run setup once per machine, and again when a repository joins. It opens the engine's tab and then
-the captain's, or prints their lines when it cannot. The captain's line starts Claude Code under the captain's own settings, in focus view: your prompt, a
-line summing up its tool calls, and its reply. Without a prompt, the captain runs deckhand, reads
-files, writes in deckhand's own input folders and asks you. Anything else is denied with a message
-rather than prompted, and it never messages another session. It runs the feature and sign-off
-skills for you when an item needs them. Typed in any other session, `/deckhand:captain` only opens
-the captain's tab, once, and prints its line, so you can quit that session.
+the captain's, or prints their lines when it cannot. The captain's line starts Claude Code under the
+captain's own settings, in focus view: your prompt, a line summing up its tool calls, and its reply.
+Without a prompt, the captain runs deckhand, reads files, writes in deckhand's own input folders and
+asks you. Anything else is denied with a message rather than prompted, and it never messages another
+session. It runs the feature and sign-off skills for you when an item needs them. Typed in any other
+session, `/deckhand:captain` only opens the captain's tab, once, and prints its line, so you can
+quit that session.
 Hands run `story`, `spike` and `draft` on their own; you never type those.
 
 When the engine is not running, the captain opens it in a new tab. The engine opens the tuicr line
@@ -259,11 +261,12 @@ each file first, and setup can take it out again, removing only what it added.
 
 ### Opening tabs
 
-deckhand opens the engine, the captain, tuicr and a hand's session waiting on a permission prompt
-in new tabs of the terminal it runs in. In kitty and tmux the focus stays where you are. Every line
-it opens is printed too, so you can run it by hand. Setup says which terminal it found, and opens no
-second engine or captain. Where no tab opens, the line goes to your clipboard instead, except a
-hand's attach line, which is only printed.
+deckhand opens the engine, the captain, tuicr and a hand's session waiting on a permission prompt in
+new tabs of the terminal it runs in. In kitty and tmux the focus stays where you are, and a kitty
+tab stays open when its command ends, so an error stays readable. Each tab gets the PATH deckhand
+runs with. Every line it opens is printed too, so you can run it by hand. Setup says which terminal
+it found, and opens no second engine or captain. Where no tab opens, the line goes to your clipboard
+instead, except a hand's attach line, which is only printed.
 
 - **tmux and WezTerm.** Nothing to enable. Inside tmux, deckhand opens a tmux window.
 - **Ghostty, iTerm2 and Terminal.app.** macOS asks once to let deckhand control the terminal.
