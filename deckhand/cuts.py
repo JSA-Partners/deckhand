@@ -92,11 +92,12 @@ def retire(store: Store, team: str, feature: Feature) -> None:
     project = store.project(feature.project["id"])
     if project is None or any(features.done(s) for s in features.viewed(store, project["id"])):
         return
-    projects.advance(store, project["id"], projects.CANCELED)
     clock.stop(store, team, project)
     if features.FEATURE_LABEL in project["labels"]:
         labels = sorted(set(project["labels"]) - {features.FEATURE_LABEL})
         store.set_project_labels(project["id"], labels)
+    # Last, so a status Linear refuses never holds the retirement itself.
+    projects.advance(store, project["id"], projects.CANCELED)
 
 
 def cut(store: Store, team: str, feature: Feature, cause: str, by: str, nonce: str, **why: str) -> list[dict]:

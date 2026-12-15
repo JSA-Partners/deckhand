@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from deckhand import asks, features, projects, queue, settings
+from deckhand import asks, claims, features, projects, queue, settings
 from deckhand.store.fake import FakeStore
 from tests.test_feature_approval import P1, load, setup
 from tests.test_step_hand import building
@@ -68,6 +68,18 @@ def test_the_first_story_hand_wants_started():
     story = store.issue("s1")
     store.put_record("s1", asks.hand_start(story, store.records("s1"), queue.STORY_HAND))
     assert projects.wanted(load(store)) == projects.STARTED
+
+
+def test_a_teammates_build_claim_wants_started_on_the_owners_machine():
+    store = building()
+    claims.claim(store, store.issue("s1"), "viewer-2", "Bea", "acme-1-orders", queue.STORY_HAND, 1)
+    assert projects.wanted(load(store)) == projects.STARTED
+
+
+def test_a_draft_claim_alone_leaves_the_feature_planned():
+    store = building()
+    claims.claim(store, store.issue("s1"), "viewer-2", "Bea", "acme-1-orders", queue.DRAFT_HAND, 1)
+    assert projects.wanted(load(store)) == projects.PLANNED
 
 
 def test_a_released_feature_with_a_merge_wants_completed():

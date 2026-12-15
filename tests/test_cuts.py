@@ -9,6 +9,7 @@ from deckhand.actions import ClosePull, Stop
 from deckhand.features import FEATURE_LABEL, Phase
 from deckhand.ops import create_id
 from deckhand.records import Record
+from deckhand.step import Refusal
 from deckhand.store.fake import FakeStore
 from tests.shell import Shell, row
 from tests.test_feature_approval import P1
@@ -104,7 +105,11 @@ def test_reshape_with_nothing_done_unlabels_the_old_project():
     store.writes.clear()
     into, moved = cuts.reshape(store, "ACME", feature(store), ME, "n1")
     assert [s["id"] for s in moved] == ["s1", "s2"]
-    assert store.writes[-2:] == [("set_project_dates", P1, None, None), ("set_project_labels", P1, [])]
+    assert store.writes[-3:] == [
+        ("set_project_dates", P1, None, None),
+        ("set_project_labels", P1, []),
+        ("set_project_status", P1, "canceled"),
+    ]
     assert [p["id"] for p in features.team_features(store, "ACME")] == [into]
     assert [p["id"] for p in features.parked(store, "ACME")] == [into]
     assert features.open_features(store, "ACME") == ([], [])
@@ -269,3 +274,15 @@ def test_a_retirement_never_cancels_a_project_the_person_completed():
     store.set_project_status(P1, "completed")
     cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1")
     assert store.project(P1)["status"] == "completed"
+
+
+def test_a_status_linear_refuses_never_holds_the_retirement():
+    store = building()
+
+    def refused(project: str, kind: str) -> None:
+        raise Refusal("the workspace has no canceled project status")
+
+    store.set_project_status = refused
+    with pytest.raises(Refusal):
+        cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1")
+    assert features.team_features(store, "ACME") == []

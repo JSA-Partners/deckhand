@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from deckhand import features, settings
+from deckhand import claims, features, settings
 from deckhand.features import Feature, Phase
 from deckhand.store import Store
 
@@ -37,14 +37,18 @@ def advance(store: Store, project: str, wanted: str) -> None:
 
 # A cut that ends a feature with nothing done cancels it in cuts.retire, so no status is wanted for it here.
 def wanted(feature: Feature) -> str | None:
-    from deckhand import queue
-
     if features.phase(feature) is Phase.RELEASED:
         return COMPLETED if any(features.done(s) for s in feature.live) else None
-    started = (queue.last_start(feature.records.get(s["id"], []), queue.STORY_HAND) for s in feature.live)
-    if any(start is not None for start in started):
+    if any(_started(feature.records.get(s["id"], [])) for s in feature.live):
         return STARTED
     return PLANNED if feature.approved_once else None
+
+
+# A teammate's hand starts on another machine, so the build claim it shares counts as a start too.
+def _started(records: list) -> bool:
+    from deckhand import queue
+
+    return queue.last_start(records, queue.STORY_HAND) is not None or claims.latest(records) is not None
 
 
 def ordered(found: list[Feature]) -> list[Feature]:
