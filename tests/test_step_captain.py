@@ -792,6 +792,21 @@ def test_a_session_not_launched_as_the_captain_is_told_to_relaunch_with_the_line
     )
 
 
+def test_a_second_run_outside_the_captain_prints_the_line_and_leaves_the_clipboard_alone(
+    state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.delenv("DECKHAND_ROLE")
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/pbcopy")
+    shell = Shell()
+    Captain(shell, clock=lambda: NOW).context([])
+    capsys.readouterr()
+    shell.pasteboard = "the person's own copy"
+    Captain(shell, clock=lambda: NOW).context([])
+    line = LAUNCH.format(shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS)))
+    assert shell.pasteboard == "the person's own copy"
+    assert capsys.readouterr().out.endswith(f"; copy this: {line}\n")
+
+
 def test_without_a_clipboard_the_relaunch_line_is_printed_to_copy(
     state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):

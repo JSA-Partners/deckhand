@@ -98,3 +98,17 @@ def test_a_state_folder_that_cannot_be_opened_never_stops_the_request(pbcopy):
     default_path().mkdir(parents=True)
     clipboard.ask_engine("tuicr -r a..b", now=100.0)
     assert not clipboard.engine_copied("tuicr -r a..b", now=100.0)
+
+
+def test_copy_once_copies_each_distinct_line_once_and_prints_it_every_time(pbcopy):
+    board = Pasteboard()
+    assert clipboard.copy_once("one", "line", board) == "copied: one"
+    board.held = "mine"
+    assert clipboard.copy_once("one", "line", board) == "copy this: one"
+    assert board.held == "mine"
+    assert clipboard.copy_once("two", "line", board) == "copied: two"
+
+
+def test_copy_once_tries_again_after_a_failed_copy(pbcopy):
+    assert clipboard.copy_once("one", "line", Pasteboard(code=1)) == "copy this: one"
+    assert clipboard.copy_once("one", "line", Pasteboard()) == "copied: one"

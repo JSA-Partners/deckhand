@@ -9,6 +9,7 @@ from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 
 REQUEST = "clipboard"
+ONCE = "copied-once:"
 EVERY = 1.0
 FRESH_FOR = 60.0
 
@@ -25,6 +26,20 @@ def copied(text: str, runner: git.Runner) -> bool:
 
 def copy(text: str, runner: git.Runner) -> str:
     return f"copied: {text}" if copied(text, runner) else f"copy this: {text}"
+
+
+# A line run again, as a stray context in a terminal might be, is printed but never copied over the person's own copy.
+def copy_once(text: str, key: str, runner: git.Runner) -> str:
+    try:
+        with LocalState(default_path()) as rows:
+            if rows.get(f"{ONCE}{key}") == text:
+                return f"copy this: {text}"
+            said = copy(text, runner)
+            if said.startswith("copied:"):
+                rows.put(f"{ONCE}{key}", text)
+            return said
+    except Refusal:
+        return f"copy this: {text}"
 
 
 # The engine runs in the person's own terminal tab, so only its copy is told; the line prints either way.

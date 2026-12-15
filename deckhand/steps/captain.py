@@ -97,7 +97,7 @@ class Captain:
             self._board(not parsed["no-color"] and brief.colored(os.environ))
             return
         if not parsed["json"] and not chat.captain():
-            print(f"{RELAUNCH}; {clipboard.copy(launch_line(), self._runner)}")
+            print(f"{RELAUNCH}; {clipboard.copy_once(launch_line(), 'relaunch', self._runner)}")
             return
         now = self._clock()
         if chat.captain():
