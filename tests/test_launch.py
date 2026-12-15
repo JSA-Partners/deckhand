@@ -262,6 +262,7 @@ def test_the_captain_can_ask_read_and_plan_but_not_send_or_notify(layout: dict) 
     assert not {"Bash", "Write", "Edit"} & set(permissions["allow"])
     assert permissions["defaultMode"] == "default"
     assert {"SendMessage", "PushNotification", "NotebookEdit", "mcp__*"} <= set(permissions["deny"])
+    assert {"WebFetch", "WebSearch"} <= set(permissions["deny"])
     assert "AskUserQuestion" not in permissions["deny"]
     assert layout["captain"]["sandbox"]["autoAllowBashIfSandboxed"] is False
     assert layout["captain"]["env"] == {"DECKHAND_ROLE": "captain"}

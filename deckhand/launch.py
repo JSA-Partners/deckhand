@@ -33,7 +33,8 @@ CAPTAIN_EXEMPT = ["deckhand *"]
 NO_DIALOG = ["AskUserQuestion", "SendMessage", "ListAgents", "PushNotification", "mcp__*"]
 CAPTAIN_ALLOW = ["Bash(deckhand *)", "Read", "Grep", "Glob", "Agent", "AskUserQuestion"]
 CAPTAIN_ALLOW += ["Skill(deckhand:feature)", "Skill(deckhand:signoff)", "Skill(superpowers:*)", "Skill(impeccable:*)"]
-CAPTAIN_DENY = ["SendMessage", "PushNotification", "NotebookEdit", "mcp__*"]
+# A fetched URL can carry planning text out, so the captain and its reviewers read local sources only.
+CAPTAIN_DENY = ["SendMessage", "PushNotification", "NotebookEdit", "mcp__*", "WebFetch", "WebSearch"]
 INPUT = "deckhand-input"
 TRANSCRIPTS = "/**/*.jsonl"
 CAPTAIN_SETTINGS = "captain-settings.json"
