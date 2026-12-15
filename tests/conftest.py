@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from deckhand import launch, process, sandbox, seeding
+from deckhand import launch, mirror, process, sandbox, seeding
 from deckhand.linear.client import URL, default_transport
 from deckhand.store.fake import FakeStore
 
@@ -50,6 +50,17 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # A seed a test reaches never opens the person's real tuicr; tests of seeding open a fake one.
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "statuses: let the engine want project statuses")
+
+
+# Most engine tests are about hands, so a project status action is wanted only where a test asks for it.
+@pytest.fixture(autouse=True)
+def no_project_statuses(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if "statuses" not in request.keywords:
+        monkeypatch.setattr(mirror, "statuses", lambda *_: [])
+
+
 @pytest.fixture(autouse=True)
 def no_tuicr(monkeypatch: pytest.MonkeyPatch) -> None:
     def refused(*_: object) -> None:

@@ -114,6 +114,15 @@ class MarkApproved:
 
 
 @dataclass(frozen=True)
+class ProjectStatus:
+    name: str
+    key: str
+    digest: str
+    project: str
+    kind: str
+
+
+@dataclass(frozen=True)
 class ClosePull:
     name: str
     story: str
@@ -185,7 +194,7 @@ class CheckFloor:
     name: str = "floor"
 
 
-Mirror = Attach | PutDocument | MarkApproved
+Mirror = Attach | PutDocument | MarkApproved | ProjectStatus
 Action = (
     Launch
     | Resume
@@ -198,6 +207,7 @@ Action = (
     | Attach
     | PutDocument
     | MarkApproved
+    | ProjectStatus
     | ClosePull
     | SettleMerge
     | RetireMerge

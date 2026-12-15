@@ -23,6 +23,7 @@ from deckhand import (
     merged,
     ops,
     planning,
+    projects,
     queue,
     reassign,
     seeding,
@@ -43,6 +44,7 @@ from deckhand.actions import (
     Leave,
     MarkApproved,
     Post,
+    ProjectStatus,
     PutDocument,
     Remove,
     Resume,
@@ -192,6 +194,9 @@ class Acts:
             self._state.put(action.key, {"digest": action.digest})
         elif isinstance(action, MarkApproved):
             planning.mark_project(self._app(), action.project, action.approver, dict(action.sections))
+            self._state.put(action.key, {"digest": action.digest})
+        elif isinstance(action, ProjectStatus):
+            projects.advance(self._app(), action.project, action.kind)
             self._state.put(action.key, {"digest": action.digest})
         elif isinstance(action, ClosePull):
             return self._close_pull(action)

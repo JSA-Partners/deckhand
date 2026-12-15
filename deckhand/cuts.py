@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from deckhand import asks, claims, clock, features, fleet, ops, settings
+from deckhand import asks, claims, clock, features, fleet, ops, projects, settings
 from deckhand.actions import ClosePull, Stop
 from deckhand.features import Feature
 from deckhand.records import Record, epoch
@@ -92,6 +92,7 @@ def retire(store: Store, team: str, feature: Feature) -> None:
     project = store.project(feature.project["id"])
     if project is None or any(features.done(s) for s in features.viewed(store, project["id"])):
         return
+    projects.advance(store, project["id"], projects.CANCELED)
     clock.stop(store, team, project)
     if features.FEATURE_LABEL in project["labels"]:
         labels = sorted(set(project["labels"]) - {features.FEATURE_LABEL})

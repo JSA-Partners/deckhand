@@ -256,3 +256,16 @@ def test_an_unstamped_hand_is_stopped_for_a_cut_and_left_for_a_reshape(tmp_path:
     line = "ACME-2 was cut from Alpha"
     stop = Stop("hand-ACME-2", "id-ACME-2", line, say=line)
     assert cuts.actions(team(store), ME, unstamped(), {}, frozenset()) == [stop]
+
+
+def test_a_retired_feature_is_canceled_in_linear():
+    store = building()
+    cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1")
+    assert store.project(P1)["status"] == "canceled"
+
+
+def test_a_retirement_never_cancels_a_project_the_person_completed():
+    store = building()
+    store.set_project_status(P1, "completed")
+    cuts.cut(store, "ACME", feature(store), "withdrawn", ME, "n1")
+    assert store.project(P1)["status"] == "completed"

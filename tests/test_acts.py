@@ -43,6 +43,7 @@ from deckhand.actions import (
     Leave,
     MarkApproved,
     Post,
+    ProjectStatus,
     PutDocument,
     Remove,
     Resume,
@@ -1046,6 +1047,7 @@ def test_close_of_a_feature_with_no_done_story_retires_it(rows: LocalState, db: 
     assert executor.run(Close(P1, "ACME", features.of_project(store, "ACME", P1))) is None
     home = settings.issue_id("ACME")
     assert store.writes == [
+        ("set_project_status", P1, "canceled"),
         ("create_issue", home),
         ("cancel_issue", home),
         ("put_record", home, "clock", P1),
@@ -1250,3 +1252,23 @@ def test_a_seed_records_on_this_machine_why_tuicr_was_not_seeded(rows: LocalStat
     assert Acts(rows, records, lambda: FakeStore(), Shell()).run(seed) is None
     [held] = [r for r in records.records("s1") if r.kind == seeding.KIND]
     assert (held.version, held.data) == ("r1", {"seeded": 0, "why": "the worktree gone is gone"})
+
+
+def test_a_project_status_moves_the_project_forward_on_the_app_and_keeps_its_digest(rows: LocalState, db: Path):
+    app = FakeStore()
+    app.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
+    action = ProjectStatus(f"mirror:{P1}", f"mirror:{P1}:status", "started", P1, "started")
+    assert Acts(rows, LocalRecords(db), lambda: FakeStore(), Shell(), app=lambda: app).run(action) is None
+    assert app.writes[1:] == [("set_project_status", P1, "started")]
+    assert rows.keyed(mirror.PREFIX) == {action.key: {"digest": "started"}}
+
+
+def test_a_project_status_the_person_passed_is_kept_and_its_digest_still_written(rows: LocalState, db: Path):
+    app = FakeStore()
+    app.create_project(P1, "ACME", "Alpha", "", [features.FEATURE_LABEL])
+    app.set_project_status(P1, "canceled")
+    app.writes.clear()
+    action = ProjectStatus(f"mirror:{P1}", f"mirror:{P1}:status", "completed", P1, "completed")
+    assert Acts(rows, LocalRecords(db), lambda: app, Shell(), app=lambda: app).run(action) is None
+    assert app.writes == []
+    assert rows.keyed(mirror.PREFIX) == {action.key: {"digest": "completed"}}

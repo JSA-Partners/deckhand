@@ -44,6 +44,7 @@ from deckhand.actions import (
     Leave,
     MarkApproved,
     Post,
+    ProjectStatus,
     Remove,
     Resume,
     Stop,
@@ -2064,3 +2065,23 @@ def test_a_review_commit_built_for_tuicr_is_seeded_on_the_worker(tmp_path: Path)
     seeds = [a for a in reconcile(found, store) if isinstance(a, Seed)]
     worktree = clone / ".worktrees" / "acme-1-one"
     assert seeds == [Seed("seed:ACME-1", "s1", worktree, "b0", "r1", (("f.txt", "contract site"),))]
+
+
+@pytest.mark.statuses
+def test_the_owners_engine_wants_an_approved_feature_planned_until_its_digest_is_kept(clone: Path):
+    store = building()
+    store.set_project_lead(P1, ME)
+    [status] = [a for a in reconcile(facts(store, cap=0), store) if isinstance(a, ProjectStatus)]
+    assert (status.project, status.kind) == (P1, "planned")
+    kept = {status.key: status.digest}
+    assert [a for a in reconcile(facts(store, cap=0, mirrored=kept), store) if isinstance(a, ProjectStatus)] == []
+    assert [a for a in reconcile(facts(store, cap=0, me="viewer-3"), store) if isinstance(a, ProjectStatus)] == []
+
+
+@pytest.mark.statuses
+def test_the_owners_engine_completes_a_released_feature_before_its_close():
+    store = released([])
+    store.set_project_lead(P1, ME)
+    _, seen = seen_by(store, ME)
+    found = [(type(a).__name__, getattr(a, "kind", "")) for a in reconcile(seen, store)]
+    assert found.index(("ProjectStatus", "completed")) < found.index(("Close", ""))
