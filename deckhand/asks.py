@@ -21,10 +21,10 @@ WAKE = "wake"
 EDIT_OPTIONS = ["Done", "Not doing it"]
 QUESTION_LIMIT = 64
 QUESTION_RULE = f"one sentence ending in ?, at most {QUESTION_LIMIT} characters"
-WAIVER = re.compile(r"\bwaiv", re.IGNORECASE)
+WAIVER = re.compile(r"\bwaiv\w*\b.*\bchecks?\b", re.IGNORECASE)
 OPTIONS_RULE = (
-    f"{MIN_OPTIONS} to {MAX_OPTIONS}, each one deckhand can carry out: checks take no waiver, and a hold"
-    " waits only on a story of this feature in the same repository, whose merge wakes the hand."
+    f"{MIN_OPTIONS} to {MAX_OPTIONS}, each one deckhand can carry out: checks take no waiver, and no option"
+    " holds or waits on another story; ask only what the person must decide."
     " An answer in the person's own words, such as a command or a name, is no option:"
     " leave it to the typed reply and say so in why"
 )

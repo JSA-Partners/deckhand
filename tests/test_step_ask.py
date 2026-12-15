@@ -204,10 +204,17 @@ def test_ask_context_names_what_an_option_may_offer(capsys: pytest.CaptureFixtur
     assert listing(feature_store(), capsys)["options"] == asks.OPTIONS_RULE
 
 
-@pytest.mark.parametrize("option", ["Waive it for this story", "Record the waiver so lint runs alone"])
+@pytest.mark.parametrize("option", ["Waive it; lint and test are the checks", "Record the waiver so checks run lint"])
 def test_an_option_offering_a_waiver_is_refused_with_no_write(tmp_path: Path, option: str):
     store = feature_store()
     with pytest.raises(Refusal) as refusal:
         Ask(store).apply(["ACME-1", "--file", filed(tmp_path, QUESTION | {"options": [option, "Go on"]}), *TEAM])
     assert str(refusal.value) == "a question offers no waiver; deckhand has none a hand can ask for"
     assert puts(store) == []
+
+
+def test_an_option_waiving_something_other_than_checks_is_recorded(tmp_path: Path):
+    store = feature_store()
+    asked = QUESTION | {"options": ["Waive the line-length rule here", "Wrap the line"]}
+    Ask(store).apply(["ACME-1", "--file", filed(tmp_path, asked), *TEAM])
+    assert [r.kind for r in store.records("s1")] == [asks.QUESTION]
