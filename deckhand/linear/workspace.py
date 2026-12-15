@@ -18,7 +18,6 @@ COLORS = {
     "In Review": "#5e6ad2",
     "Done": "#4cb782",
     "Canceled": "#95a2b3",
-    "Duplicate": "#95a2b3",
 }
 STATES = {
     "Backlog": "backlog",
@@ -26,10 +25,7 @@ STATES = {
     "In Review": "started",
     "Done": "completed",
     "Canceled": "canceled",
-    "Duplicate": "duplicate",
 }
-# Linear makes a team's duplicate state itself and refuses to create one.
-RESERVED = ("triage", "duplicate")
 AUTOMATION = {"draft": "In Progress", "start": "In Review", "merge": "Done"}
 ARCHIVE_MONTHS = 1
 LEGACY_HOST = "deckhand.invalid"
@@ -92,7 +88,7 @@ class Workspace:
             return run
 
         for name in STATES:
-            if name not in held and STATES[name] not in RESERVED:
+            if name not in held:
                 changes.append(Change(f"create state {name}", create_state(name)))
         changes += self._automation(team, held)
         changes += self._labels(team, labels)
