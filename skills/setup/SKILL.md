@@ -39,7 +39,7 @@ dialog run `deckhand setup apply --statusline`. It backs up each file first, and
 nothing. `deckhand setup apply --statusline-remove` puts every file back as it was. When managed
 settings block the status line, say so and leave it.
 
-Last, run `deckhand setup apply --team-key KEY --repository LABEL=owner/name` once with every
-settled flag, after a Yes in a dialog when the context planned changes, and even when nothing
-changes: apply opens the engine and captain tabs, and context opens none. Say what setup did and
-give each line apply left to copy. This session is done.
+Last, run `deckhand setup apply --team-key KEY --repository LABEL=owner/name` with every settled
+flag, once, never earlier. Ask for a Yes in a dialog first unless the last context printed
+`apply changes nothing; it only opens tabs`. Only apply opens the engine and captain tabs. Say what
+setup did and give each line apply left to copy. This session is done.

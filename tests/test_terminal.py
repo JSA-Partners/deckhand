@@ -342,6 +342,19 @@ def test_setup_opens_the_engine_then_the_captain_in_its_folder():
     assert [argv[argv.index("--cwd") + 1] for argv in shell.calls] == [str(ODD), str(ODD)]
 
 
+def test_a_tab_setup_opened_counts_as_just_opened_for_a_minute():
+    shell = Terminal()
+    terminal.start_tabs([(ENGINE, "deckhand engine")], None, shell, KITTY, now=100.0)
+    assert terminal.just_opened("deckhand engine", 159.0)
+    assert not terminal.just_opened("deckhand engine", 161.0)
+    assert not terminal.just_opened("deckhand captain", 101.0)
+
+
+def test_a_tab_setup_only_copied_never_counts_as_opened():
+    terminal.start_tabs([(CAPTAIN, "deckhand captain")], None, Terminal(), {}, now=100.0)
+    assert not terminal.just_opened("deckhand captain", 101.0)
+
+
 def test_setup_copies_only_the_last_line_where_no_tab_opens():
     shell = Terminal()
     said = terminal.start_tabs([(ENGINE, "deckhand engine"), (CAPTAIN, "deckhand captain")], None, shell, {})

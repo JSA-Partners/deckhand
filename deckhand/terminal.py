@@ -15,6 +15,7 @@ OPENED = "opened in a new tab: {}"
 WAIT = 5.0
 REQUEST = "clipboard"
 ONCE = "opened-once:"
+STARTED = "started-tab:"
 EVERY = 1.0
 FRESH_FOR = 60.0
 OPEN, COPY, PENDING = "opened", "copied", "pending"
@@ -209,20 +210,43 @@ def here() -> Path | None:
         return None
 
 
+# An engine or captain shows it runs only seconds after its tab opens, so until then the tab counts as open.
+def just_opened(title: str, now: float) -> bool:
+    try:
+        with LocalState(default_path()) as rows:
+            held = rows.get(f"{STARTED}{title}")
+    except Refusal:
+        return False
+    return isinstance(held, dict) and now - float(held.get("at", 0)) <= FRESH_FOR
+
+
+def _started(title: str, now: float) -> None:
+    try:
+        with LocalState(default_path()) as rows:
+            rows.put(f"{STARTED}{title}", {"at": now})
+    except Refusal:
+        return
+
+
 # Only the last line is copied, so an earlier copy is never overwritten unseen.
 def start_tabs(
-    tabs: list[tuple[list[str], str]], cwd: Path | None, runner: git.Runner, env: Mapping[str, str] | None = None
+    tabs: list[tuple[list[str], str]],
+    cwd: Path | None,
+    runner: git.Runner,
+    env: Mapping[str, str] | None = None,
+    now: float | None = None,
 ) -> list[str]:
-    env = os.environ if env is None else env
+    env, now = os.environ if env is None else env, time.time() if now is None else now
     setup = kitty_setup(env)
     if setup is not None:
         lines = [f"copy this: {shown(argv, cwd)}" for argv, _ in tabs]
         return [KITTY_OFF, *lines, f"{KITTY_ONCE}; {clipboard.copy(setup, runner)}", KITTY_RESTART]
-    last = len(tabs) - 1
-    return [
-        readiness(env),
-        *(open_tab(argv, cwd, title, runner, env, i == last) for i, (argv, title) in enumerate(tabs)),
-    ]
+    said = [readiness(env)]
+    for i, (argv, title) in enumerate(tabs):
+        said.append(open_tab(argv, cwd, title, runner, env, i == len(tabs) - 1))
+        if said[-1].startswith("opened"):
+            _started(title, now)
+    return said
 
 
 # The engine runs in the person's own terminal tab, so it opens or copies the line, and only what it did is told.

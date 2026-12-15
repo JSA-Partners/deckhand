@@ -570,11 +570,11 @@ def test_setup_writes_config_once(tmp_path: Path, capsys: pytest.CaptureFixture[
     captain = json.loads((config_dir / "captain-settings.json").read_text())
     clones = [Path("/elsewhere"), clone]
     assert captain == launch.captain_settings(launch.protected(config_dir, answers.state_dir()), clones=clones)
-    launch_line = (
+    copied_line = (
         f"copy this: cd {shlex.quote(str(Path.cwd()))} && "
         f"claude --settings {config_dir / 'captain-settings.json'} --name captain /deckhand:captain"
     )
-    assert out.splitlines()[-1] == launch_line
+    assert out.splitlines()[-1] == copied_line
     assert f"wrote {config_dir / 'config.toml'}" in out
     assert f"wrote {config_dir / 'deckhand'}" in out
     assert os.access(config_dir / "deckhand", os.X_OK)
@@ -583,7 +583,7 @@ def test_setup_writes_config_once(tmp_path: Path, capsys: pytest.CaptureFixture[
     out = capsys.readouterr().out
     assert local_files(config_dir) == first
     assert "wrote" not in out
-    assert out.splitlines()[-1] == launch_line
+    assert out.splitlines()[-1] == copied_line
 
 
 def test_setup_names_the_captain_with_the_operator(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
@@ -641,10 +641,10 @@ def kitty(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_an_apply_with_nothing_to_change_still_opens_the_tabs_in_its_folder(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
-    kitty(monkeypatch)
     linear = FakeLinear("ACME")
     make(linear).apply(ARGS)
     capsys.readouterr()
+    kitty(monkeypatch)
     shell = Shell()
     make(linear, shell).apply(ARGS)
     tabs = [argv for argv in shell.argvs if argv[0] == "kitten"]
@@ -657,7 +657,7 @@ def test_an_apply_with_nothing_to_change_still_opens_the_tabs_in_its_folder(
     ("running", "said"),
     [
         ((), "tabs to open when setup applies: deckhand engine, deckhand captain, in {}"),
-        (("engine", "captain"), "tabs to open when setup applies: none, the engine runs and the captain is heard"),
+        (("engine", "captain"), "tabs to open when setup applies: none; the engine and the captain run or just opened"),
     ],
 )
 def test_context_opens_no_tab_and_says_which_open_when_setup_applies(
@@ -674,6 +674,33 @@ def test_context_opens_no_tab_and_says_which_open_when_setup_applies(
     out = capsys.readouterr().out
     assert out.splitlines()[-1] == said.format(Path.cwd())
     assert "then launch" not in out
+
+
+def test_a_second_apply_opens_no_tab_the_first_just_opened(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    kitty(monkeypatch)
+    linear, shell = FakeLinear("ACME"), Shell()
+    make(linear, shell).apply(ARGS)
+    make(linear, shell).apply(ARGS)
+    assert len([argv for argv in shell.argvs if argv[0] == "kitten"]) == 2
+    capsys.readouterr()
+    make(linear).context(ARGS)
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "tabs to open when setup applies: none; the engine and the captain run or just opened"
+    )
+
+
+def test_context_says_when_apply_only_opens_tabs(capsys: pytest.CaptureFixture[str]):
+    linear = FakeLinear("ACME")
+    make(linear).context(ARGS)
+    assert setup_step.UNCHANGED not in capsys.readouterr().out
+    make(linear).apply(ARGS)
+    capsys.readouterr()
+    make(linear).context(ARGS)
+    assert setup_step.UNCHANGED in capsys.readouterr().out.splitlines()
+    make(linear).context([*ARGS, "--slot-cap", "4"])
+    assert setup_step.UNCHANGED not in capsys.readouterr().out
 
 
 def test_setup_keeps_tabs_turned_off(tmp_path: Path, capsys: pytest.CaptureFixture[str]):

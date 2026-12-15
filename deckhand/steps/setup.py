@@ -14,6 +14,7 @@ from deckhand import (
     config,
     gh,
     git,
+    hosts,
     inputs,
     launch,
     policy,
@@ -41,15 +42,8 @@ USAGE = (
     "and --json on context only; "
     "or --statusline or --statusline-remove alone"
 )
-OWNERS = {"ccometixline": "CCometixLine"}
 STATUSLINE = {"--statusline": "install", "--statusline-remove": "remove"}
-METHODS = {
-    "statusLine": "deckhand's own status line",
-    "extra-cmd": "claude-hud's --extra-cmd",
-    "widget": "a ccstatusline Custom Command widget",
-    "cmd item": "a CCometixLine cmd item",
-    "wrapper": "a wrapper that prints the current line first and the segment below it",
-}
+UNCHANGED = "apply changes nothing; it only opens tabs"
 
 NEEDS = (
     "setup needs --team-key KEY, the key of the Linear team, or team_key in config.toml;"
@@ -189,27 +183,8 @@ def _report() -> Report:
         return Report(owner="unknown", blocked=f"could not be read: {type(problem).__name__}")
 
 
-def _statusline_facts(report: Report) -> dict[str, Any]:
-    return {
-        "owner": report.owner,
-        "method": report.method,
-        "installed": report.installed,
-        "changes": [str(path) for path in report.changes],
-        "notes": list(report.notes),
-        "blocked": report.blocked,
-    }
-
-
-def _statusline_lines(report: Report) -> list[str]:
-    lines = [f"status line: {OWNERS.get(report.owner, report.owner)}"]
-    if report.blocked:
-        lines.append(f"status line: {report.blocked}")
-    elif report.installed:
-        lines.append("status line: the deckhand segment is installed")
-    else:
-        lines.append(f"status line: --statusline adds the segment by {METHODS[report.method]}")
-        lines += [f"status line: would write {path}" for path in report.changes]
-    return lines + [f"status line note: {note}" for note in report.notes]
+def _flagged(parsed: dict[str, Any]) -> bool:
+    return parsed["features_in_progress"] is not None or parsed["second_signoff"] is not None
 
 
 def _suggestions(parsed: dict[str, Any]) -> list[str]:
@@ -306,17 +281,17 @@ class Setup:
         args = [arg for arg in args if arg != "--json"]
         if any(arg in STATUSLINE for arg in args) and args != ["--statusline"]:
             print(f"--statusline takes no other flag on context; {USAGE}")
-            print("\n".join(_statusline_lines(_report())))
+            print("\n".join(hosts.described(_report())))
             return
         if args == ["--statusline"]:
             report = _report()
-            print(json.dumps(_statusline_facts(report), indent=2) if as_json else "\n".join(_statusline_lines(report)))
+            print(json.dumps(hosts.facts(report), indent=2) if as_json else "\n".join(hosts.described(report)))
             return
         if "--team-key" not in args:
             key = _configured_key()
             if not key:
                 print(NEEDS)
-                print("\n".join(_statusline_lines(_report())))
+                print("\n".join(hosts.described(_report())))
                 return
             args = ["--team-key", key, *args]
         parsed = _parse(args)
@@ -329,11 +304,11 @@ class Setup:
             facts["sandbox_read_suggestions"] = _suggestions(parsed)
         report = _report()
         if as_json:
-            print(json.dumps({**facts, "statusline": _statusline_facts(report)}, indent=2))
+            print(json.dumps({**facts, "statusline": hosts.facts(report)}, indent=2))
             return
         if not facts["team"]["found"]:
             print(f"team {key}: no team has this key; apply refuses")
-            print("\n".join(_statusline_lines(report)))
+            print("\n".join(hosts.described(report)))
             return
         print(f"team {key}: found")
         for state in facts["states"]:
@@ -356,8 +331,10 @@ class Setup:
             print(line)
         for path in facts["sandbox_read_suggestions"]:
             print(f"sandbox_read suggestion: {path}")
-        print("\n".join(_statusline_lines(report)))
+        print("\n".join(hosts.described(report)))
         print("\n".join(terminal.report(os.environ)))
+        if not (changes or facts["local_changes"] or parsed["policies"] or _flagged(parsed)):
+            print(UNCHANGED)
         print(captain.ahead(time.time()))
 
     def apply(self, args: list[str]) -> None:

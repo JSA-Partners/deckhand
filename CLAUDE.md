@@ -84,7 +84,7 @@
 - `frame.py` lays the board out to a width and `tui.py` draws it full screen, row by row in plain
   escape codes; `statusline.py` installs and removes the captain's segment in the person's status
   line, with a backup, and writes the `deckhand` launcher in deckhand's config directory; `hosts.py`
-  what each status line tool needs, and the launcher scripts
+  what each status line tool needs, the words setup says of it, and the launcher scripts
 - `linear/` every Linear call: the GraphQL client and its errors, the meter that reads its budget
   headers, the app token, every query, what setup reads and plans for a team, and a client for the
   app or the person; `budget.py` the Linear budget each role's meter keeps in the local state

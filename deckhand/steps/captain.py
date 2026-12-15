@@ -68,14 +68,14 @@ def heard(now: float) -> bool:
 
 # A rerun of setup opens no second engine and no second captain.
 def starts(now: float) -> list[tuple[list[str], str]]:
-    found = [] if engine.running(now) else [(engine.start(), engine.TITLE)]
-    return found + ([] if heard(now) else [(launch_argv(), TITLE)])
+    found = [] if engine.running(now) or terminal.just_opened(engine.TITLE, now) else [(engine.start(), engine.TITLE)]
+    return found + ([] if heard(now) or terminal.just_opened(TITLE, now) else [(launch_argv(), TITLE)])
 
 
 def ahead(now: float) -> str:
     titles, where = [title for _, title in starts(now)], terminal.here()
     if not titles:
-        return "tabs to open when setup applies: none, the engine runs and the captain is heard"
+        return "tabs to open when setup applies: none; the engine and the captain run or just opened"
     return f"tabs to open when setup applies: {', '.join(titles)}" + ("" if where is None else f", in {where}")
 
 
