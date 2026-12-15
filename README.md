@@ -75,7 +75,8 @@ with an open chore and one for each further one.
 Hands run in Claude Code's sandbox. Claude Code 2.1.345 or later is needed to keep your home
 unreadable, to resume a stopped hand with the settings it was launched with, and to have auto mode
 check every sandboxed command a hand runs. The captain's Bash hook fails closed, so a command it
-cannot read is refused.
+cannot read is refused. The captain and the reviewers it runs have no WebFetch or WebSearch, since a
+fetched URL could carry planning text out.
 
 - A hand reads nothing in your home outside its worktree, the clone's git folder, the plugin, the
   directories on its PATH and deckhand's state. Everything else in home is denied by default, and

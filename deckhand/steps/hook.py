@@ -48,6 +48,11 @@ AWAY = (
     " and a command that must run in a folder of the worktree as sh -c 'cd folder && command';"
     " quote the word 'cd' where it is only text"
 )
+CHAINED = (
+    "run each deckhand command as its own Bash call: a deckhand call redirected, piped, prefixed, holding"
+    " a $( or backtick, or chained with anything but another deckhand call is not exempt from the sandbox,"
+    " where deckhand cannot run"
+)
 FETCH_DENIED = "a hand's WebFetch reaches only the sandbox domains in .claude/deckhand.toml: {}"
 ANSWERS_SET = "a deckhand dialog is asked with no answers filled in; pass decide context's JSON unchanged"
 CHANGED = "{} differs from the pending question; pass decide context's JSON unchanged"
@@ -59,7 +64,7 @@ NOTIFICATION = "Notification"
 PROMPTS = ("permission_prompt", "elicitation_dialog")
 COVERED = 30.0
 USAGE = (
-    "hook apply answer|ask|bash|fetch|permission|prompt reads one hook event as JSON on stdin; "
+    "hook apply answer|ask|bash|fetch|permission|prompt|violation reads one hook event as JSON on stdin; "
     "hook apply session reads one in the captain role and none for a hand"
 )
 
@@ -139,6 +144,15 @@ def _ask(hook_input: dict) -> None:
         _pre_tool_denial(reason)
     for nonce in nonces:
         answers.bind(hook_input["tool_use_id"], nonce, state)
+    # The hand's answers are shown by Claude Code itself, so they reach the person whatever the captain says.
+    shown = [line for nonce in nonces for line in _replied(decisions.load_pending(nonce, state))]
+    if shown:
+        print(json.dumps({"systemMessage": "\n".join(shown)}))
+
+
+def _replied(pending: decisions.Pending) -> list[str]:
+    lines = pending.replied if isinstance(pending.replied, list) else []
+    return [line for line in lines if isinstance(line, str)]
 
 
 # A request reaches this hook only when the captain's allow list does not hold the call.
@@ -171,6 +185,9 @@ def _check_captain_bash(hook_input: dict) -> None:
 # A hand whose cd strays stalls on a prompt nobody watches, so it is told to name paths from its root instead.
 def _check_hand_bash(hook_input: dict) -> None:
     worktree, command = os.environ.get("DECKHAND_WORKTREE"), (hook_input.get("tool_input") or {}).get("command")
+    if isinstance(command, str) and commandline.chains_deckhand(command):
+        _pre_tool_denial(CHAINED)
+        return
     if not worktree or not isinstance(command, str):
         return
     cwd = Path(str(hook_input.get("cwd") or worktree))
@@ -310,6 +327,19 @@ class Hook(StoryStep):
             # Each prompt is written again, so its time says the block it explains is the current one.
             store.put_record(story["id"], gap)
 
+    def _violation(self, hook_input: dict) -> None:
+        ref, response = os.environ.get("DECKHAND_STORY", ""), hook_input.get("tool_response")
+        if not hand_role() or not ref or os.environ.get("DECKHAND_SPIKE"):
+            return
+        # Claude Code writes the block to stderr, or into a failed call's error; stdout is the hand's own text.
+        held = [response.get("stderr") if isinstance(response, dict) else None, hook_input.get("error")]
+        output = "\n".join(value for value in held if isinstance(value, str))
+        command = str((hook_input.get("tool_input") or {}).get("command") or "")
+        store = self._store_for_run()
+        story = features.story(store, features.owning(store, team_key({}), ref), ref)
+        if (found := gaps.violation(story["id"], command, output)) is not None:
+            ops.ensure_record(store, story["id"], found)
+
     def _prompt(self, hook_input: dict) -> None:
         if os.environ.get("DECKHAND_ROLE") != "captain" and hook_input.get("notification_type") in PROMPTS:
             self._permission(hook_input)
@@ -340,6 +370,8 @@ class Hook(StoryStep):
                 self._permission(hook_input)
             elif action == "prompt":
                 self._prompt(hook_input)
+            elif action == "violation":
+                self._violation(hook_input)
             elif action == "answer":
                 answers.record(hook_input, answers.state_dir())
             elif action == "ask":

@@ -1440,6 +1440,11 @@ def test_the_hands_plain_answers_reach_the_persons_chat_once(
         "You: src/a.py:1: Rename it.",
         "Hand: Renamed it to total.",
     ]
+    shown_dialog = asked(store, shell, repo, capsys, "tuicr")
+    done = shown_dialog["tool_input"]["questions"][0]["options"][0]["description"]
+    assert done == "your tuicr comments are read now; the hand answered 2 comments, shown with this dialog"
+    pending = decisions.load_pending(shown_dialog["nonce"], state)
+    assert pending.replied == shown[: shown.index(talk.TO_REPLY) + 1]
     assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == NEXT
     assert not any(line.startswith("Hand:") for line in asked(store, shell, repo, capsys, "sign-off")["chat"])
 

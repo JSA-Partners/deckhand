@@ -28,12 +28,14 @@ def asked(header: str, labels: list[str], question: str = "Q?", tool_use_id: str
     return payload
 
 
-def pending_for(state: Path, nonce: str, question: str, options: list[str], at: int = 0) -> None:
+def pending_for(
+    state: Path, nonce: str, question: str, options: list[str], at: int = 0, replied: object = False
+) -> None:
     folder = state / "pending"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{nonce}.json"
     fields = {"nonce": nonce, "kind": "tuicr", "subject": "s", "version": "v", "stories": ["s1"]}
-    fields |= {"question": question, "options": options, "descriptions": [""] * len(options)}
+    fields |= {"question": question, "options": options, "descriptions": [""] * len(options), "replied": replied}
     path.write_text(json.dumps(fields))
     if at:
         os.utime(path, ns=(at, at))
@@ -82,6 +84,25 @@ def test_the_ask_hook_binds_a_matching_dialog_to_its_pending_nonce(monkeypatch, 
     assert run(monkeypatch, ["ask"], asked("tuicr", ["Wide", "Narrow"])) == 0
     assert capsys.readouterr().out == ""
     assert answers.bound("toolu_1", tmp_path) == "abcd1234"
+
+
+REPLIED = ["ACME-1's hand answered you:", "You: a.py:1: Why?", "Hand: Because.", "To answer the hand, type it."]
+
+
+def test_the_ask_hook_shows_the_person_the_hands_answers_with_the_dialog(monkeypatch, tmp_path: Path, capsys):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    pending_for(tmp_path, "abcd1234", "Q?", ["Done", "Later"], replied=REPLIED)
+    assert run(monkeypatch, ["ask"], asked("tuicr", ["Done", "Later"])) == 0
+    assert json.loads(capsys.readouterr().out) == {"systemMessage": "\n".join(REPLIED)}
+    assert answers.bound("toolu_1", tmp_path) == "abcd1234"
+
+
+@pytest.mark.parametrize("replied", [False, True, []])
+def test_the_ask_hook_shows_nothing_without_the_hands_answer_lines(monkeypatch, tmp_path: Path, capsys, replied):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    pending_for(tmp_path, "abcd1234", "Q?", ["Done", "Later"], replied=replied)
+    assert run(monkeypatch, ["ask"], asked("tuicr", ["Done", "Later"])) == 0
+    assert capsys.readouterr().out == ""
 
 
 def test_the_ask_hook_binds_the_newest_pending_question_of_the_same_line(monkeypatch, tmp_path: Path, capsys):
@@ -324,6 +345,96 @@ def test_permission_gap_recorded_for_hand(monkeypatch, capsys, tmp_path: Path):
     hook_with(monkeypatch, store, ["permission"], {"hook_event_name": "PermissionRequest"})
     assert len(store.records("s1")) == 2
     assert capsys.readouterr().err == ""
+
+
+VIOLATED = "<sandbox_violations>\ndeny network-outbound example.com:443\n</sandbox_violations>"
+REFUSED_RUN = {
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Bash",
+    "tool_input": {"command": "curl -sI https://example.com"},
+    "tool_response": {"stdout": "exit=56", "stderr": VIOLATED},
+}
+FAILED_RUN = {
+    "hook_event_name": "PostToolUseFailure",
+    "tool_name": "Bash",
+    "tool_input": {"command": "curl -sI https://example.com"},
+    "error": f"Exit code 56\nHTTP/1.1 403 blocked-by-allowlist\n{VIOLATED}",
+    "is_interrupt": False,
+}
+
+
+def test_a_sandbox_refusal_in_a_hands_bash_result_is_recorded_once(monkeypatch, capsys, tmp_path: Path):
+    from deckhand import gaps
+    from tests.test_step_decide import feature_store
+
+    (tmp_path / "isolated-config").mkdir()
+    (tmp_path / "isolated-config" / "config.toml").write_text('team_key = "ACME"\n')
+    store = feature_store()
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_STORY", "ACME-1")
+    hook_with(monkeypatch, store, ["violation"], REFUSED_RUN)
+    hook_with(monkeypatch, store, ["violation"], FAILED_RUN | {"tool_input": {"command": "curl https://example.com"}})
+    want = gaps.violation("s1", "curl https://example.com", VIOLATED)
+    assert [r.to_json() for r in store.records("s1")] == [want.to_json()]
+    assert capsys.readouterr().out == ""
+
+
+def test_a_refused_command_that_exits_non_zero_is_recorded_from_its_error(monkeypatch, tmp_path: Path):
+    from deckhand import gaps
+    from tests.test_step_decide import feature_store
+
+    (tmp_path / "isolated-config").mkdir()
+    (tmp_path / "isolated-config" / "config.toml").write_text('team_key = "ACME"\n')
+    store = feature_store()
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_STORY", "ACME-1")
+    hook_with(monkeypatch, store, ["violation"], FAILED_RUN)
+    [held] = store.records("s1")
+    assert (held.kind, held.data["denied"]) == (gaps.VIOLATION, ["network-outbound example.com:443"])
+
+
+def test_a_violation_printed_on_stdout_is_not_recorded(monkeypatch, tmp_path: Path):
+    from tests.test_step_decide import feature_store
+
+    (tmp_path / "isolated-config").mkdir()
+    (tmp_path / "isolated-config" / "config.toml").write_text('team_key = "ACME"\n')
+    store = feature_store()
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    monkeypatch.setenv("DECKHAND_STORY", "ACME-1")
+    hook_with(monkeypatch, store, ["violation"], REFUSED_RUN | {"tool_response": {"stdout": VIOLATED, "stderr": ""}})
+    assert store.records("s1") == []
+
+
+@pytest.mark.parametrize("role,payload", [(None, REFUSED_RUN), ("hand", GAP), ("captain", REFUSED_RUN)])
+def test_a_violation_hook_writes_nothing_without_a_hands_refused_run(monkeypatch, tmp_path: Path, role, payload):
+    from tests.test_step_decide import feature_store
+
+    (tmp_path / "isolated-config").mkdir()
+    (tmp_path / "isolated-config" / "config.toml").write_text('team_key = "ACME"\n')
+    store = feature_store()
+    if role:
+        monkeypatch.setenv("DECKHAND_ROLE", role)
+    monkeypatch.setenv("DECKHAND_STORY", "ACME-1")
+    hook_with(monkeypatch, store, ["violation"], payload)
+    assert store.records("s1") == []
+
+
+@pytest.mark.parametrize("event,refused", [("PostToolUse", REFUSED_RUN), ("PostToolUseFailure", FAILED_RUN)])
+def test_the_violation_hook_starts_deckhand_only_for_a_hands_refused_run(tmp_path, event, refused):
+    entry = next(e for e in hooks()[event] if e.get("matcher") == "Bash")
+    command = entry["hooks"][0]["command"]
+    for role, given, starts in [("hand", refused, True), ("hand", GAP, False), ("captain", refused, False)]:
+        root = tmp_path / f"{role}-{starts}"
+        (root / "bin").mkdir(parents=True)
+        argv = root / "argv"
+        (root / "bin" / "deckhand").write_text(f"#!/bin/sh\necho \"$@\" > '{argv}'\ncat >> '{argv}'\nexit 1\n")
+        (root / "bin" / "deckhand").chmod(0o755)
+        env = {"PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(root), "DECKHAND_ROLE": role}
+        done = subprocess.run(["/bin/sh", "-c", command], env=env, input=json.dumps(given), text=True)
+        assert done.returncode == 0
+        assert argv.exists() == starts
+        if starts:
+            assert argv.read_text().startswith("hook apply violation\n{")
 
 
 def test_permission_hook_silent_outside_hands(monkeypatch, capsys):
@@ -1286,3 +1397,24 @@ def test_a_clean_stop_keeps_no_error(monkeypatch, tmp_path: Path):
     turn_marked(tmp_path, monkeypatch, "hand", "stop", '{"hook_event_name": "Stop"}')
     with LocalState(tmp_path / "deckhand.db") as rows:
         assert rows.get(f"{blocked.STOP_ERROR}hand-ACME-1") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["deckhand build apply ACME-1 commit --message F && git show --stat HEAD", "git status; deckhand build context X"],
+)
+def test_a_hand_that_chains_a_deckhand_call_is_told_to_run_it_alone(monkeypatch, capsys, worktree, command):
+    assert run(monkeypatch, ["bash"], hand_bash(command, worktree)) == 0
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert (out["permissionDecision"], out["permissionDecisionReason"]) == ("deny", hook.CHAINED)
+
+
+def test_a_hands_lone_deckhand_call_passes(monkeypatch, capsys, worktree):
+    assert run(monkeypatch, ["bash"], hand_bash("deckhand build context ACME-1 2>&1", worktree)) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_a_hands_chain_of_lone_deckhand_calls_passes(monkeypatch, capsys, worktree):
+    command = "deckhand build context ACME-1 && deckhand implplan context ACME-1"
+    assert run(monkeypatch, ["bash"], hand_bash(command, worktree)) == 0
+    assert capsys.readouterr().out == ""

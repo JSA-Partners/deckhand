@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import tempfile
 from pathlib import Path
 
@@ -261,6 +262,7 @@ def test_the_captain_can_ask_read_and_plan_but_not_send_or_notify(layout: dict) 
     assert not {"Bash", "Write", "Edit"} & set(permissions["allow"])
     assert permissions["defaultMode"] == "default"
     assert {"SendMessage", "PushNotification", "NotebookEdit", "mcp__*"} <= set(permissions["deny"])
+    assert {"WebFetch", "WebSearch"} <= set(permissions["deny"])
     assert "AskUserQuestion" not in permissions["deny"]
     assert layout["captain"]["sandbox"]["autoAllowBashIfSandboxed"] is False
     assert layout["captain"]["env"] == {"DECKHAND_ROLE": "captain"}
@@ -360,6 +362,35 @@ def test_hand_path_holds_only_trusted_entries(tmp_path: Path, home: Path, monkey
     policy = Policy(repository_label="widgets")
     env = launch.hand_settings("ACME-7", clone, worktree, policy, LocalConfig(), protected)["env"]
     assert env["PATH"].split(os.pathsep) == ["/plugin/bin", "/usr/bin", "/bin"]
+
+
+def test_hand_path_leaves_out_the_running_interpreters_environment(
+    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script, venv = home / ".cache" / "uv" / "environments-v2" / "deckhand-1", home / "project" / ".venv"
+    for directory in (script / "bin", venv / "bin"):
+        directory.mkdir(parents=True)
+    monkeypatch.setattr(sys, "prefix", str(script))
+    monkeypatch.setenv("VIRTUAL_ENV", str(venv))
+    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", "/plugin")
+    monkeypatch.setenv("PATH", os.pathsep.join([f"{script}/bin", f"{venv}/bin/", "/usr/bin"]))
+    protected = launch.protected(tmp_path / "config", tmp_path / "state")
+    hand = launch.hand_settings("ACME-7", tmp_path, tmp_path, Policy(repository_label="w"), LocalConfig(), protected)
+    assert hand["env"]["PATH"].split(os.pathsep) == ["/plugin/bin", "/usr/bin"]
+    assert not {f"{script}/bin", f"{venv}/bin"} & set(hand["sandbox"]["filesystem"]["allowRead"])
+
+
+def test_a_running_environment_with_wildcard_characters_still_launches_hands(
+    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = home / "env [1]"
+    (script / "bin").mkdir(parents=True)
+    monkeypatch.setattr(sys, "prefix", str(script))
+    monkeypatch.setenv("DECKHAND_PLUGIN_DIR", "/plugin")
+    monkeypatch.setenv("PATH", os.pathsep.join([f"{script}/bin", "/usr/bin"]))
+    protected = launch.protected(tmp_path / "config", tmp_path / "state")
+    hand = launch.hand_settings("ACME-7", tmp_path, tmp_path, Policy(repository_label="w"), LocalConfig(), protected)
+    assert hand["env"]["PATH"].split(os.pathsep) == ["/plugin/bin", "/usr/bin"]
 
 
 def test_hand_argv_carries_settings_and_ends_in_the_prompt() -> None:

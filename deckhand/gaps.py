@@ -20,12 +20,28 @@ SUBCOMMANDS |= {"terraform", "tofu", "claude", "deckhand"}
 ASSIGNMENT = re.compile(r"\w+=")
 SEPARATORS = frozenset({"&&", "||", ";", "|", "&", "(", ")"})
 SHORT_LIMIT = 60
+VIOLATION = "sandbox-violation"
+REFUSED = "refused by the sandbox:"
+VIOLATIONS = re.compile(r"<sandbox_violations>(.*?)</sandbox_violations>", re.DOTALL)
+# Only the operation is kept, and a host for the network, since a file path may name something private.
+DENIED_LINE = re.compile(r"^deny ([a-z*-]{1,40})(?: ([A-Za-z0-9.-]{1,253}:\d{1,5})\b)?", re.MULTILINE)
 
 
 def record(story_id: str, event: str, tool: str, command: str, reason: str) -> Record:
     digest = content_hash("\0".join((event, tool, command)))
     data = {"event": event, "tool": tool, "command": command[:COMMAND_LIMIT], "reason": reason}
     return Record(KIND, f"{story_id}:{digest[:12]}", digest, HAND, data)
+
+
+def violation(story_id: str, command: str, output: str) -> Record | None:
+    found = [m for block in VIOLATIONS.findall(output) for m in DENIED_LINE.finditer(block)]
+    denied = list(dict.fromkeys(f"{m.group(1)} {m.group(2)}" if m.group(2) else m.group(1) for m in found))
+    if not denied:
+        return None
+    # Keyed on what was denied, so many commands that hit one host write one record.
+    digest = content_hash("\0".join(denied))
+    data = {"tool": "Bash", "command": command[:COMMAND_LIMIT], "denied": denied}
+    return Record(VIOLATION, f"{story_id}:{digest[:12]}", digest, HAND, data)
 
 
 def latest(records: list[Record]) -> Record | None:
@@ -74,4 +90,15 @@ def denials(records: list[Record]) -> list[str]:
             tool, said = str(r.data.get("tool") or "a tool"), short(str(r.data.get("command") or ""))
             found[f"- {tool}{f': {said}' if said else ''} ({category(str(r.data.get('reason') or ''))})"] += 1
     lines = [line if count == 1 else f"{line}, {count} times" for line, count in found.items()]
-    return [DENIALS, *lines] if lines else []
+    return ([DENIALS, *lines] if lines else []) + _refused(records)
+
+
+def _refused(records: list[Record]) -> list[str]:
+    found = Counter()
+    for r in records:
+        denied = r.data.get("denied") if r.kind == VIOLATION else None
+        if isinstance(denied, list) and denied:
+            said = short(str(r.data.get("command") or ""))
+            found[f"- Bash{f': {said}' if said else ''} ({', '.join(map(str, denied))})"] += 1
+    lines = [line if count == 1 else f"{line}, {count} times" for line, count in found.items()]
+    return [REFUSED, *lines] if lines else []

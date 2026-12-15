@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
+import os
+from collections.abc import Callable, Mapping
 
-from deckhand import fleet, wakes
+from deckhand import fleet, sandbox, wakes
 from deckhand.records import epoch
 from deckhand.store.state import HandRow, Message
 
@@ -10,6 +12,9 @@ IDLE_AFTER = 120.0
 # A turn can start without a prompt hook and so without a stamp, so a working hand gets a longer window.
 WORKING_IDLE_AFTER = 600.0
 UNSTARTED = "unstarted"
+# Rows Claude Code writes only inside a turn; a stamp-less turn, such as one a task notice opens, still writes them.
+TURN_ROWS = frozenset({"user", "assistant", "attachment", "queue-operation"})
+TAIL = 256 * 1024
 
 
 def began(row: HandRow) -> bool:
@@ -42,9 +47,45 @@ def over(session: fleet.Session, row: HandRow | None) -> bool:
     return session.state != fleet.WORKING or (row is not None and ended(row))
 
 
+# The transcript's last turn row is before its last turn end only once the turn is over.
+def closed(row: HandRow) -> bool:
+    if not row.session:
+        return False
+    found = False
+    for path in (sandbox.claude_dir() / "projects").glob(f"*/{row.session}.jsonl"):
+        found = _closed(path)
+    return found
+
+
+def _closed(path: os.PathLike) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(max(0, handle.seek(0, os.SEEK_END) - TAIL))
+            lines = handle.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    over = False
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        kind = entry.get("type") if isinstance(entry, dict) else None
+        if kind == "system" and entry.get("subtype") == "turn_duration":
+            over = True
+        elif kind in TURN_ROWS:
+            over = False
+    return over
+
+
 # A hand's own nudge does not end its idleness, so it still reads as idle while the nudge goes unheard.
 def idle(
-    read: fleet.Fleet, hands: Mapping[str, HandRow], pending: list[Message], now: float, woke: float
+    read: fleet.Fleet,
+    hands: Mapping[str, HandRow],
+    pending: list[Message],
+    now: float,
+    woke: float,
+    turn_over: Callable[[HandRow], bool] = lambda row: False,
 ) -> frozenset[str]:
     if read.note:
         return frozenset()
@@ -59,7 +100,11 @@ def idle(
         working = session.state == fleet.WORKING or fleet.retrying(session)
         if working and not ended(row):
             continue
-        if now - max(epoch(row.turn_ended), woke) > (WORKING_IDLE_AFTER if working else IDLE_AFTER):
+        since = now - max(epoch(row.turn_ended), woke)
+        # Claude Code can list a hand that ended its turn as busy and blocked, the shape of a retry.
+        if working and session.state != fleet.WORKING and IDLE_AFTER < since <= WORKING_IDLE_AFTER:
+            working = not turn_over(row)
+        if since > (WORKING_IDLE_AFTER if working else IDLE_AFTER):
             found.add(name)
     # A hand that never started and could not be stopped has spent its restart, so it waits on the person.
     stuck = unstarted(read.sessions, hands, now, woke)

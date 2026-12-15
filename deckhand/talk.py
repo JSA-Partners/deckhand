@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from deckhand import decisions, signoff, tuicr, versions
+from deckhand import decisions, screens, signoff, tuicr, versions
 from deckhand.answers import Answer
 from deckhand.git import Runner
 from deckhand.records import HAND, Record, content_hash, epoch
@@ -15,6 +15,7 @@ from deckhand.store import Store
 SENT = "tuicr-sent"
 REPLY = "hand-reply"
 REPLY_SHAPE = {"ID": "ANSWER"}
+ANSWER_LIMIT = 2000
 ITEMS = "Each item the person left is a question or a change request:"
 ANSWER_RULE = (
     "Make each change asked for. Answer every item in plain words, never as a question with options: the"
@@ -108,9 +109,18 @@ def parse_reply(text: str, record: Record) -> dict[str, str]:
     ids = [item["id"] for item in items(record)]
     if set(found) != set(ids):
         raise Refusal(f"answer every item and only those: {', '.join(ids)}")
-    if any(not isinstance(said, str) or not said.strip() for said in found.values()):
+    if any(not isinstance(said, str) for said in found.values()):
         raise Refusal("every answer must be a non-empty string")
-    return {id: found[id].strip() for id in ids}
+    answers = {id: _one_line(found[id]) for id in ids}
+    if not all(answers.values()):
+        raise Refusal("every answer must be a non-empty string")
+    return answers
+
+
+# Each answer is shown as one line after "Hand:", so a newline or an escape code can never start a forged line.
+def _one_line(said: str) -> str:
+    line = " ".join(" ".join(screens.clean([said])).split())
+    return line if len(line) <= ANSWER_LIMIT else line[: ANSWER_LIMIT - 3].rstrip() + "..."
 
 
 def reply_record(story: str, record: Record, answers: dict[str, str]) -> Record:

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
+
+import pytest
 
 from deckhand import asks, fleet, queue, wakes
 from deckhand import idle as idle_module
@@ -177,3 +181,55 @@ def test_a_session_with_no_status_after_a_wake_waits_out_the_launch_grace() -> N
 def test_a_hand_retrying_mid_turn_is_not_idle() -> None:
     assert found(retrying(), row_=hand(T - 300, T - 60), now=T + IDLE_AFTER + 1) == frozenset()
     assert found(blocked(), row_=hand(T - 300, T - 60), now=T + IDLE_AFTER + 1) == {NAME}
+
+
+def test_a_hand_listed_retrying_after_its_turn_closed_gets_the_two_minute_rule() -> None:
+    ended = hand(turn_ended=T, turn_started=T - 60)
+    read = fleet.sessions(Shell(retrying()))
+    assert idle(read, {NAME: ended}, [], T + IDLE_AFTER + 1, 0.0, lambda row: True) == {NAME}
+    assert idle(read, {NAME: ended}, [], T + IDLE_AFTER, 0.0, lambda row: True) == frozenset()
+    assert idle(read, {NAME: ended}, [], T + IDLE_AFTER + 1, 0.0, lambda row: False) == frozenset()
+
+
+def test_a_working_hand_keeps_its_window_whatever_its_transcript_says() -> None:
+    ended = hand(turn_ended=T, turn_started=T - 60)
+    read = fleet.sessions(Shell(working()))
+    assert idle(read, {NAME: ended}, [], T + IDLE_AFTER + 1, 0.0, lambda row: True) == frozenset()
+
+
+def transcript(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *rows: dict) -> HandRow:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    folder = tmp_path / "projects" / "-w"
+    folder.mkdir(parents=True)
+    (folder / "sid-ACME-1.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows) + "not json\n")
+    return hand()
+
+
+END = {"type": "system", "subtype": "turn_duration"}
+
+
+def test_a_transcript_whose_last_turn_row_precedes_its_turn_end_is_closed(tmp_path, monkeypatch) -> None:
+    row_ = transcript(tmp_path, monkeypatch, {"type": "assistant"}, END, {"type": "last-prompt"}, {"type": "system"})
+    assert idle_module.closed(row_)
+
+
+@pytest.mark.parametrize("after", ["user", "queue-operation", "attachment", "assistant"])
+def test_a_turn_row_after_the_turn_end_opens_a_turn(tmp_path, monkeypatch, after: str) -> None:
+    assert not idle_module.closed(transcript(tmp_path, monkeypatch, END, {"type": after}))
+
+
+def test_no_transcript_or_no_turn_end_is_not_closed(tmp_path, monkeypatch) -> None:
+    assert not idle_module.closed(transcript(tmp_path, monkeypatch, {"type": "assistant"}))
+    assert not idle_module.closed(replace(hand(), session=None))
+
+
+def test_the_transcript_is_read_only_while_it_could_change_the_answer() -> None:
+    ended, read, asked = hand(turn_ended=T, turn_started=T - 60), fleet.sessions(Shell(retrying())), []
+
+    def turn_over(row: HandRow) -> bool:
+        asked.append(row.name)
+        return True
+
+    for now in (T + IDLE_AFTER, T + WORKING_IDLE_AFTER + 1):
+        idle(read, {NAME: ended}, [], now, 0.0, turn_over)
+    assert asked == []

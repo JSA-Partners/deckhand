@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import re
+import sys
 import tempfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -32,7 +33,8 @@ CAPTAIN_EXEMPT = ["deckhand *"]
 NO_DIALOG = ["AskUserQuestion", "SendMessage", "ListAgents", "PushNotification", "mcp__*"]
 CAPTAIN_ALLOW = ["Bash(deckhand *)", "Read", "Grep", "Glob", "Agent", "AskUserQuestion"]
 CAPTAIN_ALLOW += ["Skill(deckhand:feature)", "Skill(deckhand:signoff)", "Skill(superpowers:*)", "Skill(impeccable:*)"]
-CAPTAIN_DENY = ["SendMessage", "PushNotification", "NotebookEdit", "mcp__*"]
+# A fetched URL can carry planning text out, so the captain and its reviewers read local sources only.
+CAPTAIN_DENY = ["SendMessage", "PushNotification", "NotebookEdit", "mcp__*", "WebFetch", "WebSearch"]
 INPUT = "deckhand-input"
 TRANSCRIPTS = "/**/*.jsonl"
 CAPTAIN_SETTINGS = "captain-settings.json"
@@ -187,8 +189,13 @@ def _hand_env(ref: str, roots: list[Path], kind: str, web: list[str], worktree: 
     return env
 
 
+# A sandboxed uv takes the first python on PATH and fails on the unreadable environment it sits in.
 def _hand_path(roots: list[Path]) -> str:
-    return os.pathsep.join([str(plugin_root() / "bin"), *filter(None, git.trusted_path(roots).split(os.pathsep))])
+    running = [Path(sys.prefix), *([Path(os.environ["VIRTUAL_ENV"])] if os.environ.get("VIRTUAL_ENV") else [])]
+    # Compared only, never written to settings, so a wildcard character in the path refuses nothing.
+    left = {(root / "bin").resolve() for root in running}
+    kept = [entry for entry in git.trusted_path(roots).split(os.pathsep) if entry and Path(entry).resolve() not in left]
+    return os.pathsep.join([str(plugin_root() / "bin"), *kept])
 
 
 # Every refusal a hand's settings apply, run before a launch writes anything.

@@ -53,6 +53,15 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply answer"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$DECKHAND_ROLE\" = hand ] || exit 0; input=$(cat); case \"$input\" in *sandbox_violations*) printf '%s' \"$input\" | \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply violation >/dev/null 2>&1;; esac; exit 0"
+          }
+        ]
       }
     ],
     "PreToolUse": [
@@ -114,6 +123,17 @@
           {
             "type": "command",
             "command": "[ -n \"$DECKHAND_ROLE\" ] || exit 0; \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply stop >/dev/null 2>&1; exit 0"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$DECKHAND_ROLE\" = hand ] || exit 0; input=$(cat); case \"$input\" in *sandbox_violations*) printf '%s' \"$input\" | \"${CLAUDE_PLUGIN_ROOT}/bin/deckhand\" hook apply violation >/dev/null 2>&1;; esac; exit 0"
           }
         ]
       }

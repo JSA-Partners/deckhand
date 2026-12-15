@@ -33,8 +33,9 @@
   screen and its gaps; `queue.py` the person's ranked items, `fleet.py` the Claude Code sessions and
   their slots, `startable.py` which stories a hand may start and when one is due, `claims.py` who
   owns a story, `asks.py` a hand's questions and wakes, `wakes.py` the text of the messages a hand
-  is sent, `gaps.py` permission gaps, `spikes.py` spike questions and answers, `order.py` the build
-  order, `answers.py` the dialog answers the hook stores, `inputs.py` the files a hand may hand in;
+  is sent, `gaps.py` permission gaps and sandbox refusals, `spikes.py` spike questions and
+  answers, `order.py` the build order, `answers.py` the dialog answers the hook stores, `inputs.py`
+  the files a hand may hand in;
   `stage.py` where each story is in the build and its review round, `reading.py` the full read the
   engine makes, `spec.py` what the person approved for a story and how a hand's context fits its
   injection, `status.py` the snapshot kept in deckhand's local SQLite file, `standing.py` how the
@@ -203,8 +204,9 @@ install reaches them when the next fix or feature does.
   JSON tail a section keeps in a `deckhand` fenced block
 - Never parse prose to decide; read typed records, and print prose only for people
 - Every skill calls the bare `deckhand`, its injection line included, which the plugin puts on
-  the path, so each call matches the sandbox's exempt `deckhand *` pattern; a chained, piped or
-  prefixed call runs sandboxed and fails, and hooks keep the full plugin path
+  the path, so each call matches the sandbox's exempt `deckhand *` pattern; a piped, redirected or
+  prefixed call, or one chained with another program, runs sandboxed and fails, so a hand's Bash
+  hook denies one, and hooks keep the full plugin path
 - Never print a credential or the text of an unexpected exception; a `Refusal` rule carries no
   secret
 - Do not hardcode organization, team, or repository values in code or tests; only the plugin

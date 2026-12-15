@@ -58,7 +58,7 @@ class Pending:
     reason: str = ""
     words: str = ""
     item: str = ""
-    replied: bool = False
+    replied: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,7 @@ class Pin:
     reason: str = ""
     words: str = ""
     item: str = ""
-    replied: bool = False
+    replied: list[str] = field(default_factory=list)
 
 
 def make_question(kind: str, pin: Pin) -> Question:
@@ -100,6 +100,8 @@ def make_question(kind: str, pin: Pin) -> Question:
         options, descriptions = dialogs.TUICR_WORDS, dialogs.tuicr_words(pin.words)
     elif pin.words and kind in dialogs.WORDS:
         descriptions = _carrying(kind, options, list(descriptions or [""] * len(options)))
+    if kind == signoff.IN_TUICR and pin.replied:
+        descriptions = [dialogs.with_replies(descriptions[0], pin.replied), *descriptions[1:]]
     text = wording.question(kind, pin)
     header = dialogs.HEADERS[kind]
     return build(kind, pin.label or pin.subject, text, options, descriptions, header, pin.recommended, pin.reason)
