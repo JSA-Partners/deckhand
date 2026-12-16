@@ -27,6 +27,7 @@ KEYS = RETIRED | frozenset(
         "checks",
         "sensitive_paths",
         "ignored_checks",
+        "admin_merge",
         "extra_lenses",
         "design",
         "sandbox",
@@ -55,6 +56,7 @@ class Policy:
     checks: list[str] = field(default_factory=list)
     sensitive_paths: list[str] = field(default_factory=list)
     ignored_checks: list[str] = field(default_factory=list)
+    admin_merge: bool = False
     extra_lenses: dict[str, list[str]] = field(default_factory=dict)
     design: bool = False
     second_signoff: bool = False
@@ -84,6 +86,7 @@ class Policy:
             checks=_strings(where, "checks", table.get("checks", [])),
             sensitive_paths=_strings(where, "sensitive_paths", table.get("sensitive_paths", [])),
             ignored_checks=_strings(where, "ignored_checks", table.get("ignored_checks", [])),
+            admin_merge=_flag(where, table, "admin_merge"),
             extra_lenses=_extra_lenses(where, table.get("extra_lenses", {})),
             design=_flag(where, table, "design"),
             sandbox_domains=_sandbox_domains(where, table.get("sandbox", {})),
