@@ -412,3 +412,20 @@ def test_a_change_its_hand_works_on_is_working_and_a_failing_start_needs_you():
     rendered = "\n".join(line.text for line in frame.render(built, brief.ASCII, 120, None))
     assert "ACME-16 waits on its hand" in rendered and " ! ACME-18" in rendered
     assert brief.text(status, NOW, brief.UNICODE)
+
+
+def test_a_stall_the_captain_restarts_is_filed_under_stopped():
+    stall = queued(stalls.STALLED, "its hand is gone", ["ask apply ACME-15 --say --file ANSWER.md"], queue.PLANNING)
+    status = sample(items=[stall], hands=[])
+    [entry] = [e for e in standing.classify(status, {}) if e.item is not None]
+    assert entry.kind == standing.STOPPED
+    built = board.build(status, None, NOW, TODAY, brief.ASCII)
+    [stopped] = [s for s in built.sections if s.name == standing.STOPPED]
+    assert [r.tone for r in stopped.rows if r.key.startswith("item:")] == ["stopped"]
+
+
+def test_the_captains_first_work_is_named_under_a_question_for_the_person():
+    asks_item, planning, _ = mixed()["items"]
+    assert standing.behind([planning, asks_item], asks_item)["key"] == planning["key"]
+    assert standing.behind([planning], planning) is None
+    assert standing.behind([asks_item], asks_item) is None

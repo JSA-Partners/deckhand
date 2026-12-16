@@ -105,7 +105,9 @@ def _item_row(entry: Entry, now: float) -> Row:
     title = _clean(item, "title") or _clean(entry.story, "title")
     detail = (*(("", line, "") for line in lines[1:]), *_hand_detail(entry.hand))
     key = f"item:{_clean(item, 'key') or ref}"
-    return Row(key, "working", ref, title, lines[0] if lines else "", _ago(standing.text(item, "since"), now), detail)
+    return Row(
+        key, TONES[entry.kind], ref, title, lines[0] if lines else "", _ago(standing.text(item, "since"), now), detail
+    )
 
 
 def _hand_row(entry: Entry, now: float) -> Row:

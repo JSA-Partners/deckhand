@@ -154,6 +154,7 @@ def test_captain_context_with_a_stale_heartbeat_withholds_every_item(clone: Path
         "engine": "engine: not running",
         "brief": None,
         "top": None,
+        "own": None,
         "put_off": [],
         "cycle": [],
         "end": captain.END_DOWN,
@@ -391,7 +392,7 @@ def test_a_hands_plain_message_is_said_once_and_needs_nothing(clone: Path, capsy
     assert line in output([], capsys).splitlines()
     assert line not in output([], capsys).splitlines()
     top = json.loads(output(["--json"], capsys))["top"]
-    assert top["next"] == ["stories context", "ask apply ACME-1 --say --file ANSWER.md"]
+    assert top["next"] == ["stories context", f"ask apply ACME-1 --say --file {launch.input_folder() / 'ANSWER.md'}"]
     assert "needs you:" not in output([], capsys)
 
 
@@ -736,7 +737,7 @@ def test_a_stalled_draft_hand_is_the_captains_item_and_needs_no_person(state: Pa
     beat(later)
     printed = output([], capsys, clock=later)
     assert "ACME-1 needs you" not in printed
-    assert "next: ask apply ACME-1 --say --file ANSWER.md" in printed.splitlines()
+    assert f"next: ask apply ACME-1 --say --file {launch.input_folder() / 'ANSWER.md'}" in printed.splitlines()
     assert "being written" not in printed
 
 
@@ -916,3 +917,18 @@ def test_the_line_the_board_and_the_json_read_in_any_session(
     Captain(shell, clock=lambda: NOW).context(args)
     assert ["pbcopy"] not in [argv for argv, _ in shell.calls]
     assert "not the captain" not in capsys.readouterr().out
+
+
+def test_a_stall_behind_a_question_is_printed_with_the_captains_input_folder(
+    clone: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = owned()
+    asked(store, "s2")
+    hand_started(store, "s1")
+    store.put_record("s1", asks.said_record("s1", "It needs a table.", store.records("s1")))
+    engine_wrote(store)
+    lines = output([], capsys).splitlines()
+    command = f"ask apply ACME-1 --say --file {launch.input_folder() / 'ANSWER.md'}"
+    assert "next: decide context question" in "\n".join(lines)
+    assert f"{captain.OWN} ACME-1's hand says: It needs a table." in lines
+    assert f"{captain.OWN} run {command}" in lines

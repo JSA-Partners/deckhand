@@ -2269,3 +2269,28 @@ def test_a_released_feature_with_open_chores_is_completed_by_the_mirror(clone: P
     found = reconcile(seen, store)
     assert [(a.project, a.kind) for a in found if isinstance(a, ProjectStatus)] == [(P1, "completed")]
     assert [a for a in found if isinstance(a, Close)] == []
+
+
+def test_a_chore_hand_that_told_the_captain_something_is_still_nudged(clone: Path):
+    store = released(CHORES[:1])
+    opened_next(store)
+    store.put_record("s1", asks.said_record("s1", "It needs a key.", store.records("s1")))
+    actions = reconcile(idle_facts(store, held(turn_ended=ENDED)), store)
+    assert [a.kind for a in actions if isinstance(a, Post) and a.name == "hand-ACME-1"] == [wakes.NUDGE]
+
+
+def test_a_hand_that_never_started_stays_the_persons_item_after_the_captains_restart(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    hand, idle = held(turn_started=None, restarts=1), frozenset({"ACME-1"})
+    assert stalled_lines(store, row("ACME-1", "working", "busy"), hand, idle) == [STUCK]
+    store.put_record("s1", asks.said_record("s1", "Go on.", store.records("s1"), asks.REPLIED))
+    assert stalled_lines(store, row("ACME-1", "working", "busy"), hand, idle) == [STUCK]
+    read = fleet.claimed(fleet.sessions(Shell(row("ACME-1", "working", "busy"))), {hand.name: hand}, "")
+    feature = features.current(store, "ACME")
+    found = queue.items(
+        store, "ACME", feature, ME, read, lambda _: Policy("widgets"), restarts={"ACME-1": 1}, idle=idle
+    )
+    [item] = [i for i in found if i.kind == stalls.STALLED]
+    assert (item.state, item.next) == (queue.ASKS, ["decide context stalled ACME-1"])

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from deckhand import fleet, queue
+from deckhand import fleet, queue, stalls
 
 DONE = "Done"
 DRIFT = "{} merged on GitHub; Linear still shows {}, which is Linear's to move"
@@ -72,6 +72,13 @@ def asked(items: list[dict], held: frozenset[str] = frozenset()) -> dict | None:
     ready = (item for item in waiting if text(item, "key") not in held)
     planning = (item for item in items if text(item, "state") == queue.PLANNING)
     return next(ready, None) or next(planning, None)
+
+
+# The captain's own first work, when a question for the person outranks it.
+def behind(items: list[dict], top: dict | None) -> dict | None:
+    if top is None or text(top, "state") != queue.ASKS:
+        return None
+    return next((item for item in items if text(item, "state") == queue.PLANNING), None)
 
 
 def strings(found: object, key: str) -> list[str]:
@@ -153,7 +160,8 @@ def classify(status: dict, hands: dict[str, Hand], today: float | None = None) -
     waiting = {text(i, "ref") for i in items}
     found = {kind: [] for kind in ORDER}
     for i in items:
-        kind = NEEDS if text(i, "state") == queue.ASKS else WORKING
+        own = STOPPED if text(i, "kind") == stalls.STALLED else WORKING
+        kind = NEEDS if text(i, "state") == queue.ASKS else own
         found[kind].append(Entry(kind, text(i, "ref"), by_ref.get(text(i, "ref"), {}), i, hands.get(text(i, "ref"))))
     for story in [*stories, *dicts(status, "team_stories")]:
         ref, hand = text(story, "ref"), hands.get(text(story, "ref"))

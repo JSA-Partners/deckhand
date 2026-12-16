@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import sys
 import time
@@ -20,6 +21,7 @@ from deckhand import (
     launch,
     queue,
     signoff,
+    stalls,
     standing,
     status,
     terminal,
@@ -35,6 +37,7 @@ FLAGS = ("--json", "--line", "--color", "--board", "--no-color")
 RUNNING, STOPPED = "engine: running", "engine: not running"
 UNREAD = "the engine has not read Linear yet"
 SAY = "say once:"
+OWN = "your own work, meanwhile:"
 END = "end the turn with:"
 END_DOWN = "Nothing is asked until the engine runs."
 END_UNREAD = "Nothing is asked until the engine has read Linear."
@@ -196,7 +199,7 @@ def _encoding() -> str | None:
 
 # A frozen snapshot would ask an answered item again, so a stopped engine shows no item.
 def _facts(shown: dict | None, running: bool, now: float, held: frozenset[str] = frozenset()) -> dict:
-    facts: dict = {"engine": RUNNING if running else STOPPED, "brief": None, "top": None, "put_off": []}
+    facts: dict = {"engine": RUNNING if running else STOPPED, "brief": None, "top": None, "own": None, "put_off": []}
     facts["cycle"], facts["end"] = [], END_UNREAD if running else END_DOWN
     if not running or shown is None:
         return facts
@@ -204,12 +207,24 @@ def _facts(shown: dict | None, running: bool, now: float, held: frozenset[str] =
     facts["brief"] = brief.text(shown, now, brief.glyphs(_encoding()))
     facts["end"] = brief.closing(shown, now)
     top = standing.asked(items, held)
-    facts["top"] = {"key": top["key"], "lines": top["lines"], "next": top["next"]} if top else None
+    facts["top"], facts["own"] = _shown(top), _shown(standing.behind(items, top))
     # A prompt answered Later waits on its hand, not on the person's words.
     worded = [item for item in items if item.get("put_off") is True and item.get("kind") != queue.PROMPT]
     facts["put_off"] = [command for item in worded for command in item["next"]]
     facts["cycle"] = shown.get("cycle", [])
     return facts
+
+
+# The engine may run under another $TMPDIR, so the captain's own process names its input folder.
+def _shown(item: dict | None) -> dict | None:
+    if item is None:
+        return None
+    try:
+        path = shlex.quote(str(launch.input_folder() / stalls.ANSWER_FILE))
+    except OSError:
+        path = stalls.ANSWER_FILE
+    next = [line.replace(f"--file {stalls.ANSWER_FILE}", f"--file {path}") for line in item["next"]]
+    return {"key": item["key"], "lines": item["lines"], "next": next}
 
 
 def _outdated() -> str | None:
@@ -240,6 +255,11 @@ def _print(facts: dict) -> None:
         for command in facts["top"]["next"]:
             print(f"next: {command}")
         print(f"item: {facts['top']['key']}")
+    if facts["own"] is not None:
+        for line in facts["own"]["lines"]:
+            print(f"{OWN} {brief.clean(line)}")
+        for command in facts["own"]["next"]:
+            print(f"{OWN} run {command}")
     for command in facts["put_off"]:
         print(f"{PUT_OFF} {command}")
     if facts["cycle"]:
