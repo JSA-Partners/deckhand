@@ -113,10 +113,11 @@ def said_record(story: str, text: str, records: Sequence[Record] = (), kind: str
     return Record(kind, f"{story}:{content_hash(turn + text)[:12]}", "1", author, {"text": text})
 
 
-# A hand whose newest record is its own message waits for the captain, until the captain answers or a blocker is Done.
+# A hand that told the captain something waits, whatever else it records, until a reply, a Done blocker or a new start.
 def telling(records: Sequence[Record]) -> Record | None:
-    newest = max((r for r in records if r.kind not in QUIET), key=lambda r: r.at, default=None)
-    return newest if newest is not None and newest.kind == SAID else None
+    newest = max((r for r in records if r.kind == SAID), key=lambda r: r.at, default=None)
+    heard = max((r.at for r in records if r.kind in (REPLIED, UNBLOCKED, HAND_START)), default="")
+    return newest if newest is not None and newest.at > heard else None
 
 
 def said(records: list[Record]) -> list[str]:

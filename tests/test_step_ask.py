@@ -246,3 +246,13 @@ def test_a_message_keeps_an_answer_not_yet_delivered():
     store.put_record("s1", Record(asks.ANSWER, QID, "1", "person:s", {"answer": "Redis"}))
     store.put_record("s1", asks.said_record("s1", "Also, a table is missing.", store.records("s1")))
     assert [r.kind for r in asks.wakes_due(store.records("s1"), "s1")] == [asks.ANSWER]
+
+
+def test_a_hand_keeps_telling_the_captain_through_its_own_later_records():
+    store = feature_store()
+    store.put_record("s1", asks.hand_start({"id": "s1", "identifier": "ACME-1"}, [], queue.STORY_HAND))
+    store.put_record("s1", asks.said_record("s1", "It needs a table.", store.records("s1")))
+    store.put_record("s1", Record("checks", "s1", "c1", "hand", {"passed": True}))
+    assert asks.telling(store.records("s1")) is not None
+    store.put_record("s1", asks.said_record("s1", "Build it here.", store.records("s1"), asks.REPLIED))
+    assert asks.telling(store.records("s1")) is None
