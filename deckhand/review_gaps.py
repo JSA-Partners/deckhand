@@ -181,20 +181,34 @@ def _typed(found: Outcome) -> bool:
     return all(isinstance(t, str) for t in texts) and all(isinstance(f, bool) for f in flags)
 
 
+# A rework starts the rounds over, so what an earlier round left no longer stands.
+def _left(records: list[Record], prefix: str) -> dict[str, dict]:
+    marked = {id for id, r in decisions(records).items() if r.data.get("left_unfixed")}
+    found = {f["id"]: f for r in counted(records, prefix)[0] for f in r.data["findings"] if f["id"] in marked}
+    return _heads(records, found)
+
+
 # An accepted P1 writes no decision, so the rounds are read; one the newest round still raises is not made yet.
 def changes(records: list[Record], prefix: str) -> tuple[Change, ...]:
     rounds, answers, taken = rounds_of(records, prefix), decided(records), accepted(records)
     raised = {f["id"] for f in rounds[-1].data["findings"]} if rounds else set()
-    left = waived(records, prefix) | {id for id, r in decisions(records).items() if r.data.get("left_unfixed")}
+    left = set(_left(records, prefix)) | (waived(records, prefix) & raised)
     found = []
     for id, item in _heads(records, {f["id"]: f for r in rounds for f in r.data["findings"]}).items():
         said = item.get("settle") or {}
         answer = ACCEPT if id in taken else answers.get(id, said.get("answer", ACCEPT))
         if answer != ACCEPT or not (item.get("changes_delivery") or said.get("product_choice")):
             continue
-        state = MADE if id not in raised else LEFT if id in left else OWED
+        state = LEFT if id in left else OWED if id in raised else MADE
         found.append(Change(id, said.get("title") or item["summary"], said.get("reason") or delivery_line(item), state))
     return tuple(found)
+
+
+# A finding no later round fixes is named at approval; a change to the Contract is already among the changes.
+def left_as_written(records: list[Record], prefix: str) -> list[str]:
+    shown = {change.id for change in changes(records, prefix)}
+    items = [f for id, f in _left(records, prefix).items() if id not in shown]
+    return [f"{f['severity']} {(f.get('settle') or {}).get('title') or f['summary']}" for f in items]
 
 
 def outcome(project: str, records: list[Record]) -> Outcome:

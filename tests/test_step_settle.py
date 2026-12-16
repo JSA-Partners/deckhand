@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -10,7 +12,19 @@ from deckhand.steps.review import FeatureReview, Review
 from deckhand.steps.settle import Settle
 from tests.test_feature_approval import P1
 from tests.test_implplan import BASE, Git, repo
-from tests.test_step_review import PLAN, TEAM, feature_ready, finding_id, planned, raw, record_round, state, submit
+from tests.test_step_review import (
+    PLAN,
+    TEAM,
+    BranchGit,
+    feature_ready,
+    finding_id,
+    planned,
+    raw,
+    record_round,
+    state,
+    submit,
+    worktree,
+)
 
 __all__ = ["repo", "state"]
 
@@ -140,3 +154,72 @@ def test_settle_names_what_to_fix_and_the_final_round_leaves_its_accepts_for_sig
     out = capsys.readouterr().out
     assert "stop, settled" in out
     assert f"{finding_id(late)} correctness plan.md:3 A late nit. (accepted, left for sign-off)" in out
+
+
+def later_nit(store, tmp_path: Path, repo: Path, capsys) -> list[str]:
+    step, settling = Review(store, Git(BASE), repo), Settle(store, Git(BASE), repo)
+    record_round(step, tmp_path, raw(summary="Gap."))
+    settling.apply(SETTLE)
+    submit(store, tmp_path, repo, PLAN + "\nRevision 1.\n")
+    record_round(step, tmp_path, raw(severity="P3", summary="A late nit."))
+    capsys.readouterr()
+    settling.apply(SETTLE)
+    return capsys.readouterr().out.splitlines()[1:]
+
+
+NIT = finding_id(raw(severity="P3", summary="A late nit."))
+
+
+def test_a_later_round_with_only_p3s_starts_no_further_round(tmp_path: Path, repo: Path, capsys):
+    store = planned(tmp_path, repo)
+    assert later_nit(store, tmp_path, repo, capsys) == [f"left for sign-off, fix none: {NIT}"]
+    Review(store, Git(BASE), repo).context(SETTLE)
+    assert "stop, clean" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("pattern", "fixed"), [("src/new.py", True), ("src/*.py", True), ("infra/**", False)])
+def test_a_later_p3_is_fixed_when_the_plan_changes_a_sensitive_path(
+    tmp_path: Path, repo: Path, capsys, pattern: str, fixed: bool
+):
+    store = planned(tmp_path, repo)
+    (repo / ".claude" / "deckhand.toml").write_text(f'repository_label = "widgets"\nsensitive_paths = ["{pattern}"]\n')
+    said = "fix" if fixed else "left for sign-off, fix none"
+    assert later_nit(store, tmp_path, repo, capsys) == [f"{said}: {NIT}"]
+
+
+def branch_nit(store, git, tmp_path: Path, repo: Path, capsys) -> list[str]:
+    for n, found in ((1, []), (2, [raw(severity="P3", summary="A late nit.")])):
+        plan = review.RoundPlan(n, scoped=n > 1, base_hash="")
+        parsed = review.parse_findings(json.dumps(found))
+        store.put_record("s1", review.round_record("s1", "branch", plan, f"t{n}", parsed, f"c{n}"))
+    capsys.readouterr()
+    Settle(store, git, repo).apply(["s1", "--stage", "branch", *TEAM])
+    return [line.split(":")[0] for line in capsys.readouterr().out.splitlines()[1:]]
+
+
+class Changed(BranchGit):
+    def __init__(self, *paths: str, broken: bool = False) -> None:
+        super().__init__("c2", {})
+        self.paths, self.broken = paths, broken
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        if "--name-only" in argv:
+            return subprocess.CompletedProcess(argv, 128 if self.broken else 0, "\n".join(self.paths), "fatal: bad")
+        return super().__call__(argv, cwd, stdin)
+
+
+@pytest.mark.parametrize(
+    ("git", "said"),
+    [
+        (Changed("infra/main.tf"), "fix"),
+        (Changed("app.py"), "left for sign-off, fix none"),
+        (Changed(broken=True), "fix"),
+    ],
+)
+def test_a_later_branch_p3_is_fixed_when_the_branch_changed_a_sensitive_path(
+    tmp_path: Path, repo: Path, capsys, git: Changed, said: str
+):
+    store = planned(tmp_path, repo)
+    worktree(store, repo)
+    (repo / ".claude" / "deckhand.toml").write_text('repository_label = "widgets"\nsensitive_paths = ["infra/**"]\n')
+    assert branch_nit(store, git, tmp_path, repo, capsys) == [said]

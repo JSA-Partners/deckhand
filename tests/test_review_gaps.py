@@ -155,6 +155,20 @@ def test_feature_gap_person_text_names_no_action_for_the_person():
     assert gap.hand.endswith("run a feature round")
 
 
+def test_a_rework_ends_what_an_earlier_feature_round_left():
+    records = []
+    for n in (1, 2, 3):
+        found = review.parse_findings(json.dumps([raw(severity="P1"), raw(severity="P3", summary="a nit")]))
+        records.append(review.round_record("p1", "feature", RoundPlan(n, n > 1, ""), f"h{n}", found))
+        records += settle.records(records, "p1:feature", records[-1], "ann")
+    assert review_gaps.left_as_written(records, "p1:feature") == ["P3 Reorder"]
+    last = [r for r in records if r.kind == review.KIND][-1]
+    data = {"answer": review.REWORK}
+    version = review.cap_version(last)
+    records.append(Record(review.CAP_DECISION, review.cap_subject(last), version, "person:s", data))
+    assert review_gaps.left_as_written(records, "p1:feature") == []
+
+
 def test_an_outcome_reads_back_from_its_data_and_a_mistyped_one_reads_as_nothing():
     p1 = raw(severity="P1", changes_delivery=True)
     records = [
