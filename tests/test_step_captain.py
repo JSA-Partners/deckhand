@@ -674,6 +674,11 @@ def test_out_of_date_captain_settings_say_to_run_setup(
     assert "/deckhand:setup" in captain.OUTDATED
 
 
+def test_captain_settings_that_still_open_focus_view_say_to_run_setup(state: Path, capsys: pytest.CaptureFixture[str]):
+    installed(written() | {"viewMode": "focus"})
+    assert captain.OUTDATED in output([], capsys)
+
+
 def test_an_unreadable_install_file_still_prints_the_captain_context(
     state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):

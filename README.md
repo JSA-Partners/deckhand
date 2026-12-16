@@ -240,12 +240,11 @@ These are slash commands, typed in a Claude Code session in one of your reposito
 
 Run setup once per machine, and again when a repository joins. It opens the engine's tab and then
 the captain's, or prints their lines when it cannot. The captain's line starts Claude Code under the
-captain's own settings, in focus view: your prompt, a line summing up its tool calls, and its reply.
-Without a prompt, the captain runs deckhand, reads files, writes in deckhand's own input folders and
-asks you. Anything else is denied with a message rather than prompted, and it never messages another
-session. It runs the feature and sign-off skills for you when an item needs them. Typed in any other
-session, `/deckhand:captain` only opens the captain's tab, once, and prints its line, so you can
-quit that session.
+captain's own settings. Without a prompt, the captain runs deckhand, reads files, writes in
+deckhand's own input folders and asks you. Anything else is denied with a message rather than
+prompted, and it never messages another session. It runs the feature and sign-off skills for you
+when an item needs them. Typed in any other session, `/deckhand:captain` only opens the captain's
+tab, once, and prints its line, so you can quit that session.
 Hands run `story`, `spike` and `draft` on their own; you never type those.
 
 When the engine is not running, the captain opens it in a new tab. The engine opens the tuicr line

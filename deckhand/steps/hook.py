@@ -151,7 +151,7 @@ def _ask(hook_input: dict) -> None:
         _pre_tool_denial(reason)
     for nonce in nonces:
         answers.bind(hook_input["tool_use_id"], nonce, state)
-    # The dialog carries its own lines: the focus view hides what the captain says while a dialog is open.
+    # The dialog carries its own lines, since the captain may leave them unsaid.
     shown = {p.question: _shown(p, state) for p in (decisions.load_pending(nonce, state) for nonce in nonces)}
     if any(text != question for question, text in shown.items()):
         tool_input = hook_input["tool_input"]
