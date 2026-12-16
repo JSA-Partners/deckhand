@@ -36,7 +36,7 @@ from deckhand.policy import STAGES
 from deckhand.records import Record, epoch
 from deckhand.store import shared
 
-KINDS = {asks.HAND_START, checks.KIND, review.KIND, claims.KIND, *dialogs.KINDS}
+KINDS = {asks.HAND_START, checks.KIND, review.KIND, claims.KIND, close.OFFER, *dialogs.KINDS}
 LABELS = {
     "Approve",
     "Change",

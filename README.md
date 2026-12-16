@@ -334,7 +334,8 @@ close item. It says the feature is ready to release and names who does the produ
 links one close report document: stories planned, discovered, cut and reshaped, the days used up
 to the last merge or cut against the budget, the classes of miss, and the queue time of the items
 answered on the owner's machine, since the owner's engine writes the report. A class of miss seen
-in two features is offered as a check: Make a story or Not now.
+in two features is said once in chat, with how many features it was seen in. Ask for a check on it,
+or ignore it.
 
 ### Parking a feature
 

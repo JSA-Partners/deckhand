@@ -25,7 +25,6 @@ _MARKUP = re.compile(r"[`|\\*]+")
 _SPACE = re.compile(r"\s+")
 CAP_NEXT = {"plan": "the build", "branch": "sign-off", "feature": "approval"}
 STOP_WORDS = frozenset({"a", "an", "the", "of", "on", "in", "for", "to", "and", "or", "with"})
-CLASSES = {"lens": "the {} lens", "missed": "misses by {}"}
 _TRAILING = ",;:.-/"
 
 
@@ -120,12 +119,6 @@ def _hand(pin: Pin) -> str:
     return f"{pin.key} asks: {asked}?" if asked else _fits("{} asks a question?", pin.key, "A hand")
 
 
-def _class(name: str) -> str:
-    kind, _, value = name.partition(":")
-    held = CLASSES.get(kind)
-    return held.format(value.replace("-", " ")) if held and value else name.replace(":", " ")
-
-
 def _story_or_spike(story: str, spike: str, pin: Pin) -> str:
     return _fits(story, pin.key) if pin.key else _fits(spike, pin.name)
 
@@ -153,8 +146,6 @@ def question(kind: str, pin: Pin) -> str:
         return _fits("Cut or reshape the open stories of {}?", pin.key)
     if kind == timebox.KIND:
         return _fits("Give the {} spike another box?", pin.name)
-    if kind == close.OFFER:
-        return _fits("Make a check for {}, seen in two features?", _class(pin.name), "this class")
     return _fits(LINES[kind], pin.key)
 
 

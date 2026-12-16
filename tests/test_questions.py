@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from deckhand import chores, close, decisions, dialogs, questions, review
+from deckhand import chores, decisions, dialogs, questions, review
 
 
 def test_built_question_carries_its_header_and_no_recommended_option():
@@ -77,7 +77,6 @@ def test_recorded_maps_a_shown_label_to_its_value():
     assert dialogs.recorded("finding", "Leave it (Recommended)") == review.DECLINE
     assert dialogs.recorded("finding", "Fix it") == review.ACCEPT
     assert dialogs.recorded("after-merge", "Make a story") == chores.MAKE_STORY
-    assert dialogs.recorded(close.OFFER, "Make a story") == chores.MAKE_STORY
 
 
 def test_recorded_keeps_any_other_label_as_shown():

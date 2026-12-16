@@ -1273,20 +1273,10 @@ def ask(state: Path, store: FakeStore, capsys, args: list[str], choice: str) -> 
     return question
 
 
-def test_make_it_a_story_parks_a_check_feature(state: Path, capsys):
+def test_a_class_that_recurs_is_no_decision():
     store = closed_alpha()
-    held = store.records(settings.issue_id("ACME"))
-    assert [o.ref for o in close.offers(held, "viewer-1")] == ["missed:example"]
-    question = ask(state, store, capsys, [close.OFFER, "missed:example"], close.MAKE)
-    assert question["question"] == "Make a check for misses by example, seen in two features?"
-    id = create_id("ACME:check:missed:example", features.PURPOSE)
-    made = store.project(id)
-    assert made is not None
-    assert (made["name"], made["start_date"], made["labels"]) == ("Check: missed:example", None, [FEATURE_LABEL])
-    assert all(part in made["description"] for part in ("Past, Alpha", "a lint rule, else a type"))
-    [decided] = [r for r in store.records(settings.issue_id("ACME")) if r.kind == close.OFFER]
-    assert (decided.subject, decided.version, decided.data["project"]) == ("missed:example", P1, id)
-    assert close.offers(store.records(settings.issue_id("ACME")), "viewer-1") == []
+    with pytest.raises(Refusal, match="check-offer"):
+        Decide(store).context(["check-offer", "missed:example", *TEAM])
 
 
 @pytest.mark.parametrize(("choice", "left"), [(close.LATER, 1), (close.DONE, 0)])

@@ -60,7 +60,6 @@ VARIANTS = {
     "cut, early": (deadline.KIND, feature(options=deadline.OPTIONS_EARLY)),
     "spike-box": ("spike-box", spike()),
     "close": ("close", feature()),
-    "check-offer": ("check-offer", feature(subject="lens:security", name="lens:security")),
 }
 
 LINES = {
@@ -87,7 +86,6 @@ LINES = {
     "cut, early": "Cut or reshape the open stories of Tides?",
     "spike-box": "Give the cors spike another box?",
     "close": "Read the close report of Tides?",
-    "check-offer": "Make a check for the security lens, seen in two features?",
 }
 
 OPTIONS = {
@@ -95,7 +93,6 @@ OPTIONS = {
     "finding, proposes to accept": ["Fix it (Recommended)", "Leave it"],
     "finding, feature stage": ["Fix it", "Leave it"],
     "after-merge": ["Done", "Drop", "Make a story"],
-    "check-offer": ["Make a story", "Not now"],
     "cut, early": ["Cut", "Reshape", "Keep building"],
     "sign-off, not ready": ["Not yet", "Back"],
 }
@@ -228,12 +225,6 @@ def test_a_place_too_long_for_any_line_drops_the_name_and_keeps_one_space():
     deep = {"repo": "api", "path": "a/" * 30 + "handlers_" + "x" * 70 + ".go", "line": 54}
     text = wording.question("finding", finding(detail=wording.where(deep)))
     assert text == "Fix the finding?"
-
-
-def test_a_check_offer_names_its_class_in_plain_words():
-    assert wording.question("check-offer", feature(name="missed:spec-gap")) == (
-        "Make a check for misses by spec gap, seen in two features?"
-    )
 
 
 def test_the_review_cap_question_counts_the_rounds_from_the_cap(monkeypatch: pytest.MonkeyPatch):

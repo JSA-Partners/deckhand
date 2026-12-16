@@ -33,7 +33,6 @@ KINDS = (
     deadline.KIND,
     timebox.KIND,
     close.KIND,
-    close.OFFER,
 )
 
 HEADERS = {
@@ -52,14 +51,12 @@ HEADERS = {
     deadline.KIND: "Deadline",
     timebox.KIND: "Time box",
     close.KIND: "Close",
-    close.OFFER: "New check",
 }
 
 FIX, LEAVE, MAKE_STORY = "Fix it", "Leave it", "Make a story"
 SHOWN = {
     "finding": {FIX: review.ACCEPT, LEAVE: review.DECLINE},
     chores.AFTER: {MAKE_STORY: chores.MAKE_STORY},
-    close.OFFER: {MAKE_STORY: chores.MAKE_STORY},
 }
 
 
@@ -85,7 +82,6 @@ OPTIONS = {
     deadline.KIND: deadline.OPTIONS_DUE,
     timebox.KIND: timebox.OPTIONS,
     close.KIND: close.OPTIONS,
-    close.OFFER: [MAKE_STORY, close.NOT_NOW],
 }
 
 SIGN_OFF = {
@@ -122,7 +118,6 @@ DESCRIPTIONS = {
     crew.JOIN: crew.DESCRIPTIONS,
     timebox.KIND: timebox.DESCRIPTIONS,
     close.KIND: close.DESCRIPTIONS,
-    close.OFFER: close.OFFER_DESCRIPTIONS,
 }
 # A hand's question carries its own options, so each one gets the same description.
 EACH = {asks.ANSWER: "sent to the hand as its answer"}
@@ -145,7 +140,6 @@ RECORDED = (
     stalls.STALLED,
     crew.JOIN,
     timebox.KIND,
-    close.OFFER,
 )
 CHOSEN = (
     "finding",
@@ -160,7 +154,6 @@ CHOSEN = (
     deadline.KIND,
     timebox.KIND,
     close.KIND,
-    close.OFFER,
 )
 
 OWN_WORDS = {

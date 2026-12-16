@@ -306,7 +306,6 @@ ASKS = {
     "cut": (deadline.KIND, "Alpha is past its deadline", ["decide context cut p1"]),
     "spike-box": (timebox.KIND, "spike k1 ran out its time box", ["decide context spike-box k1"]),
     "close": (close.KIND, "Alpha is ready to release", ["decide context close p1"]),
-    "check-offer": (close.OFFER, "a check can join", ["decide context check-offer c1"]),
     "policy": (clone_items.POLICY, "clone widgets has no hooks", []),
     "approval": ("planning", queue.READY, [queue.FEATURE_SKILL]),
 }

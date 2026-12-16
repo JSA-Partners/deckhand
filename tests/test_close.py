@@ -226,28 +226,29 @@ def test_the_close_item_reaches_every_crew_member_until_done():
     assert close.items(done, OTHER) == [theirs]
 
 
-def test_a_class_in_two_features_is_offered_once():
-    a, b, c, d = (create_id(f"ACME:{name}", "feature") for name in ("A", "B", "C", "D"))
-    held = [
-        closed(a, "A", "2026-10-01T00:00:00Z", {"missed:example": 1, "lens:security": 2}),
-        closed(b, "B", "2026-10-10T00:00:00Z", {"missed:example": 2}),
-    ]
-    [offer] = close.offers(held, ME)
-    assert (offer.kind, offer.ref, offer.next) == (
-        close.OFFER,
-        "missed:example",
-        ["decide context check-offer missed:example"],
-    )
-    assert offer.lines[0] == "missed:example was seen in A, B"
-    assert close.offers(held, "viewer-3") == []
-    assert close.newest(held, "missed:example") == b
-    put_off = [*held, answered(close.OFFER, "missed:example", close.NOT_NOW, b)]
-    assert close.offers(put_off, ME) == []
-    again = [*put_off, closed(c, "C", "2026-10-20T00:00:00Z", {"missed:example": 1})]
-    assert [o.ref for o in close.offers(again, ME)] == ["missed:example"]
-    made = [*again, answered(close.OFFER, "missed:example", close.MAKE, c)]
-    made.append(closed(d, "D", "2026-10-30T00:00:00Z", {"missed:example": 1}))
-    assert close.offers(made, ME) == []
+def test_a_class_in_two_features_recurs_with_its_true_count_until_it_was_once_answered():
+    a, b, c = (create_id(f"ACME:{name}", "feature") for name in ("A", "B", "C"))
+    held = [closed(a, "A", "2026-10-01T00:00:00Z", {"missed:example": 1, "lens:security": 2})]
+    assert close.recurring(held, ME) == {}
+    held.append(closed(b, "B", "2026-10-10T00:00:00Z", {"missed:example": 2}))
+    assert close.recurring(held, ME) == {"missed:example": 2}
+    assert close.recurring(held, "viewer-3") == {}
+    held.append(closed(c, "C", "2026-10-20T00:00:00Z", {"missed:example": 1, "lens:security": 1}))
+    assert close.recurring(held, ME) == {"missed:example": 3, "lens:security": 2}
+    for said in ("Not now", "Make a story"):
+        old = answered(close.OFFER, "missed:example", said, b)
+        assert close.recurring([*held, old], ME) == {"lens:security": 2}
+
+
+def test_a_class_that_recurs_is_never_an_item_for_the_person():
+    store = closed_feature()
+    past = create_id("ACME:Past", "feature")
+    store.put_record(SETTINGS, closed(past, "Past", "2026-10-01T00:00:00Z", {"lens:tests": 1}))
+    again = create_id("ACME:Again", "feature")
+    store.put_record(SETTINGS, closed(again, "Again", "2026-10-02T00:00:00Z", {"lens:tests": 1}))
+    found = reading.read(store, lambda: store, "ACME", Fleet(), LocalConfig(), NOW)
+    assert {i.kind for i in found.waiting} == {close.KIND}
+    assert found.facts["recurring"] == {"lens:tests": 2}
 
 
 def test_the_tally_costs_no_read_per_past_feature(linear: Serve):

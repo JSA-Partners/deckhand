@@ -63,8 +63,7 @@ USAGE = (
     " config-edit takes a story and --item ID, stalled takes a story or a spike's key,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
     " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as,"
-    " crew-join, cut and close take the feature id, spike-box takes the spike's key,"
-    " check-offer takes the class;"
+    " crew-join, cut and close take the feature id, spike-box takes the spike's key;"
     " apply NONCE"
 )
 
@@ -88,7 +87,6 @@ def _parse(args: list[str]) -> dict:
     return found
 
 
-CLOSE_KINDS = timing.CLOSE_KINDS
 HAND_DECIDES = (
     "a hand never decides; tell the captain of work outside your plan with ask apply REF --say --file NOTE.md,"
     " or record a question on a choice inside your story with ask apply REF --file QUESTION.json, and stop"
@@ -120,7 +118,7 @@ class Decide(StoryStep):
         if len(parsed["words"]) != 2:
             raise Refusal(f"context takes KIND and SUBJECT; {USAGE}")
         kind, subject = parsed["words"]
-        if kind in (deadline.KIND, *CLOSE_KINDS):
+        if kind in (deadline.KIND, close.KIND):
             _no_flags(kind, parsed)
         if kind == queue.PROMPT:
             self._ask(kind, hand_pins.prompt_pin(subject, USAGE, self._story_gap, self._attach), parsed["json"])
@@ -140,10 +138,9 @@ class Decide(StoryStep):
             feature = _feature(store, team_key(parsed), kind, subject, parsed)
         if feature is None:
             raise Refusal("no feature is open")
-        if kind in CLOSE_KINDS:
+        if kind == close.KIND:
             held = store.records(settings.issue_id(team_key(parsed)))
-            found = close.pin(held, team_key(parsed), feature, self.viewer()) if kind == close.KIND else None
-            self._ask(kind, found or close.offer_pin(held, team_key(parsed), subject), parsed["json"])
+            self._ask(kind, close.pin(held, team_key(parsed), feature, self.viewer()), parsed["json"])
             return
         if kind == deadline.KIND:
             self._ask(kind, deadline.pin(store, team_key(parsed), feature, self._now()), parsed["json"])
@@ -320,8 +317,6 @@ def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> 
     pins.check_arguments(kind, parsed["stories"])
     if kind in (deadline.KIND, close.KIND):
         return features.of_project(store, team, subject)
-    if kind == close.OFFER:
-        return features.of_project(store, team, close.newest(store.records(settings.issue_id(team)), subject))
     if kind in shared.FEATURE_KINDS or (kind == review.CAP_DECISION and parsed.get("stage") == "feature"):
         return features.of_project(store, team, subject)
     if kind == "finding" and not _a_ref(subject) and features.started_features(store, team, [subject]):

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from deckhand import chores, claims, close, deadline, features, settings, signoff, spikes, timebox
+from deckhand import chores, claims, deadline, features, signoff, spikes, timebox
 from deckhand.decisions import Pending
 from deckhand.step import Refusal
 from deckhand.store import Store
@@ -24,9 +24,6 @@ def made(store: Store, pending: Pending, team: str, by: str, now: datetime, note
         with LocalState(default_path()) as rows:
             timebox.made(rows, pending.subject, answer)
         return {}
-    if pending.kind == close.OFFER:
-        held = store.records(settings.issue_id(team))
-        return {"project": close.make_check(store, team, pending.subject, held)} if answer == close.MAKE else {}
     if pending.kind != chores.AFTER:
         return {}
     story = store.issue(pending.stories[0])

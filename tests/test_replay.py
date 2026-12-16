@@ -11,6 +11,7 @@ import pytest
 from deckhand import (
     asks,
     checks,
+    chores,
     claims,
     close,
     crew,
@@ -167,7 +168,7 @@ def test_each_feature_answer_on_one_issue_takes_the_feature_it_names(tmp_path: P
         tmp_path / "state.db",
         (2, answer(deadline.KIND, OTHER, deadline.CUT)),
         (3, answer(close.KIND, close.subject(FEATURE, WRITER), close.DONE)),
-        (4, answer(close.OFFER, "lens:correctness", close.MAKE, OTHER)),
+        (4, answer(close.OFFER, "lens:correctness", chores.MAKE_STORY, OTHER)),
         issue=SETTINGS,
     )
     rows = exported(path, f"{SETTINGS}=nowhere")

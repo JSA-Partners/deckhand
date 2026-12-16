@@ -107,6 +107,7 @@ def read(
     waiting = queue.ranked([*waiting, *_closes(list(team_records.values()), me)])
     held = (team, now)
     facts = _facts(store, held, feature, opened, elsewhere, fleet_read, me, local, notes)
+    facts["recurring"] = close.recurring(team_records.values(), me) if me is not None else {}
     groups = {"crewed": crewed, "others": others, "assigned": assigned}
     closed = frozenset(store.recorded(cuts.PULL_CLOSED))
     closing = _closing(store, (team, unclosed), feature, me, list(team_records.values()))
@@ -124,7 +125,7 @@ def answered(store: Store, worked: list[Feature], read: fleet.Fleet) -> frozense
 
 
 def _closes(team_records: list[Record], me: str | None) -> list[queue.Item]:
-    return [*close.items(team_records, me), *close.offers(team_records, me)] if me is not None else []
+    return close.items(team_records, me) if me is not None else []
 
 
 # Only the owner's engine writes the report, so a feature led by someone else is never loaded for it.

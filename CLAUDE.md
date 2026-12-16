@@ -74,7 +74,7 @@
   `deadline.py` the Cut, Reshape or Keep building item, `cuts.py` what a cut or a reshape does to
   the open stories and the story-cut records, `sections.py` the Shape, Pre-mortem and Facts
   sections and their JSON tail, `timebox.py` a spike's box, `learning.py` the plannable marks,
-  queue times and classes of miss, `close.py` the close report, its item and the check offers,
+  queue times and classes of miss, `close.py` the close report, its item and what keeps coming up,
   `dialogs.py` the dialog tables of each decision kind, `wording.py` each dialog's question line
   and chat block, `chat.py` the person's own chat words read from the captain's transcript,
   `later.py` an item answered Later or Back, or whose dialog was dismissed, held until the

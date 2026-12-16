@@ -67,6 +67,7 @@ def snapshot(
         "cycle": facts.get("cycle", []),
         "hands": _hands(sessions, idle, resuming),
         "chores": facts.get("chores", 0),
+        "recurring": facts.get("recurring", {}),
         "stale_since": None,
         "person_unknown": person_unknown,
         "me": facts.get("me"),
@@ -87,6 +88,10 @@ def _strings(value: object) -> bool:
 
 def _count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _counts(value: object) -> bool:
+    return isinstance(value, dict) and all(isinstance(k, str) and _count(n) for k, n in value.items())
 
 
 def _maybe(value: object, kind: type) -> bool:
@@ -153,6 +158,7 @@ def _valid(found: dict) -> bool:
         and _maybe(found.get("me"), str)
         and _maybe(found.get("floor"), str)
         and _count(found.get("chores", 0))
+        and _counts(found.get("recurring", {}))
         and isinstance(items, list)
         and all(_item_ok(entry) for entry in items)
         and _strings(found.get("cycle", []))

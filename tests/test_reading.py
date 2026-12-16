@@ -95,6 +95,7 @@ def test_read_returns_the_building_facts():
         ],
         "cycle": [],
         "chores": 0,
+        "recurring": {},
         "me": ME,
     }
 

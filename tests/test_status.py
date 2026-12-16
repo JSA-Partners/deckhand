@@ -106,6 +106,7 @@ def test_snapshot_shape():
             },
         ],
         "chores": 0,
+        "recurring": {},
         "stale_since": None,
         "person_unknown": False,
         "me": None,

@@ -13,6 +13,7 @@ from deckhand import (
     board,
     brief,
     chat,
+    close,
     config,
     fleet,
     frame,
@@ -37,6 +38,7 @@ FLAGS = ("--json", "--line", "--color", "--board", "--no-color")
 RUNNING, STOPPED = "engine: running", "engine: not running"
 UNREAD = "the engine has not read Linear yet"
 SAY = "say once:"
+RECURS = "recurring:{}"
 OWN = "your own work, meanwhile:"
 END = "end the turn with:"
 END_DOWN = "Nothing is asked until the engine runs."
@@ -188,12 +190,17 @@ def _tell(shown: dict) -> None:
             body = rows.get(watch.TOLD)
             told = [key for key in body.get("keys", []) if isinstance(key, str)] if isinstance(body, dict) else []
             fresh = [(key, line) for key, line in watch.notes(shown) if key not in told]
-            if fresh:
-                rows.put(watch.TOLD, {"keys": told + [key for key, _ in fresh]})
+            # What recurs is said with the close and never rung, so it stays out of the watcher's notes.
+            again = {c: n for c, n in shown.get("recurring", {}).items() if RECURS.format(c) not in told}
+            if fresh or again:
+                rows.put(watch.TOLD, {"keys": told + [key for key, _ in fresh] + [RECURS.format(c) for c in again]})
     except Refusal:
         return
     for _, line in fresh:
         print(f"{SAY} {brief.clean(line.removeprefix('deckhand: '))}")
+    if again:
+        print(f"{SAY} {brief.clean(close.keeps(again))}")
+        print(close.MAKE)
 
 
 def _encoding() -> str | None:
