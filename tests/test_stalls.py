@@ -24,7 +24,7 @@ def test_failed_hand_is_stalled_item():
     [start] = [r for r in store.records("s1") if r.kind == asks.HAND_START]
     for session in (hand("ACME-1", "failed", None), hand("ACME-1", "stopped", None)):
         [item] = waiting(store, sessions=(session,))
-        assert (item.kind, item.rank, item.at, item.next) == ("stalled", 2, start.at, ["decide context stalled ACME-1"])
+        assert (item.kind, item.rank, item.at, item.state) == ("stalled", 2, start.at, queue.PLANNING)
     assert waiting(store, sessions=(hand("ACME-1", "working", "busy"),)) == []
     assert waiting(store, sessions=(hand("ACME-1", "failed", None),), note="the fleet read failed") == []
     store.put_record("s1", Record("checks", "s1", "c2", HAND, {"passed": False}))
@@ -66,12 +66,37 @@ def test_a_first_stop_restarts_automatically_and_asks_nothing():
     assert stalled_items(store, {"ACME-1": 0}) == []
 
 
-def test_a_second_stop_without_progress_asks():
+def captain_restarts(store: FakeStore) -> None:
+    store.put_record("s1", asks.said_record("s1", "Carry on.", store.records("s1"), asks.REPLIED))
+
+
+def test_a_second_stop_without_progress_is_the_captains_to_restart():
     store = alpha()
     started(store, "s1")
     assert not stalls.auto_restart(store.records("s1"), "story", 1)
     [item] = stalled_items(store, {"ACME-1": 1})
-    assert item.next == ["decide context stalled ACME-1"]
+    assert (item.state, item.next) == (queue.PLANNING, ["ask apply ACME-1 --say --file ANSWER.md"])
+
+
+def test_the_person_is_asked_once_the_captains_restart_changed_nothing():
+    store = alpha()
+    started(store, "s1")
+    captain_restarts(store)
+    assert stalls.auto_restart(store.records("s1"), "story", 1)
+    started(store, "s1")
+    assert not stalls.auto_restart(store.records("s1"), "story", 1)
+    [item] = stalled_items(store, {"ACME-1": 1})
+    assert (item.state, item.next) == (queue.ASKS, ["decide context stalled ACME-1"])
+
+
+def test_work_after_the_captains_restart_makes_the_next_stall_the_captains_again():
+    store = alpha()
+    started(store, "s1")
+    captain_restarts(store)
+    store.put_record("s1", Record("checks", "s1", "c2", HAND, {"passed": False}))
+    started(store, "s1")
+    [item] = stalled_items(store, {"ACME-1": 1})
+    assert item.state == queue.PLANNING
 
 
 def test_an_unrecorded_answer_after_the_start_is_not_new_work():
@@ -196,9 +221,16 @@ def test_an_idle_hand_past_its_one_restart_is_a_stalled_item():
     store = alpha()
     started(store, "s1")
     [item] = idle_items(store, frozenset({"ACME-1"}), {"ACME-1": 1})
-    assert item.lines[1:] == ["its hand is idle, and no record is new since it last started"]
+    assert item.lines[1:] == ["its hand is idle, and no record is new since it last started", stalls.RESTART_IT]
     assert idle_items(store, frozenset(), {"ACME-1": 1}) == []
     assert idle_items(store, frozenset({"ACME-1"}), {"ACME-1": 0}) == []
+
+
+def test_an_idle_hand_whose_story_waits_on_an_added_one_is_not_stalled():
+    store = alpha()
+    started(store, "s1")
+    store.relate("s2", "s1")
+    assert idle_items(store, frozenset({"ACME-1"}), {"ACME-1": 1}) == []
 
 
 def test_an_idle_hand_after_a_failed_turn_is_stalled_only_past_its_failure_nudges():

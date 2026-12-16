@@ -32,7 +32,8 @@
   settle of P2 and P3 findings and its shape; `texts.py` the reviewed plan texts kept for the next
   round's diff; `review_gaps.py` the review's gaps, worded for the hand or the person, and the
   shared outcome of the feature review they are read from, and `approval.py` the feature's approval
-  screen and its gaps; `queue.py` the person's ranked items, `fleet.py` the Claude Code sessions and
+  screen and its gaps; `queue.py` the person's ranked items, `clone_items.py` its items
+  about a clone, `rows.py` the snapshot's story rows, `fleet.py` the Claude Code sessions and
   their slots, `startable.py` which stories a hand may start and when one is due, `claims.py` who
   owns a story, `asks.py` a hand's questions and wakes, `wakes.py` the text of the messages a hand
   is sent, `gaps.py` permission gaps and sandbox refusals, `spikes.py` spike questions and

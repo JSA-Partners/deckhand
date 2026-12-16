@@ -14,6 +14,7 @@ from deckhand import (
     asks,
     chores,
     claims,
+    clone_items,
     close,
     config,
     cuts,
@@ -1187,20 +1188,20 @@ def test_an_untrusted_clone_writes_its_row_and_a_launch_that_lands_there_drops_i
 ):
     shell = Untrusted()
     assert acts(rows, db, shell).run(spike(clone)) == "the unnamed spike starting, retrying"
-    assert list(rows.keyed(queue.UNTRUSTED)) == [f"{queue.UNTRUSTED}{clone}"]
+    assert list(rows.keyed(clone_items.UNTRUSTED)) == [f"{clone_items.UNTRUSTED}{clone}"]
     shell.trusted = True
     assert acts(rows, db, shell).run(spike(clone)) is None
-    assert rows.keyed(queue.UNTRUSTED) == {}
+    assert rows.keyed(clone_items.UNTRUSTED) == {}
 
 
 def test_the_trust_item_clears_when_a_resume_in_that_clone_lands(rows: LocalState, db: Path, held: Path, clone: Path):
     wanted(rows, held)
     shell = Untrusted(STOPPED)
     assert acts(rows, db, shell).run(a_resume(held)) == "ACME-1 starting, retrying"
-    assert list(rows.keyed(queue.UNTRUSTED)) == [f"{queue.UNTRUSTED}{clone}"]
+    assert list(rows.keyed(clone_items.UNTRUSTED)) == [f"{clone_items.UNTRUSTED}{clone}"]
     shell.trusted = True
     assert acts(rows, db, shell).run(a_resume(held)) is None
-    assert rows.keyed(queue.UNTRUSTED) == {}
+    assert rows.keyed(clone_items.UNTRUSTED) == {}
 
 
 class BadKey(Shell):
@@ -1247,7 +1248,7 @@ def test_an_untrusted_start_is_left_to_its_trust_item(clone: Path, rows: LocalSt
 
 def test_a_launch_failing_for_another_reason_writes_no_trust_row(clone: Path, rows: LocalState, db: Path):
     acts(rows, db, Shell(fail=(("claude", "--bg"),))).run(spike(clone))
-    assert rows.keyed(queue.UNTRUSTED) == {}
+    assert rows.keyed(clone_items.UNTRUSTED) == {}
 
 
 def test_a_seed_records_on_this_machine_why_tuicr_was_not_seeded(rows: LocalState, db: Path, tmp_path: Path):

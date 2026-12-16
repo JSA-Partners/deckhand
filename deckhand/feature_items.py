@@ -55,7 +55,7 @@ def items(
     prompts = _gap_prompts(feature, read, now)
     found = _findings(feature) + cap + planned + prompts
     if features.phase(feature) is Phase.BUILDING:
-        return found
+        return found + _added(feature, at)
     restarts, failures = counts
     return found + _spikes(store, feature, read, restarts, failures, idle, quiet, now, {i.ref for i in prompts})
 
@@ -99,6 +99,13 @@ def _prompting(session: fleet.Session, held: list[dict]) -> bool:
     since = session.since or session.started_at
     at = held[-1].get("at")
     return bool(since and isinstance(at, str) and at) and epoch(at) >= epoch(since) - blocked.SLACK
+
+
+def _added(feature: Feature, at: str) -> list[queue.Item]:
+    if features.replanning(feature):
+        return []
+    gaps = [gap for story in feature.live for gap in approval.added_gaps(feature, story)]
+    return [_planning_item(feature, line, at, state=state) for state, line in sorted(gaps)[:1]]
 
 
 def _planning_item(

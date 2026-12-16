@@ -57,6 +57,11 @@ def ready(story: dict, edges: list[tuple[str, str]], by_id: dict[str, dict]) -> 
     return all(blocker in by_id and done(by_id[blocker]) for blocker in blockers)
 
 
+# A started story can gain a blocker, so its hand waits for it rather than stalls.
+def blocked(feature: Feature, story: dict, edges: list[tuple[str, str]]) -> bool:
+    return not done(story) and not ready(story, edges, {s["id"]: s for s in feature.live})
+
+
 def _reaches_itself(id: str, after: dict[str, set[str]]) -> bool:
     seen: set[str] = set()
     stack = list(after[id])

@@ -7,6 +7,7 @@ from deckhand import (
     board,
     brief,
     chores,
+    clone_items,
     close,
     crew,
     deadline,
@@ -306,7 +307,7 @@ ASKS = {
     "spike-box": (timebox.KIND, "spike k1 ran out its time box", ["decide context spike-box k1"]),
     "close": (close.KIND, "Alpha is ready to release", ["decide context close p1"]),
     "check-offer": (close.OFFER, "a check can join", ["decide context check-offer c1"]),
-    "policy": (queue.POLICY, "clone widgets has no hooks", []),
+    "policy": (clone_items.POLICY, "clone widgets has no hooks", []),
     "approval": ("planning", queue.READY, [queue.FEATURE_SKILL]),
 }
 WAITS = {
@@ -388,7 +389,7 @@ def test_an_asks_item_tops_a_planning_item_and_a_wait_never_tops():
 
 
 def test_an_item_fixed_outside_the_session_is_never_the_top():
-    policy = queued(queue.POLICY, "clone widgets has no hooks", [])
+    policy = queued(clone_items.POLICY, "clone widgets has no hooks", [])
     planning = queued("planning", "planning", [queue.FEATURE_SKILL], queue.PLANNING)
     assert standing.asked([policy, planning])["key"] == planning["key"]
     assert standing.asked([policy]) is None

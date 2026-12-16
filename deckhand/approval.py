@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -24,6 +25,7 @@ from deckhand.store import Store
 
 if TYPE_CHECKING:
     from deckhand.models import Skeletons
+    from deckhand.policy import Policy
 
 SECTIONS = ("Contract", "Examples", "Invariants", "Pre-mortem", "Facts")
 UNANSWERED = "{ref}: {item} has no answer; ask the person in chat and save what they say as its draft"
@@ -90,11 +92,14 @@ def lean_lines(store: Store, feature: Feature, runner: git.Runner = git.run) -> 
     for story in feature.live:
         if not versions.lean(feature.records.get(story["id"], []), story["id"]):
             continue
-        held = {label: policy_of(label) for label in versions.repositories(store, story)}
-        bare = [label for label, policy in held.items() if policy and not policy.tier_tools.get(tiers.LEAN)]
-        missing = [NO_LEAN_TOOL.format(label=label) for label in bare]
-        found.append("; ".join([f"{story['identifier']} needs a Lean proof", *missing]))
+        found.append(lean_line(story["identifier"], versions.repositories(store, story), policy_of))
     return found
+
+
+def lean_line(ref: str, labels: list[str], policy_of: Callable[[str], Policy | None]) -> str:
+    held = {label: policy_of(label) for label in labels}
+    bare = [label for label, policy in held.items() if policy and not policy.tier_tools.get(tiers.LEAN)]
+    return "; ".join([f"{ref} needs a Lean proof", *(NO_LEAN_TOOL.format(label=label) for label in bare)])
 
 
 def proof_lines(records: list[Record], story: str) -> list[str]:
@@ -142,8 +147,15 @@ def screen(store: Store, feature: Feature) -> str:
     return "\n".join(spec.plain(part) for part in shown)
 
 
+def _draft_gaps(feature: Feature, story: dict) -> list[str]:
+    from deckhand import drafts
+
+    records = feature.records.get(story["id"], [])
+    return drafts.gaps(records, story["identifier"], features.needs_draft(feature, story))
+
+
 def _map_gaps(feature: Feature, story: dict, skeletons: Skeletons | None) -> list[str]:
-    from deckhand import drafts, models
+    from deckhand import models
 
     records, ref = feature.records.get(story["id"], []), story["identifier"]
     level = versions.tier(records, story["id"])
@@ -157,7 +169,7 @@ def _map_gaps(feature: Feature, story: dict, skeletons: Skeletons | None) -> lis
     found += [model] if model else []
     edge = models.skeleton_gap(skeletons, feature, story) if skeletons is not None else None
     found += [edge] if edge else []
-    return found + drafts.gaps(records, ref, features.needs_draft(feature, story))
+    return found
 
 
 def approval_gaps(store: Store, team: str, feature: Feature, captain: bool = False) -> list[str]:
@@ -221,12 +233,25 @@ def _typed_gaps(store: Store, team: str, feature: Feature) -> tuple[list[tuple[s
     tier_three = any(models.tier_three(feature, story) for story in live)
     skeletons = models.skeletons(store, feature) if tier_three else None
     for story in live:
-        gaps += [(queue.PLANNING, line) for line in _map_gaps(feature, story, skeletons)]
-        open_items = features.undecided(feature, story)
-        gaps += [(queue.ASKS, UNANSWERED.format(ref=story["identifier"], item=item)) for item in open_items]
+        planned = _map_gaps(feature, story, skeletons) + _draft_gaps(feature, story)
+        gaps += [(queue.PLANNING, line) for line in planned] + _unanswered(feature, story)
     firsts = {first["id"]: first for first in skeletons.first.values()} if skeletons is not None else {}
     gaps += [(queue.PLANNING, gap) for first in firsts.values() if (gap := models.union_gap(skeletons, feature, first))]
     return gaps, waits
+
+
+def _unanswered(feature: Feature, story: dict) -> list[tuple[str, str]]:
+    ref = story["identifier"]
+    return [(queue.ASKS, UNANSWERED.format(ref=ref, item=item)) for item in features.undecided(feature, story)]
+
+
+# What a story added after the approval still needs before its hand starts, since no approval of the feature asks it.
+def added_gaps(feature: Feature, story: dict) -> list[tuple[str, str]]:
+    records = feature.records.get(story["id"], [])
+    started = queue.last_start(records, queue.STORY_HAND) is not None
+    if started or features.finished(story) or not versions.added(records):
+        return []
+    return [(queue.PLANNING, line) for line in _map_gaps(feature, story, None)] + _unanswered(feature, story)
 
 
 def review_gap_list(store: Store, feature: Feature) -> list[review_gaps.Gap]:

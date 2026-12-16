@@ -111,15 +111,19 @@ def parse_reply(text: str, record: Record) -> dict[str, str]:
         raise Refusal(f"answer every item and only those: {', '.join(ids)}")
     if any(not isinstance(said, str) for said in found.values()):
         raise Refusal("every answer must be a non-empty string")
-    answers = {id: _one_line(found[id]) for id in ids}
+    answers = {id: one_line(found[id]) for id in ids}
     if not all(answers.values()):
         raise Refusal("every answer must be a non-empty string")
     return answers
 
 
 # Each answer is shown as one line after "Hand:", so a newline or an escape code can never start a forged line.
-def _one_line(said: str) -> str:
-    line = " ".join(" ".join(screens.clean([said])).split())
+def joined(said: str) -> str:
+    return " ".join(" ".join(screens.clean([said])).split())
+
+
+def one_line(said: str) -> str:
+    line = joined(said)
     return line if len(line) <= ANSWER_LIMIT else line[: ANSWER_LIMIT - 3].rstrip() + "..."
 
 

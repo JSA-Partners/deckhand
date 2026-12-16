@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from deckhand import asks, chores, features, fleet, queue, sandbox
@@ -18,7 +19,7 @@ STUCK = "its hand never started its first turn and is still listed working thoug
 def waiting(story: dict, records: list[Record], second: bool, approved: queue.Approved = None) -> bool:
     found = queue.for_person(story, records, 2, approved=approved)
     asked = [i for i in found if i.state == queue.ASKS] or asks.open_proposals(records)
-    if second or asked:
+    if second or asked or asks.telling(records) is not None:
         return True
     return asks.wake_due(records, story["id"], queue.merged_at(story)) is not None
 
@@ -46,6 +47,13 @@ def _new_since_start(records: list[Record], launch: str) -> bool:
 
 def auto_restart(records: list[Record], launch: str, restarts: int | None) -> bool:
     return restarts == 0 or _new_since_start(records, launch)
+
+
+# One restart by the captain, until the hand records work again; past it the person is asked, so nothing loops.
+def captain_restarted(records: list[Record]) -> bool:
+    said = max((r.at for r in records if r.kind == asks.REPLIED), default=None)
+    no_work = (asks.HAND_START, asks.WAKE, asks.REPLIED, asks.UNBLOCKED, *asks.QUIET)
+    return said is not None and not any(r.at > said and r.kind not in no_work for r in records)
 
 
 def stall_answer(records: list[Record], launch: str) -> str | None:
@@ -81,8 +89,28 @@ def items(
     lines = [f"its hand is {state}, and no record is new since it last started"]
     if session is not None and not session.turned and session.state == fleet.WORKING:
         lines = [STUCK]
-    next = [f"decide context {STALLED} {story['identifier']}"]
-    return [queue.story_item(STALLED, rank, story, start.at, lines, next)]
+    ref = story["identifier"]
+    if not captain_restarted(records):
+        next = [f"ask apply {ref} --say --file ANSWER.md"]
+        item = queue.story_item(STALLED, rank, story, start.at, [*lines, RESTART_IT], next)
+        return [replace(item, state=queue.PLANNING)]
+    next = [f"decide context {STALLED} {ref}"]
+    return [queue.story_item(STALLED, rank, story, start.at, [*lines, "the captain's restart changed nothing"], next)]
+
+
+RESTART_IT = "restart it by telling it how to go on, then tell the person in one sentence"
+SAYS = "{ref}'s hand says: {text}"
+ANSWER_IT = "add the story with blocks naming {ref}, or send the hand on with your answer"
+
+
+# What a hand told the captain is the captain's own work, never a question for the person.
+def told(story: dict, records: list[Record], rank: int) -> list[queue.Item]:
+    said, ref = asks.telling(records), story["identifier"]
+    if said is None:
+        return []
+    lines = [SAYS.format(ref=ref, text=said.data.get("text", "")), ANSWER_IT.format(ref=ref)]
+    next = ["stories context", f"ask apply {ref} --say --file ANSWER.md"]
+    return [replace(queue.story_item(asks.SAID, rank, story, said.at, lines, next), state=queue.PLANNING)]
 
 
 def last_said(session_id: str) -> str:

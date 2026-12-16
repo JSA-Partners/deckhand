@@ -6,7 +6,7 @@ from deckhand.step import Refusal
 MISSED_BY = ("rule", "example", "invariant", "spike", "external")
 _LISTS = ("depends_on", "unknowns", "new_here")
 _REQUIRED = ("key", "title", "outcome", "repository", "tier")
-_OPTIONAL = ("state_chart", "algorithm", "after_merge", "missed_by", "cuts", "decisions")
+_OPTIONAL = ("state_chart", "algorithm", "after_merge", "missed_by", "cuts", "blocks", "decisions")
 
 
 def check(index: int, entry: object) -> None:
@@ -23,9 +23,10 @@ def check(index: int, entry: object) -> None:
         value = entry.get(name)
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             raise Refusal(f"entry {index} field {name} must be a list of strings")
-    value = entry.get("after_merge", [])
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise Refusal(f"entry {index} field after_merge must be a list of strings")
+    for name in ("after_merge", "blocks"):
+        value = entry.get(name, [])
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise Refusal(f"entry {index} field {name} must be a list of strings")
     _check_decisions(index, entry.get("decisions", []))
     if any(not item.strip() for item in entry.get("after_merge", [])):
         raise Refusal(f"entry {index} field after_merge holds an empty item")

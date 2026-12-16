@@ -50,7 +50,7 @@ flowchart TB
 | --- | --- | --- |
 | Frame | Shapes the problem with you, then lists the facts it rests on and spikes the unverified ones | Talk it through in chat |
 | Story map | Proposes one-line stories with their tiers, state charts, after-merge chores and an answer to each open choice | Discuss what you would change, in your own words |
-| Approval | Shows the contract, the examples, the invariants and the story map on one screen, and reviews the stories against each other | Approve or change. A plan changed during the build keeps building, and the stories not yet started wait for your approval again |
+| Approval | Shows the contract, the examples, the invariants and the story map on one screen, and reviews the stories against each other | Approve or change. A plan changed during the build keeps building, and the stories not yet started wait for your approval again. A story found missing during the build is added without one, and you see it at its sign-off |
 | Hand | Writes the implementation plan and builds it with tests | Answer its questions |
 | Review | Reviews the plan and the branch in rounds, ordered by confidence | Decide only whether to leave a P1 unfixed, or to change the Contract you approved |
 | Sign-off | Shows what changed, the evidence and the riskiest lines with why each matters, then your pass in tuicr | Answer whether tuicr is done, then sign off |

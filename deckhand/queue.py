@@ -4,7 +4,6 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
-from pathlib import Path
 
 from deckhand import (
     asks,
@@ -40,12 +39,8 @@ SPIKE, PROMPT = "spike", "prompt"
 ASKS, PLANNING, WAITING = "", "planning", "waiting"
 # Above the planning item, which stays until approval and would otherwise hide every spike item for good.
 SPIKE_RANK = 2
-POLICY = "policy"
 # Below every story's item, so a policy the person puts off never holds back work already in flight.
 POLICY_RANK = 5
-POLICY_LINE = "its stories do not start until it is fixed"
-TRUST = "trust"
-UNTRUSTED = "untrusted:"
 # Below everything, so a sign-off the person held with a bare Not yet never hides the items under it.
 WORDS_RANK = POLICY_RANK + 1
 
@@ -65,28 +60,6 @@ class Item:
     head: str = ""
     put_off: bool = False
     state: str = ASKS
-
-
-def policy_items(feature: Feature | None, clones: Mapping[str, Path], broken: Mapping[Path, str]) -> list[Item]:
-    stories = feature.live if feature is not None else []
-    named = sorted({label for s in stories for label in s["labels"] if label in clones and clones[label] in broken})
-    return [
-        Item(POLICY, POLICY_RANK, label, f"clone {label}", "", 0, [broken[clones[label]], POLICY_LINE], [])
-        for label in named
-    ]
-
-
-# A clone Claude Code refused to start a hand in; only the person accepts its trust, outside deckhand.
-def trust_items(rows: Mapping[str, dict], clones: Mapping[str, Path]) -> list[Item]:
-    labels = {path: label for label, path in clones.items()}
-    found = []
-    for key in sorted(rows):
-        folder = Path(key.removeprefix(UNTRUSTED))
-        if folder not in labels:
-            continue
-        lines = [f"Claude Code does not trust {folder} yet", f"open claude in {folder} once and accept"]
-        found.append(Item(TRUST, POLICY_RANK, labels[folder], f"clone {labels[folder]}", "", 0, lines, []))
-    return found
 
 
 def story_item(kind: str, rank: int, story: dict, at: str, lines: list[str], next: list[str], head: str = "") -> Item:
@@ -377,14 +350,16 @@ def _feature_items(
                 ref = story["identifier"]
                 at = now.timestamp() if now is not None else None
                 found += _prompt(story, records, session, rank, at, ref in idle, read.read_at or at)
-                if ref not in quiet:
+                waits = launch == STORY_HAND and order.blocked(feature, story, edges)
+                found += [] if waits else stalls.told(story, records, rank)
+                if ref not in quiet and not waits:
                     turn = (restarts.get(ref), ref in idle, failures.get(ref, 0))
                     found += stalls.items(story, records, session, rank, launch, second, *turn, approved=approved)
         elif story["assignee"] is not None and crew.crews(feature, me):
             found += _second(store, feature, story, policy_for)
     found = [replace(i, unblocks=weights.get(i.ref, 0)) for i in found]
     asking: dict[str, str] = {}
-    for item in ranked([i for i in found if not i.put_off and i.state == ASKS]):
+    for item in ranked([i for i in found if not i.put_off and i.state != WAITING]):
         asking.setdefault(item.ref, item.kind)
     role = crew.role(feature, me)
     found += feature_items.items(store, team, feature, read, counts, idle, quiet, role, now, asking)

@@ -18,6 +18,7 @@ from deckhand import (
     asks,
     budget,
     chores,
+    clone_items,
     engine,
     features,
     fleet,
@@ -509,14 +510,14 @@ def test_a_broken_repository_policy_is_one_item_per_clone_and_a_note_in_words(ri
     assert rig.worker.submitted == []
     note = "repository_label must be a non-empty string in .claude/deckhand.toml of clone widgets"
     assert rig.engine.note() == f"{note}; its stories do not start"
-    [item] = [i for i in rig.shown()["items"] if i["kind"] == queue.POLICY]
-    assert rig.kinds() == ["question", queue.POLICY]
-    assert (item["ref"], item["lines"], item["next"]) == ("widgets", [note, queue.POLICY_LINE], [])
+    [item] = [i for i in rig.shown()["items"] if i["kind"] == clone_items.POLICY]
+    assert rig.kinds() == ["question", clone_items.POLICY]
+    assert (item["ref"], item["lines"], item["next"]) == ("widgets", [note, clone_items.POLICY_LINE], [])
     commit(clone, {policy.FILE: 'repository_label = "widgets"\n'})
     rig.link()
     rig.step()
     assert rig.engine.note() == ""
-    assert queue.POLICY not in rig.kinds()
+    assert clone_items.POLICY not in rig.kinds()
 
 
 def test_a_missing_repository_policy_says_so_without_a_path(rig: Rig, clone: Path):
@@ -524,7 +525,7 @@ def test_a_missing_repository_policy_says_so_without_a_path(rig: Rig, clone: Pat
     rig.ready()
     missing = ".claude/deckhand.toml is not on origin's default branch of clone widgets; merge the setup pull request"
     assert rig.engine.note() == f"{missing}; its stories do not start"
-    assert rig.kinds() == [queue.POLICY]
+    assert rig.kinds() == [clone_items.POLICY]
 
 
 def test_a_live_captain_whose_watcher_is_silent_is_the_note(rig: Rig):
@@ -1697,14 +1698,14 @@ def test_the_settled_stories_name_every_spike_hand_answered_or_stopped():
 def test_an_untrusted_clone_reaches_the_snapshot_and_leaves_once_its_row_is_dropped(rig: Rig, clone: Path):
     rig.ready()
     with LocalState(default_path()) as acted:
-        acted.put(f"{queue.UNTRUSTED}{clone}", {})
+        acted.put(f"{clone_items.UNTRUSTED}{clone}", {})
     rig.step()
-    [item] = [i for i in rig.shown()["items"] if i["kind"] == queue.TRUST]
+    [item] = [i for i in rig.shown()["items"] if i["kind"] == clone_items.TRUST]
     assert (item["ref"], item["lines"][0]) == ("widgets", f"Claude Code does not trust {clone} yet")
     with LocalState(default_path()) as acted:
-        acted.drop(f"{queue.UNTRUSTED}{clone}")
+        acted.drop(f"{clone_items.UNTRUSTED}{clone}")
     rig.step()
-    assert queue.TRUST not in rig.kinds()
+    assert clone_items.TRUST not in rig.kinds()
 
 
 def test_a_hand_that_fails_to_start_three_times_reaches_the_snapshot_as_needs_you(rig: Rig):

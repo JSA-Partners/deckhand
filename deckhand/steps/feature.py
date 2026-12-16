@@ -95,9 +95,12 @@ class Feature:
                     "priority": projects.priority_label(feature.project),
                     "stories": len(feature.stories),
                     "next_planning_step": planning.next_section(store, feature),
-                    "gaps": approval.approval_gaps(store, team, feature, captain=True) if replanning else [],
+                    "gaps": approval.approval_gaps(store, team, feature, captain=True)
+                    if replanning
+                    else [line for s in feature.live for _, line in approval.added_gaps(feature, s)],
                     "contracts": approval.contract_choices(store, feature, self._runner) if replanning else [],
                     "approval_void": feature.reapproval_due,
+                    "approval_stands": features.approval_stands(feature),
                     "unread_spikes": _unread(store, feature) if current is Phase.PLANNING else [],
                     "story_hint": None
                     if budget is None
@@ -148,6 +151,8 @@ class Feature:
                 print(f"next planning step: {held['next_planning_step']}")
             if held["approval_void"]:
                 print("approval: the feature changed after it was approved; approve it again")
+            elif held["approval_stands"]:
+                print("approval: it stands, so ask no approval; settle only the gaps listed")
             for gap in held["gaps"]:
                 print(f"gap: {gap}")
             for choice in held["contracts"]:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import posixpath
 import re
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import PurePosixPath
 
@@ -18,6 +19,12 @@ EDIT_REQUEST = "config-edit-request"
 PROPOSAL = review.PROPOSAL
 HAND_START = "hand-start"
 WAKE = "wake"
+SAID, REPLIED = "hand-said", "captain-said"
+UNBLOCKED = "hand-unblocked"
+SAY_LIMIT = 2000
+CAPTAIN = "captain"
+TALK = frozenset({SAID, REPLIED, UNBLOCKED})
+QUIET = frozenset({"stalled", "queue-time"})
 EDIT_OPTIONS = ["Done", "Not doing it"]
 QUESTION_LIMIT = 64
 QUESTION_RULE = f"one sentence ending in ?, at most {QUESTION_LIMIT} characters"
@@ -96,6 +103,24 @@ def on_the_board(found: dict, team: str, known: set[str]) -> None:
 def question_record(story: str, found: dict) -> Record:
     version = content_hash(json.dumps(found, sort_keys=True))
     return Record(QUESTION, f"{story}:{question_id(found['question'])}", version, HAND, found)
+
+
+# The same words said again after the other side spoke, or after a new start, are a new message.
+def said_record(story: str, text: str, records: Sequence[Record] = (), kind: str = SAID) -> Record:
+    since = (REPLIED, HAND_START) if kind == SAID else (SAID,)
+    turn = max((r.at for r in records if r.kind in since), default="")
+    author = HAND if kind == SAID else CAPTAIN
+    return Record(kind, f"{story}:{content_hash(turn + text)[:12]}", "1", author, {"text": text})
+
+
+# A hand whose newest record is its own message waits for the captain, until the captain answers or a blocker is Done.
+def telling(records: Sequence[Record]) -> Record | None:
+    newest = max((r for r in records if r.kind not in QUIET), key=lambda r: r.at, default=None)
+    return newest if newest is not None and newest.kind == SAID else None
+
+
+def said(records: list[Record]) -> list[str]:
+    return [str(r.data.get("text", "")) for r in records if r.kind == SAID]
 
 
 def parse_edit(text: str) -> dict:
@@ -226,7 +251,7 @@ def _waited(records: list[Record], decision: Record, story: str) -> bool:
 def wakes_due(records: list[Record], story: str, merged_at: str = "") -> list[Record]:
     if not any(r.kind == HAND_START for r in records):
         return []
-    floor = max([merged_at, *(r.at for r in records if not _person(r))])
+    floor = max([merged_at, *(r.at for r in records if not _person(r) and r.kind not in TALK)])
     due = [r for r in records if _person(r) and r.kind in WAITING and r.at > floor and _waited(records, r, story)]
     due = [r for r in due if not signoff.wants_words(r)]
     return sorted(due, key=lambda r: r.at)
