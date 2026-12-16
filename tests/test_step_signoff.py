@@ -1463,6 +1463,27 @@ def test_a_comment_added_while_the_sign_off_is_open_stops_it_before_any_write(
     assert signoff.current(store.records("s1"), "s1", "c2")
 
 
+def test_a_sign_off_refused_over_an_unread_comment_is_never_recorded_by_its_old_dialog(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    shell.comments = [said("p9", "This leaks the token.")]
+    decide = Decide(store, runner=shell, repo=repo)
+    shown = asked(store, shell, repo, capsys, "sign-off")
+    question = shown["tool_input"]["questions"][0]
+    picked = {"questions": [question], "answers": {question["question"]: "Sign off"}}
+    answers.bind("toolu_old", shown["nonce"], state)
+    answers.record({"session_id": "sess", "tool_use_id": "toolu_old", "tool_response": picked}, state)
+    with pytest.raises(Refusal, match="nothing is signed"):
+        decide.apply([shown["nonce"], *TEAM])
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    before = list(store.writes)
+    with pytest.raises(Refusal, match="pending"):
+        decide.apply([shown["nonce"], *TEAM])
+    assert store.writes == before
+
+
 def test_an_edited_comment_is_sent_again(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
     store, shell = reviewing(tmp_path, repo, state, capsys)
     in_tuicr(store, shell, repo, state, capsys, "Done")

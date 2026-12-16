@@ -237,6 +237,7 @@ class Decide(StoryStep):
             return
         path = git.worktree_path(self._clone(story["labels"]), branch)
         if path.is_dir() and talk.unread(path, built.data, records, sid, key, self._runner):
+            decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
             why = f"tuicr holds comments on {key} the hand does not have yet"
             raise Refusal(f"{why}, so nothing is signed; next: decide context tuicr {key}")
 
