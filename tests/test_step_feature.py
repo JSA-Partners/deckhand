@@ -522,13 +522,31 @@ def test_new_starts_the_clock_with_one_week(capsys: pytest.CaptureFixture[str]):
     assert capsys.readouterr().out.splitlines()[-1] == f"done: opened Alpha ({P1}), target 2026-11-27"
 
 
-@pytest.mark.parametrize("action", [["new", "--name", "Alpha"], ["pick", "--project", P1]])
-def test_new_and_pick_take_no_weeks(action: list[str]):
+def test_budget_and_priority_are_saved_from_chat():
+    store = FakeStore()
+    parked(store)
+    step(store).apply(["pick", *TEAM, "--project", P1])
+    store.writes.clear()
+    step(store).apply(["budget", *TEAM, "--project", P1, "--weeks", "2"])
+    step(store).apply(["priority", *TEAM, "--project", P1, "--level", "high"])
+    started = NOW.date()
+    assert store.writes == [
+        ("set_project_dates", P1, started.isoformat(), (started + timedelta(days=14)).isoformat()),
+        ("put_record", settings.issue_id("ACME"), "budget", P1),
+        ("set_project_priority", P1, 2),
+    ]
+
+
+@pytest.mark.parametrize(
+    "args,rule",
+    [(["budget", "--weeks", "3"], "--weeks takes 1 or 2"), (["priority", "--level", "Top"], "--level takes")],
+)
+def test_a_budget_or_priority_off_its_values_is_refused(args: list[str], rule: str):
     store = FakeStore()
     parked(store)
     store.writes.clear()
-    with pytest.raises(Refusal, match="unknown argument --weeks"):
-        step(store).apply([*action, *TEAM, "--weeks", "1"])
+    with pytest.raises(Refusal, match=rule):
+        step(store).apply([*args, *TEAM, "--project", P1])
     assert store.writes == []
 
 
@@ -630,7 +648,7 @@ def test_context_says_the_budget_is_not_set_and_past_its_deadline(capsys: pytest
     Feature(store, lambda: NOW + timedelta(days=8), Git()).context(TEAM)
     out = capsys.readouterr().out.splitlines()
     assert "budget: 8 of 7 days used" in out and "past its deadline" in out
-    assert "budget not set: one week until the person sets it" in out
+    assert "budget not set: one week unless the person wants two" in out
 
 
 def test_feature_context_names_each_unread_spike_answer(capsys: pytest.CaptureFixture[str]):

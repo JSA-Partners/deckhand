@@ -7,7 +7,6 @@ from deckhand import (
     board,
     brief,
     chores,
-    clock,
     close,
     crew,
     deadline,
@@ -303,13 +302,11 @@ ASKS = {
     "stalled": (stalls.STALLED, "its hand has written nothing", ["decide context stalled ACME-15"]),
     "after-merge": (chores.AFTER, "item 1: rotate the key", ["decide context after-merge ACME-15 --item 1"]),
     "crew-join": (crew.JOIN, "Alpha is open to join", ["decide context crew-join p1"]),
-    "budget": ("planning", clock.UNSET, [queue.FEATURE_SKILL]),
     "cut": (deadline.KIND, "Alpha is past its deadline", ["decide context cut p1"]),
     "spike-box": (timebox.KIND, "spike k1 ran out its time box", ["decide context spike-box k1"]),
     "close": (close.KIND, "Alpha is ready to release", ["decide context close p1"]),
     "check-offer": (close.OFFER, "a check can join", ["decide context check-offer c1"]),
     "policy": (queue.POLICY, "clone widgets has no hooks", []),
-    "decision item": ("planning", "ACME-2: decision item Send receipts by email is not decided", [queue.FEATURE_SKILL]),
     "approval": ("planning", queue.READY, [queue.FEATURE_SKILL]),
 }
 WAITS = {

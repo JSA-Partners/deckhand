@@ -19,7 +19,6 @@ from deckhand import (
     asks,
     checks,
     claims,
-    clock,
     close,
     deadline,
     dialogs,
@@ -145,7 +144,7 @@ def read(path: Path) -> tuple[list[Row], set[str], str | None]:
 def _owned(record: Record) -> str | None:
     if feature := shared.project_of(record.kind, record.subject):
         return feature
-    if record.kind in (clock.BUDGET, deadline.KIND):
+    if record.kind == deadline.KIND:
         return record.subject
     if record.kind == close.KIND:
         return record.subject.partition(":")[0]

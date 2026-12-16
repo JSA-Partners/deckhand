@@ -5,26 +5,19 @@ import re
 from deckhand import (
     asks,
     chores,
-    clock,
     close,
     crew,
     deadline,
     fleet,
-    projects,
     queue,
     review,
     signoff,
     stalls,
-    tiers,
     timebox,
 )
 from deckhand.questions import MARK
 
-ITEM = "decision-item"
-
 KINDS = (
-    ITEM,
-    "lean",
     "feature-approval",
     "finding",
     review.CAP_DECISION,
@@ -37,8 +30,6 @@ KINDS = (
     stalls.STALLED,
     queue.PROMPT,
     crew.JOIN,
-    clock.BUDGET,
-    projects.PRIORITY,
     deadline.KIND,
     timebox.KIND,
     close.KIND,
@@ -46,8 +37,6 @@ KINDS = (
 )
 
 HEADERS = {
-    ITEM: "Decision",
-    "lean": "Lean proof",
     "feature-approval": "Approve",
     "finding": "Finding",
     review.CAP_DECISION: "Review cap",
@@ -60,18 +49,15 @@ HEADERS = {
     stalls.STALLED: "Stalled",
     queue.PROMPT: "Prompt",
     crew.JOIN: "Join",
-    clock.BUDGET: "Budget",
-    projects.PRIORITY: "Priority",
     deadline.KIND: "Deadline",
     timebox.KIND: "Time box",
     close.KIND: "Close",
     close.OFFER: "New check",
 }
 
-FIX, LEAVE, LEAN, MAKE_STORY = "Fix it", "Leave it", "Prove in Lean", "Make a story"
+FIX, LEAVE, MAKE_STORY = "Fix it", "Leave it", "Make a story"
 SHOWN = {
     "finding": {FIX: review.ACCEPT, LEAVE: review.DECLINE},
-    "lean": {LEAN: tiers.LEAN_ANSWER},
     chores.AFTER: {MAKE_STORY: chores.MAKE_STORY},
     close.OFFER: {MAKE_STORY: chores.MAKE_STORY},
 }
@@ -82,17 +68,10 @@ def recorded(kind: str, label: str) -> str:
     return SHOWN.get(kind, {}).get(plain, plain)
 
 
-PIN_OPTIONS = (ITEM, "finding", asks.ANSWER, signoff.KIND, deadline.KIND)
-CUSTOMER_OPTIONS = ["Discuss first", "Later"]
-CUSTOMER_DESCRIPTIONS = [
-    "nothing is recorded; talk it through, then answer in your own words",
-    signoff.AGAIN,
-]
+PIN_OPTIONS = ("finding", asks.ANSWER, signoff.KIND, deadline.KIND)
 
 OPTIONS = {
     "feature-approval": ["Approve", "Change"],
-    ITEM: ["Yes", "Change"],
-    "lean": [LEAN, tiers.NOT_NEEDED],
     "finding": [FIX, LEAVE],
     review.CAP_DECISION: [review.PROCEED, review.REWORK],
     signoff.KIND: [signoff.SIGN, signoff.NOT_YET],
@@ -103,8 +82,6 @@ OPTIONS = {
     stalls.STALLED: [stalls.RESTART, stalls.LEAVE],
     queue.PROMPT: [signoff.DONE, signoff.LATER],
     crew.JOIN: crew.OPTIONS,
-    clock.BUDGET: clock.OPTIONS,
-    projects.PRIORITY: projects.OPTIONS,
     deadline.KIND: deadline.OPTIONS_DUE,
     timebox.KIND: timebox.OPTIONS,
     close.KIND: close.OPTIONS,
@@ -120,11 +97,6 @@ CUT = dict(zip(deadline.OPTIONS_EARLY, deadline.DESCRIPTIONS, strict=True))
 BY_OPTION = {signoff.KIND: SIGN_OFF, deadline.KIND: CUT}
 
 DESCRIPTIONS = {
-    ITEM: ["the draft is the answer", "type the answer in your own words"],
-    "lean": [
-        "the hand proves the algorithm in Lean and adds a property-based test",
-        "no Lean proof; the story's usual checks still run",
-    ],
     "feature-approval": ["the feature moves to the build", "type what to change in your own words"],
     "finding": ["the hand fixes the finding", "the finding stays unfixed"],
     review.CAP_DECISION: [
@@ -148,8 +120,6 @@ DESCRIPTIONS = {
         f"put off for {int(fleet.LATER_FOR // 60)} minutes, or until its hand asks something new",
     ],
     crew.JOIN: crew.DESCRIPTIONS,
-    clock.BUDGET: clock.DESCRIPTIONS,
-    projects.PRIORITY: projects.DESCRIPTIONS,
     timebox.KIND: timebox.DESCRIPTIONS,
     close.KIND: close.DESCRIPTIONS,
     close.OFFER: close.OFFER_DESCRIPTIONS,
@@ -165,7 +135,6 @@ FEATURE_DESCRIPTIONS = {
 }
 
 RECORDED = (
-    "lean",
     "finding",
     review.CAP_DECISION,
     signoff.KIND,
@@ -175,13 +144,10 @@ RECORDED = (
     asks.EDIT,
     stalls.STALLED,
     crew.JOIN,
-    clock.BUDGET,
-    projects.PRIORITY,
     timebox.KIND,
     close.OFFER,
 )
 CHOSEN = (
-    "lean",
     "finding",
     review.CAP_DECISION,
     signoff.KIND,
@@ -191,8 +157,6 @@ CHOSEN = (
     stalls.STALLED,
     queue.PROMPT,
     crew.JOIN,
-    clock.BUDGET,
-    projects.PRIORITY,
     deadline.KIND,
     timebox.KIND,
     close.KIND,
@@ -209,7 +173,6 @@ WORDS = {
     signoff.KIND: signoff.NOT_YET,
     signoff.SECOND: signoff.NOT_YET,
     "feature-approval": "Change",
-    ITEM: "Change",
     chores.AFTER: chores.DROP,
     signoff.IN_TUICR: signoff.SEND_WORDS,
 }
@@ -242,7 +205,6 @@ SIGN_OFF_LABELS = [signoff.SIGN, signoff.NOT_YET, signoff.BACK]
 
 POSITIVE = {
     "feature-approval": "Approve",
-    "lean": tiers.LEAN_ANSWER,
     signoff.IN_TUICR: signoff.DONE,
     close.KIND: close.DONE,
 }

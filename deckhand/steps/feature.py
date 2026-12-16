@@ -30,7 +30,8 @@ from deckhand.store.open import Stores
 
 USAGE = (
     "feature takes [--team-key KEY] on both verbs, --json on context only, and on apply one of:"
-    " new --name N [--park] [--reference REF ...], pick --project ID, park --project ID, fetch"
+    " new --name N [--park] [--reference REF ...], pick --project ID, park --project ID, fetch,"
+    " budget --project ID --weeks 1|2, priority --project ID --level Urgent|High|Medium|Low"
 )
 PLANNING = "planning"
 
@@ -43,13 +44,13 @@ def _parse(args: list[str]) -> dict:
             found["json"] = True
         elif arg == "--park":
             found["park"] = True
-        elif arg in ("--team-key", "--name", "--project", "--reference"):
+        elif arg in ("--team-key", "--name", "--project", "--reference", "--weeks", "--level"):
             value = next(rest, "")
             if arg == "--reference":
                 found["references"].append(value)
             else:
                 found[arg[2:].replace("-", "_")] = value
-        elif "action" not in found and arg in ("new", "pick", "park", "fetch"):
+        elif "action" not in found and arg in ("new", "pick", "park", "fetch", "budget", "priority"):
             found["action"] = arg
         else:
             raise Refusal(f"unknown argument {arg}; {USAGE}")
@@ -174,8 +175,26 @@ class Feature:
             self._move(action, parsed)
         elif action == "fetch":
             self._refresh()
+        elif action == "budget":
+            self._budget(parsed)
+        elif action == "priority":
+            self._priority(parsed)
         else:
-            raise Refusal(f"apply takes new, pick, park or fetch; {USAGE}")
+            raise Refusal(f"apply takes new, pick, park, fetch, budget or priority; {USAGE}")
+
+    def _budget(self, parsed: dict) -> None:
+        weeks = {str(n): n for n in clock.WEEKS}.get(parsed.get("weeks", ""))
+        if weeks is None:
+            raise Refusal(f"--weeks takes 1 or 2; {USAGE}")
+        clock.set_budget(self._store_for_run(), team_key(parsed), parsed.get("project", ""), weeks, self._now())
+        print(f"done: budget {weeks} week{'s' if weeks > 1 else ''}")
+
+    def _priority(self, parsed: dict) -> None:
+        level = projects.LEVELS.get(parsed.get("level", "").capitalize())
+        if level is None:
+            raise Refusal(f"--level takes {', '.join(projects.LEVELS)}; {USAGE}")
+        projects.set_priority(self._store_for_run(), team_key(parsed), parsed.get("project", ""), level)
+        print(f"done: priority {parsed['level'].capitalize()}")
 
     # Planning reads every clone at a fresh origin, never the person's own checkout.
     def _refresh(self) -> None:
@@ -292,7 +311,7 @@ def _budget_lines(name: str, budget: dict) -> None:
     if not budget["recorded"]:
         print(f"the budget of {name} is not recorded; read from Linear's dates")
     elif not budget["set"]:
-        print("budget not set: one week until the person sets it")
+        print("budget not set: one week unless the person wants two")
 
 
 def _lead(store: Store, project: str) -> None:

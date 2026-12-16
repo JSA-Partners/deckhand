@@ -55,20 +55,6 @@ def test_hand_question_recorded_once(tmp_path: Path):
     assert record.data == QUESTION
 
 
-@pytest.mark.parametrize(
-    "over,match",
-    [
-        ({"options": ["Redis", "SQS (Recommended)"]}, "recommended"),
-        ({"question": "Is SQS the recommended queue?"}, "recommended"),
-    ],
-)
-def test_recommended_option_refused(tmp_path: Path, over: dict, match: str):
-    store = feature_store()
-    with pytest.raises(Refusal, match=match):
-        Ask(store).apply(["ACME-1", "--file", filed(tmp_path, QUESTION | over), *TEAM])
-    assert puts(store) == []
-
-
 def test_five_options_refused(tmp_path: Path):
     store = feature_store()
     with pytest.raises(Refusal, match="2 to 4 options"):

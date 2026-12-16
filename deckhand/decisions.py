@@ -30,8 +30,6 @@ from deckhand.step import Refusal
 from deckhand.store import Store, shared
 
 PENDING = answers.PENDING
-# These kinds take free text as the answer itself rather than as a note beside an option.
-WORDS_ANSWER = (dialogs.ITEM, "feature-approval")
 
 
 @dataclass(frozen=True)
@@ -47,7 +45,6 @@ class Pending:
     detail: str = ""
     label: str = ""
     story_labels: list[str] = field(default_factory=list)
-    draft: str = ""
     stage: str = ""
     repo: str = ""
     shown_at: str = ""
@@ -70,7 +67,6 @@ class Pin:
     label: str = ""
     story_labels: list[str] = field(default_factory=list)
     options: list[str] = field(default_factory=list)
-    draft: str = ""
     stage: str = ""
     key: str = ""
     name: str = ""
@@ -92,8 +88,6 @@ def make_question(kind: str, pin: Pin) -> Question:
     held = featured or dialogs.DESCRIPTIONS.get(kind)
     if kind in dialogs.EACH:
         held = [dialogs.EACH[kind]] * len(options)
-    if kind == dialogs.ITEM and options == dialogs.CUSTOMER_OPTIONS:
-        held = dialogs.CUSTOMER_DESCRIPTIONS
     by_option = dialogs.BY_OPTION.get(kind)
     descriptions = [by_option.get(o, "") for o in options] if by_option is not None else held
     if pin.words and kind == signoff.IN_TUICR:
@@ -189,8 +183,6 @@ def changed(item: dict, pending: Pending) -> str | None:
 def _creates_record(pending: Pending, answer: str, note: str | None) -> bool:
     if pending.kind == chores.AFTER and answer == chores.DROP:
         return note is not None
-    if pending.kind == dialogs.ITEM:
-        return bool(answer.strip()) and answer not in ("Change", *dialogs.CUSTOMER_OPTIONS)
     if pending.kind == signoff.KIND and answer == signoff.BACK:
         return False
     if pending.kind == deadline.KIND:
@@ -332,17 +324,12 @@ def decide(
     answer = dialogs.OWN_WORDS[pending.kind] if note is not None else found.answer
     # A bare option that carries chat words takes them as typed words, so typed words win.
     if pending.words and found.answer == dialogs.WORDS.get(pending.kind):
-        if pending.kind in WORDS_ANSWER:
-            answer = pending.words
-        else:
-            note = pending.words
+        note = pending.words
     # Words sent from tuicr still finish the tuicr review, so sign-off is offered once the change ends.
     if pending.kind == signoff.IN_TUICR and answer == signoff.SEND_WORDS:
         answer = signoff.DONE
     if not _creates_record(pending, answer, note):
         return False
-    if pending.kind == dialogs.ITEM and answer == "Yes" and pending.draft:
-        answer = pending.draft
     if pending.kind == signoff.KIND:
         _owner_signs(store, pending, by)
     if pending.kind == signoff.SECOND:
@@ -364,7 +351,6 @@ def decide(
         f"person:{found.session_id}",
         {"answer": answer, "question": pending.question, "nonce": pending.nonce, "by": by, "via": answers.role()}
         | ({"note": note} if note is not None else {})
-        | ({"item": pending.detail} if pending.kind == dialogs.ITEM else {})
         | ({"name": name} if name and pending.kind in dialogs.MIRRORED else {})
         | ({"repo": pending.repo} if pending.repo and pending.kind == signoff.KIND else {})
         | (made(answer) if made is not None else {})

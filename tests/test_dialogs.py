@@ -10,7 +10,6 @@ def test_every_shown_label_is_an_option_of_its_kind():
 
 
 def test_every_kind_has_options_or_takes_them_from_the_pin():
-    assert dialogs.ITEM in dialogs.KINDS
     assert [k for k in dialogs.KINDS if k not in dialogs.OPTIONS and k not in dialogs.PIN_OPTIONS] == []
     assert set(dialogs.OPTIONS) <= set(dialogs.KINDS)
     assert set(dialogs.PIN_OPTIONS) <= set(dialogs.KINDS)

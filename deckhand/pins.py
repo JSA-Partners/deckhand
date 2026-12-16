@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
 from deckhand import (
@@ -31,9 +30,7 @@ from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
 
-CUSTOMER = "this is about customer data, so nothing is drafted; answer in your own words"
 ITEM_KINDS = {chores.AFTER: "N", asks.EDIT: "ID"}
-STORY_ARGUMENT = ("decision-item", asks.ANSWER)
 NOTHING_TO_CHANGE = "tuicr and chat left nothing to change in {key}."
 UNCHANGED = "{key}'s hand stopped at this head without a change. You had asked:"
 
@@ -253,12 +250,10 @@ def _stalled_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
 def check_arguments(kind: str, stories: list[str]) -> None:
     if kind not in dialogs.KINDS:
         raise Refusal(f"unknown decision kind {kind!r}, one of: {', '.join(dialogs.KINDS)}")
-    if kind not in STORY_ARGUMENT and stories:
-        raise Refusal(f"--story applies only to {' and '.join(STORY_ARGUMENT)}; every other kind finds its own stories")
+    if kind != asks.ANSWER and stories:
+        raise Refusal(f"--story applies only to {asks.ANSWER}; every other kind finds its own stories")
     if kind == asks.ANSWER and len(stories) != 1:
         raise Refusal("question needs exactly one --story")
-    if kind == "decision-item" and not stories:
-        raise Refusal("decision-item needs at least one --story")
 
 
 def pin(
@@ -308,28 +303,6 @@ def pin(
         return _stalled_pin(store, feature, subject)
     if kind == asks.ANSWER:
         return _question_pin(store, feature, stories[0], subject)
-    if kind == "decision-item":
-        held = [features.story(store, feature, ref) for ref in stories]
-        found = {versions.drafts(feature.records.get(s["id"], [])).get(subject) for s in held}
-        if len(found) != 1 or None in found:
-            raise Refusal(f"{subject!r} is not a decision item of the story map with one draft for every --story")
-        draft = found.pop() or ""
-        ids, labels = [s["id"] for s in held], [_label(s) for s in held]
-        version = versions.item_version(subject, draft)
-        records = feature.records.get(held[0]["id"], [])
-        about_customers = all(subject in versions.customer_items(feature.records.get(s["id"], [])) for s in held)
-        options = dialogs.CUSTOMER_OPTIONS if about_customers else []
-        chat = [subject, CUSTOMER if about_customers else f"draft: {draft}"]
-        text = versions.item_text(records, subject)
-        shown = {"recommended": "Yes", "reason": text.why} if text.why and not about_customers else {}
-        found = Pin(versions.item_subject(subject), version, ids, subject, "", labels, options, draft, name=text.ask)
-        return replace(found, chat=chat, **shown)
-    if kind in versions.STORY_KINDS:
-        story = features.story(store, feature, subject)
-        if kind == "lean" and not versions.algorithm(feature.records.get(story["id"], []), story["id"]):
-            raise Refusal(f"{story['identifier']} is not marked algorithm in the story map")
-        version = versions.version_for(store, feature, kind, story["id"])
-        return _story_pin(story, story["id"], version)
     project = feature.project["id"]
     if subject != project:
         raise Refusal(f"{subject} is not the open feature; the open feature is {features.describe(feature.project)}")

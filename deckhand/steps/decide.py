@@ -9,7 +9,7 @@ from pathlib import Path
 
 from deckhand import (
     answers,
-    clock,
+    asks,
     close,
     crew,
     deadline,
@@ -26,7 +26,6 @@ from deckhand import (
     ops,
     pins,
     planning,
-    projects,
     queue,
     review,
     settings,
@@ -56,14 +55,14 @@ from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 
 USAGE = (
-    "decide takes [--team-key KEY] on both verbs; context KIND SUBJECT [--story REF ...] [--json],"
-    " the SUBJECT a feature id, a story or a decision item's text,"
+    "decide takes [--team-key KEY] on both verbs; context KIND SUBJECT [--story REF] [--json],"
+    " the SUBJECT a feature id or a story,"
     " finding takes a story or, for a feature finding, the feature id, and --finding ID,"
     " after-merge takes a story and --item N, question takes its id and one --story,"
     " config-edit takes a story and --item ID, stalled takes a story or a spike's key,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
     " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as,"
-    " crew-join, budget, priority, cut and close take the feature id, spike-box takes the spike's key,"
+    " crew-join, cut and close take the feature id, spike-box takes the spike's key,"
     " check-offer takes the class;"
     " apply NONCE"
 )
@@ -88,8 +87,7 @@ def _parse(args: list[str]) -> dict:
     return found
 
 
-PROJECT_KINDS, CLOSE_KINDS = timing.PROJECT_KINDS, timing.CLOSE_KINDS
-PINNED = {clock.BUDGET: clock.budget_pin, projects.PRIORITY: projects.priority_pin}
+CLOSE_KINDS = timing.CLOSE_KINDS
 UNTIMED = "the answer time is not recorded, since Linear could not be reached; the hand is still nudged"
 UNMARKED = "the drafted sections still read as not approved; the owner's engine marks them on its next read"
 
@@ -117,7 +115,7 @@ class Decide(StoryStep):
         if len(parsed["words"]) != 2:
             raise Refusal(f"context takes KIND and SUBJECT; {USAGE}")
         kind, subject = parsed["words"]
-        if kind in (*PROJECT_KINDS, *CLOSE_KINDS):
+        if kind in (deadline.KIND, *CLOSE_KINDS):
             _no_flags(kind, parsed)
         if kind == queue.PROMPT:
             self._ask(kind, hand_pins.prompt_pin(subject, USAGE, self._story_gap, self._attach), parsed["json"])
@@ -137,9 +135,6 @@ class Decide(StoryStep):
             feature = _feature(store, team_key(parsed), kind, subject, parsed)
         if feature is None:
             raise Refusal("no feature is open")
-        if kind in PINNED:
-            self._ask(kind, PINNED[kind](team_key(parsed), feature, self._now()), parsed["json"])
-            return
         if kind in CLOSE_KINDS:
             held = store.records(settings.issue_id(team_key(parsed)))
             found = close.pin(held, team_key(parsed), feature, self.viewer()) if kind == close.KIND else None
@@ -300,7 +295,7 @@ def _a_ref(subject: str) -> bool:
 
 def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> features.Feature | None:
     pins.check_arguments(kind, parsed["stories"])
-    if kind in (*PROJECT_KINDS, close.KIND):
+    if kind in (deadline.KIND, close.KIND):
         return features.of_project(store, team, subject)
     if kind == close.OFFER:
         return features.of_project(store, team, close.newest(store.records(settings.issue_id(team)), subject))
@@ -308,7 +303,7 @@ def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> 
         return features.of_project(store, team, subject)
     if kind == "finding" and not _a_ref(subject) and features.started_features(store, team, [subject]):
         return features.of_project(store, team, subject)
-    if kind in pins.STORY_ARGUMENT:
+    if kind == asks.ANSWER:
         return features.owning(store, team, parsed["stories"][0])
     return features.owning(store, team, subject)
 
@@ -329,7 +324,7 @@ def _no_flags(kind: str, parsed: dict) -> None:
 def _where(pending: decisions.Pending) -> str:
     if pending.kind == timebox.KIND:
         return "the spike's time box"
-    if pending.kind in (*shared.TEAM_KINDS, projects.PRIORITY):
+    if pending.kind in shared.TEAM_KINDS:
         return "the team's settings issue"
     if pending.kind in shared.FEATURE_KINDS:
         return (pending.story_labels or pending.stories)[0]

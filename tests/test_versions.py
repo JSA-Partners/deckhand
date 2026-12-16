@@ -33,23 +33,21 @@ def load(store: FakeStore) -> features.Feature:
 
 
 def record(store: FakeStore, kind: str, answer: str, **data: object) -> None:
-    version = versions.version_for(store, load(store), kind, "s1")
+    version = versions.lean_version(store.records("s1"), "s1")
     ops.ensure_record(store, "s1", Record(kind, "s1", version, "person:s", {"answer": answer, **data}))
 
 
-def tiered(store: FakeStore, fact: str, chart: str = "") -> None:
-    for found in stories.map_records("s1", {"tier": fact, "state_chart": chart}):
+def tiered(store: FakeStore, fact: str, chart: str = "", algorithm: bool = False) -> None:
+    for found in stories.map_records("s1", {"tier": fact, "state_chart": chart, "algorithm": algorithm}):
         ops.ensure_record(store, "s1", found)
 
 
 def test_a_lean_answer_survives_a_draft_take_that_rewrites_the_description():
     store = setup()
-    tiered(store, "none")
-    record(store, "lean", "Prove it in Lean")
-    lean = next(r for r in store.records("s1") if r.kind == "lean")
+    tiered(store, "none", algorithm=True)
+    record(store, "lean", "Not needed")
     store.set_issue_text("s1", "Orders", "Outcome: an order is placed and refunded.")
-    assert versions.current(store, load(store), lean)
-    assert versions.lean(store.records("s1"), "s1") is True
+    assert versions.lean(store.records("s1"), "s1") is False
 
 
 def lean_record(records: list[Record], answer: str, author: str = "person:s", version: str | None = None) -> Record:
@@ -57,15 +55,16 @@ def lean_record(records: list[Record], answer: str, author: str = "person:s", ve
     return Record("lean", "s1", at, author, {"answer": answer})
 
 
-def test_only_a_current_persons_lean_answer_counts():
+def test_an_algorithm_is_proved_in_lean_unless_a_current_person_answer_says_no():
     tier = stories.map_records("s1", {"tier": "data_rule", "algorithm": True})
     old = stories.map_records("s1", {"tier": "none", "algorithm": True})[0].version
-    assert versions.lean(tier, "s1") is None
-    assert versions.lean([*tier, lean_record(tier, "Prove it in Lean", "agent:story")], "s1") is None
-    assert versions.lean([*tier, lean_record(tier, "Prove it in Lean", version=old)], "s1") is None
+    plain = stories.map_records("s1", {"tier": "data_rule"})
+    assert versions.lean(plain, "s1") is None
+    assert versions.lean(tier, "s1") is True
+    assert versions.lean([*tier, lean_record(tier, "Not needed", "agent:story")], "s1") is True
+    assert versions.lean([*tier, lean_record(tier, "Not needed", version=old)], "s1") is True
     assert versions.lean([*tier, lean_record(tier, "Not needed")], "s1") is False
     assert versions.lean([*tier, lean_record(tier, "Prove it in Lean")], "s1") is True
-    assert versions.lean([*tier, lean_record(tier, "Maybe later")], "s1") is None
 
 
 def test_a_later_agent_lean_record_leaves_the_persons_answer_standing():
@@ -118,11 +117,10 @@ def test_marking_a_story_algorithm_moves_its_tier_version():
 
 def test_a_new_tier_in_the_map_voids_the_lean_decision():
     store = setup()
-    tiered(store, "none")
-    record(store, "lean", "Prove it in Lean")
-    tiered(store, "data_rule")
-    lean = next(r for r in store.records("s1") if r.kind == "lean")
-    assert not versions.current(store, load(store), lean)
+    tiered(store, "none", algorithm=True)
+    record(store, "lean", "Not needed")
+    tiered(store, "data_rule", algorithm=True)
+    assert versions.lean(store.records("s1"), "s1") is True
 
 
 def test_no_version_is_defined_for_a_removed_kind():
@@ -138,7 +136,7 @@ def test_decision_item_version_covers_its_draft():
     assert versions.item_subject(text) == content_hash(text)[:12]
 
 
-def test_an_item_is_decided_by_its_version_or_by_an_answer_that_is_the_current_draft():
+def test_a_recorded_answer_wins_by_its_version_or_as_the_current_draft():
     item, own = "Support line wording", "Ask the owner for help."
     version = versions.item_version(item, "Open an issue.")
     answered = Record("decision-item", versions.item_subject(item), version, "person:s", {"answer": own})
@@ -147,28 +145,13 @@ def test_an_item_is_decided_by_its_version_or_by_an_answer_that_is_the_current_d
     assert versions.settles(answered, item, own)
     assert not versions.settles(answered, item, "Mail the owner.")
     assert versions.answer([stub, answered], item, own) == own
-    assert versions.answer([stub, answered], item, "Mail the owner.") is None
+    assert versions.answer([stub, answered], item, "Mail the owner.") == "Mail the owner."
 
 
 def test_expected_drafts_read_the_stub_objects():
     stub = {"decisions": [{"item": "Greeting", "draft": "Bonjour"}, "stray"]}
     records = [Record("stub", "k", "1", versions.MAP_AUTHOR, stub)]
     assert versions.drafts(records) == {"Greeting": "Bonjour"}
-
-
-def test_an_item_reads_its_ask_name_and_why_or_falls_back_to_its_text():
-    height = {
-        "item": "Height range",
-        "draft": "-10 m to 9000 m",
-        "ask": "Accept heights?",
-        "name": "Heights",
-        "why": "W",
-    }
-    stub = {"decisions": [height, {"item": "Greeting", "draft": "Bonjour"}, "stray"]}
-    records = [Record("stub", "k", "1", versions.MAP_AUTHOR, stub)]
-    assert versions.item_text(records, "Height range") == versions.ItemText("Accept heights?", "Heights", "W")
-    assert versions.item_text(records, "Greeting") == versions.ItemText("Greeting", "Greeting", "")
-    assert versions.item_text([], "Gone") == versions.ItemText("Gone", "Gone", "")
 
 
 def test_an_approval_stays_current_when_an_items_ask_name_or_why_is_added_or_reworded():
@@ -192,11 +175,10 @@ def test_an_approval_stays_current_when_an_items_ask_name_or_why_is_added_or_rew
 
 def test_the_same_map_saved_again_keeps_the_lean_decision():
     store = setup()
-    tiered(store, "multi_step", "a -> b")
-    record(store, "lean", "Prove it in Lean")
-    tiered(store, "multi_step", "a -> b")
-    lean = next(r for r in store.records("s1") if r.kind == "lean")
-    assert versions.current(store, load(store), lean)
+    tiered(store, "multi_step", "a -> b", algorithm=True)
+    record(store, "lean", "Not needed")
+    tiered(store, "multi_step", "a -> b", algorithm=True)
+    assert versions.lean(store.records("s1"), "s1") is False
 
 
 def test_editing_the_chart_text_changes_its_version():
@@ -254,7 +236,7 @@ ITEM, DRAFT = "Support line wording", "Open an issue."
         )
     )
 )
-def test_only_a_person_answer_settles_an_item(answers: list[tuple[str, str, str]]):
+def test_only_a_person_answer_wins_over_the_draft(answers: list[tuple[str, str, str]]):
     subject = versions.item_subject(ITEM)
     records = [
         Record("decision-item", subject, versions.item_version(ITEM, drafted), author, {"answer": said, "item": ITEM})
@@ -262,4 +244,4 @@ def test_only_a_person_answer_settles_an_item(answers: list[tuple[str, str, str]
     ]
     persons = [(said, drafted) for author, said, drafted in answers if author.startswith("person:")]
     settled = persons and persons[-1][0] and DRAFT in persons[-1]
-    assert versions.answer(records, ITEM, DRAFT) == (persons[-1][0] if settled else None)
+    assert versions.answer(records, ITEM, DRAFT) == (persons[-1][0] if settled else DRAFT)

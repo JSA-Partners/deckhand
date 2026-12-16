@@ -41,8 +41,8 @@ SHAPE = {
     "tier": f"the highest that applies, one of {_TIERS}",
     "state_chart": "the story's states and the moves between them, required at tiers 2 and 3, empty otherwise",
     "algorithm": (
-        "optional, true when the story holds a costly pure algorithm a proof would pay for; "
-        "the person is asked whether to prove it in Lean"
+        "optional, true when the story holds a costly pure algorithm worth proving in Lean; "
+        "the approval then covers the proof"
     ),
     "after_merge": (
         "optional, chores to do in the development environment once the story merges, a list of strings; "
@@ -332,9 +332,6 @@ class Stories:
         existing = {s["id"] for s in feature.stories}
         _check_whole(feature, set(ids.values()))
         _check_drafted(feature, entries, ids)
-        for index, entry in enumerate(entries):
-            held = versions.expected_items(feature.records.get(ids[entry["key"]], []))
-            entry["decisions"] = mapentry.worded(index, entry.get("decisions", []), held)
         for entry in entries:
             id = ids[entry["key"]]
             if id not in existing:

@@ -6,12 +6,10 @@ from typing import TYPE_CHECKING
 from deckhand import (
     asks,
     chores,
-    clock,
     close,
     crew,
     deadline,
     places,
-    projects,
     queue,
     review,
     signoff,
@@ -23,7 +21,6 @@ if TYPE_CHECKING:
     from deckhand.decisions import Pin
 
 QUESTION_LIMIT = 80
-ITEM = "decision-item"
 _MARKUP = re.compile(r"[`|\\*]+")
 _SPACE = re.compile(r"\s+")
 CAP_NEXT = {"plan": "the build", "branch": "sign-off", "feature": "approval"}
@@ -134,8 +131,6 @@ def _story_or_spike(story: str, spike: str, pin: Pin) -> str:
 
 
 def question(kind: str, pin: Pin) -> str:
-    if kind == ITEM:
-        return _fits("{}?", pin.name, "Settle this decision")
     if kind == "finding":
         return _finding(pin)
     if kind == "feature-approval":
@@ -164,14 +159,11 @@ def question(kind: str, pin: Pin) -> str:
 
 
 LINES = {
-    "lean": "Prove the algorithm of {} in Lean?",
     signoff.KIND: "Sign off {}?",
     signoff.SECOND: "Second sign-off on {}?",
     signoff.IN_TUICR: "Finished reviewing {} in tuicr?",
     asks.EDIT: "Made the Claude Code config change {} asks for?",
     crew.JOIN: "Join {} and start its unassigned stories?",
-    clock.BUDGET: "Give {} one week or two?",
-    projects.PRIORITY: "Which priority does {} take?",
     deadline.KIND: "{} is past its budget: cut or reshape its open stories?",
     close.KIND: "Read the close report of {}?",
 }

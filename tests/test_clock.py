@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from deckhand import clock, features, settings
+from deckhand import clock, settings
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
 from deckhand.records import Record
@@ -17,8 +17,7 @@ STARTED = datetime(2026, 11, 30, 9, 15, tzinfo=UTC)
 
 
 def budgeted(store: FakeStore, project: str = P1, weeks: int = 1, at: str = "2026-11-30T09:15:00Z") -> None:
-    answer = next(label for label, n in clock.WEEKS.items() if n == weeks)
-    store.put_record(SETTINGS, Record(clock.BUDGET, project, at, "person:s", {"answer": answer, "weeks": weeks}))
+    store.put_record(SETTINGS, Record(clock.BUDGET, project, at, clock.AUTHOR, {"weeks": weeks, "by": "viewer-1"}))
 
 
 def started(store: FakeStore, at: str, project: str = P1) -> None:
@@ -151,15 +150,6 @@ def test_since_is_the_clocks_start():
     assert clock.since(store, "ACME", project(store)) == "2026-11-30T09:15:00Z"
 
 
-def test_gaps_wait_for_the_budget():
-    store = parked()
-    clock.start(store, "ACME", project(store), STARTED)
-    feature = features.load(store, project(store))
-    assert clock.gaps(store, "ACME", feature) == ["the budget is not set"]
-    budgeted(store)
-    assert clock.gaps(store, "ACME", feature) == []
-
-
 def test_set_weeks_moves_the_target_date_from_the_clock():
     store = parked()
     clock.start(store, "ACME", project(store), STARTED)
@@ -168,19 +158,24 @@ def test_set_weeks_moves_the_target_date_from_the_clock():
     assert store.writes == [("set_project_dates", P1, "2026-11-30", "2026-12-14")]
 
 
-def test_the_budget_pin_lands_on_the_settings_issue():
+def test_the_budget_is_set_only_in_planning():
+    from tests.test_feature_approval import approve_everything, setup
+
+    store = setup()
+    approve_everything(store)
+    store.writes.clear()
+    with pytest.raises(Refusal, match="its budget is set only in planning"):
+        clock.set_budget(store, "ACME", P1, 2, STARTED)
+    assert store.writes == []
+
+
+def test_a_budget_set_from_chat_is_the_one_the_clock_reads():
     store = parked()
     clock.start(store, "ACME", project(store), STARTED)
-    store.create_issue("s1", "ACME", "Orders", "", P1, [])
-    pin = clock.budget_pin("ACME", features.load(store, project(store)), STARTED)
-    assert (pin.subject, pin.version, pin.stories) == (P1, "2026-11-30T09:15:00Z", [SETTINGS])
-    assert (pin.label, pin.story_labels) == ("Alpha", ["Alpha"])
-
-
-def test_the_budget_is_set_only_in_planning():
-    store = parked()
-    with pytest.raises(Refusal, match="parked"):
-        clock.budget_pin("ACME", features.load(store, project(store)), STARTED)
+    clock.set_budget(store, "ACME", P1, 2, STARTED + timedelta(hours=1))
+    found = clock.of(store, "ACME", project(store), STARTED + timedelta(hours=2))
+    assert found is not None and (found.weeks, found.set) == (2, True)
+    assert project(store)["target_date"] == "2026-12-14"
 
 
 def test_a_budget_from_before_the_clock_restarted_is_not_carried():
@@ -192,5 +187,3 @@ def test_a_budget_from_before_the_clock_restarted_is_not_carried():
     assert clock.start(store, "ACME", project(store), later) == "2026-12-10"
     found = clock.of(store, "ACME", project(store), later)
     assert found is not None and (found.weeks, found.set) == (1, False)
-    store.create_issue("s1", "ACME", "Orders", "", P1, [])
-    assert clock.gaps(store, "ACME", features.load(store, project(store))) == ["the budget is not set"]

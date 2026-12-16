@@ -2,14 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from deckhand import chores, claims, clock, close, deadline, features, projects, settings, signoff, spikes, timebox
+from deckhand import chores, claims, close, deadline, features, settings, signoff, spikes, timebox
 from deckhand.decisions import Pending
 from deckhand.step import Refusal
 from deckhand.store import Store
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
-
-MADE = {clock.BUDGET: clock.made, projects.PRIORITY: projects.made}
 
 
 def made(store: Store, pending: Pending, team: str, by: str, now: datetime, notes: list[str], answer: str) -> dict:
@@ -21,8 +19,6 @@ def made(store: Store, pending: Pending, team: str, by: str, now: datetime, note
         if project is None:
             raise Refusal(f"no feature {pending.subject} is left to cut")
         return deadline.made(store, team, features.load(store, project), answer, by, pending.nonce, now, notes)
-    if pending.kind in MADE:
-        return MADE[pending.kind](store, team, pending.subject, answer)
     if pending.kind == timebox.KIND:
         timebox.unanswered(store, spikes.feature_of(store, team, by, pending.subject), pending.subject)
         with LocalState(default_path()) as rows:

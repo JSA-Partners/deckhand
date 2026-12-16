@@ -180,8 +180,10 @@ install reaches them when the next fix or feature does.
 - A story's status is never written by deckhand; Linear moves a story from the pull request: draft
   to In Progress, ready to In Review, merged to Done. A feature's project status is the one deckhand
   writes, only forward and once per step, so a status the person sets by hand stays theirs
-- Every decision comes from a recorded dialog answer in the person's session, never from anything
-  else; a hand never asks, it records a question with `ask` and stops until its message arrives
+- Approval, sign-off and every answer to a finding or a hand's question come from a recorded dialog
+  answer in the person's session, never from anything else; the rest of planning is settled in chat,
+  and the captain saves it
+- A hand never asks, it records a question with `ask` and stops until its message arrives
 - A hand is a background session per story, draft or spike, under settings that hold no
   credential; every write it causes goes through `deckhand`, and a raw write fails
 - Sessions never message each other: a row in deckhand's local SQLite file is the message, and a

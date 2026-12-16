@@ -12,7 +12,6 @@ from deckhand import (
     order,
     planning,
     queue,
-    review,
     review_gaps,
     sections,
     spec,
@@ -26,13 +25,11 @@ if TYPE_CHECKING:
     from deckhand.models import Skeletons
 
 SECTIONS = ("Contract", "Examples", "Invariants", "Pre-mortem", "Facts")
+UNANSWERED = "{ref}: {item} has no answer; ask the person in chat and save what they say as its draft"
 
 
 def item_answer(records: list[Record], item: str, draft: str) -> str:
-    answered = versions.answer(records, item, draft)
-    if answered is not None:
-        return answered
-    return f"{draft} (not decided)" if draft else "(not decided)"
+    return versions.answer(records, item, draft) or "(not answered)"
 
 
 def chat(store: Store, feature: Feature) -> list[str]:
@@ -42,7 +39,7 @@ def chat(store: Store, feature: Feature) -> list[str]:
         for item, draft in versions.drafts(records).items():
             answered = versions.answer(records, item, draft)
             if answered is not None and item not in said:
-                said[item] = f"{versions.item_text(records, item).name}: {answered}"
+                said[item] = f"{item}: {answered}"
     counts: dict[str, int] = {}
     for story in feature.live:
         for repo in versions.repositories(store, story):
@@ -55,7 +52,11 @@ def chat(store: Store, feature: Feature) -> list[str]:
         stories += ": " + ", ".join(f"{n} in {repo}" for repo, n in sorted(counts.items()))
     lines = [*said.values(), stories, *contract_choices(store, feature)]
     contract = planning.document(store, feature, "Contract")
-    links = (("Plan", feature.project.get("url")), ("Contract", contract.get("url") if contract else None))
+    links = (
+        ("Target", feature.project.get("target_date")),
+        ("Plan", feature.project.get("url")),
+        ("Contract", contract.get("url") if contract else None),
+    )
     return lines + [f"{label}: {url}" for label, url in links if url]
 
 
@@ -71,10 +72,8 @@ def contract_choices(store: Store, feature: Feature, runner: git.Runner = git.ru
 def proof_lines(records: list[Record], story: str) -> list[str]:
     level = versions.tier(records, story)
     found = models.shown(records, story) if level is not None and level.level == models.LEVEL else []
-    if not versions.algorithm(records, story):
-        return found
     chosen = versions.lean(records, story)
-    return [*found, {True: "proof: Lean", False: "proof: no Lean proof", None: "proof: Lean not decided"}[chosen]]
+    return found if chosen is None else [*found, "proof: Lean" if chosen else "proof: no Lean proof"]
 
 
 def _listed(name: str, lines: list[str]) -> str:
@@ -115,7 +114,7 @@ def screen(store: Store, feature: Feature) -> str:
     return "\n".join(spec.plain(part) for part in shown)
 
 
-def _map_gaps(feature: Feature, story: dict, skeletons: Skeletons | None) -> list[tuple[str, str]]:
+def _map_gaps(feature: Feature, story: dict, skeletons: Skeletons | None) -> list[str]:
     from deckhand import drafts, models
 
     records, ref = feature.records.get(story["id"], []), story["identifier"]
@@ -130,11 +129,8 @@ def _map_gaps(feature: Feature, story: dict, skeletons: Skeletons | None) -> lis
     found += [model] if model else []
     edge = models.skeleton_gap(skeletons, feature, story) if skeletons is not None else None
     found += [edge] if edge else []
-    typed = [(queue.PLANNING, line) for line in found]
-    if versions.algorithm(records, story["id"]) and versions.lean(records, story["id"]) is None:
-        typed.append((queue.ASKS, f"{ref}: whether to prove it in Lean is not decided"))
-    drafted = drafts.gaps(records, ref, features.needs_draft(feature, story))
-    return typed + [(queue.PLANNING, line) for line in drafted]
+    found += [UNANSWERED.format(ref=ref, item=item) for item in features.undecided(feature, story)]
+    return found + drafts.gaps(records, ref, features.needs_draft(feature, story))
 
 
 def approval_gaps(store: Store, team: str, feature: Feature, captain: bool = False) -> list[str]:
@@ -148,7 +144,6 @@ def plain_gaps(store: Store, team: str, feature: Feature) -> list[str]:
 
 @dataclass(frozen=True)
 class Split:
-    asking: list[str]
     planning: list[str]
     waits: list[str]
     covered: bool
@@ -160,12 +155,7 @@ def split(store: Store, team: str, feature: Feature) -> Split:
     review = review_gap_list(store, feature)
     shown = unasked(feature, review)
     planned = [line for state, line in typed if state == queue.PLANNING] + [gap.person for gap in shown]
-    asking = [line for state, line in typed if state == queue.ASKS]
-    return Split(asking, planned, waits, len(shown) < len(review))
-
-
-def asking_gaps(store: Store, team: str, feature: Feature) -> list[str]:
-    return split(store, team, feature).asking
+    return Split(planned, waits, len(shown) < len(review))
 
 
 def spike_waits(store: Store, feature: Feature) -> list[str]:
@@ -186,13 +176,13 @@ def unasked(feature: Feature, gaps: list[review_gaps.Gap]) -> list[review_gaps.G
 
 
 def _typed_gaps(store: Store, team: str, feature: Feature) -> tuple[list[tuple[str, str]], list[str]]:
-    from deckhand import clock, models, timebox
+    from deckhand import models, timebox
 
     gaps = [
         (queue.PLANNING, f"the {name} section is not saved")
         for name in planning.SECTIONS
         if planning.section(store, feature, name) is None
-    ] + [(queue.ASKS, line) for line in clock.gaps(store, team, feature)]
+    ]
     keyed = sections.keyed_gaps(store, feature, timebox.stopped(timebox.held()))
     gaps += [(queue.WAITING if key else queue.PLANNING, line) for key, line in keyed]
     waits = _waits(keyed)
@@ -202,40 +192,10 @@ def _typed_gaps(store: Store, team: str, feature: Feature) -> tuple[list[tuple[s
     tier_three = any(models.tier_three(feature, story) for story in live)
     skeletons = models.skeletons(store, feature) if tier_three else None
     for story in live:
-        gaps += _map_gaps(feature, story, skeletons)
-        gaps += [(queue.ASKS, line) for line in _undecided_lines(feature, story)]
+        gaps += [(queue.PLANNING, line) for line in _map_gaps(feature, story, skeletons)]
     firsts = {first["id"]: first for first in skeletons.first.values()} if skeletons is not None else {}
     gaps += [(queue.PLANNING, gap) for first in firsts.values() if (gap := models.union_gap(skeletons, feature, first))]
-    return gaps + [(queue.ASKS, line) for line in _open_items(feature)], waits
-
-
-def decision_gaps(feature: Feature) -> list[str]:
-    if not feature.live:
-        return []
-    return [line for story in feature.live for line in _undecided_lines(feature, story)] + _open_items(feature)
-
-
-def _undecided_lines(feature: Feature, story: dict) -> list[str]:
-    items = features.undecided(feature, story)
-    return [f"{story['identifier']}: decision item {item} is not decided" for item in items]
-
-
-def _open_items(feature: Feature) -> list[str]:
-    live = feature.live
-    items: dict[str, str] = {}
-    settled: set[str] = set()
-    for story in sorted(feature.stories, key=lambda s: s["id"]):
-        records = feature.records.get(story["id"], [])
-        drafts = {versions.item_subject(i): (i, d) for i, d in versions.drafts(records).items()}
-        for record in records:
-            if record.kind != "decision-item":
-                continue
-            items.setdefault(record.subject, str(record.data.get("item", record.subject)))
-            drafted = drafts.get(record.subject)
-            by_person = record.author.startswith(review.PERSON)
-            if story in live and by_person and (drafted is None or versions.settles(record, *drafted)):
-                settled.add(record.subject)
-    return [f"decision item {items[subject]} is open" for subject in sorted(items) if subject not in settled]
+    return gaps, waits
 
 
 def review_gap_list(store: Store, feature: Feature) -> list[review_gaps.Gap]:

@@ -105,19 +105,8 @@ def test_map_creates_stubs_with_labels_and_blockers(tmp_path: Path):
     }
 
 
-ITEM = {
-    "item": "Keep orders in one table",
-    "draft": "Yes",
-    "ask": "Keep orders in one table?",
-    "name": "One orders table",
-    "why": "One table keeps the joins simple.",
-}
-CUSTOMER = {
-    "item": "Keep email addresses",
-    "customer_data": True,
-    "ask": "Keep customer email addresses?",
-    "name": "Email addresses",
-}
+ITEM = {"item": "Keep orders in one table", "draft": "Yes"}
+CUSTOMER = {"item": "Keep email addresses", "customer_data": True}
 
 
 def drafted(**over: object) -> dict:
@@ -160,8 +149,6 @@ def test_an_algorithm_story_is_mapped_with_the_fact(tmp_path: Path):
         ([drafted(draft=" ")], "^entry 1 item 0 field draft must be a non-empty string"),
         ([drafted(draft=3)], "^entry 1 item 0 field draft must be a non-empty string"),
         ([drafted(extra="x")], "^entry 1 item 0 has an unknown field extra"),
-        ([drafted(ask="Keep orders in one table")], '^entry 1 item 0 ask is one question ending in "\\?"'),
-        ([drafted(ask="Keep orders?\nIn one table?")], '^entry 1 item 0 ask is one question ending in "\\?"'),
     ],
 )
 def test_map_refuses_a_malformed_decisions_field(tmp_path: Path, bad: object, rule: str):
@@ -172,50 +159,13 @@ def test_map_refuses_a_malformed_decisions_field(tmp_path: Path, bad: object, ru
     assert store.writes == []
 
 
-def test_a_decision_item_without_its_ask_is_refused_with_no_write(tmp_path: Path):
+def test_a_customer_data_item_takes_the_persons_answer_as_its_draft(tmp_path: Path):
     store = setup()
+    run(store, tmp_path, [entry("api", decisions=[{**CUSTOMER, "draft": "Only for a year"}])])
+    assert versions.drafts(store.records(story_id("api"))) == {"Keep email addresses": "Only for a year"}
     store.writes.clear()
-    for field in ("ask", "name", "why"):
-        bare = {k: v for k, v in ITEM.items() if k != field}
-        with pytest.raises(Refusal, match=f"^entry 1 item 0 needs {field};"):
-            run(store, tmp_path, [entry("api"), entry("ui", decisions=[bare])])
-        assert store.writes == []
-    with pytest.raises(Refusal, match="^entry 0 item 0 needs ask;"):
-        run(store, tmp_path, [entry("api", decisions=[{k: v for k, v in CUSTOMER.items() if k != "ask"}])])
-    assert store.writes == []
-
-
-def test_an_ask_over_80_characters_is_refused(tmp_path: Path):
-    store = setup()
-    store.writes.clear()
-    long = "Keep every order, refund and receipt of every customer in one table for the year?"
-    with pytest.raises(Refusal) as refusal:
-        run(store, tmp_path, [entry("api", decisions=[drafted(ask=long)])])
-    assert str(refusal.value) == f"entry 0 item 0 ask is {len(long)} characters; at most 80"
-    assert store.writes == []
-    run(store, tmp_path, [entry("api", decisions=[drafted(ask=long[:79] + "?")])])
-
-
-@pytest.mark.parametrize(("field", "limit"), [("name", 30), ("why", 100)])
-def test_a_name_or_why_over_its_limit_is_refused_with_its_length(tmp_path: Path, field: str, limit: int):
-    store = setup()
-    store.writes.clear()
-    with pytest.raises(Refusal) as refusal:
-        run(store, tmp_path, [entry("api", decisions=[drafted(**{field: "x" * (limit + 1)})])])
-    assert str(refusal.value) == f"entry 0 item 0 {field} is {limit + 1} characters; at most {limit}"
-    assert store.writes == []
-
-
-def test_a_customer_data_item_with_a_draft_or_why_refuses(tmp_path: Path):
-    store = setup()
-    store.writes.clear()
-    for field, value in (("draft", "Yes"), ("why", "Because.")):
-        with pytest.raises(Refusal, match=f"entry 1 item 0 is about customer data, so it takes no {field}"):
-            run(store, tmp_path, [entry("api"), entry("ui", decisions=[{**CUSTOMER, field: value}])])
-        assert store.writes == []
-    bare = {**CUSTOMER, "customer_data": False}
-    with pytest.raises(Refusal, match="entry 1 item 0 has a customer_data that is not true"):
-        run(store, tmp_path, [entry("api"), entry("ui", decisions=[bare])])
+    with pytest.raises(Refusal, match="entry 0 item 0 has a customer_data that is not true"):
+        run(store, tmp_path, [entry("api", decisions=[{**CUSTOMER, "customer_data": False}])])
     assert store.writes == []
 
 
@@ -225,7 +175,6 @@ def test_a_customer_data_item_is_kept_in_the_stub_without_a_draft(tmp_path: Path
     run(store, tmp_path, [entry("api", decisions=held)])
     [stub] = [r for r in store.records(story_id("api")) if r.kind == "stub"]
     assert stub.data["decisions"] == held
-    assert versions.customer_items(store.records(story_id("api"))) == {"Keep email addresses"}
     assert versions.drafts(store.records(story_id("api"))) == {"Keep email addresses": "", "Greeting": "Hello"}
 
 
@@ -236,19 +185,6 @@ def test_map_refuses_a_decision_item_named_twice(tmp_path: Path):
     with pytest.raises(Refusal, match="entry 1 item 1 repeats the item Greeting wording"):
         run(store, tmp_path, [entry("api"), entry("ui", decisions=twice)])
     assert store.writes == []
-
-
-def test_stories_context_prints_each_field_limit(capsys: pytest.CaptureFixture[str]):
-    store = setup()
-    Stories(store).context(TEAM)
-    shown = capsys.readouterr().out
-    assert re.search(r'^    ask: .*ending in "\?", at most 80 characters', shown, re.MULTILINE)
-    assert re.search(r"^    name: .*at most 30 characters", shown, re.MULTILINE)
-    assert re.search(r"^    why: .*at most 100 characters", shown, re.MULTILINE)
-    Stories(store).context([*TEAM, "--json"])
-    held = json.loads(capsys.readouterr().out)["decision"]
-    assert set(held) == {"item", "draft", "ask", "name", "why", "customer_data"}
-    assert "at most 80 characters" in held["ask"]
 
 
 def test_map_twice_writes_once(tmp_path: Path):
@@ -483,43 +419,24 @@ def test_a_discovered_story_must_cut_one(tmp_path: Path):
 
 
 OLD = {"item": "Keep orders in one table", "draft": "Yes"}
+WORDING = {"ask": "Keep orders in one table?", "name": "One orders table", "why": "Simple joins."}
 
 
-def saved_before_asks(store: FakeStore, key: str) -> None:
+def saved_with_wording(store: FakeStore, key: str) -> None:
     [stub] = [r for r in store.records(story_id(key)) if r.kind == "stub"]
-    store.put_record(story_id(key), Record("stub", key, "1", versions.MAP_AUTHOR, stub.data | {"decisions": [OLD]}))
+    store.put_record(
+        story_id(key), Record("stub", key, "1", versions.MAP_AUTHOR, stub.data | {"decisions": [OLD | WORDING]})
+    )
 
 
 def test_an_old_map_re_saves_with_only_a_cuts_change(tmp_path: Path):
     store = setup()
     run(store, tmp_path, [entry("a"), entry("c")])
-    saved_before_asks(store, "a")
+    saved_with_wording(store, "a")
     approve(store, "a", "c")
     run(store, tmp_path, [entry("a", decisions=[OLD]), entry("b", missed_by="rule", cuts="c")])
     [stub] = [r for r in store.records(story_id("a")) if r.kind == "stub"]
     assert stub.data["decisions"] == [OLD]
-
-
-def test_an_item_new_or_changed_since_the_last_save_still_needs_its_ask(tmp_path: Path):
-    store = setup()
-    run(store, tmp_path, [entry("a")])
-    saved_before_asks(store, "a")
-    store.writes.clear()
-    for bad in ({**OLD, "draft": "No"}, {**OLD, "item": "Keep refunds in one table"}):
-        with pytest.raises(Refusal, match="^entry 0 item 0 needs ask;"):
-            run(store, tmp_path, [entry("a", decisions=[bad])])
-        assert store.writes == []
-    with pytest.raises(Refusal, match="^entry 1 item 0 needs ask;"):
-        run(store, tmp_path, [entry("a", decisions=[OLD]), entry("b", decisions=[OLD])])
-    assert store.writes == []
-
-
-def test_a_re_save_keeps_the_ask_it_leaves_out(tmp_path: Path):
-    store = setup()
-    run(store, tmp_path, [entry("a", decisions=[ITEM])])
-    store.writes.clear()
-    run(store, tmp_path, [entry("a", decisions=[{"item": ITEM["item"], "draft": ITEM["draft"]}])])
-    assert store.writes == []
 
 
 def test_the_cut_story_carries_the_miss(tmp_path: Path):

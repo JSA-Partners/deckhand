@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from deckhand import planning, review, tiers
 from deckhand.records import Record, content_hash
@@ -11,7 +11,6 @@ from deckhand.store import Store
 if TYPE_CHECKING:
     from deckhand.features import Feature
 
-STORY_KINDS = ("lean",)
 MAP_AUTHOR = "agent:stories"
 
 
@@ -56,7 +55,7 @@ def lean(records: list[Record], story: str) -> bool | None:
         if r.kind == "lean" and r.subject == story and r.author.startswith(review.PERSON) and r.version == version
     ]
     said = answers[-1].data.get("answer") if answers else None
-    return {tiers.LEAN_ANSWER: True, tiers.NOT_NEEDED: False}.get(said) if isinstance(said, str) else None
+    return said != tiers.NOT_NEEDED if algorithm(records, story) else None
 
 
 def chart(records: list[Record], story: str) -> str:
@@ -88,22 +87,6 @@ def expected_items(records: list[Record]) -> object:
     return _stub(records).get("decisions", [])
 
 
-class ItemText(NamedTuple):
-    ask: str
-    name: str
-    why: str
-
-
-# An item mapped before its ask and name were asked for reads its own text for both.
-def item_text(records: list[Record], item: str) -> ItemText:
-    expected = expected_items(records)
-    entries = [e for e in expected if isinstance(e, dict)] if isinstance(expected, list) else []
-    found = next((e for e in entries if e.get("item") == item), {})
-    said = {name: found.get(name) for name in ItemText._fields}
-    ask, name, why = (value if isinstance(value, str) else "" for value in said.values())
-    return ItemText(ask or item, name or item, why)
-
-
 # What the person approved of an item; its ask, name and why are wording, so rewording them voids nothing.
 def approved_items(records: list[Record]) -> object:
     expected = expected_items(records)
@@ -122,25 +105,21 @@ def settles(record: Record, item: str, draft: str) -> bool:
     return record.version == item_version(item, draft) or record.data.get("answer") == draft
 
 
+# The draft is the answer; a person's decision-item record wins while it settles that draft.
 def answer(records: list[Record], item: str, draft: str) -> str | None:
+    found = answered(records, item, draft)
+    return str(found.data["answer"]) if found is not None else draft or None
+
+
+def answered(records: list[Record], item: str, draft: str) -> Record | None:
     found = held([r for r in records if r.author.startswith(review.PERSON)], "decision-item", item_subject(item))
-    if found is None or not settles(found, item, draft) or not found.data.get("answer"):
-        return None
-    return str(found.data["answer"])
+    return found if found is not None and settles(found, item, draft) and found.data.get("answer") else None
 
 
 def drafts(records: list[Record]) -> dict[str, str]:
     expected = expected_items(records)
     entries = [e for e in expected if isinstance(e, dict)] if isinstance(expected, list) else []
-    return {str(e.get("item", "")): str(e.get("draft", "")) for e in entries if not e.get("customer_data")} | {
-        str(e.get("item", "")): "" for e in entries if e.get("customer_data")
-    }
-
-
-def customer_items(records: list[Record]) -> set[str]:
-    expected = expected_items(records)
-    entries = [e for e in expected if isinstance(e, dict)] if isinstance(expected, list) else []
-    return {str(e.get("item", "")) for e in entries if e.get("customer_data")}
+    return {str(e.get("item", "")): str(e.get("draft", "")) for e in entries}
 
 
 def after_merge(records: list[Record]) -> list[str]:
@@ -171,26 +150,16 @@ def feature_version(store: Store, feature: Feature) -> str:
         model = models.held(records, story["id"])
         if model is not None:
             parts.append(model.version)
-        said = lean(records, story["id"]) if algorithm(records, story["id"]) else None
+        said = lean(records, story["id"])
         if said is not None:
             parts.append(tiers.LEAN_ANSWER if said else tiers.NOT_NEEDED)
     return _hash(*parts)
 
 
-def story_of(feature: Feature, id: str) -> dict:
-    found = next((s for s in feature.live if s["id"] == id), None)
-    if found is None:
-        raise Refusal(f"{id} is not a story of {feature.project['name']}")
-    return found
-
-
 def version_for(store: Store, feature: Feature, kind: str, subject: str) -> str:
-    if kind == "feature-approval":
-        return feature_version(store, feature)
-    if kind not in STORY_KINDS:
+    if kind != "feature-approval":
         raise Refusal(f"no version is defined for the decision kind {kind!r}")
-    story = story_of(feature, subject)
-    return lean_version(feature.records.get(story["id"], []), story["id"])
+    return feature_version(store, feature)
 
 
 def current(store: Store, feature: Feature, record: Record) -> bool:
@@ -225,9 +194,8 @@ def story_parts(store: Store, feature: Feature, story: dict, sections: list[str]
     items = [json.dumps(found, sort_keys=True) for found in (approved_items(records), after_merge(records))]
     hashed = [*sections, story_text_version(story), chart(records, id), model.version if model else "", *items]
     hashed.append(json.dumps(blockers(store, feature, story)))
-    said = lean(records, id) if algorithm(records, id) else None
     named = dict(zip(HASHED, map(_short, hashed), strict=True))
-    return {"tier": level.label if level else "", "proof": PROOF[said]} | named
+    return {"tier": level.label if level else "", "proof": PROOF[lean(records, id)]} | named
 
 
 def approved(store: Store, feature: Feature) -> dict:

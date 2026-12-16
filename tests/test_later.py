@@ -7,9 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, close, decisions, fleet, later, queue, signoff, status, versions
+from deckhand import answers, close, decisions, fleet, later, queue, signoff, status
 from deckhand.queue import Item
-from deckhand.records import Record
 from deckhand.steps.captain import Captain
 from deckhand.steps.decide import Decide
 from deckhand.steps.hook import Hook
@@ -26,7 +25,6 @@ from tests.test_step_decide import (
     ask,
     ask_prompt,
     closed_alpha,
-    feature_store,
     prompting_spike,
     record_answer,
 )
@@ -131,24 +129,6 @@ def test_later_on_the_close_question_holds_it_until_the_next_message(state, monk
     assert_held(capsys)
     said(monkeypatch)
     assert top(capsys) == closing.next
-
-
-def customer_item(store: FakeStore) -> None:
-    entry = {"item": "Customer export", "customer_data": True, "ask": "Export customer emails?", "name": "Export"}
-    data = {"unknowns": [], "new_here": [], "decisions": [entry]}
-    store.put_record("s1", Record("stub", "export", "1", versions.MAP_AUTHOR, data))
-
-
-def test_later_on_a_customer_data_decision_holds_it_until_the_next_message(state, monkeypatch, capsys):
-    planning = item("planning", "Alpha", ["/deckhand:feature"], rank=3)
-    shown(planning)
-    store = feature_store()
-    customer_item(store)
-    question = ask(state, store, capsys, ["decision-item", "Customer export", "--story", "ACME-1"], "Later")
-    assert [o["label"] for o in question["options"]] == ["Discuss first", "Later"]
-    assert_held(capsys)
-    said(monkeypatch)
-    assert top(capsys) == planning.next
 
 
 def test_a_dismissed_dialog_holds_its_item_once_until_the_next_message(state, monkeypatch, capsys):
@@ -272,17 +252,6 @@ def test_a_message_that_opens_with_a_paste_lifts_a_hold(state, monkeypatch, caps
 
 
 PLANNING = item("planning", "Alpha", ["/deckhand:feature"], rank=3)
-
-
-def test_a_decision_asked_in_a_feature_run_holds_its_own_item(state, capsys):
-    write(answers.state_dir(), snapshot([SIGNING, PLANNING, OTHER]))
-    beat(NOW)
-    assert top(capsys) == SIGNING.next
-    store = feature_store()
-    customer_item(store)
-    ask(state, store, capsys, ["decision-item", "Customer export", "--story", "ACME-1"], "Later")
-    with LocalState(default_path()) as rows:
-        assert later.held(rows) == {status.item_key(PLANNING)}
 
 
 def test_an_unreadable_pending_is_dropped_and_the_dismissal_after_it_still_holds(state, monkeypatch, capsys):

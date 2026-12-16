@@ -57,8 +57,7 @@ def test_a_tier_four_story_runs_lean_commands_after_its_checks(tmp_path: Path):
 
 
 def test_a_not_needed_answer_adds_no_tier_four_command(tmp_path: Path):
-    for answer in ("Not needed", None):
-        assert [c.key for c in lean_plan(tmp_path, answer).commands] == ["checks", "tier_tools.1"]
+    assert [c.key for c in lean_plan(tmp_path, "Not needed").commands] == ["checks", "tier_tools.1"]
 
 
 def test_a_lean_answer_on_a_story_not_marked_algorithm_adds_nothing(tmp_path: Path):

@@ -28,9 +28,6 @@ def test_question_id_is_the_first_twelve_hex_of_the_question_hash():
 @pytest.mark.parametrize(
     "over,match",
     [
-        ({"options": ["Redis", "SQS (Recommended)"]}, "recommended"),
-        ({"question": "Is Redis the recommended queue?"}, "recommended"),
-        ({"why": "SQS is recommended by ops"}, "recommended"),
         ({"options": ["a", "b", "c", "d", "e"]}, "2 to 4 options"),
         ({"options": ["a"]}, "2 to 4 options"),
         ({"options": ["a", " "]}, "empty option"),

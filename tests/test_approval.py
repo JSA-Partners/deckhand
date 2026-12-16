@@ -41,15 +41,15 @@ def test_approval_screen_holds_every_part():
         "depends on: ACME-1\n"
         "tier: None of these\n\n"
         "Outcome: a receipt is sent.\n\n"
-        "decisions:\n- Send receipts: By email (not decided)\n"
+        "decisions:\n- Send receipts: By email\n"
         "state chart: none\n"
         "after merge: none\n"
     )
 
 
-def test_an_item_with_no_draft_reads_not_decided_alone():
-    assert approval.item_answer([], "Greeting wording", "") == "(not decided)"
-    assert approval.item_answer([], "Greeting wording", "Yes") == "Yes (not decided)"
+def test_an_item_reads_its_draft_as_its_answer():
+    assert approval.item_answer([], "Greeting wording", "") == "(not answered)"
+    assert approval.item_answer([], "Greeting wording", "Yes") == "Yes"
 
 
 def test_a_story_without_a_map_says_so():
@@ -76,37 +76,28 @@ def test_the_screen_shows_pre_mortem_and_facts_without_the_tail():
     assert "```" not in screen and "Drafted by an agent" not in screen
 
 
-def test_asking_gaps_hold_the_persons_decisions_and_spike_waits_the_spikes_facts_wait_on():
-    from tests.test_feature_approval import expect, reviewed
+def test_gaps_hold_the_unanswered_item_and_spike_waits_the_spikes_facts_wait_on():
+    from tests.test_feature_approval import reviewed
     from tests.test_sections import saved, spike_fact
 
     store = setup(unsaved=("Invariants",))
     reviewed(store)
     for story in ("s1", "s2"):
         mapped(store, story)
-    expect(store, "s2", "receipts", "Send receipts by email")
+    store.put_record("s2", Record("stub", "receipts", "1", versions.MAP_AUTHOR, {"decisions": [EMAILS]}))
     saved(store, load(store), "Facts", spike_fact("CORS"))
     feature = load(store)
-    assert approval.asking_gaps(store, "ACME", feature) == [
-        "ACME-2: decision item Send receipts by email is not decided"
-    ]
     assert approval.spike_waits(store, feature) == ["CORS"]
     assert approval.plain_gaps(store, "ACME", feature) == [
         "the Invariants section is not saved",
         "fact 1 is unverified: spike CORS has no answer yet",
-        "ACME-2: decision item Send receipts by email is not decided",
+        approval.UNANSWERED.format(ref="ACME-2", item=EMAILS["item"]),
     ]
 
 
-HEIGHT = {
-    "item": "Height range",
-    "draft": "-10 m to 9000 m",
-    "ask": "Accept heights from -10 m to 9000 m?",
-    "name": "Height range",
-    "why": "It covers the Dead Sea shore and every airliner ceiling.",
-}
-UNITS = {"item": "Units", "draft": "metres", "ask": "Show heights in metres?", "name": "Units", "why": "SI."}
-EMAILS = {"item": "Keep emails", "customer_data": True, "ask": "Keep customer emails?", "name": "Customer emails"}
+HEIGHT = {"item": "Height range", "draft": "-10 m to 9000 m"}
+UNITS = {"item": "Units", "draft": "metres"}
+EMAILS = {"item": "Customer emails", "customer_data": True}
 
 
 def answered(store, story: str, item: dict, answer: str) -> None:
@@ -131,7 +122,7 @@ def three_stories():
     return store
 
 
-def test_approval_chat_lists_the_persons_decisions_counts_and_links():
+def test_approval_chat_lists_the_decisions_counts_target_and_links():
     store = three_stories()
     feature = load(store)
     contract = planning.document(store, feature, "Contract")
@@ -139,7 +130,9 @@ def test_approval_chat_lists_the_persons_decisions_counts_and_links():
     assert approval.chat(store, feature) == [
         "Height range: -10 m to 9000 m",
         "Customer emails: Delete them after a year",
+        "Units: metres",
         "3 stories: 2 in api, 1 in web",
+        "Target: 2026-11-23",
         f"Plan: {feature.project['url']}",
         f"Contract: {contract['url']}",
     ]
@@ -149,7 +142,7 @@ def test_approval_chat_leaves_out_a_link_the_store_does_not_give():
     store = setup(unsaved=("Contract",))
     feature = load(store)
     feature.project.pop("url")
-    assert approval.chat(store, feature) == ["2 stories in widgets"]
+    assert approval.chat(store, feature) == ["2 stories in widgets", "Target: 2026-11-23"]
 
 
 CONTRACT = '[contract]\ngenerate = "make contract"\ntest = "make contract-test"\n'

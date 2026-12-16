@@ -29,8 +29,8 @@ from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from tests.conftest import CountingStore
 from tests.test_chores import released
-from tests.test_clock import SETTINGS, budgeted, started
-from tests.test_feature_approval import P1, approve_everything, setup
+from tests.test_clock import SETTINGS, started
+from tests.test_feature_approval import P1
 from tests.test_shared import legacy, opened, two_stories
 from tests.test_step_after import CHORES
 
@@ -218,14 +218,6 @@ def test_unlabeled_project_is_not_a_feature():
     store = FakeStore()
     store.create_project(create_id("ACME:Alpha", "feature"), "ACME", "Alpha", "", ["other"])
     assert team_features(store, "ACME") == []
-
-
-def test_approval_waits_for_the_budget():
-    store = setup()
-    store.put_record(SETTINGS, Record("budget", P1, "v0", "person:s", {"answer": "nothing", "weeks": 0}))
-    assert "the budget is not set" in approval.approval_gaps(store, "ACME", open_feature(store, "ACME"))
-    budgeted(store)
-    approve_everything(store)
 
 
 def test_building_ignores_canceled_and_duplicate_stories():

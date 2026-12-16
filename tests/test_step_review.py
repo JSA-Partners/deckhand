@@ -822,7 +822,8 @@ def test_plan_and_branch_context_carry_the_approved_spec(
     tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
 ):
     store = planned(tmp_path, repo)
-    decided(store, "decision-item", "Greeting language", "English only", ["s1"])
+    stub = {"decisions": [{"item": "Greeting language", "draft": "English only"}]}
+    store.put_record("s1", Record("stub", "orders", "1", versions.MAP_AUTHOR, stub))
     step = Review(store, Git(BASE), repo)
     plan = shown(step, capsys, "s1", "--stage", "plan")
     held = Path(plan["spec"]).read_text()

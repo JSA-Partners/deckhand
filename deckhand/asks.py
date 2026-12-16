@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import PurePosixPath
 
 from deckhand import fleet, review, review_gaps, settle, signoff
-from deckhand.questions import MAX_OPTIONS, MIN_OPTIONS, RECOMMENDED
+from deckhand.questions import MAX_OPTIONS, MIN_OPTIONS
 from deckhand.records import HAND, Record, content_hash
 from deckhand.step import Refusal
 
@@ -77,8 +77,6 @@ def parse_question(text: str) -> dict:
     keys = [o.strip().casefold() for o in options]
     if len(set(keys)) != len(keys):
         raise Refusal("a question takes no duplicate option")
-    if any(RECOMMENDED.search(text) for text in [found["question"], found["why"], *options]):
-        raise Refusal("a question names no recommended option; the person chooses without a lean")
     if any(WAIVER.search(option) for option in options):
         raise Refusal("a question offers no waiver; deckhand has none a hand can ask for")
     return found

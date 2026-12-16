@@ -76,7 +76,7 @@ def approved(store: Store, feature: Feature, story: dict) -> dict[str, str]:
 def plan(policy: Policy, store: Store, feature: Feature, story: dict, worktree: Path) -> Plan:
     records = feature.records.get(story["id"], [])
     level = versions.tier(records, story["id"])
-    lean = versions.algorithm(records, story["id"]) and versions.lean(records, story["id"]) is True
+    lean = versions.lean(records, story["id"]) is True
     found = [commands.Command(CHECKS, line, worktree, scrubbed=False) for line in policy.checks]
     tools = _tools(policy, level.level, lean) if level else []
     found += [commands.Command(key, tool, worktree) for key, tool in tools]
