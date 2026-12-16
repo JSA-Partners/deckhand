@@ -182,3 +182,124 @@ def test_checks_drop_an_ignored_name_before_deciding() -> None:
     assert gh.checks(7, REPO, Fake((0, rows, "")), ["deploy", "lint"]) == gh.Checks("pass")
     assert gh.checks(7, REPO, Fake((0, rows, "")), ["deploy"]) == gh.Checks("pending")
     assert gh.checks(7, REPO, Fake((0, rows, "")), ["Deploy"]) == gh.Checks("fail", ["deploy"])
+
+
+def test_merge_pinned_by_admin_keeps_the_pin() -> None:
+    fake = Fake()
+    gh.merge_pinned(7, REPO, "abc", fake, admin=True)
+    assert fake.argvs == [
+        ["gh", "pr", "merge", "7", "--repo", REPO, "--squash", "--match-head-commit", "abc", "--admin"]
+    ]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "X Pull request acme/widgets#7 is not mergeable: the base branch policy prohibits the merge.\n"
+        "To have the pull request merged after all the requirements have been met, add the `--auto` flag.\n"
+        "To use administrator privileges to immediately merge the pull request, add the `--admin` flag.\n",
+        "X Pull request acme/widgets#7 is not mergeable: the head branch is not up to date with the base branch.\n",
+        'GraphQL: Repository rule violations found\n\nRequired status check "lint" is expected.\n (mergePullRequest)',
+        "GraphQL: At least 1 approving review is required by reviewers with write access. (mergePullRequest)",
+        'GraphQL: Required status check "lint" is expected. (mergePullRequest)',
+    ],
+)
+def test_merge_pinned_maps_a_rule_to_its_own_error(said: str) -> None:
+    with pytest.raises(gh.RuleBlocked):
+        gh.merge_pinned(7, REPO, "abc", Fake((1, "", said)))
+
+
+PULL = {
+    "state": "open",
+    "draft": False,
+    "mergeable": True,
+    "head": {"sha": "abc"},
+    "base": {"ref": "main", "repo": {"default_branch": "main"}},
+}
+
+
+def test_target_reads_where_a_pull_request_merges() -> None:
+    fake = Fake((0, json.dumps(PULL), ""))
+    assert gh.target(7, REPO, fake) == gh.Target("main", "main", "abc", ready=True, mergeable=True)
+    assert fake.argvs == [["gh", "api", "repos/acme/widgets/pulls/7"]]
+    for changed in ({"draft": True}, {"state": "closed"}):
+        assert not gh.target(7, REPO, Fake((0, json.dumps(PULL | changed), ""))).ready
+    for unsure in (None, False):
+        assert not gh.target(7, REPO, Fake((0, json.dumps(PULL | {"mergeable": unsure}), ""))).mergeable
+
+
+def required(*checks: dict) -> dict:
+    return {"type": "required_status_checks", "parameters": {"required_status_checks": list(checks)}}
+
+
+def protected(**checks: object) -> str:
+    return json.dumps({"protection": {"enabled": bool(checks), "required_status_checks": checks}})
+
+
+def test_rules_join_every_ruleset_page_and_classic_protection() -> None:
+    first = [{"type": "deletion"}, required({"context": "lint", "integration_id": 5}), {"type": "workflows"}]
+    second = [required({"context": "unit"}), {"type": "pull_request", "parameters": {}}]
+    classic = protected(contexts=["unit", "old"], checks=[{"context": "unit", "app_id": -1}])
+    fake = Fake((0, json.dumps([first, second]), ""), (0, classic, ""))
+    rules = gh.rules(REPO, "release/1", fake)
+    assert rules.checks == frozenset({("lint", 5), ("unit", None), ("old", None)})
+    assert rules.unheld == ["workflows"]
+    assert fake.argvs == [
+        ["gh", "api", "--paginate", "--slurp", "repos/acme/widgets/rules/branches/release%2F1?per_page=100"],
+        ["gh", "api", "repos/acme/widgets/branches/release%2F1"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        [(1, "", "HTTP 403")],
+        [(0, "[[]]", ""), (1, "", "HTTP 502")],
+        [(0, "not json", "")],
+        [(0, '{"message": "x"}', "")],
+        [(0, json.dumps([[{"type": "required_status_checks"}]]), ""), (0, protected(), "")],
+        [(0, "[[]]", ""), (0, "{}", "")],
+    ],
+)
+def test_rules_that_cannot_be_read_raise(replies: list[tuple[int, str, str]]) -> None:
+    with pytest.raises(gh.GhError):
+        gh.rules(REPO, "main", Fake(*replies))
+
+
+def run_of(n: int, name: str, conclusion: str | None, app: int = 5) -> dict:
+    status = "completed" if conclusion else "in_progress"
+    return {"id": n, "name": name, "status": status, "conclusion": conclusion, "app": {"id": app}}
+
+
+def test_reported_reads_every_check_and_status_on_one_commit() -> None:
+    first = {"check_runs": [run_of(1, "lint", "success"), run_of(2, "unit", None), run_of(3, "docs", "skipped")]}
+    second = {"check_runs": [run_of(4, "lint", "timed_out", app=6)]}
+    statuses = {"statuses": [{"context": "deploy", "state": "success"}, {"context": "scan", "state": "error"}]}
+    fake = Fake((0, json.dumps([first, second]), ""), (0, json.dumps([statuses]), ""))
+    assert gh.reported(REPO, "abc", fake) == [
+        gh.Reported("lint", 5, "pass"),
+        gh.Reported("unit", 5, "pending"),
+        gh.Reported("docs", 5, "skipping"),
+        gh.Reported("lint", 6, "fail"),
+        gh.Reported("deploy", None, "pass"),
+        gh.Reported("scan", None, "fail"),
+    ]
+    assert fake.argvs == [
+        ["gh", "api", "--paginate", "--slurp", "repos/acme/widgets/commits/abc/check-runs?per_page=100"],
+        ["gh", "api", "--paginate", "--slurp", "repos/acme/widgets/commits/abc/status?per_page=100"],
+    ]
+
+
+def test_reported_drops_only_a_canceled_run_a_later_one_replaced() -> None:
+    runs = [run_of(1, "lint", "cancelled"), run_of(2, "lint", "success"), run_of(3, "unit", "cancelled")]
+    runs += [run_of(4, "docs", "failure"), run_of(5, "docs", "success")]
+    fake = Fake((0, json.dumps([{"check_runs": runs}]), ""), (0, '[{"statuses": []}]', ""))
+    found = [(r.name, r.bucket) for r in gh.reported(REPO, "abc", fake)]
+    assert found == [("lint", "pass"), ("unit", "fail"), ("docs", "fail"), ("docs", "pass")]
+
+
+def test_default_file_reads_the_raw_file_github_serves_on_the_default_branch() -> None:
+    fake = Fake((0, "design = true\n", ""))
+    assert gh.default_file(REPO, ".claude/deckhand.toml", fake) == "design = true\n"
+    raw = "Accept: application/vnd.github.raw+json"
+    assert fake.argvs == [["gh", "api", "-H", raw, "repos/acme/widgets/contents/.claude/deckhand.toml"]]

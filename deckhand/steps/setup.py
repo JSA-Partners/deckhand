@@ -243,7 +243,14 @@ class Setup:
                 given = parsed["repositories"].get(label)
                 if given and given.lower() != actual.lower():
                     lines.append(_elsewhere(label, clone, actual, given))
-                lines.append(f"policy {label}: {policyfile.state(clone, label, actual, self._runner)}")
+                state, path = policyfile.state(clone, label, actual, self._runner), parsed["policies"].get(label)
+                if path and state.startswith(policyfile.MISSING):
+                    try:
+                        facts = policyfile.parse(inputs.read(path, "--policy", USAGE))
+                        state += f"; {policyfile.ADMIN}" if facts.admin_merge else ""
+                    except Refusal as error:
+                        state = str(error)
+                lines.append(f"policy {label}: {state}")
             except Refusal as error:
                 lines.append(f"policy {label}: {policy.described(str(error), clone, label)}")
             except git.GitError as error:

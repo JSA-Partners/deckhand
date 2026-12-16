@@ -979,6 +979,27 @@ def test_setup_context_names_each_clones_policy_state(tmp_path: Path, capsys: py
     assert "policy waiting: pull request open https://example.test/pull/3" in capsys.readouterr().out.splitlines()
 
 
+def test_setup_context_names_admin_merge_where_it_is_on_or_proposed(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    merged, missing = (clone_at(tmp_path, name) for name in ("merged", "missing"))
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps(FACTS | {"admin_merge": True}))
+    shell = Shell({missing: "acme/missing"}, on_origin={merged})
+    clones = ["--clone", f"merged={merged}", "--clone", f"missing={missing}"]
+    args = [*ARGS, "--repository", "missing=acme/missing", *clones]
+    make(FakeLinear("ACME"), shell).context([*args, "--policy", f"missing={facts}"])
+    out = capsys.readouterr().out
+    assert f"policy missing: missing; pass --policy missing=FILE; {policyfile.ADMIN}" in out.splitlines()
+    assert "policy merged: on origin" in out.splitlines()
+    shell.policy = "repository_label = 'merged'\nadmin_merge = true\n"
+    make(FakeLinear("ACME"), shell).context(args)
+    out = capsys.readouterr().out.splitlines()
+    assert f"policy merged: on origin; {policyfile.ADMIN}" in out
+    assert "policy missing: missing; pass --policy missing=FILE" in out
+    facts.write_text("not json")
+    make(FakeLinear("ACME"), shell).context([*args, "--policy", f"missing={facts}"])
+    assert "policy missing: policy facts: not valid JSON" in capsys.readouterr().out.splitlines()
+
+
 def test_setup_apply_proposes_each_policy_once_everything_is_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):

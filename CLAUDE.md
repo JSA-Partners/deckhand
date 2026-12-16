@@ -233,6 +233,9 @@ install reaches them when the next fix or feature does.
   the signed head, never auto-merge, and a moved head, a merge conflict, or any check GitHub
   reports as failed on the pull request, required or not, voids the sign-off; a check named in
   the repository's `ignored_checks` is left out
+- `admin_merge` adds GitHub's admin bypass to the same pinned merge. The bypass skips every rule, so
+  right before it deckhand reads the key and the rules from GitHub, the checks on the signed head
+  and the sign-off again, and a failed read or a required check that is missing stops the merge
 - Several agents may share one checkout's index: commit with an explicit pathspec
   (`git commit -- <files>`), never `git add -A`, `git commit -a`, or a bare `git stash`, and let
   only the orchestrator commit. pre-commit stashes unstaged edits, so run it only when no other

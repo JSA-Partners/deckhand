@@ -292,3 +292,29 @@ def test_no_model_or_contract_table_reads_as_none():
 
 def test_key_gap_names_the_key_and_the_clone():
     assert policies.key_gap("model", "widgets") == "model is not set in .claude/deckhand.toml of clone widgets"
+
+
+def test_admin_merge_is_off_until_a_boolean_turns_it_on():
+    assert parse('repository_label = "acme/widgets"\n').admin_merge is False
+    assert parse('repository_label = "acme/widgets"\nadmin_merge = true\n').admin_merge is True
+    with pytest.raises(Refusal, match="admin_merge must be true or false"):
+        parse('repository_label = "acme/widgets"\nadmin_merge = "yes"\n')
+
+
+def test_a_storys_own_branch_cannot_turn_admin_merge_on(tmp_path: Path):
+    clone = tmp_path / "widgets"
+    publish(clone, {policies.FILE: 'repository_label = "widgets"\n'})
+
+    def git(*args: str, cwd: Path = clone) -> None:
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+    worktree = tmp_path / "story"
+    git("worktree", "add", "-b", "story", str(worktree), "origin/main")
+    (worktree / policies.FILE).write_text('repository_label = "widgets"\nadmin_merge = true\n')
+    identity = ("-c", "user.name=Acme", "-c", "user.email=acme@example.test")
+    git(*identity, "commit", "-m", "on", "--", policies.FILE, cwd=worktree)
+    git("push", "origin", "story", cwd=worktree)
+    assert Policy.load(clone).admin_merge is False
+    assert Policy.load(worktree).admin_merge is False
+    git("push", "origin", "story:main", cwd=worktree)
+    assert Policy.load(clone).admin_merge is True

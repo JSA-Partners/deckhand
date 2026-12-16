@@ -10,6 +10,8 @@ from deckhand.step import Refusal
 BRANCH = "deckhand-policy"
 TITLE = "chore: add deckhand policy"
 BODY = "Adds the repository policy deckhand reads from the default branch. Stories start once this merges."
+MISSING = "missing"
+ADMIN = "admin_merge is on, so deckhand merges by admin bypass once signed off with checks passed"
 LISTS = ("checks", "sensitive_paths", "sandbox_domains")
 
 
@@ -19,6 +21,7 @@ class Facts:
     sensitive_paths: list[str] = field(default_factory=list)
     sandbox_domains: list[str] = field(default_factory=list)
     design: bool = False
+    admin_merge: bool = False
 
 
 def parse(text: str) -> Facts:
@@ -29,7 +32,7 @@ def parse(text: str) -> Facts:
     if not isinstance(found, dict):
         raise Refusal("policy facts: must be a JSON object")
     for key in found:
-        if key not in (*LISTS, "design"):
+        if key not in (*LISTS, "design", "admin_merge"):
             raise Refusal(f"policy facts: unknown key {key}")
     for key in (*LISTS, "design"):
         if key not in found:
@@ -37,8 +40,9 @@ def parse(text: str) -> Facts:
     for key in LISTS:
         if not isinstance(found[key], list) or not all(isinstance(item, str) for item in found[key]):
             raise Refusal(f"policy facts: {key} must be a list of strings")
-    if not isinstance(found["design"], bool):
-        raise Refusal("policy facts: design must be true or false")
+    for key in ("design", "admin_merge"):
+        if not isinstance(found.get(key, False), bool):
+            raise Refusal(f"policy facts: {key} must be true or false")
     return Facts(**found)
 
 
@@ -68,6 +72,9 @@ def render(label: str, facts: Facts) -> str:
             "",
             "# GitHub check names merge ignores, for a check that fails by design.",
             '# ignored_checks = ["deploy preview"]',
+            "",
+            "# Whether deckhand merges a signed-off story by admin bypass, past a review rule its owner cannot meet.",
+            f"admin_merge = {'true' if facts.admin_merge else 'false'}",
             "",
             "# The hosts the tests reach, open to a hand's sandbox.",
             f"sandbox.domains = {_strings(facts.sandbox_domains)}",
@@ -108,12 +115,12 @@ def _on_origin(clone: Path, runner: git.Runner) -> str | None:
 def state(clone: Path, label: str, repo: str, runner: git.Runner = git.run) -> str:
     _fetch(clone, runner)
     if (text := _on_origin(clone, runner)) is not None:
-        policy.Policy.parse(text, str(clone / policy.FILE))
-        return "on origin"
+        held = policy.Policy.parse(text, str(clone / policy.FILE))
+        return f"on origin; {ADMIN}" if held.admin_merge else "on origin"
     found = gh.pr_for(BRANCH, repo, runner)
     if found:
         return f"pull request open {found['url']}"
-    return f"missing; pass --policy {label}=FILE"
+    return f"{MISSING}; pass --policy {label}=FILE"
 
 
 # The clone's own checkout is never touched: the file is committed in a scratch worktree at origin.

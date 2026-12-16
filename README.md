@@ -151,6 +151,11 @@ branch and never from a checkout. The keys:
 - `second_signoff`: retired. Setup's `--second-signoff on|off` sets it for the whole team. The key
   still loads and changes nothing
 - `ignored_checks`: GitHub check names merge leaves out, for a check that fails by design
+- `admin_merge`: off by default. Merges a signed-off story with your admin bypass, for a repository
+  whose review rule you cannot meet on your own pull requests. The bypass skips every GitHub rule, so
+  deckhand first checks the sign-off, conflicts and every check on the signed head, and a check the
+  base branch requires must pass even when `ignored_checks` names it. It does not check that the
+  branch is up to date or that review threads are resolved
 - `sandbox.domains`: the hosts the tests reach, open to a hand's sandbox
 
 **Proof tiers.** A tier 2 story needs a state chart before code. A tier 3 story needs a model of its

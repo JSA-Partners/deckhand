@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from deckhand import features, gh, git, merged, ops, proof, signoff, wakes
+from deckhand.policy import FILE, Policy
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import Located, StoryStep, branch_of, parse
@@ -19,6 +20,10 @@ CONFLICTING, UNKNOWN = "CONFLICTING", "UNKNOWN"
 CONFLICT = "merge conflict with the default branch"
 TAKE_MOVED = (
     ": run build apply {} sync to bring the moved branch in, then review the branch and save a new change summary"
+)
+BLOCKED = (
+    "{} is not merged because GitHub's rules block it; the person can merge {} on GitHub at the signed head {}, "
+    "and deckhand will pick that up"
 )
 
 
@@ -38,6 +43,21 @@ def _standing(at: Located, approved: dict[str, str]) -> str:
         return f"{at.story['identifier']}: head moved: the worktree is at {at.head}, signed at {head}"
     standing = signoff.standing(at.records, at.story["id"], head, at.policy.second_signoff, approved)
     return f"{at.story['identifier']}: {standing or f'signed off at {head}, ready to merge pinned to it'}"
+
+
+# A required check is held to a pass whatever the policy ignores, since the bypass skips GitHub's own hold.
+def _unpassed(rules: gh.Rules, reported: list[gh.Reported], ignored: list[str]) -> list[str]:
+    said = {"pending": "has not finished", "fail": "did not pass", "skipping": "did not pass"}
+    found, held = [], []
+    for name, app in sorted(rules.checks, key=str):
+        rows = [r for r in reported if r.name == name and app in (None, r.app)]
+        held += rows
+        if not rows:
+            found.append(f"required check {name} has not reported")
+        found += [f"required check {name} {said[r.bucket]}" for r in rows if r.bucket != "pass"]
+    others = [r for r in reported if r not in held and r.name not in ignored]
+    found += [f"check {r.name} {said[r.bucket]}" for r in others if r.bucket in ("pending", "fail")]
+    return list(dict.fromkeys(found))
 
 
 @register("merge")
@@ -134,17 +154,64 @@ class Merge(StoryStep):
             mergeable = self._mergeable(branch, repo)
             if mergeable == CONFLICTING:
                 self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
+        admin = at.policy.admin_merge and self._may_bypass(at, pr["number"], repo, head)
+        if admin:
+            self._still_signed(ref, team_key(parsed), head)
         try:
-            gh.merge_pinned(pr["number"], repo, head, self._runner)
+            gh.merge_pinned(pr["number"], repo, head, self._runner, admin=admin)
         except gh.HeadMoved:
             refused = "head moved: GitHub refused the merge pinned to the signed head"
             self._void(at.story, held, refused, signoff.HEAD_MOVED, pr, repo, TAKE_MOVED.format(ref))
+        except gh.RuleBlocked:
+            print(BLOCKED.format(ref, pr["url"], head))
+            return
         except gh.Conflict:
             if self._mergeable(branch, repo) == CONFLICTING:
                 self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
             raise
         merged.settle(self._store_for_run(), at.story, pr)
         print(f"done: merged {ref} at {head}")
+
+    # The clone's origin refs can be stale or moved, so GitHub itself must hold the key.
+    def _may_bypass(self, at: Located, number: int, repo: str, head: str) -> bool:
+        try:
+            policy = Policy.parse(gh.default_file(repo, FILE, self._runner), f"{FILE} on GitHub")
+            if not policy.admin_merge:
+                return False
+            unmet = self._unmet(number, repo, head, policy.ignored_checks)
+        except gh.GhError as error:
+            unmet = [f"GitHub could not be read, {error}"]
+        if unmet:
+            raise Refusal(f"{at.story['identifier']} is not merged: {', '.join(unmet)}; the sign-off at {head} stands")
+        return True
+
+    def _unmet(self, number: int, repo: str, head: str, ignored: list[str]) -> list[str]:
+        pull = gh.target(number, repo, self._runner)
+        if pull.base != pull.default:
+            return [f"the pull request merges into {pull.base}, not the default branch {pull.default}"]
+        if pull.head != head:
+            return [f"the pull request is at {pull.head}"]
+        if not pull.ready:
+            return ["the pull request is not open and ready"]
+        if not pull.mergeable:
+            return ["GitHub does not report it free of conflicts"]
+        rules = gh.rules(repo, pull.base, self._runner)
+        if rules.unheld:
+            return [f"the base branch has a rule deckhand does not check: {', '.join(rules.unheld)}"]
+        return _unpassed(rules, gh.reported(repo, head, self._runner), ignored)
+
+    # The wait for checks is long enough for a void or a second sign-off turned on, so the team is read anew.
+    def _still_signed(self, ref: str, key: str, head: str) -> None:
+        self._stores.forget()
+        self._store_for_run().feature_projects(key, ())
+        now = self.locate(ref, key)
+        self.owned(now)
+        approved = proof.approved(self._store_for_run(), now.feature, now.story)
+        standing = signoff.standing(now.records, now.story["id"], head, now.policy.second_signoff, approved)
+        if standing is None and now.head not in (None, head):
+            standing = f"the worktree is at {now.head}"
+        if standing is not None:
+            raise Refusal(f"{ref} is not merged, its sign-off changed while the checks ran: {standing}")
 
     def _void(
         self, story: dict, sign: Record, reason: str, cause: str, pr: dict | None, repo: str, then: str = ""
