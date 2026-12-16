@@ -11,8 +11,9 @@ allowed-tools: Bash(deckhand *) Read Grep Glob AskUserQuestion
 
 !`deckhand signoff context $story`
 
-Above: where the sign-off stands at this head and what is missing. REF is $story. Talk to the
-person plainly.
+Above: where the sign-off stands and what is missing. REF is $story. Talk to the person plainly.
+Before answering about another story, run `deckhand signoff context REF` with its REF, so its words
+stay apart.
 
 For every decision, run `deckhand decide context KIND REF`, say its `chat:` lines, pass its JSON
 unchanged to the question dialog, then run `deckhand decide apply NONCE` once answered and follow
@@ -37,7 +38,7 @@ recorded, stop. When `decide apply` says the hand has their words, say every lin
 stop; when it names the sign-off question, ask it.
 
 Last, decide `deckhand decide context sign-off REF`. While anything is missing it offers "Not yet"
-and "Back"; "Back" records nothing. "Not yet" reaches the hand only as the person's own words. A
+and "Back". "Not yet" reaches the hand only as the person's own words. A
 bare "Not yet" holds the story without them: say so, stop, and decide again only once they write.
-Otherwise the answer is final: never ask again. On "Sign off", tell the person the hand merges it
-next, pinned to this head. Any new commit needs review and sign-off again. When deckhand refuses, say why, then follow its `next:` or stop.
+Otherwise never ask again. On "Sign off", tell the person the hand merges it
+next, pinned to this head. When deckhand refuses, say why, then follow its `next:` or stop.

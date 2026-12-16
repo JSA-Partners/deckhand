@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from itertools import zip_longest
 from typing import TYPE_CHECKING
 
 from deckhand import (
@@ -18,6 +19,7 @@ from deckhand import (
     spec,
     tiers,
     versions,
+    wording,
 )
 from deckhand.features import Feature
 from deckhand.records import Record, content_hash
@@ -33,6 +35,7 @@ UNANSWERED = "{ref}: {item} has no answer; ask the person in chat and save what 
 
 YOURS = "Confirm each of these answers about customer data is yours:"
 CHOSEN = "Chosen in planning:"
+CHOICES = 5
 REVIEWED = "Changed by the review:"
 NO_LEAN_TOOL = (
     "{label} sets no tier_tools.4, so its checks will refuse: add the tool, or save the map again without algorithm"
@@ -43,18 +46,29 @@ def item_answer(records: list[Record], item: str, draft: str) -> str:
     return versions.answer(records, item, draft) or "(not answered)"
 
 
+# Each story gives its first decisions in turn, so a story with many never crowds out the others.
 def _answers(feature: Feature) -> list[str]:
     own: dict[str, None] = {}
-    chosen: dict[str, None] = {}
+    asked: list[list[tuple[str, str]]] = []
     for story in feature.live:
+        chosen: list[tuple[str, str]] = []
         records = feature.records.get(story["id"], [])
         customer = versions.customer_items(records)
         for item, draft in versions.drafts(records).items():
             answered = versions.answer(records, item, draft)
             if answered is not None:
-                (own if item in customer else chosen)[f"{item}: {answered}"] = None
-    rest = [line for line in chosen if line not in own]
-    return ([YOURS, *own] if own else []) + ([CHOSEN, *rest] if rest else [])
+                if item in customer:
+                    own[f"{item}: {answered}"] = None
+                else:
+                    chosen.append((item, answered))
+        asked.append(chosen)
+    turns = dict.fromkeys(pair for turn in zip_longest(*asked) for pair in turn if pair is not None)
+    rest = [(item, answer) for item, answer in turns if f"{item}: {answer}" not in own]
+    said = [f"{wording.plain(item)}: {wording.brief(answer)}" for item, answer in rest[:CHOICES]]
+    cut = sum(wording.brief(answer) != " ".join(answer.split()) for _, answer in rest[:CHOICES])
+    whole = f"deckhand plan context approval --project {feature.project['id']}"
+    said += wording.left_out([(len(rest) - CHOICES, "more decision")], cut, whole)
+    return ([YOURS, *own] if own else []) + ([CHOSEN, *said] if said else [])
 
 
 def _review_changes(feature: Feature) -> list[str]:

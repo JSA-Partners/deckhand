@@ -28,6 +28,7 @@ from deckhand import (
     planning,
     queue,
     review,
+    seen,
     settings,
     signoff,
     spikes,
@@ -167,6 +168,7 @@ class Decide(StoryStep):
             at.head if at is not None and at.head else "",
             link,
             signing.told(at) if at is not None and kind == signoff.IN_TUICR else (),
+            seen.last(at, self._runner) if at is not None and at_head else None,
         )
         self._ask(kind, pin, parsed["json"], repo)
 
@@ -280,6 +282,7 @@ class Decide(StoryStep):
         notes: list[str] = []
         made = partial(effects.made, store, pending, team_key(parsed), by, self._now(), notes)
         recorded = decisions.decide(store, pending, state, by, name, made=made)
+        seen.note(pending)
         for note in notes:
             print(f"note: {note}")
         timing.record(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))

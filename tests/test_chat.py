@@ -279,3 +279,10 @@ def test_a_second_signer_is_offered_what_they_typed_since_the_dialog_first_named
 def test_a_dialog_about_another_story_ends_the_words(offered):
     rows = [skill("ACME-1", "a1"), ran("decide context after-merge ACME-9 --item 1", "a2"), typed("Drop it.", "u1")]
     assert offered("sign-off", *rows) == ""
+
+
+def test_a_question_about_another_story_answered_from_its_context_is_never_offered(offered):
+    rows = [skill("ACME-1", "a1"), typed("Would longest.sh run under dash?", "u1"), shown("ACME-9", "a2")]
+    rows += [typed("Thanks, set up the review.", "u2"), ran("decide context tuicr ACME-1", "a3")]
+    assert offered("tuicr", *rows) == ""
+    assert offered("tuicr", *rows, typed("Rename it.", "u3")) == "Rename it."

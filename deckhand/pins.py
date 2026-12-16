@@ -27,6 +27,7 @@ from deckhand import (
 )
 from deckhand.decisions import Pin
 from deckhand.records import Record
+from deckhand.seen import Seen
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
 
@@ -128,8 +129,10 @@ def _cap_pin(store: Store, feature: features.Feature, ref: str, stage: str) -> P
     return _story_pin(story, subject, version, chat=[detail])
 
 
-def _reminded(store: Store, feature: features.Feature, story: dict, head: str, link: str) -> list[str]:
-    return reminder.chat(store, feature, story, feature.records.get(story["id"], []), head, link)
+def _reminded(
+    store: Store, feature: features.Feature, story: dict, head: str, link: str, looked: Seen | None = None
+) -> list[str]:
+    return reminder.chat(store, feature, story, feature.records.get(story["id"], []), head, link, looked)
 
 
 def _held_for_change(held: Record | None, head: str, key: str, records: list[Record]) -> None:
@@ -137,7 +140,7 @@ def _held_for_change(held: Record | None, head: str, key: str, records: list[Rec
         raise Refusal(f"{key} waits on its hand, which has your words; sign-off is asked again when it stops")
 
 
-def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str) -> Pin:
+def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str, looked: Seen | None) -> Pin:
     story = features.story(store, feature, ref)
     records = feature.records.get(story["id"], [])
     approved = proof.approved(store, feature, story)
@@ -152,19 +155,28 @@ def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, l
         return _story_pin(story, story["id"], version, chat=chat, options=[signoff.NOT_YET, signoff.BACK])
     built = versions.held(records, signoff.TUICR, story["id"])
     reviewed = built is not None and built.data.get("head") == head and built.data.get("sha")
-    chat = [NOTHING_TO_CHANGE.format(key=key)] if reviewed else _reminded(store, feature, story, head, link)
+    chat = [NOTHING_TO_CHANGE.format(key=key)] if reviewed else _reminded(store, feature, story, head, link, looked)
+    read = "" if reviewed else head
     asked = signoff.signed(records, story["id"])
     if asked is not None and asked.data.get("note") and signoff.lifted(records, asked):
-        chat = [UNCHANGED.format(key=key), *str(asked.data["note"]).splitlines()]
+        chat, read = [UNCHANGED.format(key=key), *str(asked.data["note"]).splitlines()], ""
     # An unanswered stop at the same head already reads as unchanged here.
     told = asked is not None and talk.answer_of(records, story["id"], asked) is not None
     told = told or (asked is not None and signoff.signed_head(asked) != head)
     shown = talk.replied(records, story["id"], key, head) if told else []
-    chat = [SHOWN_BESIDE.format(first=shown[0].rstrip(":"))] if shown else chat
-    return _story_pin(story, story["id"], version, chat=chat, replied=shown)
+    chat, read = ([SHOWN_BESIDE.format(first=shown[0].rstrip(":"))], "") if shown else (chat, read)
+    return _story_pin(story, story["id"], version, chat=chat, replied=shown, head=read)
 
 
-def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str, told: tuple[str, ...]) -> Pin:
+def _tuicr_pin(
+    store: Store,
+    feature: features.Feature,
+    ref: str,
+    head: str,
+    link: str,
+    told: tuple[str, ...],
+    looked: Seen | None,
+) -> Pin:
     story = features.story(store, feature, ref)
     held = versions.held(feature.records.get(story["id"], []), signoff.TUICR, story["id"])
     if held is None or held.data.get("head") != head:
@@ -172,8 +184,8 @@ def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str, lin
     if not held.data.get("sha"):
         ref = story["identifier"]
         raise Refusal(f"no hunk of {ref} is selected for review at {head}, so tuicr has nothing to show")
-    chat = [*_reminded(store, feature, story, head, link), *told]
-    return _story_pin(story, story["id"], held.data["sha"], chat=chat)
+    chat = [*_reminded(store, feature, story, head, link, looked), *told]
+    return _story_pin(story, story["id"], held.data["sha"], chat=chat, head=head)
 
 
 def _second_pin(store: Store, feature: features.Feature, ref: str, link: str) -> Pin:
@@ -270,6 +282,7 @@ def pin(
     head: str = "",
     link: str = "",
     told: tuple[str, ...] = (),
+    looked: Seen | None = None,
 ) -> Pin:
     check_arguments(kind, stories)
     if (kind == "finding") != bool(finding):
@@ -287,9 +300,9 @@ def pin(
     if kind in (signoff.KIND, signoff.IN_TUICR) and not head:
         raise Refusal(f"{kind} needs the head of the story's worktree")
     if kind == signoff.KIND:
-        return _signoff_pin(store, feature, subject, head, link)
+        return _signoff_pin(store, feature, subject, head, link, looked)
     if kind == signoff.IN_TUICR:
-        return _tuicr_pin(store, feature, subject, head, link, told)
+        return _tuicr_pin(store, feature, subject, head, link, told, looked)
     if kind == timebox.KIND:
         return hand_pins.box_pin(store, feature, subject)
     if kind == signoff.SECOND:

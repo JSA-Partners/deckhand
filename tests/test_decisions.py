@@ -568,12 +568,11 @@ def test_a_bare_drop_with_chat_words_drops_the_item_with_them(tmp_path: Path):
 
 
 @pytest.mark.parametrize(
-    ("kind", "option", "said"),
-    [
-        (signoff.SECOND, signoff.NOT_YET, dialogs.WORDS_SENT),
-    ],
+    ("kind", "option"),
+    [(signoff.KIND, signoff.NOT_YET), (signoff.SECOND, signoff.NOT_YET), (chores.AFTER, chores.DROP)],
 )
-def test_the_option_that_carries_chat_words_says_so(kind: str, option: str, said: str):
+def test_the_option_that_carries_chat_words_shows_them(kind: str, option: str):
+    said = 'sends "Use a CI matrix"'
     shown = as_tool_input(decisions.make_question(kind, replace(pin(), words="Use a CI matrix")))
     described = {o["label"]: o["description"] for o in shown["questions"][0]["options"]}
     assert described[option] == said

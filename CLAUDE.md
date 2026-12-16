@@ -22,7 +22,8 @@
   and their checks, review rounds and their stops, lenses, checks, the change summary and its lines
   to check, tuicr and the sign-off; `screens.py` the lines of the change summary, the evidence and
   the folded findings, cleaned of escape codes; `reminder.py` the sign-off reminder said in chat
-  before tuicr; `clipboard.py` copying a line for the person, proved by reading it back;
+  before tuicr; `seen.py` the head and lines of a reminder the person answered, so the next one shows
+  only what changed; `clipboard.py` copying a line for the person, proved by reading it back;
   `terminal.py` opening a line in a new tab of the person's terminal, else copying it, the tuicr
   line the engine opens or copies, and the one-time kitty command setup prints; `talk.py` the
   person's tuicr comments, each sent to the hand once as an item it answers in plain words or
