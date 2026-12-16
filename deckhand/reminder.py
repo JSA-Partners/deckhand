@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import gaps, review, screens, seeding, settle, signoff, terminal, versions, wording
+from deckhand import gaps, review, review_gaps, screens, seeding, settle, signoff, terminal, versions, wording
 from deckhand.checks import KIND as CHECKS
 from deckhand.checks import untested
 from deckhand.features import Feature
@@ -69,8 +69,22 @@ def _settled(records: list[Record], story: str) -> list[tuple[str, dict, str]]:
         else:
             how = LEFT_OPEN if decision.data.get("left_unfixed") else ACCEPTED
         found.append((how, item, str(decision.data.get("reason", ""))))
+    found += [(ACCEPTED, item, item["settle"]["reason"]) for item in _fixed_p1(records, story)]
     order = (ACCEPTED, DECLINED, LEFT_OPEN)
     return sorted(found, key=lambda f: order.index(f[0]))
+
+
+# The agent fixes a P1 within the Contract with no decision record, so it is read from the rounds.
+def _fixed_p1(records: list[Record], story: str) -> list[dict]:
+    rounds = [r for stage in ("plan", "branch") for r in review.rounds_of(records, f"{story}:{stage}")]
+    newest = {item["id"]: item for round in rounds for item in round.data["findings"]}
+    asked = set(review.decisions(records)) | review.proposed_heads(records) | review.waived_anywhere(records)
+    return [
+        item
+        for id, item in newest.items()
+        if item["severity"] == "P1" and item.get("group", id) == id and id not in asked
+        if (item.get("settle") or {}).get("answer") == review.ACCEPT
+    ]
 
 
 def _digest(records: list[Record], story: str) -> list[str]:
@@ -84,7 +98,8 @@ def _digest(records: list[Record], story: str) -> list[str]:
     lines = [head]
     for how, item, reason in found:
         title = (item.get("settle") or {}).get("title") or item.get("summary", "")
-        lines.append(f"- {how} {item['severity']} {wording.where(item)}: {title} ({reason})")
+        touches = f"; {review_gaps.delivery_line(item)}" if item.get("changes_delivery") else ""
+        lines.append(f"- {how} {item['severity']} {wording.where(item)}: {title} ({reason}){touches}")
     return lines
 
 

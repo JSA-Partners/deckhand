@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from deckhand import approval, planning, queue, sections, versions
-from deckhand.records import Record
+from deckhand import approval, features, planning, queue, review, review_gaps, sections, settle, versions
+from deckhand.records import Record, content_hash
+from deckhand.steps.settle import Settle
+from deckhand.store.fake import FakeStore
 from tests.test_feature_approval import P1, decided, load, mapped, setup
+from tests.test_settle import raw, settled
 
 GREETING = {"item": "Greeting wording", "draft": "Yes"}
 RECEIPTS = {"item": "Send receipts", "draft": "By email"}
@@ -213,3 +218,92 @@ def test_the_approval_chat_names_each_lean_proof_and_a_missing_tool(tmp_path, to
     assert [line for line in approval.chat(store, load(store)) if "Lean" in line] == [
         f"ACME-1 needs a Lean proof{ending}"
     ]
+
+
+def feature_round(store: FakeStore, n: int, *items: dict, target: str = "") -> Record:
+    found = review.ordered(review.parse_findings(json.dumps(list(items))))
+    target = target or content_hash(approval.review_text(store, load(store)) or "")
+    record = review.round_record(P1, "feature", review.RoundPlan(n, scoped=n > 1, base_hash="t"), target, found)
+    for story in load(store).live:
+        store.put_record(story["id"], record)
+    return record
+
+
+def settle_feature(store: FakeStore) -> None:
+    Settle(store).apply([P1, "--stage", "feature", "--team-key", "ACME"])
+
+
+def review_gaps_of(store: FakeStore) -> list[str]:
+    return [gap.hand for gap in approval.review_gap_list(store, load(store))]
+
+
+def two_mapped() -> FakeStore:
+    store = setup()
+    for story in ("s1", "s2"):
+        mapped(store, story)
+    return store
+
+
+def choice(title: str, answer: str = "Accept", **over: object) -> dict:
+    said = settled(answer, product_choice=True, title=title, reason=f"{title} is why")
+    return raw(severity="P2", summary=title, settle=said) | over
+
+
+def test_settling_clears_a_shared_review_gap_a_later_round_already_fixed():
+    store = two_mapped()
+    first = feature_round(store, 1, raw(severity="P1", changes_delivery=True), target="old")
+    feature_round(store, 2)
+    for record in settle.records([first], f"{P1}:feature", first, "ann"):
+        store.put_record("s1", record)
+    id = first.data["findings"][0]["id"]
+    target = content_hash(approval.review_text(store, load(store)) or "")
+    data = review_gaps.Outcome(target, (), (review_gaps.Delivery(id, False),)).data()
+    anchor = features.anchor(store, load(store))["id"]
+    store.put_record(anchor, Record(review_gaps.KIND, P1, "old", "agent:review", data))
+    assert [gap.split()[0] for gap in [g for g in review_gaps_of(store)]] == [id]
+    settle_feature(store)
+    assert review_gaps_of(store) == []
+
+
+def test_approval_chat_names_what_the_feature_review_changed():
+    store = two_mapped()
+    p1 = raw(severity="P1", changes_delivery=True, settle=settled(title="Empty cart is a 400", reason="it was open"))
+    kept = raw(severity="P2", summary="a plain one", settle=settled(title="Plain"))
+    feature_round(store, 1, p1, choice("Refunds wait"), choice("Skip tax", "Decline"), kept, target="old")
+    settle_feature(store)
+    feature_round(store, 2)
+    settle_feature(store)
+    chat = approval.chat(store, load(store))
+    at = chat.index(approval.REVIEWED)
+    assert chat[at + 1 : at + 3] == ["- Empty cart is a 400: it was open", "- Refunds wait: Refunds wait is why"]
+    assert not any("Skip tax" in line or "Plain" in line for line in chat)
+    other = load(store)
+    other.records = {id: [r for r in held if r.kind != review.KIND] for id, held in other.records.items()}
+    assert approval.REVIEWED in approval.chat(store, other)
+
+
+def test_approval_waits_for_an_accepted_contract_change_the_newest_round_still_raises():
+    store = two_mapped()
+    feature_round(store, 1, choice("Refunds wait"))
+    settle_feature(store)
+    [gap] = review_gaps_of(store)
+    assert "Refunds wait" in gap and gap.endswith("change the Contract or a story for it, then run a feature round")
+    store.set_issue_text("s1", "Orders", "Outcome: an order is placed, and a refund waits.")
+    feature_round(store, 2)
+    settle_feature(store)
+    assert review_gaps_of(store) == []
+
+
+def test_a_contract_change_left_unfixed_at_the_last_round_is_shown_and_never_blocks():
+    store = two_mapped()
+    for n in (1, 2, 3):
+        feature_round(store, n, choice("Refunds wait"), target="" if n == 3 else f"t{n}")
+        settle_feature(store)
+    assert review_gaps_of(store) == []
+    assert "- Refunds wait: Refunds wait is why (left as it was)" in approval.chat(store, load(store))
+
+
+def test_an_outcome_shared_before_it_named_its_changes_still_reads():
+    data = review_gaps.Outcome("h1").data()
+    del data["changed"]
+    assert review_gaps.Outcome.read(data) == review_gaps.Outcome("h1")

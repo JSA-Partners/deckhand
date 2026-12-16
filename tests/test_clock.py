@@ -187,3 +187,17 @@ def test_a_budget_from_before_the_clock_restarted_is_not_carried():
     assert clock.start(store, "ACME", project(store), later) == "2026-12-10"
     found = clock.of(store, "ACME", project(store), later)
     assert found is not None and (found.weeks, found.set) == (1, False)
+
+
+def test_a_budget_the_captain_saves_names_no_person_and_an_older_one_still_reads():
+    store = parked()
+    clock.start(store, "ACME", project(store), STARTED)
+    clock.set_budget(store, "ACME", P1, 2, STARTED + timedelta(hours=1))
+    [held] = [r for r in store.records(SETTINGS) if r.kind == clock.BUDGET]
+    assert held.author == "agent:captain" and held.data["by"] == store.viewer()["id"]
+    old = parked()
+    clock.start(old, "ACME", project(old), STARTED)
+    data = {"weeks": 2, "by": "viewer-1"}
+    old.put_record(SETTINGS, Record(clock.BUDGET, P1, clock.stamp(STARTED), "person:feature", data))
+    found = clock.of(old, "ACME", project(old), STARTED)
+    assert found is not None and (found.weeks, found.set) == (2, True)

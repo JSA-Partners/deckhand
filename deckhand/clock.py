@@ -11,6 +11,7 @@ from deckhand.store import Store
 CLOCK = "clock"
 BUDGET = "budget"
 AUTHOR = "person:feature"
+CAPTAIN = "agent:captain"
 STOPPED = "stopped"
 WEEKS = (1, 2)
 
@@ -143,7 +144,7 @@ def set_budget(store: Store, team: str, project: str, weeks: int, now: datetime)
     feature = features.of_project(store, team, project)
     settable(feature)
     data = set_weeks(store, team, feature.project, weeks) | {"by": store.viewer()["id"]}
-    ops.ensure_record(store, settings.issue_id(team), Record(BUDGET, project, stamp(now), AUTHOR, data))
+    ops.ensure_record(store, settings.issue_id(team), Record(BUDGET, project, stamp(now), CAPTAIN, data))
 
 
 def set_weeks(store: Store, team: str, project: dict, weeks: int) -> dict:

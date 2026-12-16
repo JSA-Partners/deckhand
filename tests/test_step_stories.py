@@ -30,7 +30,7 @@ from deckhand.step import Refusal
 from deckhand.steps.draft import Draft
 from deckhand.steps.feature import Feature
 from deckhand.steps.plan import Plan
-from deckhand.steps.stories import Stories
+from deckhand.steps.stories import REAPPROVE, Stories
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
@@ -836,6 +836,7 @@ def test_a_map_after_approval_names_what_it_cut_and_what_it_kept(tmp_path: Path,
         "created: ACME-4 b",
         "cut: ACME-2 c",
         "kept: ACME-3 d",
+        REAPPROVE.format(feature="Alpha"),
     ]
 
 
@@ -900,3 +901,15 @@ def test_a_map_before_approval_that_leaves_out_a_held_story_is_refused(tmp_path:
     store.set_issue_state(story_id("sentry"), "Canceled")
     run(store, tmp_path, [entry("lamp")])
     assert {s["id"] for s in store.project_issues(P1)} == {story_id(k) for k in ("log", "lamp", "sentry")}
+
+
+def test_a_save_that_makes_re_approval_due_says_so(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    assert "approv" not in capsys.readouterr().out
+    approve(store, "a", "c")
+    run(store, tmp_path, [entry("a"), entry("c")])
+    assert "approv" not in capsys.readouterr().out
+    run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="ACME-2")])
+    said = capsys.readouterr().out.splitlines()
+    assert said[-1] == REAPPROVE.format(feature="Alpha")

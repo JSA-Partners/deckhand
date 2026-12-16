@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from deckhand import checks, gaps, reminder, review, seeding, settle, signoff, versions
+from deckhand import asks, checks, gaps, reminder, review, seeding, settle, signoff, versions
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.summary import parse_summary
@@ -291,3 +291,23 @@ def test_a_sandbox_refusal_is_its_own_line_with_the_short_command_and_what_was_d
     start = shown.index(gaps.REFUSED)
     assert shown[start + 1 :][:1] == ["- Bash: cd, curl (network-outbound example.com:443, file-write-create)"]
     assert "/Users/me" not in "\n".join(shown)
+
+
+def test_the_digest_lists_a_p1_the_agent_fixed_and_what_it_touches():
+    fixed = found("api", "server.go", 9, "P1", "empty cart", "Accept") | {
+        "changes_delivery": True,
+        "touches": "Contract: returns 400",
+    }
+    [round, _] = settled((fixed, "", False))
+    shown = lines(checked(), round)
+    digest = shown.index("1 settled by the agent: 1 accepted, 0 declined")
+    reason = SETTLED["reason"]
+    assert shown[digest + 1] == f"- accepted P1 api server.go:9: empty cart ({reason}); touches: Contract: returns 400"
+
+
+def test_a_p1_waiting_for_the_person_is_not_settled_by_the_agent():
+    asked = found("api", "server.go", 9, "P1", "empty cart", "Accept")
+    [round, _] = settled((asked, "", False))
+    id = round.data["findings"][0]["id"]
+    proposal = asks.proposal_record(id, "hash1", "why", "Accept", "empty cart")
+    assert not any("settled by the agent" in line for line in lines(checked(), round, proposal))

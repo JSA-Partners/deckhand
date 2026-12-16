@@ -239,6 +239,7 @@ def _feature(store: Store, team: str, me: str, project: str, cut: list[str]) -> 
 APPROVED = (
     "approved: a map now holds only the new stories, each with missed_by and cuts; a story left out of it is kept"
 )
+REAPPROVE = "re-approval is due: stories not yet started wait until the person approves {feature} again"
 BEFORE = (
     "before approval: the map is the whole feature; name each held story by its key or REF,"
     " and the person cancels in Linear a story to drop"
@@ -369,6 +370,10 @@ class Stories:
                 ops.ensure_record(store, id, record)
         cut = _cut(store, team, feature, entries, me)
         _summary(store, feature, entries, ids, cut)
+        # Read again only for an approved feature, since only the saved map says what its version is now.
+        due = feature.approval is not None and not feature.reapproval_due
+        if due and features.of_project(store, team, project).reapproval_due:
+            print(REAPPROVE.format(feature=feature.project["name"]))
 
 
 def _summary(

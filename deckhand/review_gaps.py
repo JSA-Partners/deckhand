@@ -6,12 +6,14 @@ from dataclasses import asdict, dataclass
 from deckhand import settle
 from deckhand.records import Record, content_hash
 from deckhand.review import (
+    ACCEPT,
     CAP,
     accepted,
     at_cap,
     cap_answers,
     counted,
     decided,
+    decisions,
     declined,
     excused,
     group,
@@ -131,6 +133,17 @@ class Delivery:
     proposed: bool
 
 
+MADE, OWED, LEFT = "made", "owed", "left"
+
+
+@dataclass(frozen=True)
+class Change:
+    id: str
+    title: str
+    reason: str
+    state: str
+
+
 @dataclass(frozen=True)
 class Outcome:
     reviewed: str
@@ -140,6 +153,7 @@ class Outcome:
     cap: str = ""
     declined: tuple[str, ...] = ()
     accepted: tuple[str, ...] = ()
+    changed: tuple[Change, ...] = ()
 
     def data(self) -> dict:
         return json.loads(json.dumps(asdict(self)))
@@ -150,7 +164,8 @@ class Outcome:
             p1 = tuple(OpenP1(**item) for item in data["p1"])
             delivery = tuple(Delivery(**item) for item in data["delivery"])
             ids = {name: tuple(data[name]) for name in ("declined", "accepted")}
-            found = cls(data["reviewed"], p1, delivery, data["capped"], data["cap"], **ids)
+            changed = tuple(Change(**item) for item in data.get("changed", ()))
+            found = cls(data["reviewed"], p1, delivery, data["capped"], data["cap"], **ids, changed=changed)
         except (KeyError, TypeError):
             return None
         return found if _typed(found) else None
@@ -159,9 +174,26 @@ class Outcome:
 def _typed(found: Outcome) -> bool:
     texts = [found.reviewed, found.cap, *found.declined, *found.accepted, *(p.id for p in found.p1)]
     texts += [p.summary for p in found.p1] + [d.id for d in found.delivery]
+    texts += [text for c in found.changed for text in (c.id, c.title, c.reason, c.state)]
     flags = [found.capped, *(p.proposed for p in found.p1), *(p.settled for p in found.p1)]
     flags += [d.proposed for d in found.delivery]
     return all(isinstance(t, str) for t in texts) and all(isinstance(f, bool) for f in flags)
+
+
+# An accepted P1 writes no decision, so the rounds are read; one the newest round still raises is not made yet.
+def changes(records: list[Record], prefix: str) -> tuple[Change, ...]:
+    rounds, answers, taken = rounds_of(records, prefix), decided(records), accepted(records)
+    raised = {f["id"] for f in rounds[-1].data["findings"]} if rounds else set()
+    left = waived(records, prefix) | {id for id, r in decisions(records).items() if r.data.get("left_unfixed")}
+    found = []
+    for id, item in _heads(records, {f["id"]: f for r in rounds for f in r.data["findings"]}).items():
+        said = item.get("settle") or {}
+        answer = ACCEPT if id in taken else answers.get(id, said.get("answer", ACCEPT))
+        if answer != ACCEPT or not (item.get("changes_delivery") or said.get("product_choice")):
+            continue
+        state = MADE if id not in raised else LEFT if id in left else OWED
+        found.append(Change(id, said.get("title") or item["summary"], said.get("reason") or delivery_line(item), state))
+    return tuple(found)
 
 
 def outcome(project: str, records: list[Record]) -> Outcome:
@@ -188,6 +220,7 @@ def outcome(project: str, records: list[Record]) -> Outcome:
         str(answers[-1].data.get("answer", "")) if answers else "",
         tuple(sorted(declined(records) & ids)),
         tuple(sorted(accepted(records) & ids)),
+        changes(records, prefix),
     )
 
 
@@ -227,6 +260,12 @@ def _delivery_gap(item: Delivery, ref: str) -> Gap:
     return Gap(id, hand, person)
 
 
+def _owed_gap(item: Change) -> Gap:
+    said = f"the accepted change {item.id}, {item.title}, is not made yet"
+    do = "change the Contract or a story for it, then run a feature round"
+    return Gap(item.id, f"{said}; {do}", f"{said}; it waits for the captain")
+
+
 def outcome_gaps(found: Outcome, at: str, ref: str) -> list[Gap]:
     if not found.reviewed:
         return [both("feature-review", NOT_RUN)]
@@ -235,4 +274,6 @@ def outcome_gaps(found: Outcome, at: str, ref: str) -> list[Gap]:
         return [Gap("feature-review", f"{text}; run a feature round", f"{text}; a feature review is due")]
     held = {item.id for item in found.p1}
     p1 = [_p1_gap(found, item, ref) for item in found.p1]
-    return p1 + [_delivery_gap(item, ref) for item in found.delivery if item.id not in held]
+    delivery = [_delivery_gap(item, ref) for item in found.delivery if item.id not in held]
+    held |= {item.id for item in found.delivery}
+    return p1 + delivery + [_owed_gap(item) for item in found.changed if item.state == OWED and item.id not in held]
