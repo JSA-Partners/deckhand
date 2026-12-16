@@ -28,7 +28,7 @@ class Seen:
     changed: list[str]
 
 
-# Only an answered dialog proves the person read the reminder it came with.
+# Only a recorded answer proves the person read the reminder; a Later or a Back leaves it unread.
 def note(pending: Pending) -> None:
     if not pending.head:
         return

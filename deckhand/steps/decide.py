@@ -283,11 +283,11 @@ class Decide(StoryStep):
         notes: list[str] = []
         made = partial(effects.made, store, pending, team_key(parsed), by, self._now(), notes)
         recorded = decisions.decide(store, pending, state, by, name, made=made)
-        seen.note(pending)
         for note in notes:
             print(f"note: {note}")
         timing.record(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))
         if recorded:
+            seen.note(pending)
             decisions.pending_path(nonce, state).unlink(missing_ok=True)
             if pending.kind == features.APPROVAL:
                 with LocalState(default_path()) as rows:

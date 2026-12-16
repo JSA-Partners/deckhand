@@ -2030,7 +2030,7 @@ def test_a_new_head_shows_only_what_changed_once_the_person_answered_the_reminde
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
     store, shell = reviewing(tmp_path, repo, state, capsys, [])
-    in_tuicr(store, shell, repo, state, capsys, "Later")
+    in_tuicr(store, shell, repo, state, capsys, "Done")
     again = asked(store, shell, repo, capsys, "tuicr")["chat"]
     assert again[1] == seen.SAME and reminder.FULL.format(key="ACME-1") in again
     chat = looked_again(store, shell, tmp_path, repo, capsys)
@@ -2048,6 +2048,15 @@ def test_a_reminder_nobody_answered_is_shown_in_full_again(
     store, shell = reviewing(tmp_path, repo, state, capsys, [])
     asked(store, shell, repo, capsys, "tuicr")
     assert any(line.startswith("What it does") for line in looked_again(store, shell, tmp_path, repo, capsys))
+
+
+def test_a_reminder_put_off_with_later_is_shown_in_full_again(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    first = asked(store, shell, repo, capsys, "tuicr")["chat"]
+    in_tuicr(store, shell, repo, state, capsys, "Later")
+    assert asked(store, shell, repo, capsys, "tuicr")["chat"] == first
 
 
 def test_a_not_ready_answer_never_counts_as_a_look_at_the_story(
@@ -2083,6 +2092,8 @@ def test_an_answer_since_the_last_look_counts_as_a_change_even_at_the_same_head(
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
     assert chat[1:3] == ["Changed since you last looked, at c2:", answered]
     in_tuicr(store, shell, repo, state, capsys, "Later")
+    assert asked(store, shell, repo, capsys, "tuicr")["chat"] == chat
+    in_tuicr(store, shell, repo, state, capsys, "Done")
     chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
     assert chat[1] == seen.SAME and answered not in chat
 
