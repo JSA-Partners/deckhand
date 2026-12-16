@@ -37,6 +37,7 @@ from deckhand import (
     terminal,
     timebox,
     timing,
+    versions,
     wakes,
     watch,
     wording,
@@ -49,7 +50,7 @@ from deckhand.records import Record, iso
 from deckhand.ref import Ref
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps import signoff as signing
-from deckhand.steps.build import Located, StoryStep
+from deckhand.steps.build import Located, StoryStep, branch_of
 from deckhand.steps.captain import say_again
 from deckhand.store import Store, shared
 from deckhand.store.local import default_path
@@ -230,6 +231,20 @@ class Decide(StoryStep):
         except (git.GitError, ValueError):
             raise Refusal(f"the tuicr comments on {pending.key} cannot be read; answer again once tuicr runs") from None
 
+    # A comment added while the dialog was open is read before any write, so no head is signed over it.
+    def _all_read(self, store: Store, pending: decisions.Pending, state: Path) -> None:
+        if decisions.check(pending, state).answer != signoff.SIGN:
+            return
+        story = store.issue(pending.stories[0])
+        sid, key, records = story["id"], story["identifier"], store.records(story["id"])
+        built, branch = versions.held(records, signoff.TUICR, sid), branch_of(records, story)
+        if branch is None or built is None or not built.data.get("sha"):
+            return
+        path = git.worktree_path(self._clone(story["labels"]), branch)
+        if path.is_dir() and talk.unread(path, built.data, records, sid, key, self._runner):
+            why = f"tuicr holds comments on {key} the hand does not have yet"
+            raise Refusal(f"{why}, so nothing is signed; next: decide context tuicr {key}")
+
     # A second signer may work from another clone, so a story it cannot locate only loses its link.
     def _second(self, ref: str, team: str) -> Located | None:
         try:
@@ -260,6 +275,8 @@ class Decide(StoryStep):
         store = self._store_for_run()
         by, name = self._viewer()
         change = self._change(store, pending, state, by, team_key(parsed)) if pending.kind == signoff.IN_TUICR else ()
+        if pending.kind == signoff.KIND:
+            self._all_read(store, pending, state)
         notes: list[str] = []
         made = partial(effects.made, store, pending, team_key(parsed), by, self._now(), notes)
         recorded = decisions.decide(store, pending, state, by, name, made=made)

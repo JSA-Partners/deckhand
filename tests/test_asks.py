@@ -184,11 +184,21 @@ def test_proposed_is_the_newest_open_proposal_for_a_finding():
 def test_wakes_due_lists_every_decision_oldest_first_and_wake_due_is_the_newest():
     start = stamped("hand-start", "2026-11-19T10:00:00.000Z", "agent:hand")
     first = stamped("sign-off", "2026-11-19T10:10:00.000Z", "person:s1", "s1")
-    second = stamped("sign-off", "2026-11-19T10:20:00.000Z", "person:s1", "s1")
+    second = stamped("second-sign-off", "2026-11-19T10:20:00.000Z", "person:s1", "s1")
     assert asks.wakes_due([start, second, first], "s1") == [first, second]
     assert asks.wake_due([start, first, second], "s1") == second
     woke = stamped("wake", "2026-11-19T10:30:00.000Z", "agent:captain")
     assert asks.wakes_due([start, first, second, woke], "s1") == []
+
+
+def test_a_not_yet_the_person_decided_over_never_wakes_a_hand():
+    start = stamped("hand-start", "2026-11-19T10:00:00.000Z", "agent:hand")
+    asked = stamped("sign-off", "2026-11-19T10:10:00.000Z", "person:s1", "s1")
+    asked = replace(asked, data={"answer": "Not yet", "note": "Why?"})
+    signed = replace(stamped("sign-off", "2026-11-19T10:20:00.000Z", "person:s1", "s1"), data={"answer": "Sign off"})
+    merge = stamped("merge", "2026-11-19T10:30:00.000Z", "agent:merge", "s1")
+    assert asks.wakes_due([start, asked, signed], "s1") == [signed]
+    assert asks.wakes_due([start, asked, signed, merge], "s1") == []
 
 
 @pytest.mark.parametrize("kind", ["sign-off", "second-sign-off"])

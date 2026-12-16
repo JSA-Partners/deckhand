@@ -20,7 +20,7 @@ what it prints.
 
 When the context shows the hand's answers, or that it has not answered yet, first say all those
 lines in full, code included, then ask in chat, never in a dialog, what more they have to say. When
-they reply, run `deckhand signoff apply REF reply`, which sends what they typed since the answer.
+they reply, run `deckhand signoff apply REF reply`, which sends what they typed since.
 Say every line it prints, check the last `You:` is what they meant, and stop: the next answer comes
 back here. Go on only once every comment is answered and they are done.
 
@@ -40,5 +40,4 @@ Last, decide `deckhand decide context sign-off REF`. While anything is missing i
 and "Back"; "Back" records nothing. "Not yet" reaches the hand only as the person's own words. A
 bare "Not yet" holds the story without them: say so and stop, and decide again only once they write.
 Otherwise the answer is final: never ask again. On "Sign off", tell the person the hand merges it
-next, pinned to this head. Any new commit needs review and sign-off again. When deckhand refuses,
-say why and stop.
+next, pinned to this head. Any new commit needs review and sign-off again. When deckhand refuses, say why, then follow its `next:` or stop.

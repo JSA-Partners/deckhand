@@ -229,7 +229,7 @@ class Signoff(StoryStep):
             raise Refusal(f"a hand answers with ask apply {at.story['identifier']} --reply")
         self.owned(at)
         sid, key = at.story["id"], at.story["identifier"]
-        words, session = chats.typed_since(talk.answered_at(at.records, sid))
+        words, session = chats.typed_since(key)
         record = talk.follow_up(at.records, at.story, at.head, words, session, self.viewer())
         ops.ensure_record(self._store_for_run(), sid, record)
         print(*talk.unshown(at.records, sid, key, at.head), *talk.heard(record, key), sep="\n")

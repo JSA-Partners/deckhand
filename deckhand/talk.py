@@ -57,7 +57,9 @@ def typed(comments: list[dict], words: str = "") -> list[dict]:
     for comment in comments:
         place, said = str(comment.get("location") or ""), str(comment.get("content", ""))
         code = {"code": comment["code"]} if comment.get("code") else {}
-        found.append({"id": comment_key(comment), "location": place, "content": said} | code)
+        found.append(
+            {"id": comment_key(comment), "comment": comment.get("id"), "location": place, "content": said} | code
+        )
     return found
 
 
@@ -138,7 +140,16 @@ def _nonce(record: Record) -> str:
     return str(record.data.get("nonce") or record.version)
 
 
-# A reply keeps what the hand has not answered, even once it stopped, so no earlier comment is lost.
+# Every new request keeps what the hand has not answered, even once it stopped; an edited comment takes its old place.
+def carrying(request: Record, records: Sequence[Record], new: list[dict]) -> Record:
+    open = asked(records, request.subject)
+    owed = items(open) if open is not None and answer_of(records, request.subject, open) is None else []
+    edited = {item["comment"] for item in new if item.get("comment")}
+    left = {item["id"]: item for item in [*(i for i in owed if i.get("comment") not in edited), *new]}
+    data = {"note": "\n".join(map(item_line, left.values())), "comments": list(left.values())}
+    return replace(request, data=request.data | data)
+
+
 def follow_up(records: list[Record], story: dict, head: str, words: str, session: str, by: str) -> Record:
     key, id = story["identifier"], story["id"]
     held = signoff.signed(records, id)
@@ -149,12 +160,9 @@ def follow_up(records: list[Record], story: dict, head: str, words: str, session
     version = signoff.version_at(records, id, head)
     if version is None:
         raise Refusal(f"{key} has no change summary at {head} yet; its hand is still at work")
-    open = asked(records, id)
-    open = open if open is not None and answer_of(records, id, open) is None else None
-    left = [*(items(open) if open is not None else []), *typed([], words)]
-    data = {"answer": signoff.NOT_YET, "note": "\n".join(map(item_line, left)), "comments": left}
-    data |= {"nonce": secrets.token_hex(4), "by": by, "via": answers.role()} | claims.stamp(records)
-    return Record(signoff.KIND, id, version, f"person:{session}", data)
+    data = {"answer": signoff.NOT_YET, "nonce": secrets.token_hex(4), "by": by, "via": answers.role()}
+    request = Record(signoff.KIND, id, version, f"person:{session}", data | claims.stamp(records))
+    return carrying(request, records, typed([], words))
 
 
 def parse_reply(text: str, record: Record) -> dict[str, str]:
@@ -203,12 +211,6 @@ def replied(records: Sequence[Record], story: str, key: str, head: str) -> list[
     return lines
 
 
-def answered_at(records: Sequence[Record], story: str) -> str:
-    held = asked(records, story)
-    reply = answer_of(records, story, held) if held is not None else None
-    return reply.at if reply is not None else ""
-
-
 # Answers the captain may not have shown yet, since the hand has not stopped; a new request replaces them.
 def unshown(records: Sequence[Record], story: str, key: str, head: str) -> list[str]:
     return replied(records, story, key, head) if waiting(records, story) is not None else []
@@ -245,5 +247,5 @@ def change(
         return ()
     asked = decisions.change_request(store, pending, by, found.session_id, note)
     coded = [comment | {"code": _code(worktree, built, comment, runner)} for comment in said]
-    asked = replace(asked, data=asked.data | {"comments": typed(coded, typed_words)})
+    asked = carrying(asked, records, typed(coded, typed_words))
     return (asked, *([sent_record(records, story, pending.version, said, asked.author)] if said else []))

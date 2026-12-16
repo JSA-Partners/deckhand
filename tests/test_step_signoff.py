@@ -1424,7 +1424,7 @@ def test_a_second_done_never_sends_comments_the_hand_already_has(
     assert signoff.lifted(store.records("s1"), held_for_hand(store))
 
 
-def test_a_second_done_sends_only_the_comments_added_since(
+def test_a_second_done_sends_the_new_comments_with_those_still_unanswered(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
     store, shell = reviewing(tmp_path, repo, state, capsys)
@@ -1432,7 +1432,35 @@ def test_a_second_done_sends_only_the_comments_added_since(
     handed_back(store)
     shell.comments = [said("p1", "Rename this."), said("p2", "Thanks, keep it.")]
     assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines().count(HELD) == 1
-    assert held_for_hand(store).data["note"] == "src/a.py:1: Thanks, keep it."
+    assert held_for_hand(store).data["note"] == "src/a.py:1: Rename this.\nsrc/a.py:1: Thanks, keep it."
+
+
+def test_a_not_yet_with_words_keeps_the_comments_still_unanswered(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    handed_back(store)
+    answer(state, Decide(store, runner=shell, repo=repo), capsys, ["sign-off", "ACME-1"], "Add a test.")
+    assert contents(store) == ["Why this name?", "Rename it.", "Add a test."]
+
+
+def test_a_comment_added_while_the_sign_off_is_open_stops_it_before_any_write(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    shell.comments = [said("p9", "This leaks the token.")]
+    before, decide = list(store.writes), Decide(store, runner=shell, repo=repo)
+    with pytest.raises(Refusal, match="nothing is signed; next: decide context tuicr ACME-1$"):
+        answer(state, decide, capsys, ["sign-off", "ACME-1"], "Sign off")
+    assert store.writes == before
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert contents(store) == ["This leaks the token."]
+    replied(tmp_path, store, repo, ["It no longer does."])
+    handed_back(store)
+    answer(state, decide, capsys, ["sign-off", "ACME-1"], "Sign off")
+    assert signoff.current(store.records("s1"), "s1", "c2")
 
 
 def test_an_edited_comment_is_sent_again(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
@@ -1463,7 +1491,7 @@ def conversation(store: FakeStore, repo: Path, capsys: pytest.CaptureFixture[str
 
 
 def follows_up(monkeypatch: pytest.MonkeyPatch, store: FakeStore, repo: Path, words: str) -> None:
-    monkeypatch.setattr(chats, "typed_since", lambda at: (words, "sess"))
+    monkeypatch.setattr(chats, "typed_since", lambda ref: (words, "sess"))
     Signoff(store, Shell(), repo).apply(["s1", "reply", *TEAM])
 
 

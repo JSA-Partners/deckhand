@@ -371,6 +371,10 @@ def decide(
         | kept,
     )
     if pending.kind == signoff.KIND:
+        if note is not None:
+            from deckhand import talk
+
+            record = talk.carrying(record, store.records(pending.stories[0]), talk.typed([], note))
         _void_replaced(store, pending.stories[0], record)
     homes = pending.stories[:1] if pending.kind in shared.FEATURE_KINDS else pending.stories
     group = [pending.subject]

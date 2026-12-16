@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -133,17 +134,51 @@ def relay(tool_use_id: str, uuid: str) -> dict:
     return {"type": "assistant", "uuid": uuid, "message": {"role": "assistant", "content": [tool_use]}}
 
 
-def at(row: dict, second: int) -> dict:
-    return row | {"timestamp": f"2026-12-16T10:00:{second:02}.000Z"}
+def skill(ref: str, uuid: str) -> dict:
+    content = [{"type": "text", "text": f"# Sign-off {ref}\n\nAbove: where the sign-off stands."}]
+    return {"type": "user", "uuid": uuid, "isMeta": True, "message": {"role": "user", "content": content}}
 
 
-def test_a_reply_is_every_message_typed_since_the_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def shown(ref: str, uuid: str) -> dict:
+    tool_use = {"type": "tool_use", "id": uuid, "name": "Bash", "input": {"command": f"deckhand signoff context {ref}"}}
+    return {"type": "assistant", "uuid": uuid, "message": {"role": "assistant", "content": [tool_use]}}
+
+
+@pytest.fixture
+def captain_chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., str]:
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("DECKHAND_ROLE", "captain")
-    said = [("What is next?", 1), ("Why this name?", 5), ("And a test.", 6)]
-    rows = [at(typed(text, f"u{second}"), second) for text, second in said]
-    chat.keep("sess", str(write(tmp_path, rows)))
-    assert chat.typed_since("2026-12-16T10:00:03.000Z") == ("Why this name?\nAnd a test.", "sess")
+
+    def sent(ref: str, *rows: dict) -> str:
+        chat.keep("sess", str(write(tmp_path, list(rows))))
+        words, session = chat.typed_since(ref)
+        assert session == "sess"
+        return words
+
+    return sent
+
+
+@pytest.mark.parametrize("show", [skill, shown])
+def test_a_reply_is_every_message_typed_since_the_story_was_shown(captain_chat, show):
+    before, after = typed("What is next?", "u1"), [typed("Why this name?", "u2"), typed("Add a test.", "u3")]
+    assert captain_chat("ACME-1", before, show("ACME-1", "a1"), *after) == "Why this name?\nAdd a test."
+
+
+def test_a_reply_never_carries_what_was_said_about_another_story(captain_chat):
+    first = [skill("ACME-1", "a1"), typed("Let me think.", "u1")]
+    other = [skill("ACME-9", "a2"), typed("On ACME-9, drop the cache.", "u2"), typed("And its tests.", "u3")]
+    assert captain_chat("ACME-9", *first, *other) == "On ACME-9, drop the cache.\nAnd its tests."
+    back = [*first, *other, typed("Back to ACME-1: why this name?", "u4")]
+    assert captain_chat("ACME-1", *back) == "Back to ACME-1: why this name?"
+    again = [*back, shown("ACME-1", "a3"), typed("Then why not subtotal?", "u5"), typed("Or sum.", "u6")]
+    assert captain_chat("ACME-1", *again) == "Then why not subtotal?\nOr sum."
+
+
+def test_a_second_reply_before_the_next_answer_is_the_newest_message_alone(captain_chat):
+    rows = [skill("ACME-1", "a1"), typed("Why?", "u1"), relay("toolu_1", "a2"), answer("toolu_1", "u2")]
+    assert captain_chat("ACME-1", *rows) == ""
+    rows += [typed("How is the epic going?", "u3"), typed("Also bump the version.", "u4")]
+    assert captain_chat("ACME-1", *rows) == "Also bump the version."
 
 
 def test_a_reply_is_the_last_message_alone_and_is_never_sent_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -151,12 +186,12 @@ def test_a_reply_is_the_last_message_alone_and_is_never_sent_twice(tmp_path: Pat
     monkeypatch.setenv("DECKHAND_ROLE", "captain")
     rows = [typed("What is next?", "u1"), typed("Why this name?", "u2")]
     chat.keep("sess", str(write(tmp_path, rows)))
-    assert chat.typed_since("") == ("Why this name?", "sess")
+    assert chat.typed_since("ACME-1") == ("Why this name?", "sess")
     rows += [relay("toolu_1", "a1"), answer("toolu_1", "u3")]
     write(tmp_path, rows)
-    assert chat.typed_since("") == ("", "sess")
+    assert chat.typed_since("ACME-1") == ("", "sess")
     write(tmp_path, [*rows, typed("And why not subtotal?", "u4")])
-    assert chat.typed_since("") == ("And why not subtotal?", "sess")
+    assert chat.typed_since("ACME-1") == ("And why not subtotal?", "sess")
 
 
 def test_a_refused_reply_keeps_the_words(tmp_path: Path):

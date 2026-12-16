@@ -235,7 +235,9 @@ def wakes_due(records: list[Record], story: str, merged_at: str = "") -> list[Re
         return []
     floor = max([merged_at, *(r.at for r in records if not _person(r))])
     woken = max([merged_at, *(r.at for r in records if r.kind in (WAKE, HAND_START))])
+    newest = {r.kind: r.at for r in sorted(records, key=lambda r: r.at) if r.kind in (signoff.KIND, signoff.SECOND)}
     due = [r for r in records if _person(r) and r.kind in WAITING and _waited(records, r, story)]
+    due = [r for r in due if r.at == newest.get(r.kind, r.at)]
     due = [r for r in due if r.at > (woken if _not_yet(r) else floor)]
     due = [r for r in due if not signoff.wants_words(r)]
     return sorted(due, key=lambda r: r.at)

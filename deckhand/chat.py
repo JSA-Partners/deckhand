@@ -5,13 +5,14 @@ import os
 import re
 
 from deckhand import dialogs
-from deckhand.records import epoch
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 
 TRANSCRIPT = "captain-transcript"
 TYPED = (None, "typed")
 RELAY = re.compile(r"\bdeckhand signoff apply \S+ reply\b")
+CONTEXT = re.compile(r"\bdeckhand signoff context (\S+)(?!.*--screen)")
+LOADED = re.compile(r"^# Sign-off (\S+)$", re.MULTILINE)
 
 
 def _rows(path: str) -> list[dict]:
@@ -44,9 +45,9 @@ def _blocks(row: dict) -> list[dict]:
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
 
 
-def _relays(block: dict) -> bool:
-    command = block["input"].get("command") if isinstance(block.get("input"), dict) else None
-    return block.get("name") == "Bash" and isinstance(command, str) and bool(RELAY.search(command))
+def _command(block: dict) -> str:
+    held = block.get("input")
+    return str(held.get("command") or "") if block.get("name") == "Bash" and isinstance(held, dict) else ""
 
 
 # A reply passed to a hand ends the words like an answered dialog, so it is never sent twice.
@@ -57,7 +58,7 @@ def _asks(rows: list[dict]) -> set[str]:
         if row.get("type") == "assistant"
         for b in _blocks(row)
         if b.get("type") == "tool_use" and isinstance(b.get("id"), str)
-        if b.get("name") == "AskUserQuestion" or _relays(b)
+        if b.get("name") == "AskUserQuestion" or RELAY.search(_command(b))
     }
 
 
@@ -82,25 +83,41 @@ def _typed(row: dict) -> str | None:
     return content.strip()
 
 
-def _words(path: str) -> list[tuple[str, str]]:
+# A sign-off is shown by its loaded skill, a meta row, or by its context run in Bash.
+def _shown(row: dict) -> str:
+    if row.get("isSidechain"):
+        return ""
+    for block in _blocks(row):
+        if row.get("isMeta") and (found := LOADED.search(str(block.get("text") or ""))):
+            return found.group(1)
+        if row.get("type") == "assistant" and (found := CONTEXT.search(_command(block))):
+            return found.group(1)
+    return ""
+
+
+# Every typed message since the last answer, then the story shown last and those typed since it was shown.
+def _words(path: str) -> tuple[list[str], str, list[str]]:
+    words: list[str] = []
+    story, since = "", []
     try:
         rows = _rows(path)
         asks = _asks(rows)
-        words: list[tuple[str, str]] = []
         for row in rows:
-            if row.get("type") != "user":
+            if ref := _shown(row):
+                story, since = ref, []
+            elif row.get("type") != "user":
                 continue
-            if _answered(row, asks):
-                words = []
+            elif _answered(row, asks):
+                words, story, since = [], "", []
             elif (text := _typed(row)) is not None:
-                words.append((str(row.get("timestamp") or ""), text))
-        return words
+                words, since = [*words, text], [*since, text]
+        return words, story, since
     except (OSError, ValueError, RecursionError):
-        return []
+        return [], "", []
 
 
 def said(path: str) -> str:
-    return "\n".join(text for _, text in _words(path))
+    return "\n".join(_words(path)[0])
 
 
 def keep(session_id: object, path: object) -> None:
@@ -113,16 +130,16 @@ def captain() -> bool:
     return os.environ.get("DECKHAND_ROLE") == "captain"
 
 
-# Every message typed since the hand answered, with its session; before any answer, only the newest one.
-def typed_since(answered: str) -> tuple[str, str]:
+# With another story shown since, only the newest message is surely about this one.
+def typed_since(ref: str) -> tuple[str, str]:
     if not captain():
         return "", ""
     with LocalState(default_path()) as rows:
         row = rows.get(TRANSCRIPT) or {}
     path = row.get("path")
-    words = _words(path) if isinstance(path, str) else []
-    new = [text for at, text in words if at and epoch(at) > epoch(answered)] if answered else [t for _, t in words[-1:]]
-    return "\n".join(new), str(row.get("session_id") or "")
+    words, story, since = _words(path) if isinstance(path, str) else ([], "", [])
+    sent = since if story == ref and since else words[-1:]
+    return "\n".join(sent), str(row.get("session_id") or "")
 
 
 # Only the captain's own messages are offered, and only on a dialog whose option carries them.
