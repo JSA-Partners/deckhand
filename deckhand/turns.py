@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from deckhand import (
     asks,
+    behind,
     chores,
     claims,
     features,
@@ -196,7 +197,10 @@ def sync(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
                 continue
             body = wakes.unblocked_body(done) if waited else wakes.sync_body(done)
             record = Record(asks.UNBLOCKED, f"{other['id']}:{done['id']}", "1", HAND, {}) if waited else None
-            found.append(Post(name, key, wakes.SYNC, body, other["id"], record))
+            cwd, records, approved = Path(row.cwd), records_of(feature, other), queue.approved_of(store, feature, other)
+            # A story that waited for this merge needs it to build, so only a plain sibling's is held.
+            held = not waited and behind.with_person(records, other["id"], tick.facts.heads(cwd), approved)
+            found.append(Post(name, key, wakes.SYNC, body, other["id"], record, clash=cwd if held else None))
     return found
 
 

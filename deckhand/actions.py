@@ -40,6 +40,8 @@ class Post:
     issue: str
     record: Record | None
     restart: bool = False
+    # The worktree whose conflict with main sends a message held for the person's review.
+    clash: Path | None = None
 
 
 @dataclass(frozen=True)

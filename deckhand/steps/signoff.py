@@ -112,7 +112,7 @@ class Signoff(StoryStep):
         missing = [gap.hand if hand_role() else gap.person for gap in found_gaps]
         standing = signoff.standing(at.records, sid, head, at.policy.second_signoff, approved)
         missing += [standing] if standing and standing not in missing else []
-        lines = [] if hand_role() else talk.replied(at.records, sid, at.story["identifier"], head)
+        lines = [] if hand_role() else talk.show(self._store_for_run(), at.records, sid, at.story["identifier"], head)
         lines += ["missing:", *(f"- {m}" for m in missing)] if missing else []
         lines += [f"sign-off for {at.story['identifier']} at {head}"]
         lines += [f"{n} {name}: {status[name]}" for n, name in enumerate(SCREENS, start=1)]
@@ -233,7 +233,7 @@ class Signoff(StoryStep):
         words, session = chats.typed_since(key)
         record = talk.follow_up(at.records, at.story, at.head, words, session, self.viewer())
         ops.ensure_record(self._store_for_run(), sid, record)
-        print(*talk.unshown(at.records, sid, key, at.head), *talk.heard(record, key), sep="\n")
+        print(*talk.unshown(at.records, sid, key), *talk.heard(record, key), sep="\n")
 
     def _review(self, at: Located) -> None:
         sid, head = at.story["id"], at.head

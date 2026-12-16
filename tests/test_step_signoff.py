@@ -1619,11 +1619,12 @@ def test_a_reply_before_the_hand_stopped_first_shows_the_answers_it_replaces(
 def test_a_reply_after_the_hand_stopped_does_not_repeat_the_answers_already_shown(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
     store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
     in_tuicr(store, shell, repo, state, capsys, "Done")
     replied(tmp_path, store, repo, ["The running total.", "Renamed."])
     handed_back(store)
-    capsys.readouterr()
+    assert conversation(store, repo, capsys)[0] == "ACME-1's hand answered you:"
     follows_up(monkeypatch, store, repo, "Also a test.")
     assert capsys.readouterr().out.splitlines() == [HELD, "You: Also a test."]
 
@@ -1879,6 +1880,11 @@ def test_sign_off_is_refused_on_a_head_older_than_an_open_change_request(
     with pytest.raises(
         Refusal, match="^ACME-1 waits on its hand, which has your words; sign-off is asked again when it stops$"
     ):
+        asked(store, shell, repo, capsys, "sign-off")
+    held = talk.asked(store.records("s1"), "s1")
+    assert held is not None
+    store.put_record("s1", talk.reply_record("s1", held, {i["id"]: "Renamed." for i in talk.items(held)}))
+    with pytest.raises(Refusal, match="^ACME-1's hand answered you and is still at work; sign-off is asked again"):
         asked(store, shell, repo, capsys, "sign-off")
 
 

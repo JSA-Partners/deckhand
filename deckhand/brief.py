@@ -22,6 +22,7 @@ PAINT = {"needs": RED, "working": GREEN, "stale": DIM}
 MARKERS = "*-+"
 ACTIONS = {
     "sign-off": "needs your sign-off",
+    "hand-reply": "has an answer for you",
     "second-sign-off": "needs a second sign-off",
     "finding": "needs your decision",
     "question": "has a question for you",

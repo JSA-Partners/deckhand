@@ -42,7 +42,7 @@ def stalled(
 
 def _new_since_start(records: list[Record], launch: str) -> bool:
     start = queue.last_start(records, launch)
-    quiet = (asks.HAND_START, STALLED, "queue-time")
+    quiet = (asks.HAND_START, *asks.QUIET)
     return start is not None and any(r.at > start.at and r.kind not in quiet for r in records)
 
 

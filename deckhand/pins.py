@@ -137,7 +137,10 @@ def _reminded(
 
 def _held_for_change(held: Record | None, head: str, key: str, records: list[Record]) -> None:
     if signoff.held_for_change(held, head, records):
-        raise Refusal(f"{key} waits on its hand, which has your words; sign-off is asked again when it stops")
+        waits = f"{key} waits on its hand, which has your words"
+        if held is not None and signoff.answered(records, held):
+            waits = f"{key}'s hand answered you and is still at work"
+        raise Refusal(f"{waits}; sign-off is asked again when it stops")
 
 
 def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str, looked: Seen | None) -> Pin:

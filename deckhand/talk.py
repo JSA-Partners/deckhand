@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import secrets
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from deckhand import answers, claims, decisions, git, screens, signoff, tuicr, versions
+from deckhand import answers, asks, claims, decisions, git, ops, queue, screens, signoff, tuicr, versions
 from deckhand.answers import Answer
 from deckhand.git import Runner
 from deckhand.records import HAND, Record, content_hash, epoch
@@ -15,7 +16,9 @@ from deckhand.store import Store
 from deckhand.summary import around
 
 SENT = "tuicr-sent"
-REPLY = "hand-reply"
+REPLY = signoff.REPLY
+READ = asks.READ
+NEWS = "its hand answered you"
 REPLY_SHAPE = {"ID": "ANSWER"}
 ANSWER_LIMIT = 2000
 CODE_LINES = 6
@@ -157,7 +160,9 @@ def follow_up(records: list[Record], story: dict, head: str, words: str, session
         raise Refusal(f"{key} is signed off; a change to it is a Not yet on its sign-off question")
     if not words:
         raise Refusal("the person has typed nothing new in the captain's chat to send")
-    version = signoff.version_at(records, id, head)
+    open = asked(records, id)
+    # A hand at work may have moved the head past its last summary, so the words go to the request already open.
+    version = signoff.version_at(records, id, head) or (open.version if open is not None else None)
     if version is None:
         raise Refusal(f"{key} has no change summary at {head} yet; its hand is still at work")
     data = {"answer": signoff.NOT_YET, "nonce": secrets.token_hex(4), "by": by, "via": answers.role()}
@@ -209,6 +214,10 @@ def replied(records: Sequence[Record], story: str, key: str, head: str) -> list[
     since = reply if reply is not None else held
     if done is not None and epoch(done.at) >= epoch(since.at):
         return []
+    return _told(held, reply, key)
+
+
+def _told(held: Record, reply: Record | None, key: str) -> list[str]:
     said = reply.data.get("answers") or {} if reply is not None else {}
     lines = [(ANSWERED if reply is not None else UNANSWERED).format(key=key)]
     for item in items(held):
@@ -216,9 +225,46 @@ def replied(records: Sequence[Record], story: str, key: str, head: str) -> list[
     return lines
 
 
-# Answers the captain may not have shown yet, since the hand has not stopped; a new request replaces them.
-def unshown(records: Sequence[Record], story: str, key: str, head: str) -> list[str]:
-    return replied(records, story, key, head) if waiting(records, story) is not None else []
+# The mark names the words shown, so it holds through any head or turn and an answer saved anew is shown again.
+def read_record(story: str, reply: Record) -> Record:
+    said = content_hash(json.dumps(reply.data, sort_keys=True))[:12]
+    return Record(READ, story, f"{reply.version}:{said}", "agent:captain", {})
+
+
+def _unread(records: Sequence[Record], story: str) -> tuple[Record, Record] | None:
+    held = asked(records, story)
+    reply = answer_of(records, story, held) if held is not None else None
+    if held is None or reply is None:
+        return None
+    mark, seen = read_record(story, reply), versions.held(list(records), READ, story)
+    return None if seen is not None and seen.version == mark.version else (held, reply)
+
+
+# Answers the captain has not shown yet; a new request replaces them.
+def unshown(records: Sequence[Record], story: str, key: str) -> list[str]:
+    found = _unread(records, story)
+    return _told(*found, key) if found is not None else []
+
+
+# Only the captain's read counts as shown, so an answer read by a person or an agent elsewhere is never lost.
+def show(store: Store, records: Sequence[Record], story: str, key: str, head: str) -> list[str]:
+    held = asked(records, story)
+    reply = answer_of(records, story, held) if held is not None else None
+    if reply is None:
+        return replied(records, story, key, head)
+    lines = unshown(records, story, key)
+    if lines and answers.role() == asks.CAPTAIN:
+        # A mark that cannot be written shows the answer again rather than hiding it now.
+        with contextlib.suppress(Refusal):
+            ops.ensure_record(store, story, read_record(story, reply))
+    return lines
+
+
+# An answer reaches the person whatever its hand does next, so no head, gap or finding holds it back.
+def news(story: dict, records: list[Record]) -> list[queue.Item]:
+    found = _unread(records, story["id"])
+    next = [f"{queue.SIGNOFF_SKILL} {story['identifier']}"]
+    return [queue.story_item(REPLY, 0, story, found[1].at, [NEWS], next)] if found is not None else []
 
 
 def unread(worktree: Path, built: dict, records: Sequence[Record], story: str, key: str, runner: Runner) -> bool:

@@ -26,13 +26,17 @@ class RuleBlocked(GhError):
     pass
 
 
+class Behind(RuleBlocked):
+    pass
+
+
 class Malformed(GhError):
     pass
 
 
+BEHIND = "not up to date with the base branch"
 RULE_BLOCKS = (
     "base branch policy prohibits",
-    "not up to date with the base branch",
     "rule violations found",
     "approving review",
     "required status check",
@@ -220,6 +224,8 @@ def merge_pinned(number: int, repo: str, head: str, runner: Runner = run, *, adm
         said = error.stderr_tail.lower()
         if "head branch was modified" in said:
             raise HeadMoved(error.command, error.code, error.stderr_tail) from None
+        if BEHIND in said:
+            raise Behind(error.command, error.code, error.stderr_tail) from None
         if any(words in said for words in RULE_BLOCKS):
             raise RuleBlocked(error.command, error.code, error.stderr_tail) from None
         if "not mergeable" in said:

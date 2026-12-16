@@ -18,6 +18,8 @@ INTERVAL = 15
 STILL_READY = "; the pull request may still be ready, run merge apply again to return it to draft"
 CONFLICTING, UNKNOWN = "CONFLICTING", "UNKNOWN"
 CONFLICT = "merge conflict with the default branch"
+NEEDS_MAIN = "GitHub merges only a branch that has main in it"
+TAKE_MAIN = ": run build apply {} sync, then review the branch and save a new change summary"
 TAKE_MOVED = (
     ": run build apply {} sync to bring the moved branch in, then review the branch and save a new change summary"
 )
@@ -162,7 +164,10 @@ class Merge(StoryStep):
         except gh.HeadMoved:
             refused = "head moved: GitHub refused the merge pinned to the signed head"
             self._void(at.story, held, refused, signoff.HEAD_MOVED, pr, repo, TAKE_MOVED.format(ref))
-        except gh.RuleBlocked:
+        except gh.RuleBlocked as error:
+            # The bypass skips the up-to-date rule, so only a plain merge needs main brought in.
+            if isinstance(error, gh.Behind) and not admin:
+                self._void(at.story, held, NEEDS_MAIN, signoff.CONFLICT, pr, repo, TAKE_MAIN.format(ref))
             print(BLOCKED.format(ref, pr["url"], head))
             return
         except gh.Conflict:

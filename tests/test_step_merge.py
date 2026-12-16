@@ -984,3 +984,29 @@ def test_a_merge_githubs_rules_block_is_one_plain_sentence(
         "https://example.test/pull/7 on GitHub at the signed head c2, and deckhand will pick that up\n"
     )
     assert voids(store) == [] and not any("--undo" in argv for argv in gh.ran("gh", "pr", "ready"))
+
+
+def test_a_branch_github_wants_brought_up_to_date_voids_so_its_hand_can_take_main(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    behind = "X Pull request acme/widgets#7 is not mergeable: the head branch is not up to date with the base branch."
+    gh = Gh(mergeable=["MERGEABLE"], refused=behind)
+    with pytest.raises(
+        Refusal, match="is void, GitHub merges only a branch that has main in it.*build apply ACME-1 sync"
+    ):
+        merge(store, repo, gh)
+    assert [v.data["cause"] for v in voids(store)] == ["conflict"]
+
+
+def test_a_branch_behind_main_keeps_its_sign_off_where_the_bypass_skips_that_rule(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    admin(repo)
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    behind = "X Pull request acme/widgets#7 is not mergeable: the head branch is not up to date with the base branch."
+    gh = Ruled(refused=behind)
+    merge(store, repo, gh)
+    assert gh.ran("gh", "pr", "merge") == [[*PINNED, "--admin"]] and voids(store) == []

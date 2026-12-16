@@ -53,7 +53,8 @@
   actions of `actions.py` and writes nothing, `idle.py` which live hands sit idle past their turn,
   `turns.py` a hand's turn rules, which finished hands and answered spikes stop, answers posted as
   wakes, a change its hand ended at the same head, nudges, sibling sync, and which spikes launch or
-  restart, `acts.py` carries one action out and builds every hand's launch, `starts.py` a hand that
+  restart, `behind.py` which story's sync waits behind the person's review and whether main conflicts,
+  `acts.py` carries one action out and builds every hand's launch, `starts.py` a hand that
   keeps failing to start and its needs-you item, `worker.py` runs them in order on one thread,
   `poller.py` reads the fleet and Linear on their own threads, `linker.py` the Linear read the
   engine takes from that thread, `lines.py` the failures the engine shows, `shown.py` the snapshot

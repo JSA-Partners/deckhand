@@ -86,7 +86,7 @@ from tests.test_feature_approval import approved_while_drafting as drafting_appr
 from tests.test_feature_approval import decided as decided_by_person
 from tests.test_implplan import manifest, repo
 from tests.test_mirror import CONTRACT, mapped_stub, named, signed
-from tests.test_queue import asked, waiting
+from tests.test_queue import asked, summarized, waiting
 from tests.test_queue import asked as store_asked
 from tests.test_step_after import CHORES
 from tests.test_step_build import Shell as GitShell
@@ -2294,3 +2294,89 @@ def test_a_hand_that_never_started_stays_the_persons_item_after_the_captains_res
     )
     [item] = [i for i in found if i.kind == stalls.STALLED]
     assert (item.state, item.next) == (queue.ASKS, ["decide context stalled ACME-1"])
+
+
+def at_sign_off(clone: Path) -> FakeStore:
+    store = merged_with_two_open(clone)
+    store.assign("s2", ME)
+    store.assign("s3", ME)
+    started(store, "s2")
+    started(store, "s3")
+    summarized(store, "s2", "c2")
+    return store
+
+
+def persons_words(store: FakeStore, answer: str = signoff.NOT_YET, note: str = "Why awk?") -> Record:
+    version = signoff.version_at(store.records("s2"), "s2", "c2")
+    words = {"note": note} if note else {}
+    data = {"answer": answer, "nonce": "n9", "by": ME} | words
+    store.put_record("s2", Record(signoff.KIND, "s2", str(version), "person:sess", data))
+    store.put_record("s2", Record(asks.WAKE, "s2", "n9", HAND, {"decision": signoff.KIND}))
+    return next(r for r in store.records("s2") if r.kind == signoff.KIND)
+
+
+def synced(store: FakeStore, head: str | None = "c2") -> dict[str, Path | None]:
+    sessions = (row("ACME-2", "working", "busy"), row("ACME-3", "working", "busy"))
+    hands = (held("ACME-2", issue="s2"), held("ACME-3", issue="s3"))
+    found = reconcile(facts(store, *sessions, hands=hands, cap=2, heads=headed(head)), store)
+    return {a.name: a.clash for a in found if isinstance(a, Post) and a.kind == wakes.SYNC}
+
+
+HELD, SENT = {"hand-ACME-2": Path("/w/acme-2"), "hand-ACME-3": None}, {"hand-ACME-2": None, "hand-ACME-3": None}
+
+
+def test_a_sibling_merge_waits_behind_a_sign_off_unless_the_branch_conflicts(clone: Path):
+    store = at_sign_off(clone)
+    assert synced(store) == HELD
+    persons_words(store)
+    assert synced(store) == HELD
+
+
+def test_a_story_signed_off_hears_of_the_merge_only_once_its_sign_off_is_void(clone: Path):
+    store = at_sign_off(clone)
+    sign = persons_words(store, signoff.SIGN, "")
+    assert synced(store) == HELD
+    store.put_record("s2", signoff.void_record("s2", sign, signoff.CONFLICT, signoff.CONFLICT))
+    assert synced(store) == SENT
+
+
+def test_a_head_that_moved_under_the_sign_off_hears_of_the_merge_at_once(clone: Path):
+    store = at_sign_off(clone)
+    persons_words(store)
+    assert synced(store, "c3") == SENT
+    assert synced(store, None) == SENT
+
+
+def test_a_story_whose_review_is_not_done_hears_of_the_merge_at_once(clone: Path):
+    store = at_sign_off(clone)
+    store.put_record("s2", Record("checks", "s2", "c2", "agent:checks", {"head": "c2", "passed": False}))
+    assert synced(store) == SENT
+
+
+def test_a_story_that_waited_for_the_merged_one_is_never_held(clone: Path):
+    store = at_sign_off(clone)
+    store.relate("s1", "s2")
+    assert synced(store) == SENT
+
+
+def test_an_answer_and_a_sibling_merge_at_once_reach_the_person_and_keep_the_head(clone: Path):
+    from deckhand import talk
+
+    store = at_sign_off(clone)
+    asked_for = persons_words(store)
+    [item] = talk.items(asked_for)
+    store.relate("s1", "s3")
+    store.put_record("s2", talk.reply_record("s2", asked_for, {item["id"]: "Yes, awk is idiomatic here."}))
+    assert synced(store) == HELD
+    ready = [i for i in waiting(store) if i.ref == "ACME-2"]
+    assert [(i.kind, i.state, i.next) for i in ready] == [(talk.REPLY, queue.ASKS, ["/deckhand:signoff ACME-2"])]
+
+
+def test_a_hand_that_stops_with_its_answer_unread_still_ends_the_change(clone: Path):
+    from deckhand import talk
+
+    store = alone()
+    asked_for = change_asked(store)
+    [item] = talk.items(asked_for)
+    store.put_record("s1", talk.reply_record("s1", asked_for, {item["id"]: "Done."}))
+    assert lifted(store, "c2") == [Leave("hand-ACME-1", "s1", (signoff.change_ended("s1", asked_for, "c2"),))]

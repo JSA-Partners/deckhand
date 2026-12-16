@@ -1245,3 +1245,47 @@ def test_an_idle_hand_blocked_on_nothing_is_left_to_the_stall_item():
     read, when = Fleet([retrying_hand(since)]), datetime.fromtimestamp(since + 900, UTC)
     found = queue.items(store, "ACME", feature, ME, read, lambda s: Policy("w"), now=when, idle=frozenset({"ACME-1"}))
     assert [i for i in found if i.kind == "retrying"] == []
+
+
+def answered_at(store: FakeStore, summary_head: str = "c2") -> Record:
+    summarized(store, "s1", "c2")
+    version = signoff.version_at(store.records("s1"), "s1", "c2")
+    data = {"answer": signoff.NOT_YET, "note": "Why awk?", "nonce": "n1", "by": ME}
+    store.put_record("s1", Record(signoff.KIND, "s1", str(version), "person:sess", data))
+    [held] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    if summary_head != "c2":
+        store.put_record("s1", signoff.summary_record("s1", summary_head, SUMMARY))
+    return held
+
+
+@pytest.mark.parametrize("head", ["c2", "c3"])
+def test_a_saved_answer_is_ready_while_its_hand_works_and_waits_again_once_shown(head: str):
+    from deckhand import status, talk
+
+    store = alpha()
+    held = answered_at(store, head)
+    [item] = talk.items(held)
+    store.put_record("s1", talk.reply_record("s1", held, {item["id"]: "It is."}))
+    [ready] = [i for i in waiting(store) if i.ref == "ACME-1"]
+    assert (ready.kind, ready.rank, ready.state, ready.lines[1]) == (talk.REPLY, 0, queue.ASKS, talk.NEWS)
+    store.put_record("s1", signoff.summary_record("s1", "c4", SUMMARY))
+    [moved] = [i for i in waiting(store) if i.ref == "ACME-1"]
+    assert status.item_key(moved) == status.item_key(ready)
+    store.put_record("s1", signoff.summary_record("s1", head, SUMMARY))
+    reply = talk.answer_of(store.records("s1"), "s1", held)
+    store.put_record("s1", talk.read_record("s1", reply))
+    after = [(i.state, i.lines[0]) for i in waiting(store) if i.ref == "ACME-1"]
+    said = "ACME-1's hand answered you and is still at work; sign-off is asked once it stops"
+    assert after == ([(queue.WAITING, said)] if head == "c2" else [])
+
+
+def test_a_saved_answer_is_ready_beside_an_open_finding():
+    from deckhand import talk
+
+    store = alpha()
+    held = answered_at(store)
+    [item] = talk.items(held)
+    store.put_record("s1", talk.reply_record("s1", held, {item["id"]: "It is."}))
+    finding = p1_round(store, "c3")
+    store.put_record("s1", asks.proposal_record(finding, "c3", "it cannot happen"))
+    assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == [talk.REPLY, "finding"]
