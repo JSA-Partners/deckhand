@@ -124,6 +124,32 @@ def _words(path: str) -> tuple[list[str], str, list[str]]:
         return [], "", []
 
 
+def called(path: str, tool_use_id: str) -> bool:
+    return any(
+        b.get("type") == "tool_use" and b.get("id") == tool_use_id
+        for row in _rows(path)
+        if row.get("type") == "assistant"
+        for b in _blocks(row)
+    )
+
+
+def _said(row: dict) -> bool:
+    if row.get("type") != "assistant" or row.get("isSidechain"):
+        return False
+    return any(b.get("type") == "text" and str(b.get("text") or "").strip() for b in _blocks(row))
+
+
+# The uuid of the newest typed message, unless the captain has written anything since.
+def unanswered(path: str) -> str | None:
+    left = None
+    for row in _rows(path):
+        if row.get("type") == "user" and _typed(row) is not None:
+            left = row.get("uuid")
+        elif _said(row):
+            left = None
+    return left if isinstance(left, str) else None
+
+
 def keep(session_id: object, path: object) -> None:
     if isinstance(path, str) and path:
         with LocalState(default_path()) as rows:

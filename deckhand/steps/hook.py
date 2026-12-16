@@ -25,6 +25,7 @@ from deckhand import (
     records,
     screen,
     spec,
+    unanswered,
 )
 from deckhand.later import lift
 from deckhand.step import hand_role, own_ref, register, team_key
@@ -123,6 +124,8 @@ def _denied(hook_input: dict, state: Path) -> tuple[str | None, list[str]]:
         return NO_TOOL_USE_ID, []
     if captain and _words_changed(hook_input, _carrying(exact_ones)):
         return WORDS_CHANGED, []
+    if captain and nonces and unanswered.refuses(hook_input.get("transcript_path"), hook_input.get("tool_use_id")):
+        return unanswered.REASON, []
     return None, nonces
 
 

@@ -87,6 +87,11 @@ def test_the_ask_hook_binds_a_matching_dialog_to_its_pending_nonce(monkeypatch, 
 REPLIED = ["ACME-1's hand answered you:", "You: a.py:1: Why?", "Hand: Because.", "To answer the hand, type it."]
 
 
+@pytest.fixture(autouse=True)
+def no_wait(monkeypatch):
+    monkeypatch.setattr("deckhand.unanswered.WAIT", 0.0)
+
+
 def put(capsys) -> list[str]:
     out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
     assert out["hookEventName"] == "PreToolUse" and out["permissionDecision"] == "ask"
