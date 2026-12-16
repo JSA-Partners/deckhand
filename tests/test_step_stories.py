@@ -394,7 +394,7 @@ def test_map_over_budget_hint_notes_but_does_not_refuse(tmp_path: Path, capsys: 
 def approve(store: FakeStore, *keys: str) -> None:
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    version = versions.version_for(store, feature, features.APPROVAL, P1)
+    version = versions.feature_version(store, feature)
     for key in keys:
         store.put_record(story_id(key), Record(features.APPROVAL, P1, version, "person:s", {}))
 
@@ -416,6 +416,19 @@ def test_a_discovered_story_must_cut_one(tmp_path: Path):
         with pytest.raises(Refusal, match=match):
             run(store, tmp_path, [kept, bad])
     assert store.writes == []
+
+
+@pytest.mark.parametrize("approved", [False, True])
+def test_a_map_saved_again_without_algorithm_drops_the_lean_proof(tmp_path: Path, approved: bool):
+    store = setup()
+    run(store, tmp_path, [entry("a", algorithm=True)])
+    if approved:
+        approve(store, "a")
+    assert versions.lean(store.records(story_id("a")), story_id("a")) is True
+    run(store, tmp_path, [entry("a")])
+    assert versions.lean(store.records(story_id("a")), story_id("a")) is None
+    if approved:
+        assert features.open_feature(store, "ACME").reapproval_due
 
 
 OLD = {"item": "Keep orders in one table", "draft": "Yes"}

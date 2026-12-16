@@ -205,12 +205,12 @@ def test_an_unsaved_section_is_the_captains_planning_not_needs_you():
     assert planning.lines == ["planning", "the Invariants section is not saved"]
 
 
-def test_a_customer_data_item_with_no_answer_is_the_captains_to_ask_in_chat():
+def test_a_customer_data_item_with_no_answer_needs_the_person():
     store = owned()
     items = {"decisions": [{"item": "Keep emails", "customer_data": True}]}
     store.put_record("s2", Record("stub", "receipts", "1", "agent:stories", items))
     [item] = planning_items(store)
-    assert (item.state, item.lines) == (queue.PLANNING, ["planning", UNANSWERED])
+    assert (item.state, item.lines) == (queue.ASKS, [UNANSWERED])
 
 
 def test_the_approval_item_is_needs_you():

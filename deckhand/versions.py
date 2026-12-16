@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING
 
 from deckhand import planning, review, tiers
 from deckhand.records import Record, content_hash
-from deckhand.step import Refusal
 from deckhand.store import Store
 
 if TYPE_CHECKING:
@@ -122,6 +121,12 @@ def drafts(records: list[Record]) -> dict[str, str]:
     return {str(e.get("item", "")): str(e.get("draft", "")) for e in entries}
 
 
+def customer_items(records: list[Record]) -> set[str]:
+    expected = expected_items(records)
+    entries = [e for e in expected if isinstance(e, dict)] if isinstance(expected, list) else []
+    return {str(e.get("item", "")) for e in entries if e.get("customer_data") is True}
+
+
 def after_merge(records: list[Record]) -> list[str]:
     items = _stub(records).get("after_merge", [])
     return [item for item in items if isinstance(item, str)] if isinstance(items, list) else []
@@ -156,14 +161,8 @@ def feature_version(store: Store, feature: Feature) -> str:
     return _hash(*parts)
 
 
-def version_for(store: Store, feature: Feature, kind: str, subject: str) -> str:
-    if kind != "feature-approval":
-        raise Refusal(f"no version is defined for the decision kind {kind!r}")
-    return feature_version(store, feature)
-
-
 def current(store: Store, feature: Feature, record: Record) -> bool:
-    return record.version == version_for(store, feature, record.kind, record.subject)
+    return record.version == feature_version(store, feature)
 
 
 STORIES, CHANGED = "stories", "changed"

@@ -316,7 +316,7 @@ def pin(
     if kind in shared.FEATURE_KINDS:
         first = features.anchor(store, feature)
         live = [first, *(s for s in live if s["id"] != first["id"])]
-    version = versions.version_for(store, feature, kind, project)
+    version = versions.feature_version(store, feature)
     name, ids, labels = feature.project["name"], [s["id"] for s in live], [_label(s) for s in live]
     detail = ""
     if kind == features.APPROVAL:

@@ -172,7 +172,6 @@ OWN_WORDS = {
 WORDS = {
     signoff.KIND: signoff.NOT_YET,
     signoff.SECOND: signoff.NOT_YET,
-    "feature-approval": "Change",
     chores.AFTER: chores.DROP,
     signoff.IN_TUICR: signoff.SEND_WORDS,
 }

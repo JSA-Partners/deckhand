@@ -571,7 +571,6 @@ def test_a_bare_drop_with_chat_words_drops_the_item_with_them(tmp_path: Path):
     ("kind", "option", "said"),
     [
         (signoff.SECOND, signoff.NOT_YET, dialogs.WORDS_SENT),
-        ("feature-approval", "Change", dialogs.WORDS_SENT),
     ],
 )
 def test_the_option_that_carries_chat_words_says_so(kind: str, option: str, said: str):

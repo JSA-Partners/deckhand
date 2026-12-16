@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -8,7 +7,6 @@ from deckhand import features, models, ops, versions
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
 from deckhand.records import Record, content_hash
-from deckhand.step import Refusal
 from deckhand.steps import stories
 from deckhand.store.fake import FakeStore
 from tests.test_clock import started
@@ -121,12 +119,6 @@ def test_a_new_tier_in_the_map_voids_the_lean_decision():
     record(store, "lean", "Not needed")
     tiered(store, "data_rule", algorithm=True)
     assert versions.lean(store.records("s1"), "s1") is True
-
-
-def test_no_version_is_defined_for_a_removed_kind():
-    store = setup()
-    with pytest.raises(Refusal, match="no version is defined for the decision kind 'contract'"):
-        versions.version_for(store, load(store), "contract", P1)
 
 
 def test_decision_item_version_covers_its_draft():

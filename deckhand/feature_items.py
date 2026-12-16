@@ -145,6 +145,8 @@ def _planning(store: Store, team: str, feature: Feature, at: str, asking: Mappin
     if not features.replanning(feature):
         return []
     gaps = approval.split(store, team, feature)
+    if gaps.asks:
+        return [_planning_item(feature, gaps.asks[0], at)]
     if gaps.planning:
         return [_waiting_on_hands(feature, gaps.planning, at, asking)]
     if gaps.waits:

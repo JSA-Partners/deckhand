@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from deckhand import approval, planning, queue, sections, versions
 from deckhand.records import Record
 from tests.test_feature_approval import P1, decided, load, mapped, setup
@@ -128,8 +130,10 @@ def test_approval_chat_lists_the_decisions_counts_target_and_links():
     contract = planning.document(store, feature, "Contract")
     assert contract is not None and feature.project["url"]
     assert approval.chat(store, feature) == [
-        "Height range: -10 m to 9000 m",
+        approval.YOURS,
         "Customer emails: Delete them after a year",
+        approval.CHOSEN,
+        "Height range: -10 m to 9000 m",
         "Units: metres",
         "3 stories: 2 in api, 1 in web",
         "Target: 2026-11-23",
@@ -182,3 +186,30 @@ def test_a_crossing_without_a_contract_table_is_a_choice_in_the_approval_chat_no
 def test_a_crossing_where_both_repositories_declare_a_contract_names_no_choice(tmp_path):
     store = crossing(tmp_path, CONTRACT)
     assert approval.contract_choices(store, load(store)) == []
+
+
+def test_two_stories_that_answer_one_item_differently_both_show():
+    store = setup()
+    for story, said in (("s1", "metres"), ("s2", "feet")):
+        stub = {"decisions": [UNITS | {"draft": said}]}
+        store.put_record(story, Record("stub", story, "1", versions.MAP_AUTHOR, stub))
+    assert approval.chat(store, load(store))[:3] == [approval.CHOSEN, "Units: metres", "Units: feet"]
+
+
+@pytest.mark.parametrize(
+    ("tools", "ending"),
+    [('[tier_tools]\n4 = ["lake build"]\n', ""), ("", f"; {approval.NO_LEAN_TOOL.format(label='widgets')}")],
+)
+def test_the_approval_chat_names_each_lean_proof_and_a_missing_tool(tmp_path, tools: str, ending: str):
+    from deckhand import config
+    from tests.origin import publish
+
+    store = setup()
+    mapped(store, "s1", algorithm=True)
+    mapped(store, "s2")
+    publish(tmp_path / "widgets", {".claude/deckhand.toml": f'repository_label = "widgets"\n{tools}'})
+    config.config_dir().mkdir(parents=True, exist_ok=True)
+    (config.config_dir() / config.FILE).write_text(f'[clones]\nwidgets = "{tmp_path / "widgets"}"\n')
+    assert [line for line in approval.chat(store, load(store)) if "Lean" in line] == [
+        f"ACME-1 needs a Lean proof{ending}"
+    ]

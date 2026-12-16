@@ -72,7 +72,7 @@ def decided(store: FakeStore, kind: str, subject: str, answer: str, stories: lis
     elif kind == "lean":
         version = versions.lean_version(store.records(subject), subject)
     else:
-        version = versions.version_for(store, load(store), kind, subject)
+        version = versions.feature_version(store, load(store))
     for story in stories:
         ops.ensure_record(store, story, Record(kind, subject, version, "person:s", data))
 

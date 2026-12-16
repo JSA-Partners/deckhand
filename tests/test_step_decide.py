@@ -116,7 +116,7 @@ def test_pending_question_round_trips_through_context_and_apply(state: Path, cap
     store.create_issue("x1", "ACME", "Elsewhere", "", None, [])
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    version = versions.version_for(store, feature, "feature-approval", P1)
+    version = versions.feature_version(store, feature)
     step = Decide(store)
     step.context(["feature-approval", P1, *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
@@ -1450,7 +1450,7 @@ def test_a_stalled_spike_with_no_question_or_transcript_has_no_blank_chat_line(
     assert json.loads(capsys.readouterr().out)["chat"] == ["unnamed spike"]
 
 
-def test_decide_context_shows_the_persons_chat_words_on_the_change_option(state: Path, capsys, monkeypatch):
+def test_the_approval_never_recites_the_planning_talk(state: Path, capsys, monkeypatch):
     from deckhand import chat
     from tests.test_chat import typed, write
 
@@ -1461,10 +1461,8 @@ def test_decide_context_shows_the_persons_chat_words_on_the_change_option(state:
     chat.keep("s", str(write(state, [typed("Say Salut", "u1")])))
     Decide(store).context(["feature-approval", P1, *TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)
-    assert shown["chat"][-2:] == ["You said in chat:", "Say Salut"]
-    change = shown["tool_input"]["questions"][0]["options"][1]
-    assert change == {"label": "Change", "description": "sends what you said in chat, shown above"}
-    assert decisions.load_pending(shown["nonce"], state).words == "Say Salut"
+    assert "Say Salut" not in json.dumps(shown)
+    assert decisions.load_pending(shown["nonce"], state).words == ""
 
 
 def test_decide_apply_takes_no_words_argument(state: Path):
