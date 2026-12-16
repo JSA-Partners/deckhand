@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from deckhand import approval, claims, features, ops, queue
+from deckhand import approval, claims, drafts, features, ops, queue
 from deckhand.records import Record
 from deckhand.store.fake import FakeStore
 from tests.test_crew import BEA, owned
@@ -68,3 +68,23 @@ def test_a_story_a_hand_has_pushed_needs_no_draft_on_any_machine():
     store.set_issue_state("s3", "In Progress")
     assert [needs(load(s)) for s in (store, other)] == [False, False]
     assert plain(store) == plain(other) == []
+
+
+def draft_started() -> tuple[FakeStore, str]:
+    store = owned()
+    added(store)
+    claimed(store, ME, queue.DRAFT_HAND)
+    started(store, "s3", queue.DRAFT_HAND)
+    start = queue.last_start(store.records("s3"), queue.DRAFT_HAND)
+    assert start is not None
+    return store, start.at
+
+
+def test_only_a_draft_dropped_by_leaving_its_hand_stopped_is_left_stopped():
+    store, at = draft_started()
+    assert not drafts.left_stopped(store.records("s3"))
+    drafts.left(store, "s3", at)
+    assert drafts.left_stopped(store.records("s3"))
+    dropped, _ = draft_started()
+    ops.ensure_record(dropped, "s3", Record(queue.DROPPED_DRAFT, "s3", "d1", "agent:captain", {}))
+    assert not drafts.left_stopped(dropped.records("s3"))

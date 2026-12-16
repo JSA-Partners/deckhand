@@ -110,6 +110,15 @@ def test_an_answered_stop_clears_the_item_and_is_no_progress():
         assert stalls.stall_answer(store.records("s1"), "story") == answer
 
 
+def test_a_restart_after_leaving_it_stopped_is_the_answer_and_asks_nothing():
+    store = alpha()
+    started(store, "s1")
+    stop_answered(store, stalls.LEAVE)
+    stop_answered(store, stalls.RESTART)
+    assert stalls.stall_answer(store.records("s1"), "story") == stalls.RESTART
+    assert stalled_items(store, {"ACME-1": 1}) == []
+
+
 def test_a_later_start_that_stalls_again_asks_again():
     store = alpha()
     started(store, "s1")

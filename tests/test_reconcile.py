@@ -708,6 +708,19 @@ def test_a_leave_answer_keeps_a_hand_stopped_after_it_never_started(clone: Path)
     assert stalled_items(store, stopped, hand.restarts) == []
 
 
+def test_a_restart_answered_after_leave_launches_the_hand_again(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    stopped, hand = row("ACME-1", "stopped"), held(restarts=1)
+    start = queue.last_start(store.records("s1"))
+    assert start is not None
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.LEAVE}))
+    assert reconcile(facts(store, stopped, hands=(hand,)), store) == []
+    store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": stalls.RESTART}))
+    assert reconcile(facts(store, stopped, hands=(hand,)), store) == [nudge(store)]
+
+
 # Resuming a session whose process still runs starts a copy, so it is stopped before any resume.
 @pytest.mark.parametrize("restarts", [0, 1])
 def test_a_hand_that_never_attached_is_stopped_before_it_is_resumed(clone: Path, restarts: int):

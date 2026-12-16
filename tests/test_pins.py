@@ -6,7 +6,20 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import approval, asks, chores, decisions, dialogs, features, implplan, pins, review, signoff
+from deckhand import (
+    approval,
+    asks,
+    chores,
+    decisions,
+    dialogs,
+    features,
+    implplan,
+    pins,
+    queue,
+    review,
+    signoff,
+    stalls,
+)
 from deckhand.questions import as_tool_input
 from deckhand.records import Record
 from deckhand.step import Refusal
@@ -381,3 +394,22 @@ def test_the_approval_dialog_carries_the_summary_in_chat():
     held = pins.pin(store, "ACME", feature, "feature-approval", ALPHA, [])
     assert held.chat == approval.chat(store, feature)
     assert held.chat[0] == "2 stories in widgets"
+
+
+def test_a_stall_left_stopped_asks_again_and_a_restart_stays_settled():
+    from tests.test_queue import alpha, started
+
+    store = alpha()
+    started(store, "s1")
+    start = queue.last_start(store.records("s1"), "story")
+    assert start is not None
+
+    def answered(answer: str) -> None:
+        store.put_record("s1", Record(stalls.STALLED, "s1", start.at, "person:session-1", {"answer": answer}))
+
+    answered(stalls.LEAVE)
+    held = pins.pin(store, "ACME", features.current(store, "ACME"), stalls.STALLED, "ACME-1", [])
+    assert (held.subject, held.version) == ("s1", start.at)
+    answered(stalls.RESTART)
+    with pytest.raises(Refusal, match="already settled"):
+        pins.pin(store, "ACME", features.current(store, "ACME"), stalls.STALLED, "ACME-1", [])

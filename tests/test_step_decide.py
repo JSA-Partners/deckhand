@@ -396,10 +396,42 @@ def test_a_stalled_item_asks_through_decide(state: Path, capsys: pytest.CaptureF
     [record] = [r for r in store.records("s1") if r.kind == stalls.STALLED]
     assert (record.subject, record.version, record.author) == ("s1", start.at, "person:sess")
     assert record.data["answer"] == "Leave it stopped"
-    with pytest.raises(Refusal, match="already settled"):
-        Decide(store).context(["stalled", "ACME-1", *TEAM, "--json"])
     with pytest.raises(Refusal, match="ACME-2 has no hand started"):
         Decide(store).context(["stalled", "ACME-2", *TEAM, "--json"])
+
+
+def test_a_hand_left_stopped_is_restarted_by_asking_again(state: Path, capsys: pytest.CaptureFixture[str]):
+    store = alpha()
+    started(store, "s1")
+    [start] = [r for r in store.records("s1") if r.kind == asks.HAND_START]
+    capsys.readouterr()
+    Decide(store).apply([asked_as(store, capsys, state, ["stalled", "ACME-1"], stalls.LEAVE), *TEAM])
+    capsys.readouterr()
+    nonce = asked_as(store, capsys, state, ["stalled", "ACME-1"], stalls.RESTART)
+    store.writes.clear()
+    Decide(store).apply([nonce, *TEAM])
+    assert without_times(store.writes) == [("put_record", "s1", stalls.STALLED, "s1")]
+    [record] = [r for r in store.records("s1") if r.kind == stalls.STALLED]
+    assert (record.version, record.data["answer"]) == (start.at, stalls.RESTART)
+    assert stalls.stall_answer(store.records("s1"), "story") == stalls.RESTART
+    with pytest.raises(Refusal, match="already settled"):
+        Decide(store).context(["stalled", "ACME-1", *TEAM, "--json"])
+
+
+def test_a_draft_dropped_by_leaving_its_hand_stopped_is_not_reopened(state: Path, capsys):
+    from tests.test_crew import owned
+    from tests.test_drafts import added, claimed
+
+    store = owned()
+    added(store)
+    claimed(store, "viewer-1", queue.DRAFT_HAND)
+    started(store, "s3", queue.DRAFT_HAND)
+    capsys.readouterr()
+    Decide(store).apply([asked_as(store, capsys, state, ["stalled", "ACME-3"], stalls.LEAVE), *TEAM])
+    store.writes.clear()
+    with pytest.raises(Refusal, match="ACME-3 dropped its draft when its hand was left stopped"):
+        Decide(store).context(["stalled", "ACME-3", *TEAM, "--json"])
+    assert store.writes == []
 
 
 def test_leaving_a_stalled_draft_hand_drops_its_draft_on_every_machine(state: Path, capsys):
