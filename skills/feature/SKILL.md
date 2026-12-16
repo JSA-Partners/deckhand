@@ -34,11 +34,12 @@ asking only those that change behavior and saving each answer as a decision item
 impeccable:impeccable for a story a person sees, and `deckhand model context REF` for a tier 3
 model.
 
-Clear each `gap:` line of `deckhand feature context`. For the review, pass the lens and target of
-`deckhand feature-review context` to deckhand:reviewer, have deckhand:confidence settle the list,
-then run `deckhand feature-review apply round --findings FILE --target TARGET_HASH` and
-`deckhand settle apply PROJECT --stage feature`. Fix what it names, and talk through one that
-changes what the feature delivers.
+Clear each `gap:` line of `deckhand feature context`. For each round, take saved drafts (they change
+its text), pass the `deckhand feature-review context` lens and target to deckhand:reviewer, have
+deckhand:confidence settle it, run
+`deckhand feature-review apply round --findings FILE --target TARGET_HASH` and
+`deckhand settle apply PROJECT --stage feature`. Fix what it names; talk through what changes the
+delivery.
 
 With no gap and an approval due, run `deckhand decide context feature-approval PROJECT`, say its
 `chat:` lines, pass its JSON unchanged to the dialog, then run `deckhand decide apply NONCE`. On

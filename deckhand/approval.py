@@ -34,6 +34,7 @@ UNANSWERED = "{ref}: {item} has no answer; ask the person in chat and save what 
 YOURS = "Confirm each of these answers about customer data is yours:"
 CHOSEN = "Chosen in planning:"
 REVIEWED = "Changed by the review:"
+LEFT = "Left as written by the feature review: {count} ({titles})"
 NO_LEAN_TOOL = (
     "{label} sets no tier_tools.4, so its checks will refuse: add the tool, or save the map again without algorithm"
 )
@@ -60,7 +61,10 @@ def _answers(feature: Feature) -> list[str]:
 def _review_changes(feature: Feature) -> list[str]:
     marks = {review_gaps.LEFT: " (left as it was)", review_gaps.OWED: " (not made yet)"}
     found = [f"- {c.title}: {c.reason}{marks.get(c.state, '')}" for c in review_outcome(feature).changed]
-    return [REVIEWED, *found] if found else []
+    records = [r for s in feature.live for r in feature.records.get(s["id"], [])]
+    left = review_gaps.left_as_written(records, f"{feature.project['id']}:feature")
+    count = f"{len(left)} finding{'' if len(left) == 1 else 's'}"
+    return ([REVIEWED, *found] if found else []) + ([LEFT.format(count=count, titles="; ".join(left))] if left else [])
 
 
 def chat(store: Store, feature: Feature) -> list[str]:

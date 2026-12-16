@@ -84,12 +84,24 @@ def _decided(round: Record, head: str, data: dict) -> list[Record]:
     return [Record(review.DECISION, member, round.version, AUTHOR, data) for member in _members(round, head)]
 
 
-# An agent Accept raised again in a final round is left for sign-off, so its fix wakes stop.
-def _left_unfixed(round: Record, head: str, decision: Record) -> list[Record]:
+def _accepted(data: dict, leave: bool) -> dict:
+    kept = {name: value for name, value in data.items() if name != "left_unfixed"}
+    return kept | ({"left_unfixed": True} if leave else {})
+
+
+# An agent Accept raised again is left for sign-off, or fixed once it comes back more severe.
+def _raised_again(round: Record, head: str, decision: Record, leave: bool) -> list[Record]:
     data = decision.data
-    if decision.author != AUTHOR or data.get("answer") != review.ACCEPT or data.get("left_unfixed"):
+    if decision.author != AUTHOR or data.get("answer") != review.ACCEPT or bool(data.get("left_unfixed")) == leave:
         return []
-    return _decided(round, head, data | {"left_unfixed": True})
+    return _decided(round, head, _accepted(data, leave))
+
+
+# A sync carries an earlier round's findings on, so the round that raised them says whether they came late.
+def _late(rounds: list[Record], holder: Record) -> bool:
+    n = review.round_number(holder)
+    raised = [r for r in rounds if review.round_number(r) <= n and not r.data.get("carry")]
+    return bool((raised[-1] if raised else holder).data["scoped"])
 
 
 def by_agent(item: dict) -> bool:
@@ -107,7 +119,8 @@ def heads(records: list[Record], prefix: str, round: Record) -> list[tuple[Recor
     return [(each, item) for id, (each, item) in newest.items() if item.get("group", id) == id]
 
 
-def records(records: list[Record], prefix: str, round: Record, by: str) -> list[Record]:
+# A late P3 is mostly about the last fix's own text, so it is left rather than started on another round.
+def records(records: list[Record], prefix: str, round: Record, by: str, sensitive: bool = False) -> list[Record]:
     # asks and learning import review, which imports this module.
     from deckhand import asks, learning
 
@@ -119,8 +132,9 @@ def records(records: list[Record], prefix: str, round: Record, by: str) -> list[
     found = []
     for holder, item in heads(records, prefix, round):
         id, said = item["id"], item.get("settle")
+        leave = final or (item["severity"] == "P3" and not sensitive and _late(held, holder))
         if id in decided:
-            found += _left_unfixed(holder, id, decided[id]) if final and holder.subject == round.subject else []
+            found += _raised_again(holder, id, decided[id], leave) if holder.subject == round.subject else []
             continue
         if not said or id in marked:
             continue
@@ -129,6 +143,6 @@ def records(records: list[Record], prefix: str, round: Record, by: str) -> list[
             found.append(asks.proposal_record(id, holder.version, reason, answer, said["title"]))
         elif item["severity"] != "P1" and id not in asked:
             data = {"answer": answer, "reason": reason, "by": by}
-            found += _decided(holder, id, data | ({"left_unfixed": True} if final and answer == review.ACCEPT else {}))
+            found += _decided(holder, id, _accepted(data, leave and answer == review.ACCEPT))
         found.append(learning.mark(holder, item, said["plannable"], by, AUTHOR))
     return found

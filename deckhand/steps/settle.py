@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from deckhand import claims, learning, ops, review, settle
+from deckhand import claims, git, implplan, learning, ops, review, settle
 from deckhand.records import Record
 from deckhand.step import Refusal, register
+from deckhand.steps.build import DEFAULT_BASE
 from deckhand.steps.review import FEATURE, Review, Subject, parse, share
+from deckhand.tuicr import glob_match
 
 USAGE = "settle takes REF --stage plan|branch or PROJECT --stage feature, and [--team-key KEY]"
 
@@ -22,7 +24,21 @@ class Settle(Review):
         if round is None:
             return None, []
         by = claims.here(self._stores.person)
-        return round, settle.records(subject.records, subject.prefix, round, by)
+        return round, settle.records(subject.records, subject.prefix, round, by, self._sensitive(subject))
+
+    # A feature has no files yet, so only a story can touch a sensitive path.
+    def _sensitive(self, subject: Subject) -> bool:
+        at = subject.located
+        if at is None or not at.policy.sensitive_paths:
+            return False
+        plan = implplan.held(at.records, at.story)
+        paths = [str(entry["path"]) for entry in plan.data["files"]] if plan is not None else []
+        if at.path is not None and subject.stage == "branch":
+            try:
+                paths += git.changed_files(at.path, DEFAULT_BASE, self._runner)
+            except git.GitError:
+                return True
+        return any(glob_match(pattern, path) for pattern in at.policy.sensitive_paths for path in paths)
 
     def context(self, args: list[str]) -> None:
         try:
@@ -65,7 +81,8 @@ class Settle(Review):
         if fix:
             print(f"fix: {', '.join(fix)}")
         if left:
-            print(f"left for sign-off, fix none: {', '.join(left)}")
+            when = "approval" if subject.stage == FEATURE else "sign-off"
+            print(f"left for {when}, fix none: {', '.join(left)}")
 
 
 # This round's heads by their standing answers, so a finding raised again is named again.

@@ -206,8 +206,63 @@ def test_an_accept_past_the_cap_is_left_open_not_fixed():
     assert review.accepted(records) == {record.subject}
 
 
-def test_an_accept_below_the_cap_is_not_left_unfixed():
-    assert "left_unfixed" not in written(round_of(1), round_of(2, raw()))[0].data
+def test_a_p2_accept_below_the_cap_is_not_left_unfixed():
+    assert "left_unfixed" not in written(round_of(1), round_of(2, raw(severity="P2")))[0].data
+
+
+def test_a_p3_of_the_first_round_is_fixed():
+    first = round_of(1, raw())
+    assert "left_unfixed" not in written(first)[0].data
+    late = settle.records([first, round_of(2)], PREFIX, round_of(2), "ann")
+    assert "left_unfixed" not in late[0].data
+
+
+def test_a_p3_of_a_later_round_is_left_for_sign_off():
+    rounds = [round_of(1), round_of(2, raw(), raw(summary="gap", severity="P2"))]
+    records = [*rounds, *written(*rounds)]
+    left = {r.subject for r in records if r.kind == review.DECISION and r.data.get("left_unfixed")}
+    p3 = next(f["id"] for f in rounds[1].data["findings"] if f["severity"] == "P3")
+    assert left == {p3}
+    assert [f["severity"] for f in review._unfixed(records, PREFIX)] == ["P2"]
+    assert review_gaps.left_open_gaps(records, "s1", "branch", "S-1") == []
+
+
+def test_a_p3_of_a_later_round_is_fixed_when_the_story_touches_a_sensitive_path():
+    rounds = [round_of(1), round_of(2, raw())]
+    assert "left_unfixed" not in settle.records(rounds, PREFIX, rounds[-1], "ann", sensitive=True)[0].data
+
+
+def test_a_p3_raised_again_by_a_later_round_is_rewritten_left_unfixed():
+    first = round_of(1, raw())
+    records = [first, *written(first), round_of(2, raw())]
+    found = settle.records(records, PREFIX, records[-1], "ann")
+    assert [(r.kind, r.data.get("left_unfixed")) for r in found] == [(review.DECISION, True)]
+
+
+def test_a_left_p3_raised_again_as_a_p2_is_fixed():
+    rounds = [round_of(1), round_of(2, raw())]
+    records = [*rounds, *written(*rounds), round_of(3, raw(severity="P2"), raw(severity="P1", summary="lost"))]
+    found = settle.records(records, PREFIX, records[-1], "ann")
+    [again] = [r for r in found if r.kind == review.DECISION]
+    assert again.data == {"answer": "Accept", "reason": "cheap", "by": "ann"}
+
+
+def carry_of(last: Record, n: int) -> Record:
+    return review.carry_record("s1", "branch", RoundPlan(n, scoped=True, base_hash="t"), last, f"h{n}")
+
+
+def test_a_sync_before_the_fix_never_leaves_the_first_rounds_p3():
+    first = round_of(1, raw())
+    held = carry_of(first, 2)
+    assert "left_unfixed" not in settle.records([first, held], PREFIX, held, "ann")[0].data
+    records = [first, *written(first), held]
+    assert settle.records(records, PREFIX, held, "ann") == []
+
+
+def test_a_sync_after_a_later_round_still_leaves_its_p3():
+    rounds = [round_of(1), round_of(2, raw())]
+    held = carry_of(rounds[-1], 3)
+    assert settle.records([*rounds, held], PREFIX, held, "ann")[0].data["left_unfixed"] is True
 
 
 def test_the_shape_names_every_field_with_its_limit():

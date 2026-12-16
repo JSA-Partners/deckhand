@@ -303,6 +303,39 @@ def test_a_contract_change_left_unfixed_at_the_last_round_is_shown_and_never_blo
     assert "- Refunds wait: Refunds wait is why (left as it was)" in approval.chat(store, load(store))
 
 
+def test_a_p3_left_by_a_later_feature_round_is_named_and_never_blocks():
+    store = two_mapped()
+    feature_round(store, 1, choice("Refunds wait"), target="old")
+    settle_feature(store)
+    feature_round(store, 2, raw(summary="a nit", settle=settled(title="Reword the outcome")))
+    settle_feature(store)
+    assert review_gaps_of(store) == []
+    left = "Left as written by the feature review: 1 finding (P3 Reword the outcome)"
+    assert left in approval.chat(store, load(store))
+
+
+def test_a_contract_p3_left_by_a_later_round_never_reads_as_made():
+    store = two_mapped()
+    feature_round(store, 1, target="old")
+    nit = raw(summary="a nit", changes_delivery=True, settle=settled(title="Say which error", reason="it is open"))
+    feature_round(store, 2, nit, choice("Refunds wait"), target="older")
+    settle_feature(store)
+    feature_round(store, 3)
+    settle_feature(store)
+    chat = approval.chat(store, load(store))
+    assert "- Say which error: it is open (left as it was)" in chat and "- Refunds wait: Refunds wait is why" in chat
+    assert not any(line.startswith("Left as written") for line in chat)
+
+
+def test_a_p2_of_a_later_feature_round_still_waits_for_its_fix():
+    store = two_mapped()
+    feature_round(store, 1, target="old")
+    feature_round(store, 2, choice("Refunds wait"))
+    settle_feature(store)
+    [gap] = review_gaps_of(store)
+    assert "Refunds wait" in gap
+
+
 def test_an_outcome_shared_before_it_named_its_changes_still_reads():
     data = review_gaps.Outcome("h1").data()
     del data["changed"]
