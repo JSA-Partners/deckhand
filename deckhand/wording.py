@@ -54,6 +54,30 @@ def _fits(template: str, value: str, empty: str = "this") -> str:
     return template.format(fit(plain(value), room) or empty)
 
 
+SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[^a-z\s])")
+BRIEF = 160
+
+
+def count(n: int, thing: str) -> str:
+    return f"{n} {thing}{'' if n == 1 else 's'}"
+
+
+# The first sentence stands for the text, and the dots say that more of it was left out.
+def brief(text: str) -> str:
+    said = " ".join(text.split())
+    first = SENTENCE.split(said, maxsplit=1)[0]
+    kept = first if len(first) <= BRIEF else fit(first, BRIEF) or first[:BRIEF]
+    return said if kept == said else f"{kept.rstrip('.')} ..."
+
+
+# Every cut is counted, and the command shows what it left out.
+def left_out(counted: list[tuple[int, str]], cut: int, command: str) -> list[str]:
+    parts = [count(n, thing) for n, thing in counted if n > 0]
+    parts += [f"the rest of {count(cut, 'line')} cut short above"] if cut else []
+    said = " and ".join(filter(None, [", ".join(parts[:-1]), *parts[-1:]]))
+    return [f"{said}: {command}"] if parts else []
+
+
 def _lowered(title: str) -> str:
     first, _, rest = title.partition(" ")
     kept = (len(first) > 1 and first.isupper()) or any(c.isdigit() or c == "." for c in first)

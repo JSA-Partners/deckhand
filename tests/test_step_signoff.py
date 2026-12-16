@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,7 @@ from deckhand import (
     mirror,
     reminder,
     review,
+    seen,
     settings,
     signoff,
     talk,
@@ -1823,7 +1825,8 @@ def test_tuicr_with_chat_words_offers_them_as_their_own_option(
     assert [o["label"] for o in options] == ["Done", "Send my words", "Later"]
     assert options[0]["description"] == "your tuicr comments are read now; what you said in chat is not sent"
     assert options[1]["description"] == (
-        'sends "Use a matrix job for every supported Python version and drop the..." with your tuicr comments'
+        'sends "Use a matrix job for every supported Python version and drop the old runner entirely"'
+        " with your tuicr comments"
     )
 
 
@@ -1997,3 +2000,74 @@ def test_what_to_check_names_an_untested_crossing_when_the_changed_files_cannot_
     Signoff(store, Unreadable(), repo).context(["s1", *TEAM, "--screen", "4"])
     shown = capsys.readouterr().out.splitlines()
     assert "the changed files cannot be read at c2" in shown and line in shown
+
+
+class SevenCommits(Diffing):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
+        if argv[:2] == ["git", "log"]:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "".join(f"9a8b7c{n} fix: part {n}\n" for n in range(7)), "")
+        return super().__call__(argv, cwd, stdin)
+
+
+def looked_again(store: FakeStore, shell: Diffing, tmp_path: Path, repo: Path, capsys) -> list[str]:
+    moved = moved_on(store, tmp_path, repo)
+    log = SevenCommits(diff=moved.diff)
+    log.head = "c3"
+    held = tuicr_held(store)
+    store.put_record("s1", replace(held, data=held.data | {"sha": "r3"}))
+    return asked(store, log, repo, capsys, "tuicr")["chat"]
+
+
+def test_a_new_head_shows_only_what_changed_once_the_person_answered_the_reminder(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    in_tuicr(store, shell, repo, state, capsys, "Later")
+    again = asked(store, shell, repo, capsys, "tuicr")["chat"]
+    assert again[1] == seen.SAME and reminder.FULL.format(key="ACME-1") in again
+    chat = looked_again(store, shell, tmp_path, repo, capsys)
+    assert chat[1:8] == [
+        "Changed since you last looked, at c2:",
+        *(f"- 9a8b7c{n} fix: part {n}" for n in range(5)),
+        "and 2 more commits: git log --first-parent c2..c3",
+    ]
+    assert not any(line.startswith("What it does") for line in chat)
+
+
+def test_a_reminder_nobody_answered_is_shown_in_full_again(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    asked(store, shell, repo, capsys, "tuicr")
+    assert any(line.startswith("What it does") for line in looked_again(store, shell, tmp_path, repo, capsys))
+
+
+def test_a_not_ready_answer_never_counts_as_a_look_at_the_story(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    store.put_record("s1", Record("checks", "s1", "c2", "agent:checks", {"head": "c2", "passed": False}))
+    sign(store, repo, state, capsys, "Back")
+    checked(store, "c2")
+    assert any(line.startswith("What it does") for line in asked(store, Shell(), repo, capsys, "sign-off")["chat"])
+
+
+def test_a_second_look_says_why_the_head_moved(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    chat_words(monkeypatch)
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    in_tuicr(store, shell, repo, state, capsys, "Send my words")
+    assert "You asked: Use a matrix job" in looked_again(store, shell, tmp_path, repo, capsys)
+
+
+def test_the_screens_hold_what_the_reminder_cut(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    items = [{"item": "Which files?", "draft": "The named ones. No others."}]
+    store.put_record("s1", Record("stub", "orders", "1", versions.MAP_AUTHOR, {"decisions": items}))
+    capsys.readouterr()
+    Signoff(store, Shell(), repo).context(["s1", *TEAM, "--screen", "1"])
+    assert "- Which files: The named ones. No others." in capsys.readouterr().out.splitlines()

@@ -165,7 +165,8 @@ class Signoff(StoryStep):
     def _findings(self, at: Located) -> list[str]:
         last = _last_branch(at.records, at.story["id"])
         if not last:
-            return ["the branch review has not run", *_open_plan(at.records, at.story)]
+            settled = reminder.settled(at.records, at.story["id"])
+            return ["the branch review has not run", *_open_plan(at.records, at.story), *settled]
         lines = [f"branch round {last['n']}"]
         if last.get("head") and last["head"] != at.head:
             lines += [f"reviewed at {last['head']}, not this head", *_unreviewed(at, last["head"], self._runner)]
@@ -173,7 +174,7 @@ class Signoff(StoryStep):
         lines += _open_plan(at.records, at.story)
         declined = _declined(at.records)
         lines += ["declined by the person:", *(screens.finding(f) for f in declined)] if declined else []
-        return lines
+        return lines + reminder.settled(at.records, at.story["id"])
 
     def _pr_diff(self, at: Located) -> str:
         try:

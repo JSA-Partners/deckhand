@@ -329,3 +329,27 @@ def test_settling_again_after_proceed_leaves_an_accepted_change_for_the_approval
     )
     settle_feature(store)
     assert review_gaps_of(store) == []
+
+
+def many(store: FakeStore, story: str, count: int, **over: object) -> None:
+    items = [{"item": f"{story} item {n}", "draft": f"Do {n}. Then say so."} | over for n in range(count)]
+    store.put_record(story, Record("stub", story, "1", versions.MAP_AUTHOR, {"decisions": items}))
+
+
+def test_the_approval_names_the_first_decisions_of_each_story_and_counts_the_rest():
+    store = setup()
+    many(store, "s1", 4)
+    many(store, "s2", 4)
+    chat = approval.chat(store, load(store))
+    at = chat.index(approval.CHOSEN)
+    named = ["s1 item 0", "s2 item 0", "s1 item 1", "s2 item 1", "s1 item 2"]
+    assert chat[at + 1 : at + 6] == [f"{item}: Do {item[-1]} ..." for item in named]
+    whole = f"deckhand plan context approval --project {P1}"
+    assert chat[at + 6] == f"3 more decisions and the rest of 5 lines cut short above: {whole}"
+
+
+def test_the_approval_never_cuts_a_customer_data_answer():
+    store = setup()
+    many(store, "s1", 7, customer_data=True)
+    chat = approval.chat(store, load(store))
+    assert chat[1:8] == [f"s1 item {n}: Do {n}. Then say so." for n in range(7)]

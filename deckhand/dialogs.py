@@ -167,18 +167,25 @@ WORDS = {
     chores.AFTER: chores.DROP,
     signoff.IN_TUICR: signoff.SEND_WORDS,
 }
-WORDS_SENT = "sends what you said in chat, shown above"
-QUOTED = 64
+QUOTED = 400
 # With chat words, tuicr offers them as their own option, so Done alone never sends them.
 TUICR_WORDS = [signoff.DONE, signoff.SEND_WORDS, signoff.LATER]
 
 
+# The person sees each message an option sends before choosing it, so words about another story stand out.
+def sends(words: str) -> str:
+    plain = re.sub(r"[`|\\*]+", "", words).replace('"', "'")
+    said = " / ".join(" ".join(line.split()) for line in plain.splitlines() if line.strip())
+    if len(said) <= QUOTED:
+        return f'sends "{said}"'
+    kept = said[: QUOTED + 1].rsplit(" ", 1)[0]
+    return f'sends "{kept}..." and {len(said.split()) - len(kept.split())} more words, all shown above'
+
+
 def tuicr_words(words: str) -> list[str]:
-    said = " ".join(re.sub(r"[`|\\*]+", "", words).replace('"', "'").split())
-    cut = said if len(said) <= QUOTED else said[: QUOTED + 1].rsplit(" ", 1)[0].rstrip(".,;:") + "..."
     return [
         "your tuicr comments are read now; what you said in chat is not sent",
-        f'sends "{cut}" with your tuicr comments',
+        f"{sends(words)} with your tuicr comments",
         DESCRIPTIONS[signoff.IN_TUICR][1],
     ]
 

@@ -56,6 +56,7 @@ class Pending:
     words: str = ""
     item: str = ""
     replied: list[str] = field(default_factory=list)
+    head: str = ""
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,7 @@ class Pin:
     words: str = ""
     item: str = ""
     replied: list[str] = field(default_factory=list)
+    head: str = ""
 
 
 # Once the hand's answers are shown, the last chat words say to go on, not what to change.
@@ -98,15 +100,15 @@ def make_question(kind: str, pin: Pin) -> Question:
     if pin.words and kind == signoff.IN_TUICR:
         options, descriptions = dialogs.TUICR_WORDS, dialogs.tuicr_words(pin.words)
     elif pin.words and kind in dialogs.WORDS:
-        descriptions = _carrying(kind, options, list(descriptions or [""] * len(options)))
+        descriptions = _carrying(kind, options, list(descriptions or [""] * len(options)), pin.words)
     text = wording.question(kind, pin)
     header = dialogs.HEADERS[kind]
     return build(kind, pin.label or pin.subject, text, options, descriptions, header, pin.recommended, pin.reason)
 
 
-def _carrying(kind: str, options: list[str], descriptions: list[str]) -> list[str]:
+def _carrying(kind: str, options: list[str], descriptions: list[str], words: str) -> list[str]:
     pairs = zip(options, descriptions, strict=False)
-    return [dialogs.WORDS_SENT if o.removesuffix(MARK) == dialogs.WORDS[kind] else d for o, d in pairs]
+    return [dialogs.sends(words) if o.removesuffix(MARK) == dialogs.WORDS[kind] else d for o, d in pairs]
 
 
 _PIN_FIELDS = tuple(f.name for f in fields(Pin))

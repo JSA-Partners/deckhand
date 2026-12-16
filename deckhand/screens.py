@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from deckhand import review, signoff, versions
+from deckhand import review, signoff, versions, wording
 from deckhand.checks import KIND as CHECKS
 from deckhand.records import Record
 
@@ -22,15 +22,22 @@ def folded(found: list[dict]) -> list[str]:
     return lines + (["doubtful:", *(finding(f) for f in doubtful)] if doubtful else [])
 
 
+def decided(records: list[Record]) -> list[tuple[str, str]]:
+    found = [(wording.plain(i), versions.answer(records, i, draft)) for i, draft in versions.drafts(records).items()]
+    return [(item, answer) for item, answer in found if answer]
+
+
 def what_changed(records: list[Record], story: str, head: str | None) -> list[str]:
     summary = signoff.held_summary(records, story, head or "")
+    chosen = [f"- {item}: {answer}" for item, answer in decided(records)]
+    chosen = ["decided in planning:", *chosen] if chosen else []
     if summary is None:
-        return ["no change summary is saved at this head"]
+        return ["no change summary is saved at this head", *chosen]
     lines: list[str] = []
     for intent in summary.intents:
         lines += [intent.title, *(f"  {line}" for line in intent.lines)]
     lines += [f"new here: {n.text} ({n.path})" for n in summary.new_here]
-    return lines or ["the change summary names no intent"]
+    return [*(lines or ["the change summary names no intent"]), *chosen]
 
 
 def evidence(records: list[Record], story: str, head: str | None) -> list[str]:
