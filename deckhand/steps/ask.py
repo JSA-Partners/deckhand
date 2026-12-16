@@ -8,7 +8,13 @@ from deckhand.steps.build import StoryStep, parse
 
 USAGE = (
     "ask takes REF and [--team-key KEY]; context [--json], apply --file QUESTION.json, apply --edit --file EDIT.json,"
-    " or apply --reply --file REPLY.json"
+    " apply --reply --file REPLY.json, or apply --say --file MESSAGE.md"
+)
+
+
+SAID_NEXT = (
+    "the captain is told: do what does not need an answer, then stop;"
+    " if it adds a story yours waits for, you are woken once that story is Done"
 )
 
 
@@ -17,10 +23,10 @@ def _read(path: str) -> str:
 
 
 def _arguments(args: list[str]) -> dict:
-    rest, flags = [], {"edit": False, "reply": False, "file": ""}
+    rest, flags = [], {"edit": False, "reply": False, "say": False, "file": ""}
     it = iter(args)
     for arg in it:
-        if arg in ("--edit", "--reply"):
+        if arg in ("--edit", "--reply", "--say"):
             flags[arg[2:]] = True
         elif arg == "--file":
             flags["file"] = next(it, "")
@@ -29,9 +35,16 @@ def _arguments(args: list[str]) -> dict:
     parsed = parse(rest, USAGE)
     if len(parsed["words"]) != 1:
         raise Refusal(f"ask takes one story REF; {USAGE}")
-    if flags["edit"] and flags["reply"]:
-        raise Refusal(f"--edit and --reply are two kinds of file; {USAGE}")
+    if sum((flags["edit"], flags["reply"], flags["say"])) > 1:
+        raise Refusal(f"--edit, --reply and --say are three kinds of file; {USAGE}")
     return parsed | flags
+
+
+def _message(text: str) -> str:
+    line = talk.one_line(text)
+    if not line:
+        raise Refusal("the message is empty")
+    return line
 
 
 def _status(answer: object) -> str:
@@ -80,6 +93,7 @@ class Ask(StoryStep):
         print(f"question: {asks.QUESTION_RULE}")
         print(f"options: {asks.OPTIONS_RULE}")
         print(f"or a change to Claude Code's own config as {json.dumps(asks.EDIT_SHAPE)} with --edit")
+        print("or a plain message to the captain, such as work this story needs that no story holds, with --say")
         for held in questions:
             print(f"{held['id']} {held['question']} {_status(held['answer'])}")
         for held in edits:
@@ -97,10 +111,12 @@ class Ask(StoryStep):
         held, ref = talk.waiting(records, story["id"]), story["identifier"]
         if parsed["reply"] and held is None:
             raise Refusal(f"no comment from the person waits for a reply on {ref}")
-        if not parsed["reply"] and not parsed["edit"] and talk.owed(records, story["id"]):
+        if not (parsed["reply"] or parsed["edit"] or parsed["say"]) and talk.owed(records, story["id"]):
             raise Refusal(f"answer the person's sign-off items first, in plain words, with ask apply {ref} --reply")
         if parsed["reply"] and held is not None:
             record = talk.reply_record(story["id"], held, talk.parse_reply(text, held))
+        elif parsed["say"]:
+            record = asks.said_record(story["id"], _message(text))
         elif parsed["edit"]:
             record = asks.edit_record(story["id"], asks.parse_edit(text))
         else:
@@ -109,6 +125,8 @@ class Ask(StoryStep):
             record = asks.question_record(story["id"], found)
         ops.ensure_record(self._store_for_run(), story["id"], record)
         print(f"done: recorded {record.kind} {record.subject.rpartition(':')[2]} on {story['identifier']}")
+        if parsed["say"]:
+            print(SAID_NEXT)
 
 
 def _answer(records: list, subject: str, kind: str) -> str | None:

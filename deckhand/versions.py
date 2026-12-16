@@ -148,9 +148,20 @@ def after_merge(records: list[Record]) -> list[str]:
     return [item for item in items if isinstance(item, str)] if isinstance(items, list) else []
 
 
+# A story that joined after the approval is planned and signed off on its own, so it never voids the approval.
+def added(records: list[Record]) -> bool:
+    from deckhand import cuts
+
+    return any(r.kind == ADDED for r in cuts.since_reshape(records, frozenset({ADDED})))
+
+
 def blockers(store: Store, feature: Feature, story: dict) -> list[str]:
     live = {s["id"] for s in feature.live}
     return sorted({a for a, b in store.relations(story["id"]) if b == story["id"] and a in live})
+
+
+def _approved_blockers(store: Store, feature: Feature, story: dict) -> list[str]:
+    return [id for id in blockers(store, feature, story) if not added(feature.records.get(id, []))]
 
 
 def repositories(store: Store, story: dict) -> list[str]:
@@ -164,8 +175,10 @@ def feature_version(store: Store, feature: Feature) -> str:
     parts = [planning.section(store, feature, name) or "" for name in planning.SECTIONS]
     for story in sorted(feature.live, key=lambda s: s["id"]):
         records = feature.records.get(story["id"], [])
+        if added(records):
+            continue
         chart = mapped(records, "state-chart", story["id"])
-        items = [approved_items(records), after_merge(records), blockers(store, feature, story)]
+        items = [approved_items(records), after_merge(records), _approved_blockers(store, feature, story)]
         parts += [story["id"], story_version(story, records), json.dumps(items, sort_keys=True)]
         parts.append(chart.version if chart else "")
         model = models.held(records, story["id"])
@@ -197,6 +210,7 @@ def current(store: Store, feature: Feature, record: Record) -> bool:
     return record.version == version_for(store, feature, record.kind, record.subject)
 
 
+ADDED = "discovered"
 STORIES, CHANGED = "stories", "changed"
 PROOF = {True: "Lean", False: "no Lean proof", None: ""}
 HASHED = (
@@ -224,7 +238,7 @@ def story_parts(store: Store, feature: Feature, story: dict, sections: list[str]
     level, model = tier(records, id), models.held(records, id)
     items = [json.dumps(found, sort_keys=True) for found in (approved_items(records), after_merge(records))]
     hashed = [*sections, story_text_version(story), chart(records, id), model.version if model else "", *items]
-    hashed.append(json.dumps(blockers(store, feature, story)))
+    hashed.append(json.dumps(_approved_blockers(store, feature, story)))
     said = lean(records, id) if algorithm(records, id) else None
     named = dict(zip(HASHED, map(_short, hashed), strict=True))
     return {"tier": level.label if level else "", "proof": PROOF[said]} | named

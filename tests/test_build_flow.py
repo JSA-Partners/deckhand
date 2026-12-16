@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from deckhand import features, review, signoff
+from deckhand import features, review, signoff, versions
 from deckhand.features import Phase
+from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.build import Build
 from deckhand.steps.checks import Checks
@@ -128,6 +130,26 @@ def test_a_story_is_built_signed_off_and_merged_pinned(
     assert "--auto" not in merged
     assert hand.world.ran("gh", "pr", "ready") == [["gh", "pr", "ready", "7", "--repo", "acme/widgets"]]
     assert voids(hand.store) == []
+
+
+def test_a_story_added_after_approval_is_planned_reviewed_signed_off_and_merged(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    hand = Hand(tmp_path, repo, state, capsys)
+    added = Record(versions.ADDED, "late", "1", versions.MAP_AUTHOR, {"missed_by": "spike"})
+    hand.store.put_record("s1", added)
+    feature = load(hand.store)
+    approval, version = feature.approval, versions.feature_version(hand.store, feature)
+    assert approval is not None
+    home = features.anchor(hand.store, feature)["id"]
+    given = replace(approval, version=version)
+    hand.store.put_record(home, given)
+    assert not load(hand.store).reapproval_due
+    hand.through_sign_off()
+    hand.world.buckets = [["pass"]]
+    hand.merge()
+    assert len(hand.world.ran("gh", "pr", "merge")) == 1
+    assert not load(hand.store).reapproval_due
 
 
 def test_a_head_that_moves_after_sign_off_voids_it(

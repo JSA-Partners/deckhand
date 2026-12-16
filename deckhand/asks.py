@@ -18,6 +18,7 @@ EDIT_REQUEST = "config-edit-request"
 PROPOSAL = review.PROPOSAL
 HAND_START = "hand-start"
 WAKE = "wake"
+SAID = "hand-said"
 EDIT_OPTIONS = ["Done", "Not doing it"]
 QUESTION_LIMIT = 64
 QUESTION_RULE = f"one sentence ending in ?, at most {QUESTION_LIMIT} characters"
@@ -98,6 +99,14 @@ def on_the_board(found: dict, team: str, known: set[str]) -> None:
 def question_record(story: str, found: dict) -> Record:
     version = content_hash(json.dumps(found, sort_keys=True))
     return Record(QUESTION, f"{story}:{question_id(found['question'])}", version, HAND, found)
+
+
+def said_record(story: str, text: str) -> Record:
+    return Record(SAID, f"{story}:{content_hash(text)[:12]}", "1", HAND, {"text": text})
+
+
+def said(records: list[Record]) -> list[str]:
+    return [str(r.data.get("text", "")) for r in records if r.kind == SAID]
 
 
 def parse_edit(text: str) -> dict:

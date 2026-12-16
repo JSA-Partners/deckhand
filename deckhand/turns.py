@@ -9,6 +9,7 @@ from deckhand import (
     claims,
     features,
     fleet,
+    order,
     queue,
     signoff,
     spikes,
@@ -132,6 +133,7 @@ def failed_turn(failures: int) -> bool:
 # A failed turn's nudge and the person's Restart keep the one restart; any other idle nudge spends it.
 def nudges(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
     found: list[Action] = []
+    edges = order.edges(store, feature) if tick.facts.readable and tick.facts.idle else []
     for story in feature.live if tick.facts.readable else []:
         name, records = fleet.hand_name(story["identifier"]), records_of(feature, story)
         row, session = tick.facts.hands.get(name), tick.alive(name)
@@ -144,6 +146,9 @@ def nudges(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
             continue
         approved = queue.approved_of(store, feature, story)
         if not stalls.stalled(story, records, session, launch, second, idle=True, approved=approved):
+            continue
+        waits = launch == queue.STORY_HAND and order.blocked(feature, story, edges)
+        if waits and not failed_turn(row.turn_failures):
             continue
         key = f"nudge:{story['id']}:{row.turn_ended}"
         if failed_turn(row.turn_failures):

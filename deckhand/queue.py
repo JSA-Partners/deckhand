@@ -377,7 +377,8 @@ def _feature_items(
                 ref = story["identifier"]
                 at = now.timestamp() if now is not None else None
                 found += _prompt(story, records, session, rank, at, ref in idle, read.read_at or at)
-                if ref not in quiet:
+                waits = launch == STORY_HAND and order.blocked(feature, story, edges)
+                if ref not in quiet and not waits:
                     turn = (restarts.get(ref), ref in idle, failures.get(ref, 0))
                     found += stalls.items(story, records, session, rank, launch, second, *turn, approved=approved)
         elif story["assignee"] is not None and crew.crews(feature, me):

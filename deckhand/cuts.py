@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from deckhand import asks, claims, clock, features, fleet, ops, projects, settings
+from deckhand import asks, claims, clock, features, fleet, ops, projects, settings, versions
 from deckhand.actions import ClosePull, Stop
 from deckhand.features import Feature
 from deckhand.linear.client import LinearError
@@ -16,7 +16,7 @@ RESHAPED = "reshaped"
 AUTHOR = "person:cut"
 WHY = ("missed_by", "for", "into")
 PULL_CLOSED = "pull-closed"
-DISCOVERED_KIND = "discovered"
+DISCOVERED_KIND = versions.ADDED
 DISCOVERED = frozenset({DISCOVERED_KIND})
 
 

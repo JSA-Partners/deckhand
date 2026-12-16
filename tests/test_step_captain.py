@@ -15,6 +15,7 @@ import pytest
 
 from deckhand import (
     answers,
+    asks,
     checks,
     close,
     config,
@@ -379,6 +380,16 @@ def test_a_build_order_cycle_is_a_line_for_the_person(clone: Path, capsys: pytes
 
 
 FLOOR = "Claude Code 2.1.1 is older than 2.1.345, which a hand's sandbox settings are written for; update Claude Code"
+
+
+def test_a_hands_plain_message_is_said_once_and_needs_nothing(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = owned()
+    store.put_record("s1", asks.said_record("s1", "The import needs a queue table first."))
+    engine_wrote(store)
+    line = f"{captain.SAY} ACME-1's hand says: The import needs a queue table first."
+    assert line in output([], capsys).splitlines()
+    assert line not in output([], capsys).splitlines()
+    assert json.loads(output(["--json"], capsys))["top"] is None
 
 
 def test_a_claude_code_below_the_floor_is_said_once_and_never_an_all_clear(

@@ -201,6 +201,13 @@ def test_an_idle_hand_past_its_one_restart_is_a_stalled_item():
     assert idle_items(store, frozenset({"ACME-1"}), {"ACME-1": 0}) == []
 
 
+def test_an_idle_hand_whose_story_waits_on_an_added_one_is_not_stalled():
+    store = alpha()
+    started(store, "s1")
+    store.relate("s2", "s1")
+    assert idle_items(store, frozenset({"ACME-1"}), {"ACME-1": 1}) == []
+
+
 def test_an_idle_hand_after_a_failed_turn_is_stalled_only_past_its_failure_nudges():
     store = alpha()
     started(store, "s1")

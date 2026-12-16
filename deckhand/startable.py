@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from deckhand import asks, chores, config, cuts, features, fleet, order, planning, queue, stalls
+from deckhand import approval, asks, chores, config, cuts, features, fleet, order, planning, queue, stalls
 from deckhand.features import Feature, Phase
 from deckhand.policy import Policy
 from deckhand.records import Record
@@ -71,6 +71,9 @@ def why_not(
         if waiting:
             verb = "is" if len(waiting) == 1 else "are"
             return f"{ref} waits on {', '.join(waiting)}, which {verb} not Done"
+        gaps = approval.added_gaps(feature, story)
+        if gaps:
+            return f"{ref} waits on its planning: {gaps[0][1]}"
     if clone_of(story, clones) is None:
         return f"no clone for {', '.join(story['labels'])} in {config.config_dir() / config.FILE}"
     return None

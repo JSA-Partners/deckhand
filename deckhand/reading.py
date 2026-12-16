@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from deckhand import (
+    asks,
     chores,
     claims,
     clock,
@@ -248,6 +249,7 @@ def _build_order(store: Store, feature: Feature, me: str | None) -> tuple[list[d
             "stage": stage.as_data(stage.of(s, feature.records.get(s["id"], []), feature.approval)),
             "draft": _draft_at(feature.records.get(s["id"], [])),
             "drafted": _drafted(feature.records.get(s["id"], [])),
+            "said": asks.said(feature.records.get(s["id"], [])),
             "approved": not features.replanning(feature),
         }
         for s in placed

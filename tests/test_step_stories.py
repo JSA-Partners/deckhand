@@ -11,14 +11,21 @@ import pytest
 
 from deckhand import (
     answers,
+    crew,
     cuts,
     decisions,
     dialogs,
+    feature_items,
     features,
+    fleet,
     ops,
+    order,
+    pins,
     planning,
+    queue,
     settings,
     spikes,
+    startable,
     tiers,
     versions,
 )
@@ -463,7 +470,7 @@ def approve(store: FakeStore, *keys: str) -> None:
         store.put_record(story_id(key), Record(features.APPROVAL, P1, version, "person:s", {}))
 
 
-def test_a_discovered_story_must_cut_one(tmp_path: Path):
+def test_a_story_new_after_approval_names_its_miss_and_cuts_only_a_story_of_the_feature(tmp_path: Path):
     store = setup()
     run(store, tmp_path, [entry("a"), entry("c")])
     approve(store, "a", "c")
@@ -472,7 +479,14 @@ def test_a_discovered_story_must_cut_one(tmp_path: Path):
     for bad, match in [
         (entry("b"), "missed_by"),
         (entry("b", missed_by="whim", cuts="c"), "missed_by"),
-        (entry("b", missed_by="rule"), "needs cuts"),
+        (
+            entry("b", missed_by="rule", blocks=["ghost"]),
+            "^b blocks ghost, which is nowhere in the map or the feature$",
+        ),
+        (
+            entry("b", missed_by="rule", depends_on=["ACME-2"], blocks=["ACME-2"]),
+            "^the dependencies form a cycle: c -> b -> c$",
+        ),
         (entry("b", missed_by="rule", spends_budget=True), "unknown field spends_budget"),
         (entry("b", missed_by="rule", cuts="ghost"), "ghost"),
         (entry("b", missed_by="rule", cuts="a"), "still in the map"),
@@ -480,6 +494,111 @@ def test_a_discovered_story_must_cut_one(tmp_path: Path):
         with pytest.raises(Refusal, match=match):
             run(store, tmp_path, [kept, bad])
     assert store.writes == []
+
+
+def read_feature(store: FakeStore) -> features.Feature:
+    found = features.open_feature(store, "ACME")
+    assert found is not None
+    return found
+
+
+def test_a_story_added_after_approval_cuts_nothing_and_asks_no_new_approval(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    approve(store, "a", "c")
+    added = [entry("b", missed_by="spike", depends_on=["ACME-1"], blocks=["ACME-2"])]
+    run(store, tmp_path, added)
+    feature = read_feature(store)
+    assert {s["identifier"] for s in feature.live} == {"ACME-1", "ACME-2", "ACME-3"}
+    assert order.edges(store, feature) == sorted([(story_id("a"), story_id("b")), (story_id("b"), story_id("c"))])
+    assert not feature.reapproval_due
+    clones = {"widgets": tmp_path}
+    why = {
+        s["identifier"]: startable.why_not(store, feature, s, "me", order.edges(store, feature), clones)
+        for s in feature.live
+    }
+    assert why == {
+        "ACME-1": None,
+        "ACME-2": "ACME-2 waits on ACME-3, which is not Done",
+        "ACME-3": "ACME-3 waits on ACME-1, which is not Done",
+    }
+    store.writes.clear()
+    run(store, tmp_path, added)
+    assert store.writes == []
+    run(store, tmp_path, [entry("b", missed_by="spike", outcome="More.")])
+    assert not read_feature(store).reapproval_due
+
+
+def test_an_added_story_waits_for_its_own_decisions_and_its_captain_is_shown_them(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    run(store, tmp_path, [entry("b", missed_by="rule", decisions=[ITEM])])
+    feature = read_feature(store)
+    [added] = [s for s in feature.live if s["id"] == story_id("b")]
+    gap = f"ACME-2: decision item {ITEM['item']} is not decided"
+    why = startable.why_not(store, feature, added, "me", [], {"widgets": tmp_path})
+    assert why == f"ACME-2 waits on its planning: {gap}"
+    none = ({}, {})
+    planner = feature_items.items(store, "ACME", feature, fleet.Fleet([]), none, frozenset(), frozenset(), crew.PLANS)
+    assert [(i.kind, i.lines, i.state) for i in planner] == [("planning", [gap], queue.ASKS)]
+    capsys.readouterr()
+    Feature(store).context(TEAM)
+    lines = capsys.readouterr().out.splitlines()
+    assert f"gap: {gap}" in lines
+    assert "approval: it stands; settle the gaps of the added stories and ask no approval" in lines
+    pin = pins.pin(store, "ACME", feature, "decision-item", ITEM["item"], ["ACME-2"])
+    store.put_record(story_id("b"), Record("decision-item", pin.subject, pin.version, "person:s", {"answer": "Yes"}))
+    assert startable.why_not(store, read_feature(store), added, "me", [], {"widgets": tmp_path}) is None
+
+
+def test_an_added_tier_3_story_waits_for_its_model(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    tier = next(t for t in tiers.TIERS if t.level == 3)
+    run(store, tmp_path, [entry("b", missed_by="rule", tier=tier.fact, state_chart="open -> closed")])
+    feature = read_feature(store)
+    [added] = [s for s in feature.live if s["id"] == story_id("b")]
+    why = startable.why_not(store, feature, added, "me", [], {"widgets": tmp_path})
+    assert why == "ACME-2 waits on its planning: ACME-2: tier 3 needs a model its repository's checker holds"
+
+
+def test_a_save_that_failed_after_creating_an_added_story_still_marks_it_on_the_rerun(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    store.create_issue(story_id("b"), "ACME", "Story b", "Outcome: Outcome of b.", P1, ["widgets"])
+    run(store, tmp_path, [entry("b", missed_by="rule")])
+    assert not read_feature(store).reapproval_due
+
+
+def test_an_approved_story_saved_again_with_a_miss_still_voids_the_approval(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    run(store, tmp_path, [entry("a", missed_by="rule", outcome="Something else.")])
+    assert read_feature(store).reapproval_due
+
+
+def test_cutting_an_approved_story_still_asks_for_the_approval_again(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    approve(store, "a", "c")
+    run(store, tmp_path, [entry("b", missed_by="rule", cuts="c")])
+    assert read_feature(store).reapproval_due
+
+
+def test_an_added_story_counts_once_a_reshape_plans_it_again(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    run(store, tmp_path, [entry("b", missed_by="rule")])
+    assert versions.added(read_feature(store).records[story_id("b")])
+    cuts.reshape(store, "ACME", read_feature(store), "viewer-1", "n1")
+    assert not versions.added(store.records(story_id("b")))
 
 
 OLD = {"item": "Keep orders in one table", "draft": "Yes"}
@@ -630,6 +749,7 @@ FIELDS = {
     "decisions",
     "missed_by",
     "cuts",
+    "blocks",
 }
 
 
@@ -847,7 +967,8 @@ def test_a_map_with_two_features_open_and_none_named_is_refused(tmp_path: Path):
 
 
 APPROVED = (
-    "approved: a map now holds only the new stories, each with missed_by and cuts; a story left out of it is kept"
+    "approved: to add stories, save a map of only those, each with missed_by, with deckhand stories apply --file"
+    " MAP.json; no new approval is asked, a story left out is kept, and blocks names the stories that wait for one"
 )
 
 

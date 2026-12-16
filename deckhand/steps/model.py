@@ -132,7 +132,7 @@ class ModelStep(StoryStep):
             raise Refusal(f"{ref} has no tier in the story map; only tier {models.LEVEL} takes a model")
         if level.level != models.LEVEL:
             raise Refusal(f"{ref} is tier {level.level}; only tier {models.LEVEL} takes a model")
-        if not features.replanning(feature):
+        if not features.replanning(feature) and not versions.added(records):
             raise Refusal(f"{features.describe(feature.project)} is {features.phase(feature).value}, not planning")
         crew.only_planner(feature, self._me() if self._me is not None else claims.here(self._stores.person))
         label, clone = self._clone_for(story)

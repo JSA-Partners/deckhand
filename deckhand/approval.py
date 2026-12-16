@@ -215,6 +215,15 @@ def decision_gaps(feature: Feature) -> list[str]:
     return [line for story in feature.live for line in _undecided_lines(feature, story)] + _open_items(feature)
 
 
+# What a story added after the approval still needs before its hand starts, since no approval of the feature asks it.
+def added_gaps(feature: Feature, story: dict) -> list[tuple[str, str]]:
+    records = feature.records.get(story["id"], [])
+    started = queue.last_start(records, queue.STORY_HAND) is not None
+    if started or features.finished(story) or not versions.added(records):
+        return []
+    return _map_gaps(feature, story, None) + [(queue.ASKS, line) for line in _undecided_lines(feature, story)]
+
+
 def _undecided_lines(feature: Feature, story: dict) -> list[str]:
     items = features.undecided(feature, story)
     return [f"{story['identifier']}: decision item {item} is not decided" for item in items]

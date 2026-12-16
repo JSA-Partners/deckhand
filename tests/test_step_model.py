@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import config, models, running, step
+from deckhand import config, models, running, step, versions
 from deckhand.cli import main
+from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.model import ModelStep
 from deckhand.store.fake import FakeStore
@@ -121,6 +122,15 @@ def test_a_story_without_a_tier_takes_no_model(repo: Path, model_file: str):
     store = setup()
     with pytest.raises(Refusal, match="^ACME-1 has no tier in the story map; only tier 3 takes a model$"):
         apply(store, Shell(), repo, Checker(), "ACME-1", "--file", model_file)
+
+
+def test_a_story_added_after_approval_takes_its_model_while_the_feature_builds(
+    store: FakeStore, repo: Path, model_file: str
+):
+    store.put_record("s1", Record(versions.ADDED, "a", "1", versions.MAP_AUTHOR, {"missed_by": "rule"}))
+    reapprove(store)
+    apply(store, Shell(), repo, Checker(), "ACME-1", "--file", model_file)
+    assert any(r.kind == models.KIND for r in store.records("s1"))
 
 
 def test_a_feature_that_is_not_planning_takes_no_model(store: FakeStore, repo: Path, model_file: str):

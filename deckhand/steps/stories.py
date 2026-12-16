@@ -15,6 +15,7 @@ from deckhand import (
     mapentry,
     mapkeys,
     ops,
+    order,
     planning,
     spikes,
     tiers,
@@ -50,7 +51,8 @@ SHAPE = {
     ),
     "decisions": "optional, only choices that change what is built and the code cannot answer, each with these fields",
     "missed_by": f"after approval, the planning step that missed this story, one of {', '.join(mapentry.MISSED_BY)}",
-    "cuts": "after approval, the key or REF of a story this one replaces; that story leaves the feature",
+    "blocks": "optional, keys or REFs of the stories that wait for this one, started or not",
+    "cuts": "optional, after approval, the key or REF of a story this one replaces; that story leaves the feature",
 }
 
 
@@ -91,30 +93,6 @@ def map_records(id: str, entry: dict) -> list[Record]:
         Record("tier", id, version, versions.MAP_AUTHOR, data),
         Record("state-chart", id, versions.chart_version(chart), versions.MAP_AUTHOR, {"chart": chart}),
     ]
-
-
-def _check_graph(entries: list[dict]) -> None:
-    keys = [e["key"] for e in entries]
-    for key in sorted({k for k in keys if keys.count(k) > 1}):
-        raise Refusal(f"the key {key} is used more than once")
-    after = {e["key"]: e["depends_on"] for e in entries}
-    for key, deps in after.items():
-        for dep in deps:
-            if dep not in after:
-                raise Refusal(f"{key} depends on {dep}, which is nowhere in the map")
-    done: set[str] = set()
-
-    def visit(key: str, path: tuple[str, ...]) -> None:
-        if key in path:
-            raise Refusal("the dependencies form a cycle: " + " -> ".join((*path[path.index(key) :], key)))
-        if key in done:
-            return
-        for dep in after[key]:
-            visit(dep, (*path, key))
-        done.add(key)
-
-    for key in after:
-        visit(key, ())
 
 
 def _description(entry: dict) -> str:
@@ -177,8 +155,12 @@ def _check_discovery(feature: features.Feature, entries: list[dict]) -> None:
                 raise Refusal(
                     f"{key} is new after approval; it needs missed_by, one of {', '.join(mapentry.MISSED_BY)}"
                 )
-            if cut is None:
-                raise Refusal(f"{key} is new after approval; it needs cuts, the key of a story it replaces")
+
+
+# The mark is written before the stub, so a rerun of a save that failed between them still marks the story.
+def _joins_late(feature: features.Feature, id: str) -> bool:
+    records = feature.records.get(id, [])
+    return feature.approval is not None and (versions.added(records) or all(r.kind != "stub" for r in records))
 
 
 def _discovery(entry: dict) -> dict:
@@ -237,7 +219,8 @@ def _feature(store: Store, team: str, me: str, project: str, cut: list[str]) -> 
 
 
 APPROVED = (
-    "approved: a map now holds only the new stories, each with missed_by and cuts; a story left out of it is kept"
+    "approved: to add stories, save a map of only those, each with missed_by, with deckhand stories apply --file"
+    " MAP.json; no new approval is asked, a story left out is kept, and blocks names the stories that wait for one"
 )
 BEFORE = (
     "before approval: the map is the whole feature; name each held story by its key or REF,"
@@ -318,7 +301,7 @@ class Stories:
         feature = _feature(store, team, me, parsed.get("project", ""), [e["cuts"] for e in entries if "cuts" in e])
         self._refuse_running_spike(store, feature)
         entries = mapkeys.keyed(feature, team, entries)
-        _check_graph(entries)
+        mapkeys.check_graph(feature, entries, order.edges(store, feature))
         known = store.repository_labels(team)
         for entry in entries:
             if entry["repository"] not in known:
@@ -356,7 +339,12 @@ class Stories:
                 ops.ensure_issue_text(store, id, entry["title"], _description(entry))
             ops.ensure_labels(store, id, [entry["repository"]], known)
             for dep in entry["depends_on"]:
-                ops.ensure_relation(store, ids[dep], id)
+                ops.ensure_relation(store, mapkeys.story_id(feature, dep), id)
+            for waits in entry.get("blocks", []):
+                ops.ensure_relation(store, id, mapkeys.story_id(feature, waits))
+            if "missed_by" in entry and _joins_late(feature, id):
+                record = Record(versions.ADDED, entry["key"], "1", versions.MAP_AUTHOR, _discovery(entry))
+                ops.ensure_record(store, id, record)
             stub = {
                 "unknowns": entry["unknowns"],
                 "new_here": entry["new_here"],
@@ -366,9 +354,6 @@ class Stories:
             }
             ops.ensure_record(store, id, Record("stub", entry["key"], "1", versions.MAP_AUTHOR, stub))
             for record in map_records(id, entry):
-                ops.ensure_record(store, id, record)
-            if "missed_by" in entry:
-                record = Record("discovered", entry["key"], "1", versions.MAP_AUTHOR, _discovery(entry))
                 ops.ensure_record(store, id, record)
         cut = _cut(store, team, feature, entries, me)
         _summary(store, feature, entries, ids, cut)

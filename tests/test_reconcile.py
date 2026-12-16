@@ -1153,6 +1153,26 @@ def test_an_idle_hand_is_nudged_once_per_turn_end_as_its_restart(clone: Path):
     assert nudge == Post("hand-ACME-1", f"nudge:s1:{ENDED}", wakes.NUDGE, wakes.nudge_body(), "s1", start, True)
 
 
+def test_an_idle_hand_whose_story_gained_a_blocker_waits_and_is_nudged_once_it_is_done(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    store.relate("s2", "s1")
+    assert reconcile(idle_facts(store, held(turn_ended=ENDED)), store) == []
+    store.set_issue_state("s2", "Done")
+    actions = reconcile(idle_facts(store, held(turn_ended=ENDED)), store)
+    assert [a.key for a in actions if isinstance(a, Post) and a.kind == wakes.NUDGE] == [f"nudge:s1:{ENDED}"]
+
+
+def test_a_hand_that_told_the_captain_and_stopped_gets_its_one_nudge_when_no_story_is_added(clone: Path):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    store.put_record("s1", asks.said_record("s1", "The import needs a queue table first."))
+    [nudge] = reconcile(idle_facts(store, held(turn_ended=ENDED)), store)
+    assert isinstance(nudge, Post) and nudge.kind == wakes.NUDGE
+
+
 def test_a_hand_working_by_the_fleet_after_its_turn_ended_is_nudged_then_left_for_the_person(clone: Path):
     from deckhand.idle import idle
 

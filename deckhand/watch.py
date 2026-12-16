@@ -52,7 +52,15 @@ def notes(read: dict) -> tuple[tuple[str, str], ...]:
         budget = feature.get("budget")
         if feature.get("phase") == "planning" and isinstance(budget, dict) and budget.get("half"):
             found.append((HALF_KEY.format(project=budget["project"]), HALF.format(feature=budget["feature"])))
-    return tuple(found) + _fixed_outside(read)
+    return tuple(found) + _fixed_outside(read) + _said(read)
+
+
+# A hand's plain message is told to the captain once, and asks nothing.
+def _said(read: dict) -> tuple[tuple[str, str], ...]:
+    stories = [(standing.text(s, "ref"), standing.strings(s, "said")) for s in standing.dicts(read, "stories")]
+    return tuple(
+        (f"said:{ref}:{line}", f"deckhand: {ref}'s hand says: {line}") for ref, lines in stories for line in lines
+    )
 
 
 # An item the person fixes outside the session is said, never asked; it rings again once its wording changes.

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, settings
+from deckhand import asks, queue, settings, watch
 from deckhand.step import Refusal
 from deckhand.steps.ask import Ask
 from deckhand.steps.decide import Decide
@@ -218,3 +218,23 @@ def test_an_option_waiving_something_other_than_checks_is_recorded(tmp_path: Pat
     asked = QUESTION | {"options": ["Waive the line-length rule here", "Wrap the line"]}
     Ask(store).apply(["ACME-1", "--file", filed(tmp_path, asked), *TEAM])
     assert [r.kind for r in store.records("s1")] == [asks.QUESTION]
+
+
+def test_a_hands_plain_message_is_told_to_the_captain_and_asks_the_person_nothing(tmp_path: Path):
+    store = feature_store()
+    path = filed(tmp_path, "The import needs\na queue table first.", "note.md")
+    Ask(store).apply(["ACME-1", "--say", "--file", path, *TEAM])
+    records = store.records("s1")
+    assert asks.said(records) == ["The import needs a queue table first."]
+    shown = {"stories": [{"ref": "ACME-1", "said": asks.said(records)}]}
+    [(_, line)] = watch.notes(shown)
+    assert line == "deckhand: ACME-1's hand says: The import needs a queue table first."
+    assert queue.for_person({"id": "s1", "identifier": "ACME-1", "title": "One", "state": "Todo"}, records, 2) == []
+
+
+def test_an_empty_message_is_refused_with_no_write(tmp_path: Path):
+    store = feature_store()
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^the message is empty$"):
+        Ask(store).apply(["ACME-1", "--say", "--file", filed(tmp_path, " \n", "note.md"), *TEAM])
+    assert puts(store) == []
