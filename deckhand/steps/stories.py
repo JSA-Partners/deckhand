@@ -224,6 +224,7 @@ APPROVED = (
     "approved: to add stories, save a map of only those, each with missed_by, with deckhand stories apply --file"
     " MAP.json; no new approval is asked, a story left out is kept, and blocks names the stories that wait for one"
 )
+REAPPROVE = "re-approval is due: stories not yet started wait until the person approves {feature} again"
 BEFORE = (
     "before approval: the map is the whole feature; name each held story by its key or REF,"
     " and the person cancels in Linear a story to drop"
@@ -359,6 +360,10 @@ class Stories:
         _summary(store, feature, entries, ids, cut)
         for line in signed:
             print(line)
+        # Read again only for an approved feature, since only the saved map says what its version is now.
+        due = feature.approval is not None and not feature.reapproval_due
+        if due and features.of_project(store, team, project).reapproval_due:
+            print(REAPPROVE.format(feature=feature.project["name"]))
 
 
 def _summary(

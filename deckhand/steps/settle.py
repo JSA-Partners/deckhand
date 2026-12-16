@@ -58,8 +58,7 @@ class Settle(Review):
         for record in found:
             for story in subject.stories:
                 ops.ensure_record(store, story, record)
-        if found:
-            share(store, subject)
+        share(store, subject)
         heads = sum(r.kind == learning.PLANNABLE for r in found)
         print(f"done: settled {heads} findings of {subject.label} {subject.stage} round {review.round_number(round)}")
         fix, left = _named(subject, round, found)

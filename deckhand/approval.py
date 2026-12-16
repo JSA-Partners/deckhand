@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from deckhand import (
@@ -33,6 +33,7 @@ UNANSWERED = "{ref}: {item} has no answer; ask the person in chat and save what 
 
 YOURS = "Confirm each of these answers about customer data is yours:"
 CHOSEN = "Chosen in planning:"
+REVIEWED = "Changed by the review:"
 NO_LEAN_TOOL = (
     "{label} sets no tier_tools.4, so its checks will refuse: add the tool, or save the map again without algorithm"
 )
@@ -56,6 +57,12 @@ def _answers(feature: Feature) -> list[str]:
     return ([YOURS, *own] if own else []) + ([CHOSEN, *rest] if rest else [])
 
 
+def _review_changes(feature: Feature) -> list[str]:
+    marks = {review_gaps.LEFT: " (left as it was)", review_gaps.OWED: " (not made yet)"}
+    found = [f"- {c.title}: {c.reason}{marks.get(c.state, '')}" for c in review_outcome(feature).changed]
+    return [REVIEWED, *found] if found else []
+
+
 def chat(store: Store, feature: Feature) -> list[str]:
     counts: dict[str, int] = {}
     for story in feature.live:
@@ -67,7 +74,13 @@ def chat(store: Store, feature: Feature) -> list[str]:
         stories += f" in {next(iter(counts))}"
     elif counts:
         stories += ": " + ", ".join(f"{n} in {repo}" for repo, n in sorted(counts.items()))
-    lines = [*_answers(feature), stories, *lean_lines(store, feature), *contract_choices(store, feature)]
+    lines = [
+        *_answers(feature),
+        *_review_changes(feature),
+        stories,
+        *lean_lines(store, feature),
+        *contract_choices(store, feature),
+    ]
     contract = planning.document(store, feature, "Contract")
     links = (
         ("Target", feature.project.get("target_date")),
@@ -268,7 +281,11 @@ def review_outcome(feature: Feature) -> review_gaps.Outcome:
     held = feature.shared.get((review_gaps.KIND, project))
     found = review_gaps.Outcome.read(held.data) if held is not None else None
     records = [r for s in feature.live for r in feature.records.get(s["id"], [])]
-    return found if found is not None else review_gaps.outcome(project, records)
+    local = review_gaps.outcome(project, records)
+    if found is None:
+        return local
+    # An outcome shared before it named its changes takes them from the rounds, where this machine holds them.
+    return replace(found, changed=local.changed) if local.reviewed == found.reviewed else found
 
 
 def share_review(store: Store, feature: Feature, records: list[Record]) -> None:
