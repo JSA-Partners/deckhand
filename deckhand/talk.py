@@ -23,8 +23,8 @@ ITEMS = "Each item the person left is a question or a change request:"
 ANSWER_RULE = (
     "Make each change asked for; a question needs no change. Answer every item in plain words, never as a"
     " question with options: the answer to a question, or what you changed. Save the answers as one JSON object"
-    " of item id to answer with deckhand ask apply {ref} --reply --file FILE, a file in your input folder,"
-    " before you stop."
+    f" of item id to answer, each at most {ANSWER_LIMIT} characters, with deckhand ask apply {{ref}} --reply"
+    " --file FILE, a file in your input folder, before you save the change summary and before you stop."
 )
 ANSWERED = "{key}'s hand answered you:"
 UNANSWERED = "{key}'s hand has not answered you yet:"
@@ -102,7 +102,13 @@ def heard(record: Record, key: str) -> list[str]:
 
 
 def _yours(item: dict) -> list[str]:
-    return [f"You: {item_line(item)}", *_code_lines(item)]
+    return [*_indented("You: ", item_line(item)), *_code_lines(item)]
+
+
+# Only the first line starts at the margin, so no line of the text can pass for a You or a Hand line.
+def _indented(who: str, said: str) -> list[str]:
+    first, *rest = said.splitlines() or [""]
+    return [f"{who}{first}", *(f"      {line}" for line in rest)]
 
 
 def asked(records: Sequence[Record], story: str) -> Record | None:
@@ -132,7 +138,7 @@ def _nonce(record: Record) -> str:
     return str(record.data.get("nonce") or record.version)
 
 
-# A reply typed before the hand answered keeps what is still owed, so no earlier comment is lost.
+# A reply keeps what the hand has not answered, even once it stopped, so no earlier comment is lost.
 def follow_up(records: list[Record], story: dict, head: str, words: str, session: str, by: str) -> Record:
     key, id = story["identifier"], story["id"]
     held = signoff.signed(records, id)
@@ -143,7 +149,8 @@ def follow_up(records: list[Record], story: dict, head: str, words: str, session
     version = signoff.version_at(records, id, head)
     if version is None:
         raise Refusal(f"{key} has no change summary at {head} yet; its hand is still at work")
-    open = waiting(records, id) if owed(records, id) else None
+    open = asked(records, id)
+    open = open if open is not None and answer_of(records, id, open) is None else None
     left = [*(items(open) if open is not None else []), *typed([], words)]
     data = {"answer": signoff.NOT_YET, "note": "\n".join(map(item_line, left)), "comments": left}
     data |= {"nonce": secrets.token_hex(4), "by": by, "via": answers.role()} | claims.stamp(records)
@@ -162,16 +169,14 @@ def parse_reply(text: str, record: Record) -> dict[str, str]:
         raise Refusal(f"answer every item and only those: {', '.join(ids)}")
     if any(not isinstance(said, str) for said in found.values()):
         raise Refusal("every answer must be a non-empty string")
-    said = {id: _one_line(found[id]) for id in ids}
+    said = {id: "\n".join(screens.clean([found[id]])).strip() for id in ids}
     if not all(said.values()):
         raise Refusal("every answer must be a non-empty string")
+    for id, answer in said.items():
+        if len(answer) > ANSWER_LIMIT:
+            size = f"{len(answer)} characters, over the limit of {ANSWER_LIMIT}"
+            raise Refusal(f"the answer to {id} is {size}; shorten it and save the answers again")
     return said
-
-
-# Each answer is shown as one line after "Hand:", so a newline or an escape code can never start a forged line.
-def _one_line(said: str) -> str:
-    line = " ".join(" ".join(screens.clean([said])).split())
-    return line if len(line) <= ANSWER_LIMIT else line[: ANSWER_LIMIT - 3].rstrip() + "..."
 
 
 def reply_record(story: str, record: Record, answers: dict[str, str]) -> Record:
@@ -194,8 +199,26 @@ def replied(records: Sequence[Record], story: str, key: str, head: str) -> list[
     said = reply.data.get("answers") or {} if reply is not None else {}
     lines = [(ANSWERED if reply is not None else UNANSWERED).format(key=key)]
     for item in items(held):
-        lines += [*_yours(item), *([f"Hand: {said.get(item['id'], '')}"] if reply else [])]
+        lines += [*_yours(item), *(_indented("Hand: ", said.get(item["id"], "")) if reply else [])]
     return lines
+
+
+def answered_at(records: Sequence[Record], story: str) -> str:
+    held = asked(records, story)
+    reply = answer_of(records, story, held) if held is not None else None
+    return reply.at if reply is not None else ""
+
+
+# Answers the captain may not have shown yet, since the hand has not stopped; a new request replaces them.
+def unshown(records: Sequence[Record], story: str, key: str, head: str) -> list[str]:
+    return replied(records, story, key, head) if waiting(records, story) is not None else []
+
+
+def unread(worktree: Path, built: dict, records: Sequence[Record], story: str, key: str, runner: Runner) -> bool:
+    try:
+        return bool(unsent(tuicr.person_comments(worktree, built, runner), records, story, built["sha"]))
+    except (git.GitError, ValueError):
+        raise Refusal(f"the tuicr comments on {key} cannot be read; run this again once tuicr runs") from None
 
 
 def words(pending: decisions.Pending, found: Answer) -> str | None:

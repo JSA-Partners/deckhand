@@ -5,6 +5,7 @@ import os
 import re
 
 from deckhand import dialogs
+from deckhand.records import epoch
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 
@@ -81,25 +82,25 @@ def _typed(row: dict) -> str | None:
     return content.strip()
 
 
-def _words(path: str) -> list[str]:
+def _words(path: str) -> list[tuple[str, str]]:
     try:
         rows = _rows(path)
         asks = _asks(rows)
-        words: list[str] = []
+        words: list[tuple[str, str]] = []
         for row in rows:
             if row.get("type") != "user":
                 continue
             if _answered(row, asks):
                 words = []
             elif (text := _typed(row)) is not None:
-                words.append(text)
+                words.append((str(row.get("timestamp") or ""), text))
         return words
     except (OSError, ValueError, RecursionError):
         return []
 
 
 def said(path: str) -> str:
-    return "\n".join(_words(path))
+    return "\n".join(text for _, text in _words(path))
 
 
 def keep(session_id: object, path: object) -> None:
@@ -112,15 +113,16 @@ def captain() -> bool:
     return os.environ.get("DECKHAND_ROLE") == "captain"
 
 
-# The message the captain is answering now, with its session, so earlier talk never goes to a hand.
-def last() -> tuple[str, str]:
+# Every message typed since the hand answered, with its session; before any answer, only the newest one.
+def typed_since(answered: str) -> tuple[str, str]:
     if not captain():
         return "", ""
     with LocalState(default_path()) as rows:
         row = rows.get(TRANSCRIPT) or {}
     path = row.get("path")
     words = _words(path) if isinstance(path, str) else []
-    return (words[-1] if words else ""), str(row.get("session_id") or "")
+    new = [text for at, text in words if at and epoch(at) > epoch(answered)] if answered else [t for _, t in words[-1:]]
+    return "\n".join(new), str(row.get("session_id") or "")
 
 
 # Only the captain's own messages are offered, and only on a dialog whose option carries them.

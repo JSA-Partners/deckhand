@@ -82,6 +82,11 @@ class Pin:
     replied: list[str] = field(default_factory=list)
 
 
+# Once the hand's answers are shown, the last chat words say to go on, not what to change.
+def conversed(kind: str, pin: Pin | Pending) -> bool:
+    return kind == signoff.KIND and bool(pin.replied)
+
+
 def make_question(kind: str, pin: Pin) -> Question:
     if kind not in dialogs.KINDS:
         raise Refusal(f"unknown decision kind {kind!r}, one of: {', '.join(dialogs.KINDS)}")

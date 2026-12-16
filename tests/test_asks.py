@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -188,6 +189,17 @@ def test_wakes_due_lists_every_decision_oldest_first_and_wake_due_is_the_newest(
     assert asks.wake_due([start, first, second], "s1") == second
     woke = stamped("wake", "2026-11-19T10:30:00.000Z", "agent:captain")
     assert asks.wakes_due([start, first, second, woke], "s1") == []
+
+
+@pytest.mark.parametrize("kind", ["sign-off", "second-sign-off"])
+def test_a_not_yet_still_wakes_a_hand_that_wrote_another_record_after_it(kind: str):
+    start = stamped("hand-start", "2026-11-19T10:00:00.000Z", "agent:hand")
+    asked = stamped(kind, "2026-11-19T10:10:00.000Z", "person:s1", "s1")
+    asked = replace(asked, data={"answer": "Not yet", "note": "Why?"})
+    checks = stamped("checks", "2026-11-19T10:20:00.000Z", "agent:checks", "s1")
+    assert asks.wakes_due([start, asked, checks], "s1") == [asked]
+    woke = stamped("wake", "2026-11-19T10:30:00.000Z", "agent:hand")
+    assert asks.wakes_due([start, asked, checks, woke], "s1") == []
 
 
 @pytest.mark.parametrize("kind", ["sign-off", "second-sign-off"])

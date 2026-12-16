@@ -201,15 +201,13 @@ class Signoff(StoryStep):
             raise Refusal(f"apply takes REF and summary, review or reply; {USAGE}")
         at = self.locate(parsed["words"][0], team_key(parsed))
         if at.path is None or at.head is None:
-            ref = at.story["identifier"]
-            raise Refusal(f"{ref} has no worktree; run build apply {ref} worktree")
+            raise Refusal("{0} has no worktree; run build apply {0} worktree".format(at.story["identifier"]))
         if parsed["words"][1] == "summary":
             self._summary(at, parsed)
-            return
-        if parsed["words"][1] == "reply":
+        elif parsed["words"][1] == "reply":
             self._reply(at)
-            return
-        self._review(at)
+        else:
+            self._review(at)
 
     def _summary(self, at: Located, parsed: dict) -> None:
         self.owned(at)
@@ -230,10 +228,11 @@ class Signoff(StoryStep):
         if hand_role():
             raise Refusal(f"a hand answers with ask apply {at.story['identifier']} --reply")
         self.owned(at)
-        words, session = chats.last()
+        sid, key = at.story["id"], at.story["identifier"]
+        words, session = chats.typed_since(talk.answered_at(at.records, sid))
         record = talk.follow_up(at.records, at.story, at.head, words, session, self.viewer())
-        ops.ensure_record(self._store_for_run(), at.story["id"], record)
-        print(*talk.heard(record, at.story["identifier"]), sep="\n")
+        ops.ensure_record(self._store_for_run(), sid, record)
+        print(*talk.unshown(at.records, sid, key, at.head), *talk.heard(record, key), sep="\n")
 
     def _review(self, at: Located) -> None:
         sid, head = at.story["id"], at.head
@@ -263,7 +262,8 @@ class Signoff(StoryStep):
             print(f"done: no hunk of {at.story['identifier']} is selected for review")
             return
         if signoff.done_in_tuicr(at.records, sid, sha):
-            print(f"done: tuicr is finished at this head; next: decide context sign-off {at.story['identifier']}")
+            key = at.story["identifier"]
+            print(UNREAD if talk.unread(at.path, held.data, at.records, sid, key, self._runner) else FINISHED, key)
             return
         first, command, *reasons = _tuicr_lines(at.path, held.data)
         terminal.ask_engine(
@@ -286,6 +286,8 @@ def pull_request_url(at: Located, runner: git.Runner) -> str:
         return ""
 
 
+FINISHED = "done: tuicr is finished at this head; next: decide context sign-off"
+UNREAD = "done: tuicr holds comments the hand does not have yet; next: decide context tuicr"
 ENGINE = "the engine opens it in a new tab, or copies it"
 
 

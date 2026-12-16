@@ -1463,7 +1463,7 @@ def conversation(store: FakeStore, repo: Path, capsys: pytest.CaptureFixture[str
 
 
 def follows_up(monkeypatch: pytest.MonkeyPatch, store: FakeStore, repo: Path, words: str) -> None:
-    monkeypatch.setattr(chats, "last", lambda: (words, "sess"))
+    monkeypatch.setattr(chats, "typed_since", lambda at: (words, "sess"))
     Signoff(store, Shell(), repo).apply(["s1", "reply", *TEAM])
 
 
@@ -1529,6 +1529,96 @@ def test_a_reply_before_the_hand_answered_keeps_the_comments_it_still_owes(
     follows_up(monkeypatch, store, repo, "And bump the version.")
     left = [i["content"] for i in talk.items(signoff.signed(store.records("s1"), "s1"))]
     assert left == ["Why this name?", "Rename it.", "And bump the version."]
+
+
+def contents(store: FakeStore) -> list[str]:
+    return [i["content"] for i in talk.items(held_for_hand(store))]
+
+
+def test_a_reply_after_the_hand_stopped_without_answering_keeps_the_comments_it_owes(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    handed_back(store)
+    follows_up(monkeypatch, store, repo, "Please answer.")
+    assert contents(store) == ["Why this name?", "Rename it.", "Please answer."]
+
+
+def test_a_reply_before_the_hand_stopped_first_shows_the_answers_it_replaces(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    replied(tmp_path, store, repo, ["The running total.", "Renamed."])
+    capsys.readouterr()
+    follows_up(monkeypatch, store, repo, "Also a test.")
+    assert capsys.readouterr().out.splitlines() == [
+        "ACME-1's hand answered you:",
+        "You: src/a.py:1: Why this name?",
+        "Hand: The running total.",
+        "You: src/a.py:1: Rename it.",
+        "Hand: Renamed.",
+        HELD,
+        "You: Also a test.",
+    ]
+    assert contents(store) == ["Also a test."]
+
+
+def test_a_reply_after_the_hand_stopped_does_not_repeat_the_answers_already_shown(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    replied(tmp_path, store, repo, ["The running total.", "Renamed."])
+    handed_back(store)
+    capsys.readouterr()
+    follows_up(monkeypatch, store, repo, "Also a test.")
+    assert capsys.readouterr().out.splitlines() == [HELD, "You: Also a test."]
+
+
+def test_a_comment_added_after_done_is_asked_about_before_sign_off(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    replied(tmp_path, store, repo, ["The running total.", "Renamed."])
+    handed_back(store)
+    terminal.serve(Diffing(), time.time())
+    shell.comments = [*QUESTIONS, said("p9", "This leaks the token.")]
+    capsys.readouterr()
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+    assert capsys.readouterr().out == (
+        "done: tuicr holds comments the hand does not have yet; next: decide context tuicr ACME-1\n"
+    )
+    engine = Diffing()
+    terminal.serve(engine, time.time())
+    assert engine.argvs == []
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert contents(store) == ["This leaks the token."]
+
+
+def test_comments_that_cannot_be_read_after_done_never_pass_as_none(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    shell.broken = "fails"
+    with pytest.raises(Refusal, match="the tuicr comments on ACME-1 cannot be read"):
+        Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+
+
+def test_chat_words_are_not_offered_at_sign_off_after_a_conversation(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    replied(tmp_path, store, repo, ["The running total.", "Renamed."])
+    handed_back(store)
+    monkeypatch.setattr(chats, "offered", lambda kind: "no, go on")
+    shown = asked(store, shell, repo, capsys, "sign-off")
+    assert "no, go on" not in json.dumps(shown)
+    assert decisions.load_pending(shown["nonce"], state).words == ""
 
 
 def test_a_reply_never_signs_off_and_is_refused_once_signed(

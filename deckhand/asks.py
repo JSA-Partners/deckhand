@@ -224,12 +224,19 @@ def _waited(records: list[Record], decision: Record, story: str) -> bool:
     return decision.subject == story
 
 
+# A working hand writes records of its own, so only a wake or a start after a Not yet says the hand has it.
+def _not_yet(record: Record) -> bool:
+    return record.kind in (signoff.KIND, signoff.SECOND) and record.data.get("answer") == signoff.NOT_YET
+
+
 # A decision made before the merge was for the build the merge finished, so it is never due after.
 def wakes_due(records: list[Record], story: str, merged_at: str = "") -> list[Record]:
     if not any(r.kind == HAND_START for r in records):
         return []
     floor = max([merged_at, *(r.at for r in records if not _person(r))])
-    due = [r for r in records if _person(r) and r.kind in WAITING and r.at > floor and _waited(records, r, story)]
+    woken = max([merged_at, *(r.at for r in records if r.kind in (WAKE, HAND_START))])
+    due = [r for r in records if _person(r) and r.kind in WAITING and _waited(records, r, story)]
+    due = [r for r in due if r.at > (woken if _not_yet(r) else floor)]
     due = [r for r in due if not signoff.wants_words(r)]
     return sorted(due, key=lambda r: r.at)
 

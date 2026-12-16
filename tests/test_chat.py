@@ -133,17 +133,30 @@ def relay(tool_use_id: str, uuid: str) -> dict:
     return {"type": "assistant", "uuid": uuid, "message": {"role": "assistant", "content": [tool_use]}}
 
 
+def at(row: dict, second: int) -> dict:
+    return row | {"timestamp": f"2026-12-16T10:00:{second:02}.000Z"}
+
+
+def test_a_reply_is_every_message_typed_since_the_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    said = [("What is next?", 1), ("Why this name?", 5), ("And a test.", 6)]
+    rows = [at(typed(text, f"u{second}"), second) for text, second in said]
+    chat.keep("sess", str(write(tmp_path, rows)))
+    assert chat.typed_since("2026-12-16T10:00:03.000Z") == ("Why this name?\nAnd a test.", "sess")
+
+
 def test_a_reply_is_the_last_message_alone_and_is_never_sent_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("DECKHAND_ROLE", "captain")
     rows = [typed("What is next?", "u1"), typed("Why this name?", "u2")]
     chat.keep("sess", str(write(tmp_path, rows)))
-    assert chat.last() == ("Why this name?", "sess")
+    assert chat.typed_since("") == ("Why this name?", "sess")
     rows += [relay("toolu_1", "a1"), answer("toolu_1", "u3")]
     write(tmp_path, rows)
-    assert chat.last() == ("", "sess")
+    assert chat.typed_since("") == ("", "sess")
     write(tmp_path, [*rows, typed("And why not subtotal?", "u4")])
-    assert chat.last() == ("And why not subtotal?", "sess")
+    assert chat.typed_since("") == ("And why not subtotal?", "sess")
 
 
 def test_a_refused_reply_keeps_the_words(tmp_path: Path):
