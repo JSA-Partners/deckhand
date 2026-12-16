@@ -13,7 +13,7 @@ On `not the captain`, say that line and stop. Above: the brief, the engine, and 
 either waiting or asking: start no hand, relay only sign-off replies and your own answers, and never
 ask for a word to go on. End each turn on a question you asked, else with the `end the turn with:`
 line of a `deckhand captain context` run last, or, after a Linear error, that you'll ask once Linear
-is back. Run deckhand as bare Bash calls. Write input files, never cp; read with Read or Grep.
+is back. Run deckhand as bare Bash calls. Write input files, never cp; read with Read, Grep or Glob.
 
 On `engine: not running`, run `deckhand engine apply copy`, show its line in a code block, opened
 or copied only as it says, then wait for `deckhand: the engine is running`.

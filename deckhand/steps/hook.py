@@ -34,11 +34,11 @@ from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 from deckhand.watch import HOLD
 
-CAPTAIN_DENIED = "the captain runs deckhand commands only; check the fact with Read or Grep, or ask a spike"
+CAPTAIN_DENIED = "the captain runs deckhand commands only; check the fact with Read, Grep or Glob, or ask a spike"
 BASH_DENIED = (
     "the captain runs deckhand commands only: deckhand, then words of letters, digits and _./:=@,+%-,"
     " 'single-quoted' text or \"double-quoted\" text without $ ` \\ !, separated by spaces;"
-    " check the fact with Read or Grep, or ask a spike"
+    " check the fact with Read, Grep or Glob, or ask a spike"
 )
 # Quoted text is printable ASCII, and double quotes also leave out $ ` \ ! since bash expands them there.
 BARE = re.compile(r"""deckhand(?: +(?:[A-Za-z0-9_./:=@,+%-]+|'[ -&(-~]*'|"[ #%-\[\]-_a-~]*"))*""")

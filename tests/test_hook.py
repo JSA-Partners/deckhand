@@ -456,7 +456,9 @@ CAPTAIN_DENIAL = {
         "hookEventName": "PermissionRequest",
         "decision": {
             "behavior": "deny",
-            "message": "the captain runs deckhand commands only; check the fact with Read or Grep, or ask a spike",
+            "message": (
+                "the captain runs deckhand commands only; check the fact with Read, Grep or Glob, or ask a spike"
+            ),
         },
     }
 }
@@ -737,7 +739,7 @@ BASH_DENIAL = {
         "permissionDecisionReason": (
             "the captain runs deckhand commands only: deckhand, then words of letters, digits and _./:=@,+%-,"
             " 'single-quoted' text or \"double-quoted\" text without $ ` \\ !, separated by spaces;"
-            " check the fact with Read or Grep, or ask a spike"
+            " check the fact with Read, Grep or Glob, or ask a spike"
         ),
     }
 }

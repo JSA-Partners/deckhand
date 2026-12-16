@@ -572,7 +572,8 @@ def test_setup_writes_config_once(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert captain == launch.captain_settings(launch.protected(config_dir, answers.state_dir()), clones=clones)
     copied_line = (
         f"copy this: cd {shlex.quote(str(Path.cwd()))} && "
-        f"claude --settings {config_dir / 'captain-settings.json'} --name captain /deckhand:captain"
+        f"claude --settings {config_dir / 'captain-settings.json'} --allowedTools Grep,Glob"
+        " --name captain /deckhand:captain"
     )
     assert out.splitlines()[-1] == copied_line
     assert f"wrote {config_dir / 'config.toml'}" in out
@@ -596,7 +597,7 @@ def test_setup_names_the_captain_with_the_operator(tmp_path: Path, capsys: pytes
     settings_file = config_dir / "captain-settings.json"
     assert capsys.readouterr().out.splitlines()[-1] == (
         f"copy this: cd {shlex.quote(str(Path.cwd()))} && "
-        f"claude --settings {settings_file} --name ana.captain /deckhand:captain"
+        f"claude --settings {settings_file} --allowedTools Grep,Glob --name ana.captain /deckhand:captain"
     )
     assert LocalConfig.load(config_dir / "config.toml").operator == "ana"
 

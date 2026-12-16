@@ -55,6 +55,9 @@ def launch_argv() -> list[str]:
         "claude",
         "--settings",
         settings,
+        # Claude Code leaves both out of a session that has Bash, and an allow rule in settings does not restore them.
+        "--allowedTools",
+        "Grep,Glob",
         "--name",
         fleet.qualified(fleet.CAPTAIN, config.local().operator),
         "/deckhand:captain",

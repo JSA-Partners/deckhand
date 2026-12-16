@@ -783,7 +783,8 @@ def test_an_item_fixed_outside_the_session_is_said_once_and_never_asked(
 
 def relaunched() -> str:
     settings = shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS))
-    return f"cd {shlex.quote(str(Path.cwd()))} && claude --settings {settings} --name captain /deckhand:captain"
+    tools = "--allowedTools Grep,Glob"
+    return f"cd {shlex.quote(str(Path.cwd()))} && claude --settings {settings} {tools} --name captain /deckhand:captain"
 
 
 @pytest.mark.parametrize("role", [None, "plain", "hand"])
@@ -848,7 +849,8 @@ def test_outside_the_captain_the_captains_tab_opens_once_then_its_line_is_printe
     Captain(shell, clock=lambda: NOW).context([])
     line = relaunched()
     opened = [argv for argv, _ in shell.calls if argv[0] == "kitten"]
-    assert len(opened) == 1 and opened[0][-5:] == shlex.split(line)[4:]
+    launched = shlex.split(line)[4:]
+    assert len(opened) == 1 and opened[0][-len(launched) :] == launched
     assert opened[0][opened[0].index("--cwd") + 1] == str(Path.cwd())
     assert capsys.readouterr().out.splitlines() == [
         f"{captain.RELAUNCH}; opened in a new tab: {line}",
