@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 KEY = "seen:"
 COMMITS = 5
 SAME = "Nothing changed since you last looked."
+ANSWERED = "Its hand answered:"
 CHANGED = "Changed since you last looked, at {at}:"
 
 
@@ -45,10 +46,12 @@ def last(at: Located, runner: git.Runner) -> Seen | None:
     if held is None:
         return None
     old, shown = held["head"], frozenset(held["lines"])
+    asked = _asked(at.records, story, old, shown)
     if old == head:
-        return Seen(old, shown, [SAME])
+        answered = [line for line in asked if ANSWERED in line]
+        return Seen(old, shown, [CHANGED.format(at=old[:12]), *answered] if answered else [SAME])
     moved = [CHANGED.format(at=old[:12]), *_commits(at.path or at.clone, old, head, runner)]
-    return Seen(old, shown, moved + _why(at.records, story, old))
+    return Seen(old, shown, moved + _why(at.records, story, old) + asked)
 
 
 def _commits(path: Path, old: str, head: str, runner: git.Runner) -> list[str]:
@@ -66,7 +69,20 @@ def _why(records: Sequence[Record], story: str, old: str) -> list[str]:
     if held is None or signoff.signed_head(held) != old:
         return []
     void = signoff.voided(list(records), story, held)
-    if void is not None:
-        return [f"why: {void.data.get('reason')}"]
-    asked = talk.items(held) if held.data.get("answer") == signoff.NOT_YET and held.data.get("note") else []
-    return [f"You asked: {talk.joined(talk.item_line(item))}" for item in asked]
+    return [f"why: {void.data.get('reason')}"] if void is not None else []
+
+
+# An answer the last look did not show is news at any head; a bare request only explains the move from its own.
+def _asked(records: Sequence[Record], story: str, old: str, shown: frozenset[str]) -> list[str]:
+    held = talk.asked(records, story)
+    if held is None:
+        return []
+    reply = talk.answer_of(records, story, held)
+    said = reply.data.get("answers", {}) if reply is not None else {}
+    found = []
+    for item in talk.items(held):
+        line = f"You asked: {talk.joined(talk.item_line(item))}"
+        if item["id"] in said:
+            line = f"{line.rstrip('.')}. {ANSWERED} {wording.brief(talk.joined(said[item['id']]))}"
+        found.append(line)
+    return [line for line in found if line not in shown] if said or signoff.signed_head(held) == old else []

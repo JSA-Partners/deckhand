@@ -2062,6 +2062,24 @@ def test_a_second_look_says_why_the_head_moved(
     assert "You asked: Use a matrix job" in looked_again(store, shell, tmp_path, repo, capsys)
 
 
+def test_an_answer_since_the_last_look_counts_as_a_change_even_at_the_same_head(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    chat_words(monkeypatch)
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    in_tuicr(store, shell, repo, state, capsys, "Send my words")
+    assert asked(store, shell, repo, capsys, "tuicr")["chat"][1] == seen.SAME
+    held = talk.asked(store.records("s1"), "s1")
+    assert held is not None
+    store.put_record("s1", talk.reply_record("s1", held, {i["id"]: "It is one now." for i in talk.items(held)}))
+    answered = "You asked: Use a matrix job. Its hand answered: It is one now."
+    chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
+    assert chat[1:3] == ["Changed since you last looked, at c2:", answered]
+    in_tuicr(store, shell, repo, state, capsys, "Later")
+    chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
+    assert chat[1] == seen.SAME and answered not in chat
+
+
 def test_the_screens_hold_what_the_reminder_cut(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
