@@ -5,7 +5,9 @@ from pathlib import Path
 
 # Claude Code 2.1.350 cuts a longer question from its end, where the question itself stands.
 ROOM = 2000
-MORE = "{n} more lines, all of it in: {path}"
+MORE = "{n} more line{s}, all of it in: {path}"
+# The tuicr command and the plan's links stand last, so a long screen loses its middle.
+LAST = 3
 REST = "the rest of it in: {path}"
 
 
@@ -29,10 +31,13 @@ def fits(question: str, chat: list[str]) -> bool:
 def shown(question: str, chat: list[str], path: Path) -> str:
     if not chat or fits(question, chat):
         return _joined(question, chat)
-    for kept in range(len(chat) - 1, 0, -1):
-        text = _joined(question, [*chat[:kept], MORE.format(n=len(chat) - kept, path=path)])
-        if units(text) <= ROOM:
-            return text
+    for last in range(min(LAST, len(chat) - 1), -1, -1):
+        for first in range(len(chat) - last - 1, -1 if last else 0, -1):
+            left = len(chat) - first - last
+            more = MORE.format(n=left, s="" if left == 1 else "s", path=path)
+            text = _joined(question, [*chat[:first], more, *chat[len(chat) - last :]])
+            if units(text) <= ROOM:
+                return text
     rest = REST.format(path=path)
     room = ROOM - units(_joined(question, ["", rest]))
     return _joined(question, [chat[0][: max(room // 2, 0)], rest])

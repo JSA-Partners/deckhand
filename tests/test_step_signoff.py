@@ -2016,13 +2016,38 @@ class SevenCommits(Diffing):
         return super().__call__(argv, cwd, stdin)
 
 
-def looked_again(store: FakeStore, shell: Diffing, tmp_path: Path, repo: Path, capsys) -> list[str]:
+def looked_again(store: FakeStore, shell: Diffing, tmp_path: Path, repo: Path, capsys) -> dict:
     moved = moved_on(store, tmp_path, repo)
     log = SevenCommits(diff=moved.diff)
     log.head = "c3"
     held = tuicr_held(store)
     store.put_record("s1", replace(held, data=held.data | {"sha": "r3"}))
-    return asked(store, log, repo, capsys, "tuicr")["chat"]
+    return asked(store, log, repo, capsys, "tuicr")
+
+
+def on_screen(shown: dict, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> list[str]:
+    from tests.test_hook import run
+
+    ask = {"tool_name": "AskUserQuestion", "tool_use_id": "toolu_1", "tool_input": shown["tool_input"]}
+    assert run(monkeypatch, ["ask"], ask) == 0
+    output = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    return output["updatedInput"]["questions"][0]["question"].splitlines()
+
+
+def test_the_tuicr_dialog_itself_shows_what_changed_and_the_command_at_every_look(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    chat_words(monkeypatch)
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    first = on_screen(asked(store, shell, repo, capsys, "tuicr"), monkeypatch, capsys)
+    in_tuicr(store, shell, repo, state, capsys, "Send my words")
+    again = on_screen(asked(store, shell, repo, capsys, "tuicr"), monkeypatch, capsys)
+    moved = on_screen(looked_again(store, shell, tmp_path, repo, capsys), monkeypatch, capsys)
+    assert again[1] == seen.SAME
+    assert "Changed since you last looked, at c2:" in moved and "You asked: Use a matrix job" in moved
+    for screen in (first, again, moved):
+        assert any(line.startswith("Run this in a terminal tab: cd ") for line in screen)
+        assert screen[-2:] == ["", "Finished reviewing ACME-1 in tuicr?"]
 
 
 def test_a_new_head_shows_only_what_changed_once_the_person_answered_the_reminder(
@@ -2032,7 +2057,7 @@ def test_a_new_head_shows_only_what_changed_once_the_person_answered_the_reminde
     in_tuicr(store, shell, repo, state, capsys, "Done")
     again = asked(store, shell, repo, capsys, "tuicr")["chat"]
     assert again[1] == seen.SAME and reminder.FULL.format(key="ACME-1") in again
-    chat = looked_again(store, shell, tmp_path, repo, capsys)
+    chat = looked_again(store, shell, tmp_path, repo, capsys)["chat"]
     assert chat[1:8] == [
         "Changed since you last looked, at c2:",
         *(f"- 9a8b7c{n} fix: part {n}" for n in range(5)),
@@ -2046,7 +2071,7 @@ def test_a_reminder_nobody_answered_is_shown_in_full_again(
 ):
     store, shell = reviewing(tmp_path, repo, state, capsys, [])
     asked(store, shell, repo, capsys, "tuicr")
-    assert any(line.startswith("What it does") for line in looked_again(store, shell, tmp_path, repo, capsys))
+    assert any(line.startswith("What it does") for line in looked_again(store, shell, tmp_path, repo, capsys)["chat"])
 
 
 def test_a_reminder_put_off_with_later_is_shown_in_full_again(
@@ -2074,7 +2099,7 @@ def test_a_second_look_says_why_the_head_moved(
     chat_words(monkeypatch)
     store, shell = reviewing(tmp_path, repo, state, capsys, [])
     in_tuicr(store, shell, repo, state, capsys, "Send my words")
-    assert "You asked: Use a matrix job" in looked_again(store, shell, tmp_path, repo, capsys)
+    assert "You asked: Use a matrix job" in looked_again(store, shell, tmp_path, repo, capsys)["chat"]
 
 
 def test_an_answer_since_the_last_look_counts_as_a_change_even_at_the_same_head(
