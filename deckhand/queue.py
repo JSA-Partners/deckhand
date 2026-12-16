@@ -314,6 +314,15 @@ def _chore_items(feature: Feature, me: str, read: fleet.Fleet) -> list[Item]:
     return found
 
 
+# A live hand hears of its Done blocker only once a slot is free, and until then it still waits.
+def _unheard(feature: Feature, story: dict, records: list[Record], edges: list[tuple[str, str]]) -> bool:
+    start = last_start(records)
+    heard = {r.subject for r in records if r.kind == asks.UNBLOCKED}
+    merged = [s for s in feature.live if (s["id"], story["id"]) in edges and s.get("completed_at")]
+    since = epoch(start.at) if start is not None else float("inf")
+    return any(epoch(s["completed_at"]) > since and f"{story['id']}:{s['id']}" not in heard for s in merged)
+
+
 def ranked(found: list[Item]) -> list[Item]:
     return sorted(found, key=lambda i: (i.rank, -i.unblocks, i.at, i.ref))
 
@@ -358,6 +367,8 @@ def _feature_items(
                 at = now.timestamp() if now is not None else None
                 found += _prompt(story, records, session, rank, at, ref in idle, read.read_at or at)
                 waits = launch == STORY_HAND and order.blocked(feature, story, edges)
+                if launch == STORY_HAND and session is not None and fleet.alive(session) and ref in restarts:
+                    waits = waits or _unheard(feature, story, records, edges)
                 found += [] if waits else stalls.told(story, records, rank)
                 if ref not in quiet and not waits:
                     turn = (restarts.get(ref), ref in idle, failures.get(ref, 0))

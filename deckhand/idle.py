@@ -1,20 +1,16 @@
 from __future__ import annotations
 
-import json
-import os
 from collections.abc import Callable, Mapping
 
-from deckhand import fleet, sandbox, wakes
+from deckhand import fleet, wakes
 from deckhand.records import epoch
+from deckhand.resting import ended
 from deckhand.store.state import HandRow, Message
 
 IDLE_AFTER = 120.0
 # A turn can start without a prompt hook and so without a stamp, so a working hand gets a longer window.
 WORKING_IDLE_AFTER = 600.0
 UNSTARTED = "unstarted"
-# Rows Claude Code writes only inside a turn; a stamp-less turn, such as one a task notice opens, still writes them.
-TURN_ROWS = frozenset({"user", "assistant", "attachment", "queue-operation"})
-TAIL = 256 * 1024
 
 
 def began(row: HandRow) -> bool:
@@ -37,45 +33,8 @@ def unstarted(sessions: list[fleet.Session], hands: Mapping[str, HandRow], now: 
     return found
 
 
-def ended(row: HandRow) -> bool:
-    if not row.turn_ended:
-        return False
-    return row.turn_started is None or epoch(row.turn_started) < epoch(row.turn_ended)
-
-
 def over(session: fleet.Session, row: HandRow | None) -> bool:
     return session.state != fleet.WORKING or (row is not None and ended(row))
-
-
-# The transcript's last turn row is before its last turn end only once the turn is over.
-def closed(row: HandRow) -> bool:
-    if not row.session:
-        return False
-    found = False
-    for path in (sandbox.claude_dir() / "projects").glob(f"*/{row.session}.jsonl"):
-        found = _closed(path)
-    return found
-
-
-def _closed(path: os.PathLike) -> bool:
-    try:
-        with open(path, "rb") as handle:
-            handle.seek(max(0, handle.seek(0, os.SEEK_END) - TAIL))
-            lines = handle.read().decode("utf-8", errors="replace").splitlines()
-    except OSError:
-        return False
-    over = False
-    for line in lines:
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        kind = entry.get("type") if isinstance(entry, dict) else None
-        if kind == "system" and entry.get("subtype") == "turn_duration":
-            over = True
-        elif kind in TURN_ROWS:
-            over = False
-    return over
 
 
 # A hand's own nudge does not end its idleness, so it still reads as idle while the nudge goes unheard.

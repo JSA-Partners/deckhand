@@ -4,7 +4,7 @@ from deckhand import features, fleet, queue, review, signoff, talk, versions
 from deckhand.records import Record
 from deckhand.store.state import Message
 
-NUDGE, SYNC, APPROVAL, REPLY = "nudge", "sync", "approval", "reply"
+NUDGE, SYNC, APPROVAL, REPLY, UNBLOCKED = "nudge", "sync", "approval", "reply", "unblocked"
 PROMPTED = "prompted:"
 _CARRY_ON = "carry on from the first step the contexts show undone."
 ACK = "Then acknowledge with: deckhand mail apply {ref} ack {seq}"
