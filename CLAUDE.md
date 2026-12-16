@@ -78,7 +78,8 @@
   sections and their JSON tail, `timebox.py` a spike's box, `learning.py` the plannable marks,
   queue times and classes of miss, `close.py` the close report, its item and what keeps coming up,
   `dialogs.py` the dialog tables of each decision kind, `wording.py` each dialog's question line
-  and chat block, `chat.py` the person's own chat words read from the captain's transcript,
+  and chat block, `screen.py` the text a dialog shows, its chat lines above the question and within
+  what Claude Code shows, `chat.py` the person's own chat words read from the captain's transcript,
   `later.py` an item answered Later or Back, or whose dialog was dismissed, held until the
   person's next message, `hand_pins.py` the decisions a hand raises (its box, a prompt, a stalled spike), `timing.py` the
   queue time recorded for each answer, `effects.py` what an answer writes and the notes it leaves

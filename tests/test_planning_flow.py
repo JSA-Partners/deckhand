@@ -34,6 +34,15 @@ def written(section: str) -> str:
     return json.dumps(SAMPLES[section]) if section in SAMPLES else f"The {section} of Alpha."
 
 
+# The person sees what the hook hands back, its chat lines above the question, or the dialog as it was passed.
+def on_screen(printed: str, tool_input: dict) -> dict:
+    if not printed:
+        return tool_input
+    shown = json.loads(printed)["hookSpecificOutput"]["updatedInput"]
+    assert shown["questions"][0]["question"].endswith("\n\n" + tool_input["questions"][0]["question"])
+    return shown
+
+
 class Session:
     def __init__(self, store: FakeStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
         self.store, self.tmp, self.monkeypatch, self.capsys = store, tmp_path, monkeypatch, capsys
@@ -74,10 +83,10 @@ class Session:
 
     def decide(self, kind: str, subject: str, answer: str, *extra: str) -> None:
         shown = json.loads(self.run("decide", "context", kind, subject, *extra, *TEAM, "--json"))
-        asked = shown["tool_input"]["questions"][0]
         tool_use_id = f"toolu_{shown['nonce']}"
         ask = {"tool_use_id": tool_use_id, "tool_input": shown["tool_input"]}
-        assert self.run("hook", "apply", "ask", stdin=json.dumps(ask)) == ""
+        tool_input = on_screen(self.run("hook", "apply", "ask", stdin=json.dumps(ask)), shown["tool_input"])
+        asked = tool_input["questions"][0]
         hook = {
             "session_id": "sess",
             "tool_use_id": tool_use_id,
@@ -271,7 +280,7 @@ class SkillSession(Session):
         first, _, rest = printed[printed.index("nonce: ") :].partition("\n")
         nonce, tool_input = first.removeprefix("nonce: "), json.loads(rest)
         ask = {"tool_use_id": f"toolu_{nonce}", "tool_input": tool_input}
-        assert self.run("hook", "apply", "ask", stdin=json.dumps(ask)) == ""
+        tool_input = on_screen(self.run("hook", "apply", "ask", stdin=json.dumps(ask)), tool_input)
         asked = tool_input["questions"][0]
         hook = {
             "session_id": "sess",

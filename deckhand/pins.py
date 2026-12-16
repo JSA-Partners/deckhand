@@ -34,7 +34,6 @@ from deckhand.store import Store, shared
 ITEM_KINDS = {chores.AFTER: "N", asks.EDIT: "ID"}
 NOTHING_TO_CHANGE = "tuicr and chat left nothing to change in {key}."
 UNCHANGED = "{key}'s hand stopped at this head without a change. You had asked:"
-SHOWN_BESIDE = "{first}; the words show with this dialog."
 
 
 def _number(text: str) -> int:
@@ -167,7 +166,7 @@ def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, l
     told = asked is not None and talk.answer_of(records, story["id"], asked) is not None
     told = told or (asked is not None and signoff.signed_head(asked) != head)
     shown = talk.replied(records, story["id"], key, head) if told else []
-    chat, read = ([SHOWN_BESIDE.format(first=shown[0].rstrip(":"))], "") if shown else (chat, read)
+    chat, read = (shown, "") if shown else (chat, read)
     return _story_pin(story, story["id"], version, chat=chat, replied=shown, head=read)
 
 

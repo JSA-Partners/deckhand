@@ -15,7 +15,7 @@ Above: where the sign-off stands and what is missing. REF is $story. Talk to the
 Before answering about another story, run `deckhand signoff context REF` with its REF, so its words
 stay apart.
 
-For every decision, run `deckhand decide context KIND REF`, say its `chat:` lines, pass its JSON
+For every decision, run `deckhand decide context KIND REF`, pass its JSON
 unchanged to the question dialog, then run `deckhand decide apply NONCE` once answered and follow
 what it prints.
 

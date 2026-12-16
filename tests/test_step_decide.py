@@ -1407,7 +1407,7 @@ def test_decide_context_prints_the_chat_block_before_the_dialog(state: Path, cap
     Decide(store).context(["feature-approval", P1, *TEAM])
     lines = capsys.readouterr().out.splitlines()
     at = next(n for n, line in enumerate(lines) if line.startswith("nonce: "))
-    assert lines[0] == "chat:" and "2 stories in widgets" in lines[1:at]
+    assert lines[0] == "the dialog shows:" and "2 stories in widgets" in lines[1:at]
     assert json.loads("\n".join(lines[at + 1 :]))["questions"][0]["question"] == "Approve Alpha: 2 stories in widgets?"
 
 

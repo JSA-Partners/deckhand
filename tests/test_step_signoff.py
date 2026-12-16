@@ -1569,8 +1569,7 @@ def test_a_question_becomes_a_conversation_that_ends_at_the_sign_off_question(
     assert tuicr_held(store).data["sha"] == sha
     shown = asked(store, shell, repo, capsys, "sign-off")
     assert shown["tool_input"]["questions"][0]["options"][0]["label"] == "Sign off"
-    assert shown["chat"] == ["ACME-1's hand answered you; the words show with this dialog."]
-    assert decisions.load_pending(shown["nonce"], state).replied == conversation(store, repo, capsys)
+    assert shown["chat"] == conversation(store, repo, capsys)
 
 
 def test_a_reply_before_the_hand_answered_keeps_the_comments_it_still_owes(

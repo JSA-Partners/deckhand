@@ -23,6 +23,7 @@ from deckhand import (
     launch,
     ops,
     records,
+    screen,
     spec,
 )
 from deckhand.later import lift
@@ -147,15 +148,21 @@ def _ask(hook_input: dict) -> None:
         _pre_tool_denial(reason)
     for nonce in nonces:
         answers.bind(hook_input["tool_use_id"], nonce, state)
-    # The hand's answers are shown by Claude Code itself, so they reach the person whatever the captain says.
-    shown = [line for nonce in nonces for line in _replied(decisions.load_pending(nonce, state))]
-    if shown:
-        print(json.dumps({"systemMessage": "\n".join(shown)}))
+    # The dialog carries its own lines: the focus view hides what the captain says while a dialog is open.
+    shown = {p.question: _shown(p, state) for p in (decisions.load_pending(nonce, state) for nonce in nonces)}
+    if any(text != question for question, text in shown.items()):
+        tool_input = hook_input["tool_input"]
+        items = [i | {"question": shown.get(i["question"], i["question"])} for i in tool_input["questions"]]
+        # Auto mode may deny a changed call that comes back without a decision.
+        output = {"permissionDecision": "ask", "updatedInput": tool_input | {"questions": items}}
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse"} | output}))
 
 
-def _replied(pending: decisions.Pending) -> list[str]:
-    lines = pending.replied if isinstance(pending.replied, list) else []
-    return [line for line in lines if isinstance(line, str)]
+def _shown(pending: decisions.Pending, state: Path) -> str:
+    said, path = screen.lines(pending.chat), screen.full(decisions.pending_path(pending.nonce, state))
+    if said and not screen.fits(pending.question, said):
+        screen.keep(said, path)
+    return screen.shown(pending.question, said, path)
 
 
 # A request reaches this hook only when the captain's allow list does not hold the call.

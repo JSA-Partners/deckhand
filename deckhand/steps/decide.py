@@ -184,7 +184,7 @@ class Decide(StoryStep):
         if as_json:
             print(json.dumps({"chat": chat, "nonce": question.nonce, "tool_input": tool_input}, indent=2))
             return
-        print("chat:")
+        print("the dialog shows:")
         for line in chat:
             print(line)
         print(f"nonce: {question.nonce}")

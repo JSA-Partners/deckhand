@@ -41,6 +41,6 @@ deckhand:confidence settle it, run
 `deckhand settle apply PROJECT --stage feature`. Fix what it names; talk through what changes the
 delivery.
 
-With no gap and an approval due, run `deckhand decide context feature-approval PROJECT`, say its
-`chat:` lines, pass its JSON unchanged to the dialog, then run `deckhand decide apply NONCE`. On
+With no gap and an approval due, run `deckhand decide context feature-approval PROJECT`,
+pass its JSON unchanged to the dialog, then run `deckhand decide apply NONCE`. On
 Change, talk, then ask again.

@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from deckhand import screen
 from deckhand.questions import valid_nonce
 from deckhand.step import Refusal
 
@@ -116,12 +117,16 @@ def bound(tool_use_id: str, state: Path) -> str | None:
     return next(iter(bindings(tool_use_id, state)), None)
 
 
-def _pending_question(path: Path) -> str | None:
+# The question a dialog was built with, under each text it can come back with: its own, and the one the hook shows.
+def _pending_question(path: Path) -> dict[str, str]:
     try:
-        question = json.loads(path.read_text(encoding="utf-8")).get("question")
+        held = json.loads(path.read_text(encoding="utf-8"))
+        question, chat = held.get("question"), screen.lines(held.get("chat"))
     except (OSError, ValueError, AttributeError):
-        return None
-    return question if isinstance(question, str) else None
+        return {}
+    if not isinstance(question, str):
+        return {}
+    return dict.fromkeys((question, screen.shown(question, chat, screen.full(path))), question)
 
 
 def _pending_questions(state: Path) -> set[str]:
@@ -129,16 +134,15 @@ def _pending_questions(state: Path) -> set[str]:
         paths = list((state / PENDING).glob("*.json"))
     except OSError:
         return set()
-    return {q for q in map(_pending_question, paths) if q is not None}
+    return {text for path in paths for text in _pending_question(path)}
 
 
 # A tool call may ask several dialogs at once; each binds its own nonce, and a question line is unique within one call.
-def _nonces_by_question(tool_use_id: object, state: Path) -> dict[str, str]:
-    found: dict[str, str] = {}
+def _bound_by_text(tool_use_id: object, state: Path) -> dict[str, tuple[str, str]]:
+    found: dict[str, tuple[str, str]] = {}
     for nonce in bindings(tool_use_id, state):
-        question = _pending_question(state / PENDING / f"{nonce}.json")
-        if question is not None:
-            found.setdefault(question, nonce)
+        for text, question in _pending_question(state / PENDING / f"{nonce}.json").items():
+            found.setdefault(text, (nonce, question))
     return found
 
 
@@ -146,17 +150,17 @@ def record(hook_input: dict, state: Path) -> None:
     response = hook_input.get("tool_response") or {}
     given = response.get("answers") or {}
     tool_use_id = hook_input.get("tool_use_id", "")
-    nonces = _nonces_by_question(tool_use_id, state)
+    dialogs = _bound_by_text(tool_use_id, state)
     rows = []
     unbound = False
     for item in response.get("questions") or []:
-        question = item.get("question", "")
-        if question not in given:
+        text = item.get("question", "")
+        if text not in given:
             continue
-        nonce = nonces.get(question)
-        if nonce is None:
-            unbound = unbound or question in _pending_questions(state)
+        if text not in dialogs:
+            unbound = unbound or text in _pending_questions(state)
             continue
+        nonce, question = dialogs[text]
         rows.append(
             {
                 "at": time.time(),
@@ -165,8 +169,8 @@ def record(hook_input: dict, state: Path) -> None:
                 "nonce": nonce,
                 "header": item.get("header", ""),
                 "question": question,
-                "answer": given[question],
-                "copied": _is_copied(item, str(given[question]), hook_input),
+                "answer": given[text],
+                "copied": _is_copied(item, str(given[text]), hook_input),
                 "options": [
                     {"label": o.get("label"), "description": o.get("description")} for o in item.get("options") or []
                 ],
