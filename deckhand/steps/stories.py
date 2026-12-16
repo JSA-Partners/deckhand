@@ -164,7 +164,7 @@ def _joins_late(feature: features.Feature, id: str) -> bool:
 
 
 def _discovery(entry: dict) -> dict:
-    return {"missed_by": entry["missed_by"]} | ({"cuts": entry["cuts"]} if "cuts" in entry else {})
+    return {"missed_by": entry["missed_by"], versions.LATE: True} | ({"cuts": entry["cuts"]} if "cuts" in entry else {})
 
 
 def _cut(store: Store, team: str, feature: features.Feature, entries: list[dict], by: str) -> list[dict]:
@@ -310,6 +310,7 @@ class Stories:
                     f" its labels: {', '.join(known) or 'none'}"
                 )
         _check_discovery(feature, entries)
+        signed = mapkeys.check_blocks(feature, entries)
         project = feature.project["id"]
         ids = {e["key"]: mapkeys.story_id(feature, e["key"]) for e in entries}
         existing = {s["id"] for s in feature.stories}
@@ -357,6 +358,8 @@ class Stories:
                 ops.ensure_record(store, id, record)
         cut = _cut(store, team, feature, entries, me)
         _summary(store, feature, entries, ids, cut)
+        for line in signed:
+            print(line)
 
 
 def _summary(

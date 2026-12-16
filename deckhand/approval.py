@@ -115,8 +115,16 @@ def screen(store: Store, feature: Feature) -> str:
     return "\n".join(spec.plain(part) for part in shown)
 
 
+def _draft_gaps(feature: Feature, story: dict) -> list[tuple[str, str]]:
+    from deckhand import drafts
+
+    records = feature.records.get(story["id"], [])
+    found = drafts.gaps(records, story["identifier"], features.needs_draft(feature, story))
+    return [(queue.PLANNING, line) for line in found]
+
+
 def _map_gaps(feature: Feature, story: dict, skeletons: Skeletons | None) -> list[tuple[str, str]]:
-    from deckhand import drafts, models
+    from deckhand import models
 
     records, ref = feature.records.get(story["id"], []), story["identifier"]
     level = versions.tier(records, story["id"])
@@ -133,8 +141,7 @@ def _map_gaps(feature: Feature, story: dict, skeletons: Skeletons | None) -> lis
     typed = [(queue.PLANNING, line) for line in found]
     if versions.algorithm(records, story["id"]) and versions.lean(records, story["id"]) is None:
         typed.append((queue.ASKS, f"{ref}: whether to prove it in Lean is not decided"))
-    drafted = drafts.gaps(records, ref, features.needs_draft(feature, story))
-    return typed + [(queue.PLANNING, line) for line in drafted]
+    return typed
 
 
 def approval_gaps(store: Store, team: str, feature: Feature, captain: bool = False) -> list[str]:
@@ -202,7 +209,7 @@ def _typed_gaps(store: Store, team: str, feature: Feature) -> tuple[list[tuple[s
     tier_three = any(models.tier_three(feature, story) for story in live)
     skeletons = models.skeletons(store, feature) if tier_three else None
     for story in live:
-        gaps += _map_gaps(feature, story, skeletons)
+        gaps += _map_gaps(feature, story, skeletons) + _draft_gaps(feature, story)
         gaps += [(queue.ASKS, line) for line in _undecided_lines(feature, story)]
     firsts = {first["id"]: first for first in skeletons.first.values()} if skeletons is not None else {}
     gaps += [(queue.PLANNING, gap) for first in firsts.values() if (gap := models.union_gap(skeletons, feature, first))]

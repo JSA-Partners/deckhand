@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from deckhand import (
+    asks,
     board,
     brief,
     close,
@@ -18,6 +19,7 @@ from deckhand import (
     implplan,
     planning,
     reading,
+    rows,
     settings,
     signoff,
     spikes,
@@ -484,3 +486,14 @@ def test_spike_answers_are_read_only_while_a_spike_session_is_listed():
     stopped = Session("id-x", fleet.spike_name(key), "sid-x", "/w", "", "stopped", None, None)
     assert reading.answered(store, [feature], Fleet([], "")) == frozenset()
     assert reading.answered(store, [feature], Fleet([stopped], "")) == frozenset({key})
+
+
+def test_a_message_from_a_hand_of_a_second_feature_reaches_its_row():
+    store = setup()
+    store.assign("s1", "me")
+    store.put_record("s1", asks.said_record("s1", "It needs a table."))
+    feature = features.open_feature(store, "ACME")
+    assert feature is not None
+    said = {r["ref"]: r["said"] for r in rows.team_stories(store, feature, "me")}
+    assert said["ACME-1"] == ["It needs a table."]
+    assert {tuple(r["said"]) for r in rows.team_stories(store, feature, "someone-else")} == {()}

@@ -11,6 +11,7 @@ from deckhand import (
     asks,
     chores,
     claiming,
+    clone_items,
     close,
     config,
     cuts,
@@ -24,7 +25,6 @@ from deckhand import (
     ops,
     planning,
     projects,
-    queue,
     reassign,
     seeding,
     spikes,
@@ -320,7 +320,7 @@ class Acts:
 
     # The untrusted row is the one place a trust refusal is kept; deckhand never accepts trust itself.
     def _start(self, clone: Path, argv: list[str], cwd: Path | None) -> tuple[str, str]:
-        key = f"{queue.UNTRUSTED}{clone}"
+        key = f"{clone_items.UNTRUSTED}{clone}"
         try:
             found = git.streams(argv, cwd, self._runner)
         except git.GitError as error:

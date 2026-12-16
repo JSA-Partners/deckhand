@@ -177,21 +177,40 @@ def approvals(tick: _Tick, feature: Feature) -> list[Action]:
     return found
 
 
-def sync(tick: _Tick, feature: Feature) -> list[Action]:
+# A merge reaches each open hand of its repository, and each hand whose story waited for it, whatever the repository.
+def sync(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
     found: list[Action] = []
-    for done in feature.live:
-        if not features.done(done) or not done.get("completed_at"):
-            continue
+    merged = [s for s in feature.live if features.done(s) and s.get("completed_at")]
+    edges = order.edges(store, feature) if merged else []
+    for done in merged:
         labels = set(tick.facts.labels.get(done["team"], [])) & set(done["labels"])
         for other in feature.live:
-            if features.done(other) or not labels & set(other["labels"]):
+            waited = (done["id"], other["id"]) in edges
+            if features.done(other) or not (waited or labels & set(other["labels"])):
                 continue
             name = fleet.hand_name(other["identifier"])
             row, key = tick.facts.hands.get(name), f"sync:{done['id']}:{name}"
             if row is None or row.kind != queue.STORY_HAND or epoch(row.wanted) >= epoch(done["completed_at"]):
                 continue
-            if key not in tick.facts.posted:
-                found.append(Post(name, key, wakes.SYNC, wakes.sync_body(done), other["id"], None))
+            if key in tick.facts.posted or order.blocked(feature, other, edges):
+                continue
+            body = wakes.unblocked_body(done) if waited else wakes.sync_body(done)
+            record = Record(asks.UNBLOCKED, f"{other['id']}:{done['id']}", "1", HAND, {}) if waited else None
+            found.append(Post(name, key, wakes.SYNC, body, other["id"], record))
+    return found
+
+
+# The captain's answer reaches the hand that told it something, and lets a stopped one resume.
+def replies(tick: _Tick, feature: Feature) -> list[Action]:
+    found: list[Action] = []
+    for story in feature.live:
+        records, name = records_of(feature, story), fleet.hand_name(story["identifier"])
+        said = max((r for r in records if r.kind == asks.REPLIED), key=lambda r: r.at, default=None)
+        if said is None or name not in tick.facts.hands or not claims.holds(story, records, tick.me):
+            continue
+        if (key := f"said:{said.subject}") not in tick.facts.posted:
+            body = wakes.reply_body(str(said.data.get("text", "")))
+            found.append(Post(name, key, wakes.REPLY, body, story["id"], None))
     return found
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -62,6 +63,7 @@ from deckhand.steps.decide import Decide
 from deckhand.steps.draft import Draft
 from deckhand.steps.plan import Plan
 from deckhand.steps.review import FeatureReview
+from deckhand.steps.stories import Stories
 from deckhand.store.fake import FakeStore
 from deckhand.store.state import HandRow, Message
 from tests.shell import Shell, row
@@ -74,6 +76,7 @@ from tests.test_feature_approval import (
     TEAM,
     approve_everything,
     approved,
+    load,
     mapped,
     ready_with_an_algorithm_story,
     reapprove,
@@ -1164,13 +1167,116 @@ def test_an_idle_hand_whose_story_gained_a_blocker_waits_and_is_nudged_once_it_i
     assert [a.key for a in actions if isinstance(a, Post) and a.kind == wakes.NUDGE] == [f"nudge:s1:{ENDED}"]
 
 
-def test_a_hand_that_told_the_captain_and_stopped_gets_its_one_nudge_when_no_story_is_added(clone: Path):
+STORY = {"outcome": "O.", "depends_on": [], "unknowns": [], "new_here": [], "tier": "none", "missed_by": "spike"}
+
+
+def told(store: FakeStore) -> None:
+    store.put_record("s1", asks.said_record("s1", "It needs the import first.", store.records("s1")))
+
+
+def add_blocker(store: FakeStore, tmp_path: Path, repository: str) -> str:
+    path = tmp_path / "map.json"
+    entry = STORY | {"key": "p", "title": "P", "repository": repository, "blocks": ["ACME-1"]}
+    path.write_text(json.dumps([entry]))
+    Stories(store).apply([*TEAM, "--file", str(path)])
+    return ops.create_id(P1, "story:p")
+
+
+def carried(store: FakeStore, actions: list[Action]) -> list[Post]:
+    posts = [a for a in actions if isinstance(a, Post) and a.name == "hand-ACME-1"]
+    for post in posts:
+        if post.record is not None:
+            store.put_record(post.issue, post.record)
+    return posts
+
+
+def items_of(store: FakeStore, restarts: int = 1) -> list[queue.Item]:
+    read = fleet.sessions(Shell(row("ACME-1", "blocked", "busy")))
+    feature, idle = features.current(store, "ACME"), frozenset({"ACME-1"})
+    found = queue.items(
+        store, "ACME", feature, ME, read, lambda _: Policy("widgets"), restarts={"ACME-1": restarts}, idle=idle
+    )
+    return [i for i in found if i.ref == "ACME-1"]
+
+
+def telling_hand(*labels: str) -> FakeStore:
     store = alone()
+    for label in ("widgets", *labels):
+        store.add_repository_label("ACME", label)
     store.assign("s1", ME)
     started(store)
-    store.put_record("s1", asks.said_record("s1", "The import needs a queue table first."))
-    [nudge] = reconcile(idle_facts(store, held(turn_ended=ENDED)), store)
-    assert isinstance(nudge, Post) and nudge.kind == wakes.NUDGE
+    return store
+
+
+@pytest.mark.parametrize("repository", ["widgets", "gadgets"])
+@pytest.mark.parametrize("alive", [True, False])
+def test_a_hand_that_told_of_missing_work_waits_for_the_added_story_and_resumes_once_it_is_done(
+    clone: Path, tmp_path: Path, repository: str, alive: bool
+):
+    store = telling_hand("gadgets")
+    told(store)
+    hand = held(turn_ended=ENDED, restarts=1)
+
+    def tick(*pending: Message, posted: frozenset[str] = frozenset()) -> list[Action]:
+        if alive:
+            return reconcile(idle_facts(store, hand, pending=pending, posted=posted, cap=3), store)
+        gone = row("ACME-1", "stopped")
+        return reconcile(facts(store, gone, hands=(hand,), pending=pending, posted=posted, cap=3), store)
+
+    def mine(actions: list[Action]) -> list[Action]:
+        return [a for a in actions if a.name == "hand-ACME-1"]
+
+    assert mine(tick()) == []
+    [item] = items_of(store)
+    assert (item.kind, item.state) == (asks.SAID, queue.PLANNING)
+    blocker = add_blocker(store, tmp_path, repository)
+    assert not load(store).reapproval_due
+    assert (mine(tick()), items_of(store)) == ([], [])
+    store.set_issue_state(blocker, "Done")
+    [post] = carried(store, tick())
+    assert "waits for it no more" in post.body
+    message = Message(1, post.key, post.name, post.kind, post.body, at(T), None, None)
+    again = mine(tick(message, posted=frozenset({post.key})))
+    assert asks.telling(store.records("s1")) is None
+    if not alive:
+        [resume] = again
+        assert isinstance(resume, Resume) and resume.seqs == (1,) and "waits for it no more" in resume.text
+
+
+def test_a_spent_hand_with_nothing_said_is_resumed_once_its_other_repository_blocker_is_done(
+    clone: Path, tmp_path: Path
+):
+    store = telling_hand("gadgets")
+    blocker = add_blocker(store, tmp_path, "gadgets")
+    store.set_issue_state(blocker, "Done")
+    gone, hand = row("ACME-1", "stopped"), held(turn_ended=ENDED, restarts=1)
+    [post] = carried(store, reconcile(facts(store, gone, hands=(hand,), cap=3), store))
+    message = Message(1, post.key, post.name, post.kind, post.body, at(T), None, None)
+    later = facts(store, gone, hands=(hand,), pending=(message,), posted=frozenset({post.key}), cap=3)
+    assert [type(a) for a in reconcile(later, store) if a.name == "hand-ACME-1"] == [Resume]
+
+
+def test_the_captains_answer_sends_the_telling_hand_on(clone: Path):
+    store = telling_hand()
+    told(store)
+    store.put_record("s1", asks.said_record("s1", "Build it here.", store.records("s1"), asks.REPLIED))
+    hand = held(turn_ended=ENDED, restarts=1)
+    assert asks.SAID not in [i.kind for i in items_of(store)]
+    [reply] = [a for a in reconcile(idle_facts(store, hand), store) if isinstance(a, Post) and a.kind == wakes.REPLY]
+    assert "Build it here." in reply.body
+    message = Message(1, reply.key, reply.name, reply.kind, reply.body, at(T), None, None)
+    gone = facts(store, row("ACME-1", "stopped"), hands=(hand,), pending=(message,), posted=frozenset({reply.key}))
+    assert [type(a) for a in reconcile(gone, store) if a.name == "hand-ACME-1"] == [Resume]
+    told(store)
+    assert asks.telling(store.records("s1")) is not None
+
+
+def test_a_sibling_merge_wakes_no_hand_whose_story_still_waits(clone: Path, tmp_path: Path):
+    store = telling_hand()
+    add_blocker(store, tmp_path, "widgets")
+    store.set_issue_state("s2", "Done")
+    actions = reconcile(idle_facts(store, held(turn_ended=ENDED, restarts=1)), store)
+    assert [a for a in actions if isinstance(a, Post)] == []
 
 
 def test_a_hand_working_by_the_fleet_after_its_turn_ended_is_nudged_then_left_for_the_person(clone: Path):

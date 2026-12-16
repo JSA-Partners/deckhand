@@ -12,6 +12,7 @@ from deckhand import (
     asks,
     chores,
     claims,
+    clone_items,
     close,
     cuts,
     deadline,
@@ -821,12 +822,12 @@ def test_a_broken_clone_is_one_item_for_the_clones_its_stories_use(tmp_path: Pat
     widgets, gadgets, unused = tmp_path / "widgets", tmp_path / "gadgets", tmp_path / "unused"
     clones = {"widgets": widgets, "gadgets": gadgets, "unused": unused}
     broken = {widgets: "widgets is broken", gadgets: "gadgets is broken", unused: "unused is broken"}
-    found = queue.policy_items(feature, clones, broken)
+    found = clone_items.policy_items(feature, clones, broken)
     assert [(i.kind, i.ref, i.lines, i.next) for i in found] == [
-        (queue.POLICY, "gadgets", ["gadgets is broken", queue.POLICY_LINE], []),
-        (queue.POLICY, "widgets", ["widgets is broken", queue.POLICY_LINE], []),
+        (clone_items.POLICY, "gadgets", ["gadgets is broken", clone_items.POLICY_LINE], []),
+        (clone_items.POLICY, "widgets", ["widgets is broken", clone_items.POLICY_LINE], []),
     ]
-    assert queue.policy_items(None, clones, broken) == []
+    assert clone_items.policy_items(None, clones, broken) == []
 
 
 def test_two_broken_clones_of_one_folder_name_are_told_apart_by_their_label(tmp_path: Path):
@@ -841,7 +842,7 @@ def test_two_broken_clones_of_one_folder_name_are_told_apart_by_their_label(tmp_
         path: policy.described(f"{path / policy.FILE}: {policy.NOT_ON_ORIGIN}", path, label)
         for label, path in clones.items()
     }
-    found = queue.policy_items(feature, clones, broken)
+    found = clone_items.policy_items(feature, clones, broken)
     merge = "merge the setup pull request"
     assert [(i.ref, i.title, i.lines[0]) for i in found] == [
         ("gadgets", "clone gadgets", f"{policy.FILE} is not on origin's default branch of clone gadgets; {merge}"),
@@ -854,10 +855,10 @@ def test_a_broken_clone_ranks_below_every_item_of_a_story_in_flight(tmp_path: Pa
     sessions = every_kind(store)
     feature = features.open_feature(store, "ACME")
     clones = {"widgets": tmp_path / "widgets"}
-    blocked = queue.policy_items(feature, clones, {tmp_path / "widgets": "widgets is broken"})
+    blocked = clone_items.policy_items(feature, clones, {tmp_path / "widgets": "widgets is broken"})
     found = queue.ranked([*blocked, *waiting(store, sessions=sessions)])
-    assert kinds(found)[-1] == (queue.POLICY, queue.POLICY_RANK, "widgets")
-    assert [i.kind for i in found].count(queue.POLICY) == 1
+    assert kinds(found)[-1] == (clone_items.POLICY, queue.POLICY_RANK, "widgets")
+    assert [i.kind for i in found].count(clone_items.POLICY) == 1
 
 
 def test_one_feature_finding_makes_one_queue_item_across_stories():
@@ -1068,7 +1069,7 @@ def test_a_bare_not_yet_waits_below_every_other_item(
     asked(store, "s2")
     feature = features.open_feature(store, "ACME")
     broken = {Path("/w"): "the policy file is missing"}
-    found = queue.ranked([*waiting(store), *queue.policy_items(feature, {"widgets": Path("/w")}, broken)])
+    found = queue.ranked([*waiting(store), *clone_items.policy_items(feature, {"widgets": Path("/w")}, broken)])
     assert kinds(found) == [("question", 2, "ACME-2"), ("policy", 5, "widgets"), ("sign-off", 6, "ACME-1")]
     assert found[-1].lines[1:] == [signoff.WORDS]
 
@@ -1146,8 +1147,8 @@ def test_a_spike_that_waits_or_idles_again_is_a_new_item(state: Path):
 
 def test_an_untrusted_clone_is_one_needs_you_item_naming_its_folder(tmp_path: Path):
     widgets, gadgets = tmp_path / "widgets", tmp_path / "gadgets"
-    rows = {f"{queue.UNTRUSTED}{widgets}": {}, f"{queue.UNTRUSTED}{tmp_path / 'gone'}": {}}
-    found = queue.trust_items(rows, {"widgets": widgets, "gadgets": gadgets})
+    rows = {f"{clone_items.UNTRUSTED}{widgets}": {}, f"{clone_items.UNTRUSTED}{tmp_path / 'gone'}": {}}
+    found = clone_items.trust_items(rows, {"widgets": widgets, "gadgets": gadgets})
     assert [(i.kind, i.state, i.lines[0]) for i in found] == [
         ("trust", queue.ASKS, f"Claude Code does not trust {widgets} yet")
     ]

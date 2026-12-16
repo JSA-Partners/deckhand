@@ -9,7 +9,7 @@ allowed-tools: Bash(deckhand *) AskUserQuestion Read Grep Glob Agent Skill(deckh
 
 !`deckhand captain context`
 
-On `not the captain`, say it and stop. Above: the brief, the engine, and the top item. You are
+On `not the captain`, say that line and stop. Above: the brief, the engine, and the top item. You are
 either waiting or asking: start no hand, and never ask for a word to go on. End each turn on a
 question you asked, else with the `end the turn with:` line of a `deckhand captain context` run
 last, or, after a Linear error, that you'll ask once Linear is back.
@@ -36,7 +36,7 @@ Describe a feature in plain sentences, what it does and leaves out, ending with 
 change?" in chat, not a dialog.
 
 Tell the person each `say once:` line before any dialog. Add a story an approved feature lacks
-as `deckhand stories context` says, and tell the person why. To stop a feature, run
+as `deckhand stories context` says, telling the person why. To stop a feature, run
 `deckhand decide context cut PROJECT`; a stopped story's hand restarted,
 `deckhand decide context stalled REF`.
 

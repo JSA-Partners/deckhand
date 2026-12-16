@@ -136,7 +136,8 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         found += turns.answered(tick) + turns.never_started(tick)
         for feature in reading.worked:
             found += turns.finished(tick, feature) + turns.answers(tick, feature) + turns.changes_ended(tick, feature)
-            found += turns.nudges(tick, store, feature) + turns.sync(tick, feature) + turns.approvals(tick, feature)
+            found += turns.replies(tick, feature) + turns.nudges(tick, store, feature)
+            found += turns.sync(tick, store, feature) + turns.approvals(tick, feature)
         for chore in reading.chores:
             found += turns.finished(tick, chore) + turns.answers(tick, chore) + turns.nudges(tick, store, chore)
         found += turns.prompted(tick) + delivery.deliver(tick, reading.held)

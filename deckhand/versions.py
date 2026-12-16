@@ -152,7 +152,7 @@ def after_merge(records: list[Record]) -> list[str]:
 def added(records: list[Record]) -> bool:
     from deckhand import cuts
 
-    return any(r.kind == ADDED for r in cuts.since_reshape(records, frozenset({ADDED})))
+    return any(r.kind == ADDED and r.data.get(LATE) is True for r in cuts.since_reshape(records, frozenset({ADDED})))
 
 
 def blockers(store: Store, feature: Feature, story: dict) -> list[str]:
@@ -211,6 +211,8 @@ def current(store: Store, feature: Feature, record: Record) -> bool:
 
 
 ADDED = "discovered"
+# Records written before a story could join late lack this mark, and their approvals counted the story.
+LATE = "added"
 STORIES, CHANGED = "stories", "changed"
 PROOF = {True: "Lean", False: "no Lean proof", None: ""}
 HASHED = (

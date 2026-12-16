@@ -136,7 +136,7 @@ def test_a_story_added_after_approval_is_planned_reviewed_signed_off_and_merged(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
     hand = Hand(tmp_path, repo, state, capsys)
-    added = Record(versions.ADDED, "late", "1", versions.MAP_AUTHOR, {"missed_by": "spike"})
+    added = Record(versions.ADDED, "late", "1", versions.MAP_AUTHOR, {"missed_by": "spike", versions.LATE: True})
     hand.store.put_record("s1", added)
     feature = load(hand.store)
     approval, version = feature.approval, versions.feature_version(hand.store, feature)

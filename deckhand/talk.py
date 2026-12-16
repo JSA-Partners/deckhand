@@ -118,8 +118,12 @@ def parse_reply(text: str, record: Record) -> dict[str, str]:
 
 
 # Each answer is shown as one line after "Hand:", so a newline or an escape code can never start a forged line.
+def joined(said: str) -> str:
+    return " ".join(" ".join(screens.clean([said])).split())
+
+
 def one_line(said: str) -> str:
-    line = " ".join(" ".join(screens.clean([said])).split())
+    line = joined(said)
     return line if len(line) <= ANSWER_LIMIT else line[: ANSWER_LIMIT - 3].rstrip() + "..."
 
 

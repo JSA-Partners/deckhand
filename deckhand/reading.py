@@ -6,7 +6,6 @@ from datetime import datetime
 from pathlib import Path
 
 from deckhand import (
-    asks,
     chores,
     claims,
     clock,
@@ -14,16 +13,13 @@ from deckhand import (
     config,
     crew,
     cuts,
-    drafts,
     features,
     fleet,
     git,
-    merged,
-    order,
     queue,
+    rows,
     settings,
     spikes,
-    stage,
     strays,
 )
 from deckhand.features import Feature, Phase
@@ -220,43 +216,6 @@ def _budget(store: Store, held: tuple[str, datetime], feature: Feature) -> dict 
     }
 
 
-def _blockers(story: dict, edges: list[tuple[str, str]], by_id: dict[str, dict]) -> list[str]:
-    held = [by_id[blocker] for blocker, blocked in edges if blocked == story["id"] and blocker in by_id]
-    return sorted(s["identifier"] for s in held if not features.done(s))
-
-
-def _draft_at(records: list[Record]) -> str | None:
-    draft = drafts.untaken(records)
-    return draft.at if draft is not None else None
-
-
-def _drafted(records: list[Record]) -> bool:
-    return drafts.drafted(records) and not drafts.built(records)
-
-
-def _build_order(store: Store, feature: Feature, me: str | None) -> tuple[list[dict], list[str]]:
-    edges = order.edges(store, feature)
-    by_id = {s["id"]: s for s in feature.live}
-    placed, cycle = order.build_order(feature.live, edges)
-    rows = [
-        {
-            "ref": s["identifier"],
-            "title": s["title"],
-            **merged.row(s),
-            "owner": s["assignee_name"],
-            "mine": me is None or s["assignee"] in (None, me),
-            "blocked_by": _blockers(s, edges, by_id),
-            "stage": stage.as_data(stage.of(s, feature.records.get(s["id"], []), feature.approval)),
-            "draft": _draft_at(feature.records.get(s["id"], [])),
-            "drafted": _drafted(feature.records.get(s["id"], [])),
-            "said": asks.said(feature.records.get(s["id"], [])),
-            "approved": not features.replanning(feature),
-        }
-        for s in placed
-    ]
-    return rows, cycle
-
-
 def policy_for(
     notes: list[str],
     clones: dict[str, Path] | None = None,
@@ -326,29 +285,6 @@ def _waiting(
     return queue.ranked([*found, *crew.join_items(store, others, me)])
 
 
-def _team_stories(store: Store, feature: Feature, me: str | None) -> list[dict]:
-    mine = crew.crews(feature, me)
-    edges = order.edges(store, feature)
-    by_id = {s["id"]: s for s in feature.live}
-    return [
-        {
-            "ref": s["identifier"],
-            "title": s["title"],
-            **merged.row(s),
-            "owner": s["assignee_name"] or features.owner_name(feature),
-            "mine": me is not None and (s["assignee"] == me or (mine and s["assignee"] is None)),
-            "blocked_by": _blockers(s, edges, by_id),
-            "stage": _visible(s, feature),
-        }
-        for s in sorted(feature.live, key=lambda s: s["number"])
-    ]
-
-
-def _visible(story: dict, feature: Feature) -> dict | None:
-    seen = stage.visible(story, feature.records.get(story["id"], []))
-    return stage.as_data(seen) if seen is not None else None
-
-
 def _listed(store: Store, held: tuple[str, datetime], feature: Feature, me: str | None) -> dict:
     return {
         "name": feature.project["name"],
@@ -376,11 +312,11 @@ def _facts(
         "chores": sum(chores.unsettled(f) for f in elsewhere),
         "me": me,
         "features": [_listed(store, held, f, me) for f in opened],
-        "team_stories": [row for f in opened if f is not feature for row in _team_stories(store, f, me)],
+        "team_stories": [row for f in opened if f is not feature for row in rows.team_stories(store, f, me)],
     }
     if feature is not None:
         facts["budget"] = _budget(store, held, feature)
-        facts["order"], facts["cycle"] = _build_order(store, feature, me)
+        facts["order"], facts["cycle"] = rows.build_order(store, feature, me)
     return facts
 
 

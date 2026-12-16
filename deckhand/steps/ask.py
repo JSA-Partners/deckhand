@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 from deckhand import asks, claims, features, inputs, ops, talk
-from deckhand.step import Refusal, register, team_key
+from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps.build import StoryStep, parse
 
 USAGE = (
@@ -16,6 +16,7 @@ SAID_NEXT = (
     "the captain is told: do what does not need an answer, then stop;"
     " if it adds a story yours waits for, you are woken once that story is Done"
 )
+REPLIED_NEXT = "the hand is woken with your answer"
 
 
 def _read(path: str) -> str:
@@ -41,9 +42,11 @@ def _arguments(args: list[str]) -> dict:
 
 
 def _message(text: str) -> str:
-    line = talk.one_line(text)
+    line = talk.joined(text)
     if not line:
         raise Refusal("the message is empty")
+    if len(line) > asks.SAY_LIMIT:
+        raise Refusal(f"the message is {len(line)} characters; at most {asks.SAY_LIMIT}")
     return line
 
 
@@ -116,7 +119,8 @@ class Ask(StoryStep):
         if parsed["reply"] and held is not None:
             record = talk.reply_record(story["id"], held, talk.parse_reply(text, held))
         elif parsed["say"]:
-            record = asks.said_record(story["id"], _message(text))
+            kind = asks.SAID if hand_role() else asks.REPLIED
+            record = asks.said_record(story["id"], _message(text), records, kind)
         elif parsed["edit"]:
             record = asks.edit_record(story["id"], asks.parse_edit(text))
         else:
@@ -126,7 +130,7 @@ class Ask(StoryStep):
         ops.ensure_record(self._store_for_run(), story["id"], record)
         print(f"done: recorded {record.kind} {record.subject.rpartition(':')[2]} on {story['identifier']}")
         if parsed["say"]:
-            print(SAID_NEXT)
+            print(SAID_NEXT if hand_role() else REPLIED_NEXT)
 
 
 def _answer(records: list, subject: str, kind: str) -> str | None:

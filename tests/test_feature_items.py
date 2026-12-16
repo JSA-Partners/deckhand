@@ -84,7 +84,7 @@ def test_a_planning_item_that_only_waits_on_a_draft_hand_tops_the_queue_while_th
 def test_a_stalled_draft_hand_tops_the_planning_item_that_waits_on_it():
     found = waiting(drafting("s1"), sessions=STOPPED)
     assert [i.kind for i in found] == [stalls.STALLED, "planning"]
-    assert found[0].next == ["decide context stalled ACME-1"]
+    assert (found[0].state, found[0].next) == (queue.PLANNING, ["ask apply ACME-1 --say --file ANSWER.md"])
     assert planning_lines(found) == ["ACME-1: its draft waits on its stalled item"]
 
 

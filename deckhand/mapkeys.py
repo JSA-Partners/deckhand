@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import features, ops
+from deckhand import features, ops, signoff
 from deckhand.records import Record
 from deckhand.ref import Ref
 from deckhand.step import Refusal
@@ -87,3 +87,19 @@ def check_graph(feature: features.Feature, entries: list[dict], edges: list[tupl
 
     for id in after:
         visit(id, ())
+
+
+# A signed story merges whatever it waits for, so the captain is warned rather than refused.
+def check_blocks(feature: features.Feature, entries: list[dict]) -> list[str]:
+    held, found = {s["id"]: s for s in feature.live}, []
+    for entry in entries:
+        for waits in entry.get("blocks", []):
+            story = held.get(story_id(feature, waits))
+            if story is None:
+                continue
+            if features.finished(story):
+                raise Refusal(f"{entry['key']} blocks {story['identifier']}, which is already {story['state']}")
+            sign = signoff.signed(feature.records.get(story["id"], []), story["id"])
+            if sign is not None and sign.data.get("answer") == signoff.SIGN:
+                found.append(f"warning: {story['identifier']} is signed off, so it may merge before {entry['key']}")
+    return found

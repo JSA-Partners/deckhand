@@ -334,6 +334,8 @@ def pin(
     if subject != project:
         raise Refusal(f"{subject} is not the open feature; the open feature is {features.describe(feature.project)}")
     if kind == features.APPROVAL:
+        if features.approval_stands(feature):
+            raise Refusal(f"the approval of {features.describe(feature.project)} stands; no approval is due")
         gaps = approval.approval_gaps(store, team, feature)
         if gaps:
             raise Refusal("the feature is not ready for approval: " + "; ".join(gaps[:3]))

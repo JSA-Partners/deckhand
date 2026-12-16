@@ -127,7 +127,9 @@ def test_a_story_without_a_tier_takes_no_model(repo: Path, model_file: str):
 def test_a_story_added_after_approval_takes_its_model_while_the_feature_builds(
     store: FakeStore, repo: Path, model_file: str
 ):
-    store.put_record("s1", Record(versions.ADDED, "a", "1", versions.MAP_AUTHOR, {"missed_by": "rule"}))
+    store.put_record(
+        "s1", Record(versions.ADDED, "a", "1", versions.MAP_AUTHOR, {"missed_by": "rule", versions.LATE: True})
+    )
     reapprove(store)
     apply(store, Shell(), repo, Checker(), "ACME-1", "--file", model_file)
     assert any(r.kind == models.KIND for r in store.records("s1"))

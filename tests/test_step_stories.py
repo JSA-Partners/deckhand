@@ -24,6 +24,7 @@ from deckhand import (
     planning,
     queue,
     settings,
+    signoff,
     spikes,
     startable,
     tiers,
@@ -548,10 +549,64 @@ def test_an_added_story_waits_for_its_own_decisions_and_its_captain_is_shown_the
     Feature(store).context(TEAM)
     lines = capsys.readouterr().out.splitlines()
     assert f"gap: {gap}" in lines
-    assert "approval: it stands; settle the gaps of the added stories and ask no approval" in lines
+    assert "approval: it stands, so ask no approval; settle only the gaps listed" in lines
     pin = pins.pin(store, "ACME", feature, "decision-item", ITEM["item"], ["ACME-2"])
     store.put_record(story_id("b"), Record("decision-item", pin.subject, pin.version, "person:s", {"answer": "Yes"}))
     assert startable.why_not(store, read_feature(store), added, "me", [], {"widgets": tmp_path}) is None
+
+
+def test_a_story_counted_by_an_approval_before_the_upgrade_still_counts(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("b")])
+    store.put_record(story_id("b"), Record("discovered", "b", "1", versions.MAP_AUTHOR, {"missed_by": "rule"}))
+    feature = read_feature(store)
+    assert not versions.added(feature.records[story_id("b")])
+    run(store, tmp_path, [entry("a"), entry("b")])
+    approve(store, "a", "b")
+    assert not read_feature(store).reapproval_due
+    store.relate(story_id("a"), story_id("b"))
+    assert read_feature(store).reapproval_due
+
+
+def test_the_approval_stands_while_it_is_current_and_is_not_asked_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    run(store, tmp_path, [entry("b", missed_by="rule")])
+    capsys.readouterr()
+    Feature(store).context(TEAM)
+    assert "approval: it stands, so ask no approval; settle only the gaps listed" in capsys.readouterr().out
+    with pytest.raises(Refusal, match="^the approval of Alpha .*stands; no approval is due$"):
+        pins.pin(store, "ACME", read_feature(store), features.APPROVAL, P1, [])
+
+
+def test_blocks_refuses_a_done_story_and_warns_of_a_signed_one(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    approve(store, "a", "c")
+    store.set_issue_state(story_id("a"), "Done")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^b blocks ACME-1, which is already Done$"):
+        run(store, tmp_path, [entry("b", missed_by="rule", blocks=["ACME-1"])])
+    assert store.writes == []
+    sign = Record(signoff.KIND, story_id("c"), "v", "person:s", {"answer": signoff.SIGN, "head": "c1"})
+    store.put_record(story_id("c"), sign)
+    run(store, tmp_path, [entry("b", missed_by="rule", blocks=["ACME-2"])])
+    assert "warning: ACME-2 is signed off, so it may merge before b" in capsys.readouterr().out.splitlines()
+
+
+def test_a_draft_started_before_an_added_story_was_marked_leaves_it_no_gap(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    run(store, tmp_path, [entry("b", missed_by="rule")])
+    id = story_id("b")
+    store.put_record(id, Record("hand-start", id, "", "hand", {"kind": queue.DRAFT_HAND, "session": "hand-ACME-2"}))
+    feature = read_feature(store)
+    [added] = [s for s in feature.live if s["id"] == id]
+    assert startable.why_not(store, feature, added, "me", [], {"widgets": tmp_path}) is None
 
 
 def test_an_added_tier_3_story_waits_for_its_model(tmp_path: Path):
@@ -647,7 +702,7 @@ def test_the_cut_story_carries_the_miss(tmp_path: Path):
     approve(store, "a", "c")
     run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="c")])
     [record] = [r for r in store.records(story_id("b")) if r.kind == "discovered"]
-    assert record.data == {"missed_by": "rule", "cuts": "c"}
+    assert record.data == {"missed_by": "rule", "cuts": "c", "added": True}
     [cut] = cuts.of(store.records(settings.issue_id("ACME")), P1)
     assert cut.subject == f"{P1}:{story_id('c')}"
     assert (cut.data["cause"], cut.data["for"], cut.data["missed_by"]) == ("discovered", "b", "rule")
@@ -935,7 +990,7 @@ def test_a_discovered_story_lands_in_the_feature_of_the_story_it_cuts(tmp_path: 
     assert store.project_issues(P2) == []
     assert store.issue(story_id("c"))["project"] is None
     [record] = [r for r in store.records(story_id("b")) if r.kind == "discovered"]
-    assert record.data == {"missed_by": "example", "cuts": cut}
+    assert record.data == {"missed_by": "example", "cuts": cut, "added": True}
     store.writes.clear()
     run(store, tmp_path, discovered)
     assert store.writes == []

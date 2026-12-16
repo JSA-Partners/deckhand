@@ -75,6 +75,10 @@ def phase(feature: Feature) -> Phase:
     return Phase.BUILDING if feature.approved_once else Phase.PLANNING
 
 
+def approval_stands(feature: Feature) -> bool:
+    return phase(feature) is Phase.BUILDING and not feature.reapproval_due
+
+
 def replanning(feature: Feature) -> bool:
     current = phase(feature)
     return current is Phase.PLANNING or (current is Phase.BUILDING and feature.reapproval_due)

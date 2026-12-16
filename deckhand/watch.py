@@ -57,10 +57,9 @@ def notes(read: dict) -> tuple[tuple[str, str], ...]:
 
 # A hand's plain message is told to the captain once, and asks nothing.
 def _said(read: dict) -> tuple[tuple[str, str], ...]:
-    stories = [(standing.text(s, "ref"), standing.strings(s, "said")) for s in standing.dicts(read, "stories")]
-    return tuple(
-        (f"said:{ref}:{line}", f"deckhand: {ref}'s hand says: {line}") for ref, lines in stories for line in lines
-    )
+    stories = [s for name in ("stories", "team_stories") for s in standing.dicts(read, name)]
+    said = [(standing.text(s, "ref"), line) for s in stories for line in standing.strings(s, "said")]
+    return tuple((f"said:{ref}:{line}", f"deckhand: {ref}'s hand says: {line}") for ref, line in said)
 
 
 # An item the person fixes outside the session is said, never asked; it rings again once its wording changes.
