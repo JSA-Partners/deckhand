@@ -5,6 +5,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+from deckhand import chat as chats
 from deckhand import (
     claims,
     gh,
@@ -17,6 +18,7 @@ from deckhand import (
     review,
     screens,
     signoff,
+    talk,
     terminal,
     tuicr,
     versions,
@@ -39,10 +41,10 @@ from deckhand.summary import (
 
 USAGE = (
     "signoff takes REF and [--team-key KEY] on both verbs; context [--screen 1-5] [--json],"
-    " apply summary --summary SUMMARY.json or apply review"
+    " apply summary --summary SUMMARY.json, apply review or apply reply"
 )
 SCREENS = ("what changed", "evidence", "findings", "what to check", "tuicr")
-ACTIONS = ("summary", "review")
+ACTIONS = ("summary", "review", "reply")
 
 
 def _parse(args: list[str], usage: str) -> dict:
@@ -110,7 +112,8 @@ class Signoff(StoryStep):
         missing = [gap.hand if hand_role() else gap.person for gap in found_gaps]
         standing = signoff.standing(at.records, sid, head, at.policy.second_signoff, approved)
         missing += [standing] if standing and standing not in missing else []
-        lines = ["missing:", *(f"- {m}" for m in missing)] if missing else []
+        lines = [] if hand_role() else talk.replied(at.records, sid, at.story["identifier"], head)
+        lines += ["missing:", *(f"- {m}" for m in missing)] if missing else []
         lines += [f"sign-off for {at.story['identifier']} at {head}"]
         lines += [f"{n} {name}: {status[name]}" for n, name in enumerate(SCREENS, start=1)]
         lines += [] if missing else ["signed off at this head"]
@@ -195,13 +198,16 @@ class Signoff(StoryStep):
     def apply(self, args: list[str]) -> None:
         parsed = _parse(args, USAGE)
         if len(parsed["words"]) != 2 or parsed["words"][1] not in ACTIONS:
-            raise Refusal(f"apply takes REF and summary or review; {USAGE}")
+            raise Refusal(f"apply takes REF and summary, review or reply; {USAGE}")
         at = self.locate(parsed["words"][0], team_key(parsed))
         if at.path is None or at.head is None:
             ref = at.story["identifier"]
             raise Refusal(f"{ref} has no worktree; run build apply {ref} worktree")
         if parsed["words"][1] == "summary":
             self._summary(at, parsed)
+            return
+        if parsed["words"][1] == "reply":
+            self._reply(at)
             return
         self._review(at)
 
@@ -219,6 +225,15 @@ class Signoff(StoryStep):
         record = replace(record, data=record.data | claims.stamp(at.records))
         ops.ensure_record(self._store_for_run(), at.story["id"], record)
         print(f"done: saved the change summary for {at.story['identifier']} at {at.head}")
+
+    def _reply(self, at: Located) -> None:
+        if hand_role():
+            raise Refusal(f"a hand answers with ask apply {at.story['identifier']} --reply")
+        self.owned(at)
+        words, session = chats.last()
+        record = talk.follow_up(at.records, at.story, at.head, words, session, self.viewer())
+        ops.ensure_record(self._store_for_run(), at.story["id"], record)
+        print(*talk.heard(record, at.story["identifier"]), sep="\n")
 
     def _review(self, at: Located) -> None:
         sid, head = at.story["id"], at.head
@@ -246,6 +261,9 @@ class Signoff(StoryStep):
         sha = held.data.get("sha")
         if not sha:
             print(f"done: no hunk of {at.story['identifier']} is selected for review")
+            return
+        if signoff.done_in_tuicr(at.records, sid, sha):
+            print(f"done: tuicr is finished at this head; next: decide context sign-off {at.story['identifier']}")
             return
         first, command, *reasons = _tuicr_lines(at.path, held.data)
         terminal.ask_engine(

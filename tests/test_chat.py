@@ -125,3 +125,27 @@ def test_a_plain_session_is_offered_no_words(monkeypatch, tmp_path: Path):
     assert chat.offered("sign-off") == ""
     with LocalState(default_path()) as rows:
         assert rows.get(chat.TRANSCRIPT) == {"session_id": "s", "path": str(tmp_path / "s.jsonl")}
+
+
+def relay(tool_use_id: str, uuid: str) -> dict:
+    command = {"command": "deckhand signoff apply ACME-1 reply"}
+    tool_use = {"type": "tool_use", "id": tool_use_id, "name": "Bash", "input": command}
+    return {"type": "assistant", "uuid": uuid, "message": {"role": "assistant", "content": [tool_use]}}
+
+
+def test_a_reply_is_the_last_message_alone_and_is_never_sent_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    rows = [typed("What is next?", "u1"), typed("Why this name?", "u2")]
+    chat.keep("sess", str(write(tmp_path, rows)))
+    assert chat.last() == ("Why this name?", "sess")
+    rows += [relay("toolu_1", "a1"), answer("toolu_1", "u3")]
+    write(tmp_path, rows)
+    assert chat.last() == ("", "sess")
+    write(tmp_path, [*rows, typed("And why not subtotal?", "u4")])
+    assert chat.last() == ("And why not subtotal?", "sess")
+
+
+def test_a_refused_reply_keeps_the_words(tmp_path: Path):
+    rows = [typed("Why this name?", "u1"), relay("toolu_1", "a1"), answer("toolu_1", "u2", error=True)]
+    assert chat.said(str(write(tmp_path, rows))) == "Why this name?"

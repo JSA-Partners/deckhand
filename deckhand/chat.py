@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 from deckhand import dialogs
 from deckhand.store.local import default_path
@@ -9,6 +10,7 @@ from deckhand.store.state import LocalState
 
 TRANSCRIPT = "captain-transcript"
 TYPED = (None, "typed")
+RELAY = re.compile(r"\bdeckhand signoff apply \S+ reply\b")
 
 
 def _rows(path: str) -> list[dict]:
@@ -41,13 +43,20 @@ def _blocks(row: dict) -> list[dict]:
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
 
 
+def _relays(block: dict) -> bool:
+    command = block["input"].get("command") if isinstance(block.get("input"), dict) else None
+    return block.get("name") == "Bash" and isinstance(command, str) and bool(RELAY.search(command))
+
+
+# A reply passed to a hand ends the words like an answered dialog, so it is never sent twice.
 def _asks(rows: list[dict]) -> set[str]:
     return {
         b.get("id")
         for row in rows
         if row.get("type") == "assistant"
         for b in _blocks(row)
-        if b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion" and isinstance(b.get("id"), str)
+        if b.get("type") == "tool_use" and isinstance(b.get("id"), str)
+        if b.get("name") == "AskUserQuestion" or _relays(b)
     }
 
 
@@ -72,7 +81,7 @@ def _typed(row: dict) -> str | None:
     return content.strip()
 
 
-def said(path: str) -> str:
+def _words(path: str) -> list[str]:
     try:
         rows = _rows(path)
         asks = _asks(rows)
@@ -84,9 +93,13 @@ def said(path: str) -> str:
                 words = []
             elif (text := _typed(row)) is not None:
                 words.append(text)
-        return "\n".join(words)
+        return words
     except (OSError, ValueError, RecursionError):
-        return ""
+        return []
+
+
+def said(path: str) -> str:
+    return "\n".join(_words(path))
 
 
 def keep(session_id: object, path: object) -> None:
@@ -97,6 +110,17 @@ def keep(session_id: object, path: object) -> None:
 
 def captain() -> bool:
     return os.environ.get("DECKHAND_ROLE") == "captain"
+
+
+# The message the captain is answering now, with its session, so earlier talk never goes to a hand.
+def last() -> tuple[str, str]:
+    if not captain():
+        return "", ""
+    with LocalState(default_path()) as rows:
+        row = rows.get(TRANSCRIPT) or {}
+    path = row.get("path")
+    words = _words(path) if isinstance(path, str) else []
+    return (words[-1] if words else ""), str(row.get("session_id") or "")
 
 
 # Only the captain's own messages are offered, and only on a dialog whose option carries them.

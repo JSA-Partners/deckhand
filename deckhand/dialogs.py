@@ -203,7 +203,6 @@ OWN_WORDS = {
     signoff.KIND: signoff.NOT_YET,
     signoff.SECOND: signoff.NOT_YET,
     chores.AFTER: chores.DROP,
-    signoff.IN_TUICR: signoff.SEND_WORDS,
 }
 WORDS = {
     signoff.KIND: signoff.NOT_YET,
@@ -227,14 +226,6 @@ def tuicr_words(words: str) -> list[str]:
         f'sends "{cut}" with your tuicr comments',
         DESCRIPTIONS[signoff.IN_TUICR][1],
     ]
-
-
-# The answers themselves show beside the dialog, so its pinned description stays short enough to copy exactly.
-def with_replies(description: str, replied: list[str]) -> str:
-    answered = sum(1 for line in replied if line.startswith("Hand: "))
-    if not answered:
-        return f"{description}; the hand has not answered your comments yet"
-    return f"{description}; the hand answered {answered} comment{'s' if answered != 1 else ''}, shown with this dialog"
 
 
 MIRRORED = ("feature-approval", signoff.KIND, deadline.KIND)

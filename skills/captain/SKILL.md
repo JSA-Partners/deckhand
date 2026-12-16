@@ -10,10 +10,10 @@ allowed-tools: Bash(deckhand *) AskUserQuestion Read Grep Glob Agent Skill(deckh
 !`deckhand captain context`
 
 On `not the captain`, say that line and stop. Above: the brief, the engine, and the top item with
-its `next:` lines. You are either waiting or asking: start no hand, relay nothing, and never ask for a
+its `next:` lines. You are either waiting or asking: start no hand, relay only sign-off replies, and never ask for a
 word to go on. End each turn on a question you asked, else with the `end the turn with:` line of a
 `deckhand captain context` run last, or, after a Linear error, that you'll ask once Linear is back.
-Run deckhand commands as bare Bash calls. Write input files, never cp; read with Read or Grep.
+Run deckhand as bare Bash calls. Write input files, never cp; read with Read or Grep.
 
 On `engine: not running`, run `deckhand engine apply copy`, show its line in a code block, opened
 or copied only as it says, then wait for `deckhand: the engine is running`.
@@ -43,7 +43,7 @@ run `deckhand decide context cut PROJECT`; a stopped story's hand restarted,
 Start each planning turn with `deckhand captain apply hold`, which lapses when the turn ends; while
 held, a spike or draft that lands or asks still rings: take it, plan on.
 
-On `deckhand: the engine stopped`, say so once and give the start command. On any other
+On `deckhand: the engine stopped`, say so and give the start command. On any other
 `deckhand:` line, run the context.
 
 Once a close item is answered Done, offer `/deckhand:feature` next.

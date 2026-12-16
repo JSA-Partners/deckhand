@@ -377,7 +377,11 @@ def test_a_second_not_yet_with_words_waits_on_the_hand_not_the_second_signer(
     data = {"answer": signoff.NOT_YET, "note": "The refund path needs a test.", "by": OTHER}
     store.put_record("s1", Record(signoff.SECOND, "s1", signoff.second_version(held), "person:s2", data))
     [item] = waiting(store, me=OTHER, second=True)
-    assert (item.state, item.lines[0], item.next) == (queue.WAITING, "ACME-1 waits on its hand's change", [])
+    assert (item.state, item.lines[0], item.next) == (
+        queue.WAITING,
+        "ACME-1 waits on its hand, which has your words",
+        [],
+    )
 
 
 def test_a_change_asked_in_tuicr_holds_sign_off_at_its_head_through_a_new_summary(
@@ -388,10 +392,14 @@ def test_a_change_asked_in_tuicr_holds_sign_off_at_its_head_through_a_new_summar
     store, shell = reviewing(tmp_path, repo, state, capsys)
     in_tuicr(store, shell, repo, state, capsys, "Done")
     summarize(store, tmp_path, repo, summary(where="src/a.py:1"), ONE_HUNK)
-    with pytest.raises(Refusal, match="^ACME-1 waits on a change you asked for"):
+    with pytest.raises(Refusal, match="^ACME-1 waits on its hand, which has your words"):
         asked(store, shell, repo, capsys, "sign-off")
     [held] = [i for i in waiting(store) if i.kind == signoff.KIND]
-    assert (held.state, held.lines[0], held.next) == (queue.WAITING, "ACME-1 waits on its hand's change", [])
+    assert (held.state, held.lines[0], held.next) == (
+        queue.WAITING,
+        "ACME-1 waits on its hand, which has your words",
+        [],
+    )
 
 
 def test_a_change_its_hand_ended_at_the_same_head_asks_sign_off_again(

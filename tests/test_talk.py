@@ -69,3 +69,9 @@ def test_a_reply_of_only_control_characters_is_refused():
     ids = [i["id"] for i in talk.items(held)]
     with pytest.raises(Refusal):
         talk.parse_reply(json.dumps({ids[0]: "ok", ids[1]: "\x1b\x07\n"}), held)
+
+
+def test_the_hand_reads_each_comment_with_the_code_it_is_on():
+    lines = talk.wake_lines(asked_with(ONE | {"code": ["> 1 total = 0"]}, TWO), "ACME-1")
+    assert lines[1].endswith(": src/a.py:1: Why this name?") and lines[2] == "    > 1 total = 0"
+    assert lines[3].endswith(": src/a.py:2: Rename it.")

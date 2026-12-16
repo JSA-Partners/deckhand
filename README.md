@@ -53,7 +53,7 @@ flowchart TB
 | Approval | Shows the contract, the examples, the invariants and the story map on one screen, and reviews the stories against each other | Approve or change. A plan changed during the build keeps building, and the stories not yet started wait for your approval again |
 | Hand | Writes the implementation plan and builds it with tests | Answer its questions |
 | Review | Reviews the plan and the branch in rounds, ordered by confidence | Decide what a hand cannot |
-| Sign-off | Shows what changed, the evidence and the riskiest lines with why each matters, then your pass in tuicr | Answer whether tuicr is done, then sign off |
+| Sign-off | Shows what changed, the evidence and the riskiest lines with why each matters, then your pass in tuicr, whose comments the hand answers in chat | Answer whether tuicr is done, reply to the hand, then sign off |
 | Merge | Merges pinned to the commit you signed, then hands each after-merge chore to the hand once | Answer each chore: Done, Drop with a note, or Make a story |
 
 You talk only to the captain. The engine, in a terminal tab of its own, starts, resumes and stops

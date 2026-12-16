@@ -773,6 +773,7 @@ def test_sign_off_of_a_story_in_another_repository_refuses(tmp_path: Path, repo:
         (Review, ["s1", "round", "--stage", "branch", "--target", "t", "--findings", "f.json"]),
         (Checks, ["s1"]),
         (Signoff, ["s1", "summary", "--summary", "s.json"]),
+        (Signoff, ["s1", "reply"]),
         (Merge, ["s1"]),
     ],
 )
@@ -851,7 +852,7 @@ def test_a_second_sign_off_holds_for_the_change_it_asked_for(
     two_signers(store)
     sign(store, repo, state, capsys)
     second(store, repo, state, capsys, "teammate-2", "The refund path needs a test.")
-    with pytest.raises(Refusal, match="^ACME-1 waits on a change you asked for"):
+    with pytest.raises(Refusal, match="^ACME-1 waits on its hand, which has your words"):
         Decide(store, runner=Shell(), repo=repo).context(["second-sign-off", "ACME-1", *TEAM, "--json"])
 
 
@@ -1394,7 +1395,7 @@ def held_for_hand(store: FakeStore) -> Record:
 
 
 NEXT = "next: decide context sign-off ACME-1"
-HELD = "done: ACME-1 waits on its hand's change; sign-off is asked again when the hand stops"
+HELD = talk.HEARD.format(key="ACME-1")
 
 
 def test_done_with_tuicr_comments_holds_sign_off_for_the_hand(
@@ -1402,7 +1403,7 @@ def test_done_with_tuicr_comments_holds_sign_off_for_the_hand(
 ):
     review_wide = {"id": "p2", "content": "Use a matrix job"}
     store, shell = reviewing(tmp_path, repo, state, capsys, [review_wide, said("p1", "Rename this.")])
-    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == HELD
+    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines().count(HELD) == 1
     record = held_for_hand(store)
     assert record.data["answer"] == "Not yet" and record.data["note"] == "Use a matrix job\nsrc/a.py:1: Rename this."
     assert record.version == signoff.version_at(store.records("s1"), "s1", "c2")
@@ -1430,7 +1431,7 @@ def test_a_second_done_sends_only_the_comments_added_since(
     in_tuicr(store, shell, repo, state, capsys, "Done")
     handed_back(store)
     shell.comments = [said("p1", "Rename this."), said("p2", "Thanks, keep it.")]
-    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == HELD
+    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines().count(HELD) == 1
     assert held_for_hand(store).data["note"] == "src/a.py:1: Thanks, keep it."
 
 
@@ -1439,7 +1440,7 @@ def test_an_edited_comment_is_sent_again(tmp_path: Path, repo: Path, state: Path
     in_tuicr(store, shell, repo, state, capsys, "Done")
     handed_back(store)
     shell.comments = [said("p1", "Rename this to total.")]
-    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == HELD
+    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines().count(HELD) == 1
     assert held_for_hand(store).data["note"] == "src/a.py:1: Rename this to total."
 
 
@@ -1452,28 +1453,128 @@ def replied(tmp_path: Path, store: FakeStore, repo: Path, answers: list[str]) ->
     Ask(store, Shell(), repo).apply(["ACME-1", "--reply", "--file", str(tmp_path / "reply.json"), *TEAM])
 
 
-def test_the_hands_plain_answers_reach_the_persons_chat_once(
+def conversation(store: FakeStore, repo: Path, capsys: pytest.CaptureFixture[str], head: str = "c2") -> list[str]:
+    capsys.readouterr()
+    shell = Shell()
+    shell.head = head
+    Signoff(store, shell, repo).context(["s1", *TEAM])
+    lines = capsys.readouterr().out.splitlines()
+    return lines[: lines.index("missing:")]
+
+
+def follows_up(monkeypatch: pytest.MonkeyPatch, store: FakeStore, repo: Path, words: str) -> None:
+    monkeypatch.setattr(chats, "last", lambda: (words, "sess"))
+    Signoff(store, Shell(), repo).apply(["s1", "reply", *TEAM])
+
+
+class Coding(Diffing):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
+        if argv[:2] == ["git", "show"] and origin.answer(argv, cwd) is None:
+            self.argvs.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "total = 0\nfor n in found:\n\ttotal += n\n", "")
+        return super().__call__(argv, cwd, stdin)
+
+
+CODE = ["    > 1 total = 0", "      2 for n in found:"]
+
+
+def test_a_question_becomes_a_conversation_that_ends_at_the_sign_off_question(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    store = ready(tmp_path, repo, state, capsys, tuicr=False)
+    shell = Coding(sessions=[{"slug": SLUG}], comments=[said("p1", "Why this name?")])
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+    sha = tuicr_held(store).data["sha"]
+    told = in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()
+    assert told[-4:] == [HELD, "You: src/a.py:1: Why this name?", *CODE]
+    assert [argv for argv in shell.ran("git", "show") if argv[-1] == f"{sha}:src/a.py"]
+    assert conversation(store, repo, capsys) == []
+    replied(tmp_path, store, repo, ["It names the running total."])
+    handed_back(store)
+    assert conversation(store, repo, capsys) == [
+        "ACME-1's hand answered you:",
+        "You: src/a.py:1: Why this name?",
+        *CODE,
+        "Hand: It names the running total.",
+    ]
+
+    follows_up(monkeypatch, store, repo, "Then why not subtotal?")
+    assert signoff.held_for_change(signoff.signed(store.records("s1"), "s1"), "c2", store.records("s1"))
+    replied(tmp_path, store, repo, ["Subtotal is the sum before tax."])
+    handed_back(store)
+    assert conversation(store, repo, capsys) == [
+        "ACME-1's hand answered you:",
+        "You: Then why not subtotal?",
+        "Hand: Subtotal is the sum before tax.",
+    ]
+
+    terminal.serve(Diffing(), time.time())
+    Signoff(store, shell, repo).apply(["s1", "review", *TEAM])
+    assert capsys.readouterr().out == f"done: tuicr is finished at this head; {NEXT}\n"
+    engine = Diffing()
+    terminal.serve(engine, time.time())
+    assert engine.argvs == []
+    assert tuicr_held(store).data["sha"] == sha
+    shown = asked(store, shell, repo, capsys, "sign-off")
+    assert shown["tool_input"]["questions"][0]["options"][0]["label"] == "Sign off"
+    assert shown["chat"] == ["ACME-1's hand answered you; the words show with this dialog."]
+    assert decisions.load_pending(shown["nonce"], state).replied == conversation(store, repo, capsys)
+
+
+def test_a_reply_before_the_hand_answered_keeps_the_comments_it_still_owes(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    follows_up(monkeypatch, store, repo, "And bump the version.")
+    left = [i["content"] for i in talk.items(signoff.signed(store.records("s1"), "s1"))]
+    assert left == ["Why this name?", "Rename it.", "And bump the version."]
+
+
+def test_a_reply_never_signs_off_and_is_refused_once_signed(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    store = ready(tmp_path, repo, state, capsys)
+    follows_up(monkeypatch, store, repo, "Sign off")
+    assert signoff.signed(store.records("s1"), "s1").data["answer"] == signoff.NOT_YET
+    handed_back(store)
+    sign(store, repo, state, capsys)
+    before = list(store.writes)
+    with pytest.raises(Refusal, match="^ACME-1 is signed off"):
+        follows_up(monkeypatch, store, repo, "One more thing")
+    assert store.writes == before
+
+
+@pytest.mark.parametrize(("words", "role", "match"), [("", "captain", "typed nothing new"), ("Why?", "hand", "a hand")])
+def test_a_reply_with_no_words_or_from_a_hand_writes_nothing(
+    tmp_path: Path,
+    repo: Path,
+    state: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    words: str,
+    role: str,
+    match: str,
+):
+    store = ready(tmp_path, repo, state, capsys)
+    before = list(store.writes)
+    monkeypatch.setenv("DECKHAND_ROLE", role)
+    with pytest.raises(Refusal, match=match):
+        follows_up(monkeypatch, store, repo, words)
+    assert store.writes == before
+
+
+def test_a_hand_that_stops_without_answering_is_shown_as_unanswered(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
     store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
     in_tuicr(store, shell, repo, state, capsys, "Done")
-    replied(tmp_path, store, repo, ["It names the running total.", "Renamed it to total."])
     handed_back(store)
-    chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
-    shown = chat[chat.index("ACME-1's hand answered you:") :]
-    assert shown[1:5] == [
+    assert conversation(store, repo, capsys) == [
+        "ACME-1's hand has not answered you yet:",
         "You: src/a.py:1: Why this name?",
-        "Hand: It names the running total.",
         "You: src/a.py:1: Rename it.",
-        "Hand: Renamed it to total.",
     ]
-    shown_dialog = asked(store, shell, repo, capsys, "tuicr")
-    done = shown_dialog["tool_input"]["questions"][0]["options"][0]["description"]
-    assert done == "your tuicr comments are read now; the hand answered 2 comments, shown with this dialog"
-    pending = decisions.load_pending(shown_dialog["nonce"], state)
-    assert pending.replied == shown[: shown.index(talk.TO_REPLY) + 1]
-    assert in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()[-1] == NEXT
-    assert not any(line.startswith("Hand:") for line in asked(store, shell, repo, capsys, "sign-off")["chat"])
 
 
 def test_a_reply_that_leaves_a_comment_unanswered_is_refused_and_writes_nothing(
@@ -1494,18 +1595,6 @@ def test_a_reply_with_no_change_request_waiting_is_refused(
     (tmp_path / "reply.json").write_text(json.dumps({"x": "y"}))
     with pytest.raises(Refusal, match="no comment from the person waits"):
         Ask(store, Shell(), repo).apply(["ACME-1", "--reply", "--file", str(tmp_path / "reply.json"), *TEAM])
-
-
-def test_the_persons_typed_reply_in_tuicr_goes_to_the_hand_in_their_words(
-    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
-):
-    store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
-    in_tuicr(store, shell, repo, state, capsys, "Done")
-    replied(tmp_path, store, repo, ["It names the running total.", "Renamed it to total."])
-    handed_back(store)
-    assert in_tuicr(store, shell, repo, state, capsys, "Then call it subtotal.").splitlines()[-1] == HELD
-    assert held_for_hand(store).data["note"] == "Then call it subtotal."
-    assert [i["content"] for i in talk.items(held_for_hand(store))] == ["Then call it subtotal."]
 
 
 def test_a_question_is_refused_while_the_hand_owes_the_person_plain_answers(
@@ -1545,34 +1634,6 @@ def test_a_reply_to_a_change_that_already_ended_is_refused(
     assert store.writes == before
 
 
-def test_a_hand_that_stops_without_answering_is_shown_and_the_person_can_follow_up(
-    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
-):
-    store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
-    in_tuicr(store, shell, repo, state, capsys, "Done")
-    handed_back(store)
-    chat = asked(store, shell, repo, capsys, "tuicr")["chat"]
-    shown = chat[chat.index("ACME-1's hand has not answered you yet:") :]
-    assert shown[1:3] == ["You: src/a.py:1: Why this name?", "You: src/a.py:1: Rename it."]
-    assert in_tuicr(store, shell, repo, state, capsys, "Please answer why.").splitlines()[-1] == HELD
-    assert [i["content"] for i in talk.items(held_for_hand(store))] == ["Please answer why."]
-
-
-def test_the_sign_off_question_carries_the_hands_answers_when_tuicr_had_nothing_to_show(
-    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
-):
-    store = ready(tmp_path, repo, state, capsys)
-    sign(store, repo, state, capsys, "Why does tax come first?")
-    replied(tmp_path, store, repo, ["Tax changes the total the discount reads."])
-    handed_back(store)
-    chat = asked(store, Shell(), repo, capsys, "sign-off")["chat"]
-    assert chat[:3] == [
-        "ACME-1's hand answered you:",
-        "You: Why does tax come first?",
-        "Hand: Tax changes the total the discount reads.",
-    ]
-
-
 def moved_on(store: FakeStore, tmp_path: Path, repo: Path) -> Diffing:
     shell = Diffing(diff=QUEUE_HUNK)
     shell.head = "c3"
@@ -1589,8 +1650,8 @@ def test_a_head_moved_with_no_answer_is_told_at_sign_off_and_still_owed(
 ):
     store = ready(tmp_path, repo, state, capsys)
     sign(store, repo, state, capsys, "Why does tax come first?")
-    shell = moved_on(store, tmp_path, repo)
-    assert asked(store, shell, repo, capsys, "sign-off")["chat"][:2] == [
+    moved_on(store, tmp_path, repo)
+    assert conversation(store, repo, capsys, "c3") == [
         "ACME-1's hand has not answered you yet:",
         "You: Why does tax come first?",
     ]
@@ -1601,7 +1662,7 @@ def test_a_head_moved_with_no_answer_is_told_at_sign_off_and_still_owed(
         Ask(store, Shell(), repo).apply(["ACME-1", "--file", str(tmp_path / "question.json"), *TEAM])
     assert store.writes == before
     replied(tmp_path, store, repo, ["Tax changes the total the discount reads."])
-    assert asked(store, shell, repo, capsys, "sign-off")["chat"][:3] == [
+    assert conversation(store, repo, capsys, "c3") == [
         "ACME-1's hand answered you:",
         "You: Why does tax come first?",
         "Hand: Tax changes the total the discount reads.",
@@ -1640,7 +1701,7 @@ def test_the_chat_words_option_holds_sign_off_for_the_hand(
 ):
     chat_words(monkeypatch)
     store, shell = reviewing(tmp_path, repo, state, capsys)
-    assert in_tuicr(store, shell, repo, state, capsys, "Send my words").splitlines()[-1] == HELD
+    assert in_tuicr(store, shell, repo, state, capsys, "Send my words").splitlines().count(HELD) == 1
     assert held_for_hand(store).data["note"] == "Use a matrix job\nsrc/a.py:1: Rename this."
     assert signoff.done_in_tuicr(store.records("s1"), "s1", tuicr_held(store).data["sha"])
 
@@ -1672,7 +1733,7 @@ def test_sign_off_is_refused_on_a_head_older_than_an_open_change_request(
     store, shell = reviewing(tmp_path, repo, state, capsys)
     in_tuicr(store, shell, repo, state, capsys, "Done")
     with pytest.raises(
-        Refusal, match="^ACME-1 waits on a change you asked for; sign-off is asked again when its hand stops$"
+        Refusal, match="^ACME-1 waits on its hand, which has your words; sign-off is asked again when it stops$"
     ):
         asked(store, shell, repo, capsys, "sign-off")
 

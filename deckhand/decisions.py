@@ -100,8 +100,6 @@ def make_question(kind: str, pin: Pin) -> Question:
         options, descriptions = dialogs.TUICR_WORDS, dialogs.tuicr_words(pin.words)
     elif pin.words and kind in dialogs.WORDS:
         descriptions = _carrying(kind, options, list(descriptions or [""] * len(options)))
-    if kind == signoff.IN_TUICR and pin.replied:
-        descriptions = [dialogs.with_replies(descriptions[0], pin.replied), *descriptions[1:]]
     text = wording.question(kind, pin)
     header = dialogs.HEADERS[kind]
     return build(kind, pin.label or pin.subject, text, options, descriptions, header, pin.recommended, pin.reason)
@@ -211,9 +209,6 @@ def _saw_the_options(pending: Pending, found: Answer) -> bool:
 def in_own_words(pending: Pending, answer: str) -> bool:
     picked = [*pending.options, *(dialogs.recorded(pending.kind, o) for o in pending.options)]
     if pending.kind not in dialogs.OWN_WORDS or not answer.strip() or answer in picked:
-        return False
-    # Typed tuicr text is a reply only where the hand's answer was shown, so a typed "finished" stays no answer.
-    if pending.kind == signoff.IN_TUICR and not pending.replied:
         return False
     return not answers.only_labels(answer, [*dialogs.SIGN_OFF_LABELS, *picked])
 

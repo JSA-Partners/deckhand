@@ -278,7 +278,7 @@ class Decide(StoryStep):
             if change:
                 for record in change:
                     ops.ensure_record(store, record.subject, record)
-                print(f"done: {pending.key} waits on its hand's change; sign-off is asked again when the hand stops")
+                print(*talk.heard(change[0], pending.key), sep="\n")
             elif pending.kind == signoff.IN_TUICR:
                 print(f"next: decide context sign-off {pending.key}")
             return

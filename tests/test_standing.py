@@ -399,7 +399,7 @@ def test_an_item_fixed_outside_the_session_is_never_the_top():
 
 def test_a_change_its_hand_works_on_is_working_and_a_failing_start_needs_you():
     waits = item("k1", signoff.KIND, "ACME-16", "Orders", 5, "") | {"next": [], "state": queue.WAITING}
-    waits["lines"] = ["ACME-16 waits on its hand's change"]
+    waits["lines"] = ["ACME-16 waits on its hand, which has your words"]
     fails = item("k2", "start", "ACME-18", "ACME-18", 4, "") | {"next": [], "state": queue.ASKS}
     fails["lines"] = ["ACME-18 failed to start 3 times: Error: Invalid API key", "deckhand keeps retrying"]
     status = sample(items=[waits, fails], hands=HANDS)

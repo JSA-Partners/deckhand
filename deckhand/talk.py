@@ -1,30 +1,34 @@
 from __future__ import annotations
 
 import json
+import secrets
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from deckhand import decisions, screens, signoff, tuicr, versions
+from deckhand import answers, claims, decisions, git, screens, signoff, tuicr, versions
 from deckhand.answers import Answer
 from deckhand.git import Runner
 from deckhand.records import HAND, Record, content_hash, epoch
 from deckhand.step import Refusal
 from deckhand.store import Store
+from deckhand.summary import around
 
 SENT = "tuicr-sent"
 REPLY = "hand-reply"
 REPLY_SHAPE = {"ID": "ANSWER"}
 ANSWER_LIMIT = 2000
+CODE_LINES = 6
 ITEMS = "Each item the person left is a question or a change request:"
 ANSWER_RULE = (
-    "Make each change asked for. Answer every item in plain words, never as a question with options: the"
-    " answer to a question, or what you changed. Save the answers as one JSON object of item id to answer with"
-    " deckhand ask apply {ref} --reply --file FILE, a file in your input folder, before you stop."
+    "Make each change asked for; a question needs no change. Answer every item in plain words, never as a"
+    " question with options: the answer to a question, or what you changed. Save the answers as one JSON object"
+    " of item id to answer with deckhand ask apply {ref} --reply --file FILE, a file in your input folder,"
+    " before you stop."
 )
 ANSWERED = "{key}'s hand answered you:"
 UNANSWERED = "{key}'s hand has not answered you yet:"
-TO_REPLY = "To answer the hand, type your reply as your answer to the dialog."
+HEARD = "{key}'s hand has your words and answers each; it changes code only where you asked for a change:"
 
 
 # An edited comment changes its content, so it counts as a new one and is sent again.
@@ -52,8 +56,23 @@ def typed(comments: list[dict], words: str = "") -> list[dict]:
     found = [{"id": content_hash(words)[:12], "location": "", "content": words}] if words else []
     for comment in comments:
         place, said = str(comment.get("location") or ""), str(comment.get("content", ""))
-        found.append({"id": comment_key(comment), "location": place, "content": said})
+        code = {"code": comment["code"]} if comment.get("code") else {}
+        found.append({"id": comment_key(comment), "location": place, "content": said} | code)
     return found
+
+
+# A comment's lines are the review commit's own, or the base's on the old side, never the head's.
+def _code(worktree: Path, built: dict, comment: dict, runner: Runner) -> list[str]:
+    path, first, last = comment.get("path"), comment.get("start_line"), comment.get("end_line")
+    if not path or not isinstance(first, int):
+        return []
+    commit = built["base"] if comment.get("side") == "old" else built["sha"]
+    last = min(last, first + CODE_LINES - 1) if isinstance(last, int) else first
+    try:
+        text = git.show(worktree, commit, path, runner)
+    except git.GitError:
+        return []
+    return screens.clean(around(text, first, last)) if first <= len(text.splitlines()) else []
 
 
 # A Not yet typed in the sign-off dialog carries its words alone, so they are its one item.
@@ -68,8 +87,22 @@ def item_line(item: dict) -> str:
     return f"{item['location']}: {item['content']}" if item.get("location") else str(item.get("content", ""))
 
 
+def _code_lines(item: dict) -> list[str]:
+    code = item.get("code")
+    return [f"    {line}" for line in code] if isinstance(code, list) else []
+
+
 def wake_lines(record: Record, ref: str) -> list[str]:
-    return [ITEMS, *(f"- {item['id']}: {item_line(item)}" for item in items(record)), ANSWER_RULE.format(ref=ref)]
+    asked = [line for item in items(record) for line in (f"- {item['id']}: {item_line(item)}", *_code_lines(item))]
+    return [ITEMS, *asked, ANSWER_RULE.format(ref=ref)]
+
+
+def heard(record: Record, key: str) -> list[str]:
+    return [HEARD.format(key=key), *(line for item in items(record) for line in _yours(item))]
+
+
+def _yours(item: dict) -> list[str]:
+    return [f"You: {item_line(item)}", *_code_lines(item)]
 
 
 def asked(records: Sequence[Record], story: str) -> Record | None:
@@ -99,6 +132,24 @@ def _nonce(record: Record) -> str:
     return str(record.data.get("nonce") or record.version)
 
 
+# A reply typed before the hand answered keeps what is still owed, so no earlier comment is lost.
+def follow_up(records: list[Record], story: dict, head: str, words: str, session: str, by: str) -> Record:
+    key, id = story["identifier"], story["id"]
+    held = signoff.signed(records, id)
+    if held is not None and held.data.get("answer") == signoff.SIGN and signoff.voided(records, id, held) is None:
+        raise Refusal(f"{key} is signed off; a change to it is a Not yet on its sign-off question")
+    if not words:
+        raise Refusal("the person has typed nothing new in the captain's chat to send")
+    version = signoff.version_at(records, id, head)
+    if version is None:
+        raise Refusal(f"{key} has no change summary at {head} yet; its hand is still at work")
+    open = waiting(records, id) if owed(records, id) else None
+    left = [*(items(open) if open is not None else []), *typed([], words)]
+    data = {"answer": signoff.NOT_YET, "note": "\n".join(map(item_line, left)), "comments": left}
+    data |= {"nonce": secrets.token_hex(4), "by": by, "via": answers.role()} | claims.stamp(records)
+    return Record(signoff.KIND, id, version, f"person:{session}", data)
+
+
 def parse_reply(text: str, record: Record) -> dict[str, str]:
     try:
         found = json.loads(text)
@@ -111,10 +162,10 @@ def parse_reply(text: str, record: Record) -> dict[str, str]:
         raise Refusal(f"answer every item and only those: {', '.join(ids)}")
     if any(not isinstance(said, str) for said in found.values()):
         raise Refusal("every answer must be a non-empty string")
-    answers = {id: _one_line(found[id]) for id in ids}
-    if not all(answers.values()):
+    said = {id: _one_line(found[id]) for id in ids}
+    if not all(said.values()):
         raise Refusal("every answer must be a non-empty string")
-    return answers
+    return said
 
 
 # Each answer is shown as one line after "Hand:", so a newline or an escape code can never start a forged line.
@@ -140,18 +191,16 @@ def replied(records: Sequence[Record], story: str, key: str, head: str) -> list[
     since = reply if reply is not None else held
     if done is not None and epoch(done.at) >= epoch(since.at):
         return []
-    answers = reply.data.get("answers") or {} if reply is not None else {}
+    said = reply.data.get("answers") or {} if reply is not None else {}
     lines = [(ANSWERED if reply is not None else UNANSWERED).format(key=key)]
     for item in items(held):
-        lines += [f"You: {item_line(item)}", *([f"Hand: {answers.get(item['id'], '')}"] if reply else [])]
-    return [*lines, TO_REPLY]
+        lines += [*_yours(item), *([f"Hand: {said.get(item['id'], '')}"] if reply else [])]
+    return lines
 
 
 def words(pending: decisions.Pending, found: Answer) -> str | None:
     if found.answer == signoff.SEND_WORDS:
         return pending.words
-    if decisions.in_own_words(pending, found.answer):
-        return found.answer.strip()
     return "" if found.answer == signoff.DONE else None
 
 
@@ -172,5 +221,6 @@ def change(
     if not note:
         return ()
     asked = decisions.change_request(store, pending, by, found.session_id, note)
-    asked = replace(asked, data=asked.data | {"comments": typed(said, typed_words)})
+    coded = [comment | {"code": _code(worktree, built, comment, runner)} for comment in said]
+    asked = replace(asked, data=asked.data | {"comments": typed(coded, typed_words)})
     return (asked, *([sent_record(records, story, pending.version, said, asked.author)] if said else []))
