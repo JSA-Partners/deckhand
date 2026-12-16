@@ -14,6 +14,7 @@ import pytest
 from deckhand import (
     answers,
     asks,
+    bypass,
     claims,
     decisions,
     features,
@@ -31,7 +32,7 @@ from deckhand import (
 )
 from deckhand import chat as chats
 from deckhand.actions import Attach
-from deckhand.policy import ORIGIN
+from deckhand.policy import FILE, ORIGIN
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.ask import Ask
@@ -2095,3 +2096,26 @@ def test_the_screens_hold_what_the_reminder_cut(
     capsys.readouterr()
     Signoff(store, Shell(), repo).context(["s1", *TEAM, "--screen", "1"])
     assert "- Which files: The named ones. No others." in capsys.readouterr().out.splitlines()
+
+
+class BypassOn(Diffing):
+    def __call__(self, argv, cwd=None, stdin=None, timeout=None):
+        if argv[:5] == [*QUOTED, "diff", "--name-only"]:
+            return subprocess.CompletedProcess(argv, 0, f"{FILE}\n", "")
+        if argv[:4] == [*QUOTED, "ls-tree"]:
+            return subprocess.CompletedProcess(argv, 0, f"{FILE}\n" if argv[-1] == "c2" else "", "")
+        if argv == ["git", "show", f"c2:{FILE}"]:
+            return subprocess.CompletedProcess(argv, 0, "admin_merge = true\n", "")
+        return super().__call__(argv, cwd, stdin, timeout)
+
+
+def test_a_story_that_turns_on_the_bypass_is_named_before_tuicr_and_at_sign_off(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, _ = reviewing(tmp_path, repo, state, capsys, [])
+    shell = BypassOn(sessions=[{"slug": SLUG}])
+    assert asked(store, shell, repo, capsys, "tuicr")["chat"][-1] == bypass.ON
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert asked(store, shell, repo, capsys, "sign-off")["chat"][-1] == bypass.ON
+    Signoff(store, shell, repo).context(["s1", *TEAM, "--screen", "4"])
+    assert bypass.ON in capsys.readouterr().out.splitlines()

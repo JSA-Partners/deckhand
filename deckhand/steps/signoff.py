@@ -5,8 +5,8 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from deckhand import chat as chats
 from deckhand import (
+    bypass,
     claims,
     gh,
     git,
@@ -24,6 +24,7 @@ from deckhand import (
     versions,
     wakes,
 )
+from deckhand import chat as chats
 from deckhand.checks import passing, untested
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
@@ -36,7 +37,6 @@ from deckhand.summary import (
     instruction_files,
     location,
     parse_summary,
-    policy_files,
 )
 
 USAGE = (
@@ -145,8 +145,7 @@ class Signoff(StoryStep):
         except git.GitError:
             return [f"the changed files cannot be read at {at.head}", *left]
         lines = [f"instruction file changed: {path}" for path in instruction_files(changed)]
-        lines += [f"policy file changed: {path}" for path in policy_files(changed)]
-        return lines + left
+        return lines + bypass.named(at.path or at.clone, changed, DEFAULT_BASE, at.head or "", self._runner) + left
 
     def _to_check(self, at: Located) -> list[str]:
         summary = signoff.held_summary(at.records, at.story["id"], at.head)

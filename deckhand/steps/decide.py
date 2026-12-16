@@ -10,6 +10,7 @@ from pathlib import Path
 from deckhand import (
     answers,
     asks,
+    bypass,
     close,
     crew,
     deadline,
@@ -50,7 +51,7 @@ from deckhand.records import Record, iso
 from deckhand.ref import Ref
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps import signoff as signing
-from deckhand.steps.build import Located, StoryStep, branch_of
+from deckhand.steps.build import DEFAULT_BASE, Located, StoryStep, branch_of
 from deckhand.steps.captain import say_again
 from deckhand.store import Store, shared
 from deckhand.store.local import default_path
@@ -167,6 +168,9 @@ class Decide(StoryStep):
             signing.told(at) if at is not None and kind == signoff.IN_TUICR else (),
             seen.last(at, self._runner) if at is not None and at_head else None,
         )
+        if at is not None and at.head:
+            changed = bypass.said(at.path or at.clone, DEFAULT_BASE, at.head, self._runner)
+            pin = replace(pin, chat=[*pin.chat, *changed])
         self._ask(kind, pin, parsed["json"], repo)
 
     def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
