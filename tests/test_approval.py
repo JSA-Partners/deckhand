@@ -307,3 +307,25 @@ def test_an_outcome_shared_before_it_named_its_changes_still_reads():
     data = review_gaps.Outcome("h1").data()
     del data["changed"]
     assert review_gaps.Outcome.read(data) == review_gaps.Outcome("h1")
+
+
+def test_settling_again_after_proceed_leaves_an_accepted_change_for_the_approval():
+    store = two_mapped()
+    p1 = raw(severity="P1", settle=settled("Decline", title="Skip refunds"))
+    for n in (1, 2, 3):
+        last = feature_round(store, n, p1, choice("Refunds wait"), target="" if n == 3 else f"t{n}")
+        settle_feature(store)
+    for story in ("s1", "s2"):
+        data = {"answer": review.PROCEED}
+        store.put_record(
+            story,
+            Record(review.CAP_DECISION, review.cap_subject(last), review.cap_version(last), "person:s1", data),
+        )
+    feature = load(store)
+    approval.share_review(store, feature, [r for held in feature.records.values() for r in held])
+    [gap] = review_gaps_of(store)
+    assert "Refunds wait" in gap and gap.endswith(
+        f"; after Proceed, settle apply {P1} --stage feature leaves it as it was"
+    )
+    settle_feature(store)
+    assert review_gaps_of(store) == []

@@ -88,19 +88,17 @@ def _typed(row: dict) -> str | None:
     return content.strip()
 
 
-# The story the chat turns to, "" when it turns to planning, None when it stays where it was.
-def _turned(row: dict, story: str) -> str | None:
+# The story a row puts the chat on, "" for planning, None when it names neither.
+def _turned(row: dict) -> str | None:
     if row.get("isSidechain"):
         return None
     for block in _blocks(row):
         text = str(block.get("text") or "") if row.get("isMeta") else ""
         command = _command(block) if row.get("type") == "assistant" else ""
-        if found := LOADED.search(text) or CONTEXT.search(command):
-            return found.group(1)
+        if found := LOADED.search(text) or CONTEXT.search(command) or DECIDED.search(command):
+            return found.group(1).casefold()
         if FEATURE.search(text) or PLANNING.search(command):
             return ""
-        if (found := DECIDED.search(command)) and found.group(1) != story:
-            return found.group(1)
     return None
 
 
@@ -112,8 +110,9 @@ def _words(path: str) -> tuple[list[str], str, list[str]]:
         rows = _rows(path)
         asks = _asks(rows)
         for row in rows:
-            if (turned := _turned(row, story)) is not None:
-                story, since = turned, []
+            if (turned := _turned(row)) is not None:
+                # Showing the same story again keeps what was typed about it.
+                story, since = turned, since if turned == story else []
             elif row.get("type") != "user":
                 continue
             elif answered := _answered(row, asks):
@@ -143,14 +142,14 @@ def typed_since(ref: str) -> tuple[str, str]:
         row = rows.get(TRANSCRIPT) or {}
     path = row.get("path")
     words, story, since = _words(path) if isinstance(path, str) else ([], "", [])
-    sent = since if story == ref and since else words[-1:]
+    sent = since if story == ref.casefold() and since else words[-1:]
     return "\n".join(sent), str(row.get("session_id") or "")
 
 
 # A sign-off's words go to a hand, so they are only those typed since its story was shown.
 def carried(path: str, kind: str, ref: str) -> str:
     words, story, since = _words(path)
-    return "\n".join(words if kind not in SIGNING else since if story == ref else [])
+    return "\n".join(words if kind not in SIGNING else since if story == ref.casefold() else [])
 
 
 # Only the captain's own messages are offered, and only on a dialog whose option carries them.

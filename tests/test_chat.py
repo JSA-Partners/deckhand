@@ -262,6 +262,13 @@ def test_words_typed_after_the_storys_own_dialog_are_still_offered_without_showi
     assert offered("sign-off", *rows, ran("decide context sign-off ACME-1", "a4")) == "Add a test."
 
 
+@pytest.mark.parametrize("again", [skill("ACME-1", "a2"), shown("ACME-1", "a2"), shown("acme-1", "a2")])
+def test_showing_the_same_story_again_keeps_what_was_typed(offered, captain_chat, again: dict):
+    rows = [skill("acme-1", "a1"), typed("Rename it.", "u1"), again, typed("Add a test.", "u2")]
+    assert offered("sign-off", *rows) == "Rename it.\nAdd a test."
+    assert captain_chat("ACME-1", *rows) == "Rename it.\nAdd a test."
+
+
 def test_a_second_signer_is_offered_what_they_typed_since_the_dialog_first_named_the_story(offered):
     rows = [PLANNING[0], ran("decide context second-sign-off ACME-1", "a1")]
     assert offered("second-sign-off", *rows) == ""

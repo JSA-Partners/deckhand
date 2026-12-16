@@ -8,6 +8,7 @@ from deckhand.records import Record, content_hash
 from deckhand.review import (
     ACCEPT,
     CAP,
+    PROCEED,
     accepted,
     at_cap,
     cap_answers,
@@ -260,9 +261,11 @@ def _delivery_gap(item: Delivery, ref: str) -> Gap:
     return Gap(id, hand, person)
 
 
-def _owed_gap(item: Change) -> Gap:
+def _owed_gap(item: Change, ref: str, cap: str) -> Gap:
     said = f"the accepted change {item.id}, {item.title}, is not made yet"
     do = "change the Contract or a story for it, then run a feature round"
+    if cap == PROCEED:
+        do += f"; after Proceed, settle apply {ref} --stage feature leaves it as it was"
     return Gap(item.id, f"{said}; {do}", f"{said}; it waits for the captain")
 
 
@@ -276,4 +279,8 @@ def outcome_gaps(found: Outcome, at: str, ref: str) -> list[Gap]:
     p1 = [_p1_gap(found, item, ref) for item in found.p1]
     delivery = [_delivery_gap(item, ref) for item in found.delivery if item.id not in held]
     held |= {item.id for item in found.delivery}
-    return p1 + delivery + [_owed_gap(item) for item in found.changed if item.state == OWED and item.id not in held]
+    return (
+        p1
+        + delivery
+        + [_owed_gap(item, ref, found.cap) for item in found.changed if item.state == OWED and item.id not in held]
+    )
