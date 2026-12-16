@@ -490,6 +490,22 @@ def test_the_feature_review_target_is_plain_and_its_hash_raw(state: Path, capsys
     assert first["target_hash"] == review.content_hash(approval.review_text(store, load(store)) or "")
 
 
+def test_the_feature_review_context_refreshes_the_planning_code_first(capsys: pytest.CaptureFixture[str]):
+    from tests.test_step_feature import Git as Planning
+    from tests.test_step_feature import Offline, configured, refreshed
+
+    clone, runner = configured(), Planning()
+    FeatureReview(feature_ready(), runner).context(TEAM)
+    out = capsys.readouterr().out
+    assert runner.calls[: len(refreshed(clone, add=True))] == refreshed(clone, add=True)
+    assert out.startswith(f"read the code in: {clone / '.worktrees' / 'planning'} at abc123\n") and "contract" in out
+    FeatureReview(feature_ready(), Offline()).context(TEAM)
+    out = capsys.readouterr().out
+    assert "widgets could not be refreshed, so this code may be old" in out and "contract" in out
+    FeatureReview(feature_ready(), Offline()).context([*TEAM, "--json"])
+    assert json.loads(capsys.readouterr().out)["planning"][0]["stale"]
+
+
 def test_feature_review_p1_is_an_approval_gap(tmp_path: Path, state: Path, capsys: pytest.CaptureFixture[str]):
     store = feature_ready()
     step = FeatureReview(store)

@@ -34,6 +34,8 @@ USAGE = (
     " budget --project ID --weeks 1|2, priority --project ID --level Urgent|High|Medium|Low"
 )
 PLANNING = "planning"
+MISSING = "no planning worktree for {label} yet; fetch one"
+STALE = "note: {label} could not be refreshed, so this code may be old; tell the person: {why}"
 
 
 def _parse(args: list[str]) -> dict:
@@ -131,10 +133,10 @@ class Feature:
         folder = _input_folder()
         if folder and not parsed["json"]:
             print(f"input folder: {folder}", flush=True)
-        read = self._planning()
+        read = planning_code(self._runner)
         if not parsed["json"]:
-            for row in read:
-                print(_read_line(row), flush=True)
+            for line in read_lines(read):
+                print(line, flush=True)
         facts = self._facts(self._store_for_run(), team_key(parsed)) | {"input_folder": folder, "planning": read}
         if parsed["json"]:
             print(json.dumps(facts, indent=2))
@@ -210,13 +212,6 @@ class Feature:
             fetch_origin(clone, self._runner)
             path = git.worktree_path(clone, PLANNING)
             print(f"read the code in: {path} at {git.refresh_detached(clone, path, DEFAULT_BASE, self._runner)}")
-
-    def _planning(self) -> list[dict]:
-        found = []
-        for label, clone in config.local().clones.items():
-            path = git.worktree_path(clone, PLANNING)
-            found.append({"label": label, "path": str(path), "sha": _sha(clone, path, self._runner)})
-        return found
 
     def _new(self, parsed: dict) -> None:
         name = parsed.get("name", "").strip()
@@ -346,10 +341,28 @@ def _sha(clone: Path, path: Path, runner: git.Runner) -> str | None:
         return None
 
 
-def _read_line(row: dict) -> str:
-    if row["sha"] is None:
-        return f"read the code in: no planning worktree for {row['label']} yet; fetch one"
-    return f"read the code in: {row['path']} at {row['sha']}"
+# A context never fails, so code that cannot be refreshed is named at the commit it stands at.
+def planning_code(runner: git.Runner) -> list[dict]:
+    found = []
+    for label, clone in config.local().clones.items():
+        path, stale = git.worktree_path(clone, PLANNING), ""
+        try:
+            fetch_origin(clone, runner)
+            sha: str | None = git.refresh_detached(clone, path, DEFAULT_BASE, runner)
+        except (Refusal, git.GitError, OSError) as error:
+            sha, stale = _sha(clone, path, runner), str(error)
+        found.append({"label": label, "path": str(path), "sha": sha, "stale": stale})
+    return found
+
+
+def read_lines(read: list[dict]) -> list[str]:
+    found = []
+    for row in read:
+        at = f"{row['path']} at {row['sha']}" if row["sha"] else MISSING.format(label=row["label"])
+        found.append(f"read the code in: {at}")
+        if row["stale"]:
+            found.append(STALE.format(label=row["label"], why=" ".join(row["stale"].split())))
+    return found
 
 
 def _input_folder() -> str | None:

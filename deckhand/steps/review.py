@@ -29,6 +29,7 @@ from deckhand.policy import ORIGIN, STAGES, Policy
 from deckhand.records import Record, content_hash
 from deckhand.step import Refusal, register, team_key
 from deckhand.steps.build import Located, StoryStep
+from deckhand.steps.feature import planning_code, read_lines
 from deckhand.store import Store
 
 USAGE = (
@@ -209,6 +210,7 @@ class Review(StoryStep):
     def context(self, args: list[str]) -> None:
         parsed = parse(args)
         subject = self._subject(parsed)
+        read = planning_code(self._runner) if subject.stage == FEATURE else []
         store, clone = self._store_for_run(), self._clone_of(subject)
         repo = self._worktree(subject, clone)
         counted, cut = review.counted(subject.records, subject.prefix)
@@ -220,7 +222,7 @@ class Review(StoryStep):
         plan, diff, note = self._due(subject, target, repo) if checked else (review.Stop("checks"), None, "")
         facts: dict = {"subject": subject.label, "stage": subject.stage, "target_hash": target.hash}
         facts |= {"stop": None, "round": None, "scoped": False, "lenses": [], "target": None, "diff": None}
-        facts |= {"note": target.note, "spec": None}
+        facts |= {"note": target.note, "spec": None, "planning": read}
         if isinstance(plan, review.Stop):
             held = review.last(counted)
             done = plan.reason in ("clean", "settled")
@@ -267,7 +269,7 @@ class Review(StoryStep):
         if parsed["json"]:
             print(json.dumps(facts, indent=2))
             return
-        print("\n".join(review_facts.lines(facts)))
+        print("\n".join([*read_lines(read), *review_facts.lines(facts)]))
 
     def apply(self, args: list[str]) -> None:
         parsed = parse(args)
