@@ -255,6 +255,10 @@ def standing(
     held = signed(records, story)
     if held is None:
         return "the person has not signed off"
+    if lifted(records, held):
+        return "the person has not signed off"
+    if held.data.get("answer") != SIGN and held.data.get("note"):
+        return "the hand has the person's words to answer"
     if held.data.get("answer") != SIGN:
         return f"the person answered {held.data.get('answer')}"
     at = signed_head(held)

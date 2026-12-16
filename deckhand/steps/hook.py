@@ -120,9 +120,13 @@ def _denied(hook_input: dict, state: Path) -> tuple[str | None, list[str]]:
         return UNPENDING, []
     if nonces and not answers.valid_tool_use_id(hook_input.get("tool_use_id")):
         return NO_TOOL_USE_ID, []
-    if captain and _words_changed(hook_input, [p for p in exact_ones if p.kind in dialogs.WORDS]):
+    if captain and _words_changed(hook_input, _carrying(exact_ones)):
         return WORDS_CHANGED, []
     return None, nonces
+
+
+def _carrying(found: list[decisions.Pending]) -> list[decisions.Pending]:
+    return [p for p in found if p.kind in dialogs.WORDS and not decisions.conversed(p.kind, p)]
 
 
 # The words are read again from the session that shows the dialog, and its path is kept for the next context.

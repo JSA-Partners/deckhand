@@ -78,6 +78,11 @@ class Pin:
     replied: list[str] = field(default_factory=list)
 
 
+# Once the hand's answers are shown, the last chat words say to go on, not what to change.
+def conversed(kind: str, pin: Pin | Pending) -> bool:
+    return kind == signoff.KIND and bool(pin.replied)
+
+
 def make_question(kind: str, pin: Pin) -> Question:
     if kind not in dialogs.KINDS:
         raise Refusal(f"unknown decision kind {kind!r}, one of: {', '.join(dialogs.KINDS)}")
@@ -94,8 +99,6 @@ def make_question(kind: str, pin: Pin) -> Question:
         options, descriptions = dialogs.TUICR_WORDS, dialogs.tuicr_words(pin.words)
     elif pin.words and kind in dialogs.WORDS:
         descriptions = _carrying(kind, options, list(descriptions or [""] * len(options)))
-    if kind == signoff.IN_TUICR and pin.replied:
-        descriptions = [dialogs.with_replies(descriptions[0], pin.replied), *descriptions[1:]]
     text = wording.question(kind, pin)
     header = dialogs.HEADERS[kind]
     return build(kind, pin.label or pin.subject, text, options, descriptions, header, pin.recommended, pin.reason)
@@ -203,9 +206,6 @@ def _saw_the_options(pending: Pending, found: Answer) -> bool:
 def in_own_words(pending: Pending, answer: str) -> bool:
     picked = [*pending.options, *(dialogs.recorded(pending.kind, o) for o in pending.options)]
     if pending.kind not in dialogs.OWN_WORDS or not answer.strip() or answer in picked:
-        return False
-    # Typed tuicr text is a reply only where the hand's answer was shown, so a typed "finished" stays no answer.
-    if pending.kind == signoff.IN_TUICR and not pending.replied:
         return False
     return not answers.only_labels(answer, [*dialogs.SIGN_OFF_LABELS, *picked])
 
@@ -357,6 +357,10 @@ def decide(
         | kept,
     )
     if pending.kind == signoff.KIND:
+        if note is not None:
+            from deckhand import talk
+
+            record = talk.carrying(record, store.records(pending.stories[0]), talk.typed([], note))
         _void_replaced(store, pending.stories[0], record)
     homes = pending.stories[:1] if pending.kind in shared.FEATURE_KINDS else pending.stories
     group = [pending.subject]

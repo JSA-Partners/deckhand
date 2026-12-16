@@ -67,9 +67,9 @@ def story_item(kind: str, rank: int, story: dict, at: str, lines: list[str], nex
     return Item(kind, rank, story["identifier"], story["title"], at, 0, [first, *lines], next, head)
 
 
-# The hand works on a change the person asked for, so the story waits on it rather than on the person.
+# The hand has the person's words to answer, so the story waits on it rather than on the person.
 def _changing(story: dict, held: Record, head: str) -> Item:
-    line = f"{story['identifier']} waits on its hand's change"
+    line = f"{story['identifier']} waits on its hand, which has your words"
     return Item(held.kind, WORDS_RANK, story["identifier"], story["title"], held.at, 0, [line], [], head, state=WAITING)
 
 

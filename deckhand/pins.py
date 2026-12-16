@@ -33,6 +33,7 @@ from deckhand.store import Store, shared
 ITEM_KINDS = {chores.AFTER: "N", asks.EDIT: "ID"}
 NOTHING_TO_CHANGE = "tuicr and chat left nothing to change in {key}."
 UNCHANGED = "{key}'s hand stopped at this head without a change. You had asked:"
+SHOWN_BESIDE = "{first}; the words show with this dialog."
 
 
 def _number(text: str) -> int:
@@ -133,7 +134,7 @@ def _reminded(store: Store, feature: features.Feature, story: dict, head: str, l
 
 def _held_for_change(held: Record | None, head: str, key: str, records: list[Record]) -> None:
     if signoff.held_for_change(held, head, records):
-        raise Refusal(f"{key} waits on a change you asked for; sign-off is asked again when its hand stops")
+        raise Refusal(f"{key} waits on its hand, which has your words; sign-off is asked again when it stops")
 
 
 def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str) -> Pin:
@@ -159,7 +160,8 @@ def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, l
     told = asked is not None and talk.answer_of(records, story["id"], asked) is not None
     told = told or (asked is not None and signoff.signed_head(asked) != head)
     shown = talk.replied(records, story["id"], key, head) if told else []
-    return _story_pin(story, story["id"], version, chat=shown or chat, replied=shown)
+    chat = [SHOWN_BESIDE.format(first=shown[0].rstrip(":"))] if shown else chat
+    return _story_pin(story, story["id"], version, chat=chat, replied=shown)
 
 
 def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str, told: tuple[str, ...]) -> Pin:
@@ -170,9 +172,8 @@ def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str, lin
     if not held.data.get("sha"):
         ref = story["identifier"]
         raise Refusal(f"no hunk of {ref} is selected for review at {head}, so tuicr has nothing to show")
-    replied = talk.replied(feature.records.get(story["id"], []), story["id"], story["identifier"], head)
-    chat = [*_reminded(store, feature, story, head, link), *replied, *told]
-    return _story_pin(story, story["id"], held.data["sha"], chat=chat, replied=replied)
+    chat = [*_reminded(store, feature, story, head, link), *told]
+    return _story_pin(story, story["id"], held.data["sha"], chat=chat)
 
 
 def _second_pin(store: Store, feature: features.Feature, ref: str, link: str) -> Pin:

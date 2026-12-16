@@ -1237,6 +1237,21 @@ def test_the_ask_hook_denies_when_the_chat_words_changed(monkeypatch, tmp_path: 
         assert answers.bound("toolu_1", tmp_path) == "abcd1234"
 
 
+def test_the_ask_hook_takes_a_sign_off_after_a_conversation_whatever_was_typed(monkeypatch, tmp_path: Path, capsys):
+    from tests.test_chat import typed, write
+
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    words_pending(tmp_path, "")
+    path = tmp_path / "pending" / "abcd1234.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"replied": REPLIED}))
+    payload = asked("Sign off", ["Sign off", "Not yet"], "Sign off ACME-2?")
+    payload |= {"transcript_path": str(write(tmp_path, [typed("no, go on", "u1")]))}
+    run(monkeypatch, ["ask"], payload)
+    assert json.loads(capsys.readouterr().out) == {"systemMessage": "\n".join(REPLIED)}
+    assert answers.bound("toolu_1", tmp_path) == "abcd1234"
+
+
 def test_the_ask_hook_ignores_chat_words_on_a_dialog_that_carries_none(monkeypatch, tmp_path: Path, capsys):
     from tests.test_chat import typed, write
 
