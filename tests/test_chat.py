@@ -50,6 +50,10 @@ def write(tmp_path: Path, rows: list[dict]) -> Path:
     return path
 
 
+def said(path: str) -> str:
+    return chat.carried(path, "after-merge", "ACME-1")
+
+
 def test_said_returns_only_the_persons_typed_words_since_the_last_dialog(tmp_path: Path):
     path = write(
         tmp_path,
@@ -62,7 +66,7 @@ def test_said_returns_only_the_persons_typed_words_since_the_last_dialog(tmp_pat
             typed("for both", "u3"),
         ],
     )
-    assert chat.said(str(path)) == "Use a CI matrix\nfor both"
+    assert said(str(path)) == "Use a CI matrix\nfor both"
 
 
 def test_said_skips_tool_results_meta_rows_and_command_wrappers(tmp_path: Path):
@@ -75,28 +79,28 @@ def test_said_skips_tool_results_meta_rows_and_command_wrappers(tmp_path: Path):
     hook = {"type": "user", "uuid": "u6", "message": {"role": "user", "content": "Stop hook feedback: x"}}
     suggested = typed("Sign it off", "u7", "suggestion_accepted")
     rows = [wrapper, meta, reminder, notice, bash, hook, suggested, typed("Use a CI matrix", "u8")]
-    assert chat.said(str(write(tmp_path, rows))) == "Use a CI matrix"
+    assert said(str(write(tmp_path, rows))) == "Use a CI matrix"
 
 
 def test_words_before_the_last_answered_dialog_are_never_offered_again(tmp_path: Path):
     rows = [typed("old words", "u1"), dialog("toolu_1", "a1"), answer("toolu_1", "u2")]
-    assert chat.said(str(write(tmp_path, rows))) == ""
+    assert said(str(write(tmp_path, rows))) == ""
 
 
 def test_a_denied_dialog_keeps_the_words_for_the_retry(tmp_path: Path):
     rows = [typed("Use a CI matrix", "u1"), dialog("toolu_1", "a1"), answer("toolu_1", "u2", error=True)]
-    assert chat.said(str(write(tmp_path, rows))) == "Use a CI matrix"
+    assert said(str(write(tmp_path, rows))) == "Use a CI matrix"
 
 
 def test_a_row_recorded_twice_counts_once(tmp_path: Path):
     rows = [typed("Use a CI matrix", "u1"), typed("Use a CI matrix", "u1")]
-    assert chat.said(str(write(tmp_path, rows))) == "Use a CI matrix"
+    assert said(str(write(tmp_path, rows))) == "Use a CI matrix"
 
 
 def test_an_unreadable_transcript_gives_no_words(tmp_path: Path):
-    assert chat.said(str(tmp_path / "missing.jsonl")) == ""
+    assert said(str(tmp_path / "missing.jsonl")) == ""
     (tmp_path / "bad.jsonl").write_text("not json\n[1]\n")
-    assert chat.said(str(tmp_path / "bad.jsonl")) == ""
+    assert said(str(tmp_path / "bad.jsonl")) == ""
 
 
 def test_malformed_rows_are_skipped_and_the_rest_still_read(tmp_path: Path):
@@ -108,22 +112,25 @@ def test_malformed_rows_are_skipped_and_the_rest_still_read(tmp_path: Path):
     ]
     path = write(tmp_path, [*odd, typed("for both", "u2")])
     path.write_bytes(path.read_bytes() + b"\xff\xfe{\n" + b"[" * 100000 + b"\n")
-    assert chat.said(str(path)) == "for both"
+    assert said(str(path)) == "for both"
 
 
-@pytest.mark.parametrize(("role", "kind", "want"), [("captain", "sign-off", "for both"), ("captain", "finding", "")])
+@pytest.mark.parametrize(
+    ("role", "kind", "want"),
+    [("captain", "after-merge", "for both"), ("captain", "sign-off", ""), ("captain", "finding", "")],
+)
 def test_offered_reads_the_kept_captain_transcript(monkeypatch, tmp_path: Path, role: str, kind: str, want: str):
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("DECKHAND_ROLE", role)
     chat.keep("s", str(write(tmp_path, [typed("for both", "u1")])))
-    assert chat.offered(kind) == want
+    assert chat.offered(kind, "ACME-1") == want
 
 
 def test_a_plain_session_is_offered_no_words(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
     monkeypatch.delenv("DECKHAND_ROLE", raising=False)
     chat.keep("s", str(write(tmp_path, [typed("for both", "u1")])))
-    assert chat.offered("sign-off") == ""
+    assert chat.offered("after-merge", "ACME-1") == ""
     with LocalState(default_path()) as rows:
         assert rows.get(chat.TRANSCRIPT) == {"session_id": "s", "path": str(tmp_path / "s.jsonl")}
 
@@ -134,14 +141,22 @@ def relay(tool_use_id: str, uuid: str) -> dict:
     return {"type": "assistant", "uuid": uuid, "message": {"role": "assistant", "content": [tool_use]}}
 
 
-def skill(ref: str, uuid: str) -> dict:
-    content = [{"type": "text", "text": f"# Sign-off {ref}\n\nAbove: where the sign-off stands."}]
+def loaded(heading: str, uuid: str) -> dict:
+    content = [{"type": "text", "text": f"# {heading}\n\nAbove: where it stands."}]
     return {"type": "user", "uuid": uuid, "isMeta": True, "message": {"role": "user", "content": content}}
 
 
-def shown(ref: str, uuid: str) -> dict:
-    tool_use = {"type": "tool_use", "id": uuid, "name": "Bash", "input": {"command": f"deckhand signoff context {ref}"}}
+def skill(ref: str, uuid: str) -> dict:
+    return loaded(f"Sign-off {ref}", uuid)
+
+
+def ran(command: str, uuid: str) -> dict:
+    tool_use = {"type": "tool_use", "id": uuid, "name": "Bash", "input": {"command": f"deckhand {command}"}}
     return {"type": "assistant", "uuid": uuid, "message": {"role": "assistant", "content": [tool_use]}}
+
+
+def shown(ref: str, uuid: str) -> dict:
+    return ran(f"signoff context {ref}", uuid)
 
 
 @pytest.fixture
@@ -196,4 +211,64 @@ def test_a_reply_is_the_last_message_alone_and_is_never_sent_twice(tmp_path: Pat
 
 def test_a_refused_reply_keeps_the_words(tmp_path: Path):
     rows = [typed("Why this name?", "u1"), relay("toolu_1", "a1"), answer("toolu_1", "u2", error=True)]
-    assert chat.said(str(write(tmp_path, rows))) == "Why this name?"
+    assert said(str(write(tmp_path, rows))) == "Why this name?"
+
+
+SIGNING = ["tuicr", "sign-off", "second-sign-off"]
+
+
+@pytest.fixture
+def offered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., str]:
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+
+    def read(kind: str, *rows: dict) -> str:
+        chat.keep("sess", str(write(tmp_path, list(rows))))
+        return chat.offered(kind, "ACME-1")
+
+    return read
+
+
+PLANNING = [typed("The export feature needs a CSV.", "p1"), typed("Drop the cache there.", "p2")]
+
+
+@pytest.mark.parametrize("kind", SIGNING)
+def test_a_sign_off_dialog_never_offers_planning_talk(offered, kind: str):
+    assert offered(kind, *PLANNING) == ""
+    assert offered(kind, *PLANNING, skill("ACME-1", "a1")) == ""
+    assert offered(kind, *PLANNING, skill("ACME-1", "a1"), typed("Add a test.", "u1")) == "Add a test."
+    assert offered(kind, skill("ACME-9", "a1"), typed("Add a test.", "u1")) == ""
+
+
+@pytest.mark.parametrize(
+    "turn",
+    [
+        loaded("Feature", "t1"),
+        ran("feature context", "t1"),
+        ran("stories context", "t1"),
+        ran("captain apply hold", "t1"),
+        ran("decide context feature-approval 0a1b", "t1"),
+    ],
+)
+def test_planning_after_the_review_was_shown_ends_what_its_dialogs_offer(offered, turn: dict):
+    rows = [skill("ACME-1", "a1"), PLANNING[0], turn, PLANNING[1]]
+    assert offered("sign-off", *rows) == ""
+    assert offered("sign-off", *rows, skill("ACME-1", "a2"), typed("Add a test.", "u1")) == "Add a test."
+
+
+def test_words_typed_after_the_storys_own_dialog_are_still_offered_without_showing_it_again(offered):
+    rows = [skill("ACME-1", "a1"), typed("Looks fine.", "u1"), ran("decide context tuicr ACME-1", "a2")]
+    rows += [dialog("toolu_1", "a3"), answer("toolu_1", "u2"), typed("Add a test.", "u3")]
+    assert offered("sign-off", *rows, ran("decide context sign-off ACME-1", "a4")) == "Add a test."
+
+
+def test_a_second_signer_is_offered_what_they_typed_since_the_dialog_first_named_the_story(offered):
+    rows = [PLANNING[0], ran("decide context second-sign-off ACME-1", "a1")]
+    assert offered("second-sign-off", *rows) == ""
+    rows += [dialog("toolu_1", "a2"), answer("toolu_1", "u1"), typed("Add a test.", "u2")]
+    assert offered("second-sign-off", *rows, ran("decide context second-sign-off ACME-1", "a3")) == "Add a test."
+
+
+def test_a_dialog_about_another_story_ends_the_words(offered):
+    rows = [skill("ACME-1", "a1"), ran("decide context after-merge ACME-9 --item 1", "a2"), typed("Drop it.", "u1")]
+    assert offered("sign-off", *rows) == ""

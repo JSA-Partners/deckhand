@@ -4,7 +4,7 @@ import json
 import os
 import re
 
-from deckhand import dialogs
+from deckhand import dialogs, signoff
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 
@@ -13,6 +13,10 @@ TYPED = (None, "typed")
 RELAY = re.compile(r"\bdeckhand signoff apply \S+ reply\b")
 CONTEXT = re.compile(r"\bdeckhand signoff context (\S+)(?!.*--screen)")
 LOADED = re.compile(r"^# Sign-off (\S+)$", re.MULTILINE)
+DECIDED = re.compile(r"\bdeckhand decide context \S+ (\S+)")
+FEATURE = re.compile(r"^# Feature$", re.MULTILINE)
+PLANNING = re.compile(r"\bdeckhand (?:feature|stories|captain apply hold)\b")
+SIGNING = (signoff.IN_TUICR, signoff.KIND, signoff.SECOND)
 
 
 def _rows(path: str) -> list[dict]:
@@ -51,9 +55,9 @@ def _command(block: dict) -> str:
 
 
 # A reply passed to a hand ends the words like an answered dialog, so it is never sent twice.
-def _asks(rows: list[dict]) -> set[str]:
+def _asks(rows: list[dict]) -> dict[str, bool]:
     return {
-        b.get("id")
+        b["id"]: b.get("name") != "AskUserQuestion"
         for row in rows
         if row.get("type") == "assistant"
         for b in _blocks(row)
@@ -63,11 +67,12 @@ def _asks(rows: list[dict]) -> set[str]:
 
 
 # A denied or dismissed dialog leaves an error result, so only an answered one ends the words.
-def _answered(row: dict, asks: set[str]) -> bool:
-    return any(
-        b.get("type") == "tool_result" and str(b.get("tool_use_id")) in asks and not b.get("is_error")
+def _answered(row: dict, asks: dict[str, bool]) -> list[bool]:
+    return [
+        asks[str(b.get("tool_use_id"))]
         for b in _blocks(row)
-    )
+        if b.get("type") == "tool_result" and str(b.get("tool_use_id")) in asks and not b.get("is_error")
+    ]
 
 
 # Command wrappers, task notifications and reminders are strings that start with a tag.
@@ -83,19 +88,23 @@ def _typed(row: dict) -> str | None:
     return content.strip()
 
 
-# A sign-off is shown by its loaded skill, a meta row, or by its context run in Bash.
-def _shown(row: dict) -> str:
+# The story the chat turns to, "" when it turns to planning, None when it stays where it was.
+def _turned(row: dict, story: str) -> str | None:
     if row.get("isSidechain"):
-        return ""
+        return None
     for block in _blocks(row):
-        if row.get("isMeta") and (found := LOADED.search(str(block.get("text") or ""))):
+        text = str(block.get("text") or "") if row.get("isMeta") else ""
+        command = _command(block) if row.get("type") == "assistant" else ""
+        if found := LOADED.search(text) or CONTEXT.search(command):
             return found.group(1)
-        if row.get("type") == "assistant" and (found := CONTEXT.search(_command(block))):
+        if FEATURE.search(text) or PLANNING.search(command):
+            return ""
+        if (found := DECIDED.search(command)) and found.group(1) != story:
             return found.group(1)
-    return ""
+    return None
 
 
-# Every typed message since the last answer, then the story shown last and those typed since it was shown.
+# Every typed message since the last answer, then the story the chat is on and those typed since it turned there.
 def _words(path: str) -> tuple[list[str], str, list[str]]:
     words: list[str] = []
     story, since = "", []
@@ -103,21 +112,17 @@ def _words(path: str) -> tuple[list[str], str, list[str]]:
         rows = _rows(path)
         asks = _asks(rows)
         for row in rows:
-            if ref := _shown(row):
-                story, since = ref, []
+            if (turned := _turned(row, story)) is not None:
+                story, since = turned, []
             elif row.get("type") != "user":
                 continue
-            elif _answered(row, asks):
-                words, story, since = [], "", []
+            elif answered := _answered(row, asks):
+                words, story, since = [], "" if any(answered) else story, []
             elif (text := _typed(row)) is not None:
                 words, since = [*words, text], [*since, text]
         return words, story, since
     except (OSError, ValueError, RecursionError):
         return [], "", []
-
-
-def said(path: str) -> str:
-    return "\n".join(_words(path)[0])
 
 
 def keep(session_id: object, path: object) -> None:
@@ -142,11 +147,17 @@ def typed_since(ref: str) -> tuple[str, str]:
     return "\n".join(sent), str(row.get("session_id") or "")
 
 
+# A sign-off's words go to a hand, so they are only those typed since its story was shown.
+def carried(path: str, kind: str, ref: str) -> str:
+    words, story, since = _words(path)
+    return "\n".join(words if kind not in SIGNING else since if story == ref else [])
+
+
 # Only the captain's own messages are offered, and only on a dialog whose option carries them.
-def offered(kind: str) -> str:
+def offered(kind: str, ref: str) -> str:
     if kind not in dialogs.WORDS or not captain():
         return ""
     with LocalState(default_path()) as rows:
         row = rows.get(TRANSCRIPT) or {}
     path = row.get("path")
-    return said(path) if isinstance(path, str) else ""
+    return carried(path, kind, ref) if isinstance(path, str) else ""

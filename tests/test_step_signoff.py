@@ -1664,7 +1664,7 @@ def test_chat_words_are_not_offered_at_sign_off_after_a_conversation(
     in_tuicr(store, shell, repo, state, capsys, "Done")
     replied(tmp_path, store, repo, ["The running total.", "Renamed."])
     handed_back(store)
-    monkeypatch.setattr(chats, "offered", lambda kind: "no, go on")
+    monkeypatch.setattr(chats, "offered", lambda kind, ref: "no, go on")
     shown = asked(store, shell, repo, capsys, "sign-off")
     assert "no, go on" not in json.dumps(shown)
     assert decisions.load_pending(shown["nonce"], state).words == ""
@@ -1809,7 +1809,9 @@ def test_a_head_moved_with_no_answer_is_told_at_sign_off_and_still_owed(
 
 
 def chat_words(monkeypatch: pytest.MonkeyPatch, words: str = "Use a matrix job") -> None:
-    monkeypatch.setattr(chats, "offered", lambda kind: words if kind == signoff.IN_TUICR else "")
+    monkeypatch.setattr(
+        chats, "offered", lambda kind, ref: words if (kind, ref) == (signoff.IN_TUICR, "ACME-1") else ""
+    )
 
 
 def test_tuicr_with_chat_words_offers_them_as_their_own_option(

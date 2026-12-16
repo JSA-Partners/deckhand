@@ -134,8 +134,7 @@ def _words_changed(hook_input: dict, carrying: list[decisions.Pending]) -> bool:
     path = hook_input.get("transcript_path")
     if not carrying or not isinstance(path, str) or not path:
         return False
-    said = chat.said(path)
-    if all(said == p.words for p in carrying):
+    if all(chat.carried(path, p.kind, p.key) == p.words for p in carrying):
         return False
     chat.keep(hook_input.get("session_id"), path)
     return True

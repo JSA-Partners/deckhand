@@ -1205,7 +1205,7 @@ def test_session_hook_keeps_the_captain_transcript_path(monkeypatch, tmp_path: P
 def words_pending(state: Path, words: str) -> None:
     pending_for(state, "abcd1234", "Sign off ACME-2?", ["Sign off", "Not yet"])
     path = state / "pending" / "abcd1234.json"
-    path.write_text(json.dumps(json.loads(path.read_text()) | {"kind": "sign-off", "words": words}))
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"kind": "sign-off", "key": "ACME-2", "words": words}))
 
 
 @pytest.mark.parametrize(("typed_words", "denied"), [("Use a CI matrix", False), ("Use a matrix job", True)])
@@ -1213,12 +1213,12 @@ def test_the_ask_hook_denies_when_the_chat_words_changed(monkeypatch, tmp_path: 
     from deckhand import chat
     from deckhand.store.local import default_path
     from deckhand.store.state import LocalState
-    from tests.test_chat import typed, write
+    from tests.test_chat import skill, typed, write
 
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("DECKHAND_ROLE", "captain")
     words_pending(tmp_path, "Use a CI matrix")
-    transcript = write(tmp_path, [typed(typed_words, "u1")])
+    transcript = write(tmp_path, [typed("Plan the export.", "u0"), skill("ACME-2", "a1"), typed(typed_words, "u1")])
     payload = asked("Sign off", ["Sign off", "Not yet"], "Sign off ACME-2?") | {
         "session_id": "s2",
         "transcript_path": str(transcript),
