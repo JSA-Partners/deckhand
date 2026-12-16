@@ -759,3 +759,17 @@ def test_a_story_linear_reopens_after_its_merge_is_not_merged_again(
     with pytest.raises(Refusal, match="ACME-1 has no open pull request"):
         merge(store, repo, Merged())
     assert store.writes == written
+
+
+def test_a_branch_github_wants_brought_up_to_date_voids_so_its_hand_can_take_main(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    behind = "X Pull request acme/widgets#7 is not mergeable: the head branch is not up to date with the base branch."
+    gh = Gh(mergeable=["MERGEABLE"], refused=behind)
+    with pytest.raises(
+        Refusal, match="is void, GitHub merges only a branch that has main in it.*build apply ACME-1 sync"
+    ):
+        merge(store, repo, gh)
+    assert [v.data["cause"] for v in voids(store)] == ["conflict"]

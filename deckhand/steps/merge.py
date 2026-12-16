@@ -17,6 +17,8 @@ INTERVAL = 15
 STILL_READY = "; the pull request may still be ready, run merge apply again to return it to draft"
 CONFLICTING, UNKNOWN = "CONFLICTING", "UNKNOWN"
 CONFLICT = "merge conflict with the default branch"
+BEHIND, NEEDS_MAIN = "not up to date with the base branch", "GitHub merges only a branch that has main in it"
+TAKE_MAIN = ": run build apply {} sync, then review the branch and save a new change summary"
 TAKE_MOVED = (
     ": run build apply {} sync to bring the moved branch in, then review the branch and save a new change summary"
 )
@@ -139,7 +141,9 @@ class Merge(StoryStep):
         except gh.HeadMoved:
             refused = "head moved: GitHub refused the merge pinned to the signed head"
             self._void(at.story, held, refused, signoff.HEAD_MOVED, pr, repo, TAKE_MOVED.format(ref))
-        except gh.Conflict:
+        except gh.Conflict as error:
+            if BEHIND in error.stderr_tail.lower():
+                self._void(at.story, held, NEEDS_MAIN, signoff.CONFLICT, pr, repo, TAKE_MAIN.format(ref))
             if self._mergeable(branch, repo) == CONFLICTING:
                 self._void(at.story, held, CONFLICT, signoff.CONFLICT, pr, repo)
             raise
