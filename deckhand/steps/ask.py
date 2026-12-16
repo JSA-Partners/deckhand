@@ -12,6 +12,10 @@ USAGE = (
 )
 
 
+SAY_FIRST = (
+    "work outside this story's plan, missing, broken or removed in any repository, goes first to the captain with"
+    " --say --file NOTE.md, and the captain adds a story or asks the person"
+)
 SAID_NEXT = (
     "the captain is told: do what does not need an answer, then stop;"
     " if it adds a story yours waits for, you are woken once that story is Done"
@@ -92,11 +96,13 @@ class Ask(StoryStep):
                 )
             )
             return
-        print(f"ask {story['identifier']}: write a question as {json.dumps(asks.QUESTION_SHAPE)}")
+        print(f"ask {story['identifier']}: {SAY_FIRST}")
+        print(
+            f"a choice inside this story that its plan leaves open is a question, as {json.dumps(asks.QUESTION_SHAPE)}"
+        )
         print(f"question: {asks.QUESTION_RULE}")
         print(f"options: {asks.OPTIONS_RULE}")
         print(f"or a change to Claude Code's own config as {json.dumps(asks.EDIT_SHAPE)} with --edit")
-        print("or a plain message to the captain, such as work this story needs that no story holds, with --say")
         for held in questions:
             print(f"{held['id']} {held['question']} {_status(held['answer'])}")
         for held in edits:

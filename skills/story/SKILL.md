@@ -13,10 +13,10 @@ allowed-tools: Bash Read Write Edit Grep Glob Agent Skill(superpowers:*) Skill(i
 !`deckhand build context $story`
 
 Above: your worktree and approved spec; build to it. REF is $story. Never address the person or
-name a command in text. Answer sign-off items with `--reply`; their decision, or a choice you'd
-settle in prose, goes to `deckhand ask apply REF --file FOLDER/QUESTION.json`, shaped,
-options too, as `deckhand ask context REF` prints; then stop. A Claude Code config change adds
-`--edit`. Tell the captain of work no story holds with `--say --file FOLDER/NOTE.md`.
+name a command in text. Work outside your plan, missing, broken or removed elsewhere, goes first to
+the captain: `deckhand ask apply REF --say --file FOLDER/NOTE.md`. Only a choice your story's plan
+leaves open is a question, `--file FOLDER/QUESTION.json` as `deckhand ask context REF` prints; then
+stop. A Claude Code config change adds `--edit`, sign-off answers `--reply`.
 On `deckhand: a message waits` or a turn opening with one, do what `deckhand mail context REF` says,
 then `deckhand mail apply REF ack SEQ`. A rerun resumes at the first undone step;
 `deckhand merge context REF` shows a sign-off. Fix the rule a refusing command names; on

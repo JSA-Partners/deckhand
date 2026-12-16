@@ -89,6 +89,10 @@ def _parse(args: list[str]) -> dict:
 
 
 CLOSE_KINDS = timing.CLOSE_KINDS
+HAND_DECIDES = (
+    "a hand never decides; tell the captain of work outside your plan with ask apply REF --say --file NOTE.md,"
+    " or record a question on a choice inside your story with ask apply REF --file QUESTION.json, and stop"
+)
 UNTIMED = "the answer time is not recorded, since Linear could not be reached; the hand is still nudged"
 UNMARKED = "the drafted sections still read as not approved; the owner's engine marks them on its next read"
 
@@ -111,7 +115,7 @@ class Decide(StoryStep):
 
     def context(self, args: list[str]) -> None:
         if hand_role():
-            raise Refusal("a hand never decides; record a question with ask apply REF --file QUESTION.json and stop")
+            raise Refusal(HAND_DECIDES)
         parsed, self._args = _parse(args), args
         if len(parsed["words"]) != 2:
             raise Refusal(f"context takes KIND and SUBJECT; {USAGE}")

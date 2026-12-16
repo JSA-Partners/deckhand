@@ -186,7 +186,8 @@ install reaches them when the next fix or feature does.
   the captain saves it
 - A finding is the person's only when a P1 would be declined or a story's fix would change the
   approved Contract; the agent settles the rest, and approval covers what a feature review changed
-- A hand never asks, it records a question with `ask` and stops until its message arrives
+- A hand never asks. It tells the captain with `ask --say` of work outside its plan, and records a
+  question with `ask` only for a choice inside its story, then stops until its message arrives
 - A hand is a background session per story, draft or spike, under settings that hold no
   credential; every write it causes goes through `deckhand`, and a raw write fails
 - Sessions never message each other: a row in deckhand's local SQLite file is the message, and a

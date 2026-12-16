@@ -103,7 +103,10 @@ def items(
 
 RESTART_IT = "restart it by telling it how to go on, then tell the person in one sentence"
 SAYS = "{ref}'s hand says: {text}"
-ANSWER_IT = "add the story with blocks naming {ref}, or send the hand on with your answer"
+ANSWER_IT = (
+    "add the story with blocks naming {ref}, or send the hand on with your answer;"
+    " ask the person first only for a product choice or a change to the approved Contract"
+)
 
 
 # What a hand told the captain is the captain's own work, never a question for the person.
