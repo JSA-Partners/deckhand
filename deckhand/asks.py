@@ -185,7 +185,7 @@ def resolutions(
             raise Refusal(f"{id} is already decided: the person decided {decided[id].data.get('answer')}")
         if ids.count(id) > 1:
             raise Refusal(f"{id} takes one resolution in a call")
-        if id in accept and item.get("changes_delivery"):
+        if id in accept and item.get("changes_delivery") and stage != "feature" and not settle.fixable(item, stage):
             raise Refusal(
                 f"{id} changes what the story delivers, so the person answers it; propose an answer with"
                 f" --propose-accept {id} or --propose-decline {id} --reason TEXT --title TEXT"

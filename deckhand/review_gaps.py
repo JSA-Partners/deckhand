@@ -47,7 +47,9 @@ def undecided_delivery(records: list[Record], story: str, stage: str) -> list[di
     held, _ = counted(records, f"{story}:{stage}")
     settled = set(decided(records)) | waived(records, f"{story}:{stage}")
     found = _heads(records, {f["id"]: f for r in held for f in r.data["findings"] if f.get("changes_delivery")})
-    return [f for id, f in found.items() if id not in settled]
+    if stage == "feature":
+        settled |= accepted(records)
+    return [f for id, f in found.items() if id not in settled and not settle.fixable(f, stage)]
 
 
 def delivery_line(item: dict) -> str:
@@ -218,11 +220,10 @@ def _delivery_gap(item: Delivery, ref: str) -> Gap:
         person = f"finding {id} changes what the feature delivers; decide it"
     else:
         hand = (
-            f"{id} changes what the feature delivers; propose an answer with feature-review apply resolve"
-            f" --propose-accept {id} or --propose-decline {id} --reason TEXT --title TEXT, or settle a P2 or P3"
-            f" with settle apply {ref} --stage feature"
+            f"{id} changes what the feature delivers; run settle apply {ref} --stage feature, or accept one saved"
+            f" before settling with feature-review apply resolve --accept {id}"
         )
-        person = f"finding {id} changes what the feature delivers; it waits for a proposal"
+        person = f"finding {id} changes what the feature delivers; it waits for the captain"
     return Gap(id, hand, person)
 
 

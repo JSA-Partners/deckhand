@@ -180,9 +180,11 @@ install reaches them when the next fix or feature does.
 - A story's status is never written by deckhand; Linear moves a story from the pull request: draft
   to In Progress, ready to In Review, merged to Done. A feature's project status is the one deckhand
   writes, only forward and once per step, so a status the person sets by hand stays theirs
-- Approval, sign-off and every answer to a finding or a hand's question come from a recorded dialog
-  answer in the person's session, never from anything else; the rest of planning is settled in chat,
-  and the captain saves it
+- Approval, sign-off and the answer to anything a hand raises for the person come from a recorded
+  dialog answer in the person's session, never from anything else; planning is settled in chat, and
+  the captain saves it
+- A finding is the person's only when a P1 would be declined or a story's fix would change the
+  approved Contract; the agent settles the rest, and approval covers what a feature review changed
 - A hand never asks, it records a question with `ask` and stops until its message arrives
 - A hand is a background session per story, draft or spike, under settings that hold no
   credential; every write it causes goes through `deckhand`, and a raw write fails
@@ -224,7 +226,7 @@ install reaches them when the next fix or feature does.
   `origin`, never the clone's own checkout
 - tuicr is never watched: the person says when it is done, and its comments are read then
 - Findings are ordered by confidence and never deleted; a doubtful one is folded, the agent
-  settles a P2 or P3, and only the person declines a P1
+  settles what is not the person's
 - Sign-off, the change summary and the checks are pinned to one head; merging is pinned to
   the signed head, never auto-merge, and a moved head, a merge conflict, or any check GitHub
   reports as failed on the pull request, required or not, voids the sign-off; a check named in

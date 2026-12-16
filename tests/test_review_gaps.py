@@ -24,7 +24,7 @@ def test_a_delivery_finding_without_a_person_decision_is_undecided():
 
 
 def test_a_delivery_p1_waived_at_the_cap_is_no_longer_undecided():
-    delivery = raw(severity="P1", changes_delivery=True)
+    delivery = raw(severity="P1", changes_delivery=True, settle=None)
     rounds = [done(n, f"h{n}", delivery) for n in (1, 2, 3)]
     records = [*rounds, proceed_at(rounds[-1])]
     assert review_gaps.undecided_delivery(records, "s1", "plan") == []
@@ -33,7 +33,7 @@ def test_a_delivery_p1_waived_at_the_cap_is_no_longer_undecided():
 
 
 def test_delivery_gaps_split_by_who_acts():
-    delivery = raw(severity="P1", changes_delivery=True)
+    delivery = raw(severity="P1", changes_delivery=True, settle=None)
     records = [done(1, "h1", delivery)]
     finding = id_of(delivery)
     [gap] = review_gaps.delivery_gaps(records, "s1", "plan", "ACME-1")
@@ -101,7 +101,7 @@ def test_a_feature_p2_that_changes_delivery_blocks_approval_until_decided():
     records = [feature_round(1, "h1", delivery)]
     [gap] = feature_gaps(records, "h1")
     assert gap.id == finding
-    assert "feature-review apply resolve --propose-accept" in gap.hand
+    assert "run settle apply p1 --stage feature" in gap.hand
     proposal = asks.proposal_record(finding, records[0].version, "out of scope")
     [waiting] = feature_gaps([*records, proposal], "h1")
     assert waiting.person == f"finding {finding} changes what the feature delivers; decide it"

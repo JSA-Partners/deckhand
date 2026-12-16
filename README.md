@@ -52,7 +52,7 @@ flowchart TB
 | Story map | Proposes one-line stories with their tiers, state charts, after-merge chores and an answer to each open choice | Discuss what you would change, in your own words |
 | Approval | Shows the contract, the examples, the invariants and the story map on one screen, and reviews the stories against each other | Approve or change. A plan changed during the build keeps building, and the stories not yet started wait for your approval again |
 | Hand | Writes the implementation plan and builds it with tests | Answer its questions |
-| Review | Reviews the plan and the branch in rounds, ordered by confidence | Decide what a hand cannot |
+| Review | Reviews the plan and the branch in rounds, ordered by confidence | Decide only whether to leave a P1 unfixed, or to change the Contract you approved |
 | Sign-off | Shows what changed, the evidence and the riskiest lines with why each matters, then your pass in tuicr | Answer whether tuicr is done, then sign off |
 | Merge | Merges pinned to the commit you signed, then hands each after-merge chore to the hand once | Answer each chore: Done, Drop with a note, or Make a story |
 
@@ -134,7 +134,7 @@ branch and never from a checkout. The keys:
 - `repository_label`: the label the repository carries on the team's board
 - `checks`: the commands that lint and test the repository
 - `tier_tools`: the commands checks run for a story at that risk tier, keyed `0` to `4`. Tier `4`
-  runs when the person chose a Lean proof
+  runs for a story the map marks `algorithm`
 - `model`: `check` is the model checker. It receives `DECKHAND_MODEL` and `DECKHAND_MODEL_CONFIG`
   (files in a temporary directory), `DECKHAND_REPOSITORY` (a checkout of the repository) and, for
   the runs of one invariant, `DECKHAND_INVARIANT`. `violation` lists the exit codes that mean an
@@ -324,7 +324,7 @@ A spike runs in a box of minutes, 120 by default. When it runs past the box, you
 Another box or Stop it. A fact resting on a stopped spike reads unverified.
 
 A choice about customer data is yours. The captain asks it in chat and saves what you say, and
-approval waits until you have answered.
+approval waits until you have answered and asks you to confirm the answer is yours.
 
 ### What a feature teaches
 

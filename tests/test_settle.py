@@ -38,10 +38,10 @@ def parsed(*items: dict) -> list[review.Finding]:
     return review.parse_findings(json.dumps(list(items)))
 
 
-def round_of(n: int, *items: dict, target: str = "") -> Record:
+def round_of(n: int, *items: dict, target: str = "", stage: str = "branch") -> Record:
     plan = RoundPlan(n, scoped=n > 1, base_hash=f"t{n - 1}" if n > 1 else "")
     found = review.ordered(parsed(*items))
-    return review.round_record("s1", "branch", plan, target or f"t{n}", found, f"h{n}")
+    return review.round_record("s1", stage, plan, target or f"t{n}", found, f"h{n}")
 
 
 def written(*rounds: Record) -> list[Record]:
@@ -93,10 +93,44 @@ def test_a_malformed_settle_is_refused(bad: dict):
     assert str(refusal.value).startswith("finding 0")
 
 
-def test_an_agent_decline_of_a_p1_is_refused():
-    with pytest.raises(Refusal) as refusal:
-        parsed(raw(severity="P1", settle=settled("Decline")))
-    assert str(refusal.value).startswith("finding 0")
+def test_a_declined_p1_is_proposed_to_the_person_at_every_stage():
+    for stage in ("branch", "feature"):
+        held = round_of(1, raw(severity="P1", settle=settled("Decline")), stage=stage)
+        found = settle.records([held], f"s1:{stage}", held, "ann")
+        assert [(r.kind, r.author) for r in found] == [
+            (asks.PROPOSAL, "agent:review"),
+            (learning.PLANNABLE, settle.AUTHOR),
+        ]
+        assert review.decided([held, *found]) == {}
+
+
+def test_a_declined_p2_that_is_a_product_choice_is_settled_by_the_agent():
+    held = round_of(1, raw(severity="P2", settle=settled("Decline", product_choice=True)))
+    found = written(held)
+    assert [(r.kind, r.author) for r in found] == [
+        (review.DECISION, settle.AUTHOR),
+        (learning.PLANNABLE, settle.AUTHOR),
+    ]
+
+
+@pytest.mark.parametrize("severity", ["P1", "P2"])
+def test_an_accept_that_changes_the_contract_is_asked_of_a_story_and_never_of_a_feature(severity: str):
+    choice = raw(severity=severity, changes_delivery=True, settle=settled(product_choice=True))
+    story, feature = round_of(1, choice), round_of(1, choice, stage="feature")
+    assert [r.kind for r in written(story)] == [asks.PROPOSAL, learning.PLANNABLE]
+    found = settle.records([feature], "s1:feature", feature, "ann")
+    assert asks.PROPOSAL not in {r.kind for r in found}
+    assert not any(r.author.startswith(review.PERSON) for r in found)
+    assert review_gaps.undecided_delivery([feature, *found], "s1", "feature") == []
+    assert len(review.open_p1(feature, review.excused([feature, *found], "s1:feature"))) == (severity == "P1")
+
+
+def test_a_p1_fix_within_the_contract_waits_for_no_one():
+    held = round_of(1, raw(severity="P1", changes_delivery=True))
+    records = [held, *written(held)]
+    assert review_gaps.delivery_gaps(records, "s1", "branch", "S-1") == []
+    found = asks.resolutions(records, PREFIX, [held.data["findings"][0]["id"]], [], "", "S-1 branch", "S-1")
+    assert [(r.kind, r.author) for r in found] == [(review.HAND_ACCEPT, "agent:review")]
 
 
 def test_a_p3_product_choice_is_refused():
@@ -183,10 +217,9 @@ def test_the_shape_names_every_field_with_its_limit():
     assert "- reason: at most 100 characters" in "\n".join(lines)
 
 
-def test_a_decline_of_a_group_holding_a_p1_is_refused():
-    with pytest.raises(Refusal) as refusal:
-        parsed(raw(settle=settled("Decline")), raw(severity="P1", lens="security", same_as=0))
-    assert str(refusal.value).startswith("finding 0: only the person declines a P1")
+def test_a_decline_of_a_group_holding_a_p1_is_proposed_to_the_person():
+    held = round_of(1, raw(settle=settled("Decline")), raw(severity="P1", lens="security", same_as=0))
+    assert [r.kind for r in written(held)] == [asks.PROPOSAL, learning.PLANNABLE]
 
 
 def test_a_group_holding_a_p1_writes_no_agent_decision_and_stays_open():

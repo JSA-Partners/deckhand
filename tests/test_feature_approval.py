@@ -259,7 +259,7 @@ def test_an_invariants_edit_voids_the_approval_with_no_gap(capsys: pytest.Captur
     assert (held["phase"], held["gaps"], held["approval_void"]) == ("building", [], True)
 
 
-def test_feature_context_tells_the_captain_how_to_propose_a_delivery_finding(capsys: pytest.CaptureFixture[str]):
+def test_feature_context_tells_the_captain_to_settle_a_delivery_finding(capsys: pytest.CaptureFixture[str]):
     store = setup()
     target = content_hash(approval.review_text(store, load(store)))
     item = {"lens": "scope", "severity": "P2", "path": "Contract", "line": 1, "summary": "Ships late."}
@@ -272,8 +272,8 @@ def test_feature_context_tells_the_captain_how_to_propose_a_delivery_finding(cap
     [finding] = round.data["findings"]
     Feature(store).context([*TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)["open"][0]["gaps"]
-    assert any(gap.startswith(f"{finding['id']} changes what the feature delivers; propose") for gap in shown)
-    person = f"finding {finding['id']} changes what the feature delivers; it waits for a proposal"
+    assert any(gap.startswith(f"{finding['id']} changes what the feature delivers; run settle apply") for gap in shown)
+    person = f"finding {finding['id']} changes what the feature delivers; it waits for the captain"
     assert person in approval.approval_gaps(store, "ACME", load(store))
 
 

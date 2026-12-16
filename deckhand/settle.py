@@ -12,10 +12,11 @@ if TYPE_CHECKING:
 AUTHOR = "agent:settler"
 TITLE_LIMIT, REASON_LIMIT = 40, 100
 FIELDS = {
-    "answer": "Accept when the fix is worth making in this story, Decline when not",
+    "answer": "Accept when the fix is worth making in this story, Decline when not; only the person declines a P1,"
+    " so a declined one is asked",
     "plannable": "true or false, whether the plan could have caught it",
-    "product_choice": "true only for a P1 or P2 whose fix changes behavior the Contract states, or picks a case"
-    " it leaves open",
+    "product_choice": "true only for a P1 or P2 whose fix changes what the Contract states; a case it leaves open"
+    " is not one",
     "title": f"at most {TITLE_LIMIT} characters, the finding in plain words",
     "reason": f"at most {REASON_LIMIT} characters, why it is accepted or declined",
 }
@@ -40,10 +41,23 @@ def _fields(index: int, severity: str, held: dict) -> None:
             raise Refusal(f"finding {index}: settle {name} must be a non-empty string")
         if len(text) > limit:
             raise Refusal(f"finding {index} {name} is {len(text)} characters; at most {limit}")
-    if severity == "P1" and held["answer"] == review.DECLINE and not held["product_choice"]:
-        raise Refusal(f"finding {index}: only the person declines a P1; accept it or mark it a product choice")
     if severity == "P3" and held["product_choice"]:
         raise Refusal(f"finding {index}: a P3 is never a product choice; accept it within the Contract or decline it")
+
+
+# Approving a feature covers what its own review changed, so only a story asks before its Contract changes.
+def asks_person(item: dict, stage: str) -> bool:
+    said = item["settle"]
+    if said["answer"] == review.DECLINE:
+        return item["severity"] == "P1"
+    return said["product_choice"] and stage != "feature"
+
+
+# A P1 is never settled for the person, but fixing one within the Contract needs no answer.
+def fixable(item: dict, stage: str) -> bool:
+    if item["severity"] != "P1":
+        return False
+    return not asks_person(item, stage) if "settle" in item else stage == "feature"
 
 
 # A group is as severe as its most severe member, so a P1 joined to a P3 is never settled as a P3.
@@ -111,7 +125,7 @@ def records(records: list[Record], prefix: str, round: Record, by: str) -> list[
         if not said or id in marked:
             continue
         answer, reason = said["answer"], said["reason"]
-        if said["product_choice"]:
+        if asks_person(item, prefix.rsplit(":", 1)[1]):
             found.append(asks.proposal_record(id, holder.version, reason, answer, said["title"]))
         elif item["severity"] != "P1" and id not in asked:
             data = {"answer": answer, "reason": reason, "by": by}

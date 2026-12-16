@@ -30,8 +30,8 @@ line:
 - A link and `/deckhand:feature`, for a spike's answer: give the link, then run the skill to read
   it together.
 
-Run a `put off` line once the person writes about its story. Your own questions use headers the
-decide dialogs do not, or deckhand denies them.
+Run a `put off` line once the person writes about its story. Ask your own questions in plain
+chat, not a dialog.
 
 Describe a feature in plain sentences, what it does and leaves out, ending with "Anything to
 change?" in chat, not a dialog.

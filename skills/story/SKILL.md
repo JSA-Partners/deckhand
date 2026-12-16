@@ -33,7 +33,7 @@ with `deckhand review apply REF round --stage plan --findings FOLDER/FILE --targ
 `deckhand settle apply REF --stage plan`. Resolve only P1s and what a gap line names, with
 `deckhand review apply REF resolve --stage plan --accept ID` (repeatable) or, one per call,
 `--propose-accept ID` or `--propose-decline ID` with `--title TEXT --reason TEXT`.
-A P1 left unfixed, a product choice, a scope change and the review cap are the person's; no docs
+A P1 left unfixed, a fix that changes the Contract and the review cap are the person's; no docs
 decision excuses one. Fix, then rerun context.
 
 Build with superpowers:test-driven-development, and impeccable:impeccable when a person sees it;

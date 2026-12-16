@@ -167,7 +167,7 @@ def test_agent_decline_refuses(tmp_path: Path, repo: Path):
     store = planned(tmp_path, repo)
     step = Review(store, Git(BASE), repo)
     p1 = raw(severity="P1")
-    delivery = raw(severity="P1", summary="Orders ship a day later.", changes_delivery=True)
+    delivery = raw(severity="P1", summary="Orders ship a day later.", changes_delivery=True, settle=None)
     record_round(step, tmp_path, p1, delivery)
     before = list(store.writes)
     resolve = ["s1", "resolve", "--stage", "plan", *TEAM]
@@ -231,7 +231,7 @@ def test_a_second_reason_refuses_and_writes_nothing(tmp_path: Path, repo: Path):
 def test_a_delivery_finding_of_an_earlier_round_can_still_be_proposed(tmp_path: Path, repo: Path):
     store = planned(tmp_path, repo)
     step = Review(store, Git(BASE), repo)
-    delivery = raw(severity="P1", summary="Orders ship a day later.", changes_delivery=True)
+    delivery = raw(severity="P1", summary="Orders ship a day later.", changes_delivery=True, settle=None)
     record_round(step, tmp_path, delivery)
     [first] = rounds(store)
     submit(store, tmp_path, repo, PLAN + "- [ ] send the receipt\n")
