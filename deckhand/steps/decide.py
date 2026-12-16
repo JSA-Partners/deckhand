@@ -294,9 +294,10 @@ class Decide(StoryStep):
                     print(UNMARKED)
             print(f"done: recorded {pending.kind} for {pending.subject} on {_where(pending)}")
             if change:
+                unread = talk.unshown(store.records(change[0].subject), change[0].subject, pending.key)
                 for record in change:
                     ops.ensure_record(store, record.subject, record)
-                print(*talk.heard(change[0], pending.key), sep="\n")
+                print(*unread, *talk.heard(change[0], pending.key), sep="\n")
             elif pending.kind == signoff.IN_TUICR:
                 print(f"next: decide context sign-off {pending.key}")
             return

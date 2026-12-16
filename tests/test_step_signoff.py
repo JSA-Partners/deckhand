@@ -1617,11 +1617,12 @@ def test_a_reply_before_the_hand_stopped_first_shows_the_answers_it_replaces(
 def test_a_reply_after_the_hand_stopped_does_not_repeat_the_answers_already_shown(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ):
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
     store, shell = reviewing(tmp_path, repo, state, capsys, QUESTIONS)
     in_tuicr(store, shell, repo, state, capsys, "Done")
     replied(tmp_path, store, repo, ["The running total.", "Renamed."])
     handed_back(store)
-    capsys.readouterr()
+    assert conversation(store, repo, capsys)[0] == "ACME-1's hand answered you:"
     follows_up(monkeypatch, store, repo, "Also a test.")
     assert capsys.readouterr().out.splitlines() == [HELD, "You: Also a test."]
 

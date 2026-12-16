@@ -23,6 +23,8 @@ IN_TUICR = "tuicr"
 TUICR_GAP = "tuicr"
 SECOND = "second-sign-off"
 CHANGE_ENDED = "change-ended"
+REPLY = "hand-reply"
+AT_WORK = "the hand answered and is still at work; sign-off is asked once it stops"
 CHECKS_FAILED, HEAD_MOVED, CONFLICT, REPLACED = "checks-failed", "head-moved", "conflict", "replaced"
 WORDS = "Not yet has no words for the hand; say what it should change"
 
@@ -183,6 +185,10 @@ def lifted(records: Sequence[Record], record: Record) -> bool:
     return any(r.kind == CHANGE_ENDED and r.subject == record.subject and r.version == _asked(record) for r in records)
 
 
+def answered(records: Sequence[Record], record: Record) -> bool:
+    return any(r.kind == REPLY and r.subject == record.subject and r.version == _asked(record) for r in records)
+
+
 # A change the person asked for holds sign-off at its head, through any summary saved there, until its hand stops.
 def held_for_change(record: Record | None, head: str, records: Sequence[Record] = ()) -> bool:
     if record is None or not record.author.startswith(review.PERSON) or record.data.get("answer") != NOT_YET:
@@ -258,7 +264,10 @@ def standing(
     if lifted(records, held):
         return "the person has not signed off"
     if held.data.get("answer") != SIGN and held.data.get("note"):
-        return "the hand has the person's words to answer"
+        if not answered(records, held):
+            return "the hand has the person's words to answer"
+        settled = signed_head(held) != head and not hand_gaps(records, story, head, approved)
+        return "the person has not signed off" if settled else AT_WORK
     if held.data.get("answer") != SIGN:
         return f"the person answered {held.data.get('answer')}"
     at = signed_head(held)

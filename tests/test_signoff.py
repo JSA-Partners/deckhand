@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from deckhand import features, signoff
-from deckhand.records import Record
+from deckhand.records import HAND, Record
 from tests.test_mirror import signed
 from tests.test_step_hand import ME, building
 
@@ -62,3 +62,12 @@ def test_the_review_commit_is_found_only_by_its_sha():
     built = Record(signoff.TUICR, "s1", "c2", "agent:signoff", {"head": "c2", "sha": "r1"})
     assert signoff.built_for([built], "s1", "r1") == {"head": "c2", "sha": "r1"}
     assert signoff.built_for([built], "s1", "r2") is None
+
+
+def test_standing_says_an_answered_hand_still_at_work_holds_the_sign_off():
+    asked = replace(not_yet(), data=not_yet().data | {"nonce": "n1"})
+    reply = Record(signoff.REPLY, "s1", "n1", HAND, {"answers": {}})
+    waits = "the hand has the person's words to answer"
+    assert signoff.standing([asked], "s1", "c2") == waits
+    assert signoff.standing([asked, reply], "s1", "c2") == signoff.AT_WORK
+    assert signoff.standing([asked, reply], "s1", "c3") == signoff.AT_WORK

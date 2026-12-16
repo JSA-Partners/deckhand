@@ -68,8 +68,11 @@ def story_item(kind: str, rank: int, story: dict, at: str, lines: list[str], nex
 
 
 # The hand has the person's words to answer, so the story waits on it rather than on the person.
-def _changing(story: dict, held: Record, head: str) -> Item:
-    line = f"{story['identifier']} waits on its hand, which has your words"
+def _changing(story: dict, held: Record, head: str, records: list[Record]) -> Item:
+    ref = story["identifier"]
+    line = f"{ref} waits on its hand, which has your words"
+    if signoff.answered(records, held):
+        line = f"{ref}'s hand answered you and is still at work; sign-off is asked once it stops"
     return Item(held.kind, WORDS_RANK, story["identifier"], story["title"], held.at, 0, [line], [], head, state=WAITING)
 
 
@@ -81,7 +84,7 @@ def _signoff(story: dict, records: list[Record], approved: Approved) -> list[Ite
     if summary is None or version is None:
         return []
     if signoff.held_for_change(sign, head, records):
-        return [_changing(story, sign, head)]
+        return [_changing(story, sign, head, records)]
     next = [f"{SIGNOFF_SKILL} {story['identifier']}"]
     void = signoff.resign_due(records, story["id"], head)
     if void is not None:
@@ -117,7 +120,7 @@ def _second(store: Store, feature: Feature, story: dict, policy_for: Callable[[d
     held = versions.held(records, signoff.SECOND, story["id"])
     held = held if held is not None and held.version == signoff.second_version(sign) else None
     if signoff.held_for_change(held, head, records):
-        return [_changing(story, held, head)]
+        return [_changing(story, held, head, records)]
     words = held is not None and signoff.wants_words(held)
     due = f"signed off at {head[:12]} by {story['assignee_name']}; a second sign-off is due"
     lines = [signoff.WORDS if words else due]
@@ -327,7 +330,7 @@ def _feature_items(
     idle: frozenset[str],
     now: datetime | None,
 ) -> list[Item]:
-    from deckhand import crew, deadline, feature_items, stalls
+    from deckhand import crew, deadline, feature_items, stalls, talk
 
     restarts, failures = counts
     building = features.phase(feature) is Phase.BUILDING
@@ -341,7 +344,11 @@ def _feature_items(
         records = feature.records.get(story["id"], [])
         if claims.holds(story, records, me):
             approved = approved_of(store, feature, story)
-            found += for_person(story, records, rank, features.replanning(feature), approved)
+            mine = for_person(story, records, rank, features.replanning(feature), approved)
+            ready = any(i.kind == signoff.KIND and i.state == ASKS for i in mine)
+            # A ready sign-off shows the answer itself.
+            news = [] if ready else talk.news(story, records)
+            found += news + [i for i in mine if not news or i.state != WAITING]
             if not read.note:
                 session = hands.get(story["identifier"])
                 second = second_due(store, feature, story, policy_for) is not None
