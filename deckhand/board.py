@@ -12,7 +12,7 @@ FLEET_FAILED = "hands from the file, fleet read failed"
 NO_CAPTAIN = "no captain running"
 CAPTAIN_STATES = {"busy": "working", "idle": "idle", "waiting": "waiting on you"}
 TONES = {standing.NEEDS: "needs", standing.WORKING: "working", standing.STOPPED: "stopped"}
-TONES |= {standing.QUEUED: "queued", standing.TEAM: "team", standing.MERGED: "done"}
+TONES |= {standing.WAITS: "queued", standing.QUEUED: "queued", standing.TEAM: "team", standing.MERGED: "done"}
 
 Detail = tuple[str, str, str]
 RETRY_WHY = ("why", f"{blocked.LIKELY}, retrying on its own", "")
@@ -119,6 +119,8 @@ def _hand_row(entry: Entry, now: float) -> Row:
     if entry.kind == standing.WORKING and hand is not None:
         own = "resuming" if hand.resuming else blocked.RETRYING if hand.retrying else brief.clean(hand.status)
         state = ", ".join(part for part in (label, "" if own == "busy" else own) if part)
+    elif entry.kind == standing.WAITS:
+        state = brief.waits_for(entry.story)
     else:
         gone = "idle" if hand and hand.idle else (brief.clean(hand.state) if hand else "") or "stopped"
         state = f"{gone} at {label}" if label else gone

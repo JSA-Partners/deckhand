@@ -425,3 +425,24 @@ def test_the_captains_first_work_is_named_under_a_question_for_the_person():
     assert standing.behind([planning, asks_item], asks_item)["key"] == planning["key"]
     assert standing.behind([planning], planning) is None
     assert standing.behind([asks_item], asks_item) is None
+
+
+def waiting_on_a_story(**changes: object) -> dict:
+    hands = [{**h, **changes} if h["ref"] == "ACME-17" else h for h in HANDS]
+    status = sample(items=[], hands=hands)
+    stories = [{**s, "blocked_by": ["ACME-15"]} if s["ref"] == "ACME-17" else s for s in status["stories"]]
+    return status | {"stories": stories}
+
+
+def test_a_hand_whose_story_waits_on_another_reads_as_waiting_and_names_it():
+    status = waiting_on_a_story()
+    assert (standing.WAITS, "ACME-17") in kinds(status, standing.filed(status))
+    assert "○ ACME-17 waits for ACME-15 · × 1 stopped" in brief.text(status, NOW, brief.UNICODE)
+    built = board.build(status, None, NOW, TODAY, brief.UNICODE)
+    [section] = [section for section in built.sections if section.name == standing.WAITS]
+    assert [(row.ref, row.state) for row in section.rows] == [("ACME-17", "waits for ACME-15")]
+
+
+def test_a_failed_hand_reads_as_stopped_even_when_its_story_waits():
+    status = waiting_on_a_story(state="failed")
+    assert (standing.STOPPED, "ACME-17") in kinds(status, standing.filed(status))
