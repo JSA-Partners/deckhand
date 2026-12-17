@@ -129,9 +129,10 @@ class Shown:
         previous = status.get(self._state)
         held = found.crewed or [found.feature]
         broken = {i.ref: i for f in held for i in clone_items.policy_items(f, good.local.clones, good.broken)}
+        missing = [i for f in held for i in clone_items.missing_items(stores("app"), f, found.me, good.local.clones)]
         untrusted = clone_items.trust_items(self._state.keyed(clone_items.UNTRUSTED), good.local.clones)
         failing = starts.items(self._state.keyed(starts.FAILED), self._state.hands())
-        waiting = queue.ranked([*broken.values(), *untrusted, *failing, *found.waiting])
+        waiting = queue.ranked([*broken.values(), *missing, *untrusted, *failing, *found.waiting])
         at = iso(int(good.at * 1000))
         shown = status.snapshot(at, self._team, found.facts, waiting, read.sessions, found.me is None, idle, *slots)
         self._kept = {LIMITED: limit, FLOOR: self._lines.floor()}

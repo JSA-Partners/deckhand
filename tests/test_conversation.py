@@ -8,14 +8,25 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, conversation, features, later, planning, queue, standing, status, versions, watch
+from deckhand import (
+    answers,
+    approval,
+    conversation,
+    features,
+    later,
+    planning,
+    queue,
+    standing,
+    status,
+    versions,
+    watch,
+)
 from deckhand.records import Record
-from deckhand.steps.captain import Captain
+from deckhand.steps.captain import SAY, Captain
 from deckhand.steps.decide import Decide
 from deckhand.steps.feature import Feature
 from deckhand.steps.hook import Hook
 from deckhand.steps.plan import Plan as Plans
-from deckhand.steps.stories import Stories
 from deckhand.steps.watch import Watch
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import default_path
@@ -23,7 +34,7 @@ from deckhand.store.state import LocalState
 from deckhand.watch import Seen
 from tests.shell import Shell
 from tests.test_captain_flow import Flow
-from tests.test_feature_approval import P1, approve_everything, approved, load, reviewed, setup, taken
+from tests.test_feature_approval import P1, approve_everything, approved, load, mapped, reviewed, setup, taken
 from tests.test_feature_items import map_everything
 from tests.test_features import opened_feature
 from tests.test_queue import ME, asked
@@ -250,47 +261,78 @@ def test_an_approval_answered_change_is_not_offered_again_until_the_person_write
     assert "\nnext: /deckhand:feature\n" in plan.printed()
 
 
-ADDED = {"title": "Refunds", "repository": "widgets", "outcome": "O.", "depends_on": [], "unknowns": [], "new_here": []}
-ADDED |= {"key": "refunds", "tier": "none", "missed_by": "spike"}
-WHICH = {"item": "Keep which emails?", "customer_data": True}
+def add_story(store: FakeStore, labels: tuple[str, ...] = ("widgets",), tier: str = "") -> None:
+    store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, list(labels))
+    store.put_record("s3", Record(versions.ADDED, "refunds", "1", versions.MAP_AUTHOR, {versions.LATE: True}))
+    if tier:
+        mapped(store, "s3", tier, "stateDiagram-v2\n  [*] --> Paid")
 
 
-@pytest.fixture
-def added(planned, tmp_path: Path) -> tuple[Plan, Callable[[], None]]:
+def change_contract(store: FakeStore) -> None:
+    planning.save_section(store, load(store), "Contract", "POST /orders returns 202.", True)
+
+
+def reshape_with_a_draft(store: FakeStore) -> None:
+    store.create_issue("s4", "ACME", "Receipts", "Outcome: a receipt is sent.", P1, ["widgets"])
+    mapped(store, "s4")
+    store.put_record("s4", Record(queue.DRAFT, "s4", "d1", "agent:draft", {}))
+
+
+def captains_gaps(store: FakeStore) -> list[str]:
+    feature = load(store)
+    if feature.reapproval_due:
+        return approval.split(store, "ACME", feature).planning
+    return [line for s in feature.live for state, line in approval.added_gaps(feature, s) if state == queue.PLANNING]
+
+
+# Every way an approved feature hands the captain work again, through the captain's whole turn and a restart.
+@pytest.mark.parametrize(
+    "change",
+    [add_story, partial(add_story, tier="concurrency"), change_contract, reshape_with_a_draft],
+    ids=["no tier", "no model", "contract", "draft"],
+)
+def test_no_planning_gap_of_an_approved_feature_is_ever_silent(planned, change):
     plan = planned(())
-    plan.store.add_repository_label("ACME", "widgets")
     approve_everything(plan.store)
     plan.flow.turn()
-    path = tmp_path / "map.json"
-    path.write_text(json.dumps([ADDED | {"decisions": [WHICH]}]))
+
+    def captains() -> None:
+        gaps = captains_gaps(plan.store)
+        assert gaps and plan.facts()["top"]["lines"][-1] in gaps
+
+    assert plan.rings(lambda: change(plan.store)) == [watch.PLANNING]
+    captains()
+    assert plan.rings(plan.plans, lambda: plan.hook("stop")) == []
+    captains()
+    plan.hook("session", source="startup")
+    plan.flow.turn()
+    captains()
+
+
+def test_the_approval_of_a_replan_stays_with_the_person(planned):
+    plan = planned(())
+    approve_everything(plan.store)
+    change_contract(plan.store)
+    reviewed(plan.store)
+    plan.plans()
+    assert plan.rings(lambda: plan.hook("stop")) == []
+    facts = plan.facts()
+    assert facts["top"] is None and facts["talked"][0]["at"] == queue.REAPPROVE
+
+
+def test_a_story_with_no_clone_here_is_told_once_with_what_to_do(planned):
+    plan = planned(())
+    approve_everything(plan.store)
+    plan.flow.turn()
 
     def add() -> None:
-        Captain(clock=plan.flow.clock).apply(["hold"])
-        Stories(plan.store).apply([*TEAM, "--file", str(path)])
+        add_story(plan.store, ("gadgets",), "none")
 
-    return plan, add
-
-
-def test_an_added_storys_gap_stays_with_the_person_until_they_answer_and_then_is_the_captains(added):
-    plan, add = added
-    assert plan.rings(add, lambda: plan.hook("stop")) == []
-    facts = plan.facts()
-    assert facts["top"] is None
-    assert "Keep which emails" in facts["talked"][0]["at"]
-    assert plan.rings(lambda: plan.types("None of them."), lambda: plan.hook("stop")) == [watch.QUEUE]
-    assert "Keep which emails" in plan.facts()["top"]["lines"][0]
-
-
-def test_another_added_storys_gap_still_rings(added):
-    plan, add = added
-    add()
-
-    def other() -> None:
-        plan.store.create_issue("s4", "ACME", "Receipts", "Outcome: a receipt is sent.", P1, ["widgets"])
-        plan.store.put_record("s4", Record(versions.ADDED, "receipts", "1", versions.MAP_AUTHOR, {versions.LATE: True}))
-
-    assert plan.rings(lambda: plan.hook("stop"), other) == [watch.PLANNING]
-    assert "the story map gives no tier" in plan.facts()["top"]["lines"][0]
+    [rung] = plan.rings(add)
+    assert "ACME-3 cannot start: this machine has no clone of gadgets" in rung and "/deckhand:setup" in rung
+    assert "no clone of gadgets" in plan.printed()
+    assert "no clone of gadgets; " not in plan.printed().partition(SAY)[2]
+    assert plan.rings(lambda: plan.hook("stop")) == []
 
 
 def test_a_planning_command_on_an_approved_feature_keeps_an_added_story_the_captains_work(planned):
@@ -338,7 +380,7 @@ def test_a_second_outage_after_the_person_wrote_rings_again():
     assert rung == [watch.ANSWERS, watch.ANSWERS]
 
 
-def test_a_save_that_voids_the_approval_keeps_the_plan_with_the_person(planned, tmp_path):
+def test_a_save_that_voids_the_approval_leaves_its_review_as_the_captains_work(planned, tmp_path):
     plan = planned(())
     approve_everything(plan.store)
     path = tmp_path / "contract.md"
@@ -349,9 +391,10 @@ def test_a_save_that_voids_the_approval_keeps_the_plan_with_the_person(planned, 
         lambda: Plans(plan.store).apply(["Contract", *TEAM, "--drafted", "--file", str(path)]),
         lambda: plan.hook("stop"),
     )
-    assert plan.rings(*turn) == []
+    assert plan.rings(*turn) == [watch.PLANNING]
     assert load(plan.store).reapproval_due
-    assert [t["ref"] for t in plan.facts()["talked"]] == ["Alpha"]
+    facts = plan.facts()
+    assert facts["talked"] == [] and "review" in facts["top"]["lines"][-1]
 
 
 def test_a_feature_being_built_leaves_the_one_plan_to_the_talk(planned):

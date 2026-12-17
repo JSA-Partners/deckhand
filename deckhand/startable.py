@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from deckhand import approval, asks, chores, config, cuts, features, fleet, order, planning, queue, stalls
+from deckhand import approval, asks, chores, config, cuts, drafts, features, fleet, order, planning, queue, stalls
 from deckhand.features import Feature, Phase
 from deckhand.policy import Policy
 from deckhand.records import Record
@@ -75,8 +75,29 @@ def why_not(
         if gaps:
             return f"{ref} waits on its planning: {gaps[0][1]}"
     if clone_of(story, clones) is None:
-        return f"no clone for {', '.join(story['labels'])} in {config.config_dir() / config.FILE}"
+        return _no_clone(story)
     return None
+
+
+def _no_clone(story: dict) -> str:
+    return f"no clone for {', '.join(story['labels'])} in {config.config_dir() / config.FILE}"
+
+
+# The stories this machine would start now if it held a clone of their repository.
+def unclonable(store: Store, feature: Feature, me: str, clones: Mapping[str, Path]) -> list[dict]:
+    from deckhand import crew
+
+    missing = [s for s in feature.live if not features.done(s) and clone_of(s, clones) is None]
+    if not missing:
+        return []
+    edges, plans = order.edges(store, feature), crew.plans(feature, me)
+    return [
+        s
+        for s in missing
+        if (plans or s["assignee"] == me)
+        and not drafts.built(feature.records.get(s["id"], []))
+        and why_not(store, feature, s, me, edges, clones) == _no_clone(s)
+    ]
 
 
 def startable(store: Store, feature: Feature, me: str, clones: Mapping[str, Path]) -> list[Work]:

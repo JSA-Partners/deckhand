@@ -61,11 +61,14 @@ def items(
     return found + _spikes(store, feature, read, restarts, failures, idle, quiet, now, {i.ref for i in prompts})
 
 
+# Once a feature was approved, its gaps are work the captain owes a build, so only the approval waits in the talk.
 # A plan that only waits on its draft hands does not wait on the person.
 def _talked(feature: Feature, found: list[queue.Item]) -> list[queue.Item]:
     talked, waits = conversation.held(feature)
     if not talked:
         return found
+    if feature.approved_once:
+        return [replace(i, talked=i.lines[0] in (queue.READY, queue.REAPPROVE)) for i in found]
     found = [replace(i, talked=True) for i in found]
     return [
         replace(i, state=queue.ASKS, lines=[conversation.WAITS, i.lines[-1]])
@@ -119,11 +122,8 @@ def _prompting(session: fleet.Session, held: list[dict]) -> bool:
 def _added(feature: Feature, at: str) -> list[queue.Item]:
     if features.replanning(feature):
         return []
-    talked = conversation.talked_stories()
-    gaps = [(s["id"] in talked, *gap) for s in feature.live for gap in approval.added_gaps(feature, s)]
-    return [
-        replace(_planning_item(feature, line, at, state=state), talked=held) for held, state, line in sorted(gaps)[:1]
-    ]
+    gaps = [gap for story in feature.live for gap in approval.added_gaps(feature, story)]
+    return [_planning_item(feature, line, at, state=state) for state, line in sorted(gaps)[:1]]
 
 
 def _planning_item(
