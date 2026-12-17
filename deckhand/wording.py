@@ -80,7 +80,7 @@ def left_out(counted: list[tuple[int, str]], cut: int) -> list[str]:
 
 
 def more(kind: str, pin: Pin) -> dict[str, str]:
-    if kind in (signoff.KIND, signoff.IN_TUICR):
+    if kind in (signoff.KIND, signoff.SECOND, signoff.IN_TUICR):
         return {"if_asked_for_more": f"deckhand signoff context {pin.key} --screen 1, or --screen 3 for the findings"}
     if kind == "feature-approval":
         return {"if_asked_for_more": f"deckhand plan context approval --project {pin.subject}"}

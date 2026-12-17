@@ -846,7 +846,9 @@ def test_the_second_sign_off_chat_block_is_the_reminder(
     Decide(store, runner=Gh(), repo=repo, me=lambda: "teammate-2").context(
         ["second-sign-off", "ACME-1", *TEAM, "--json"]
     )
-    assert json.loads(capsys.readouterr().out)["chat"] == reminded(store, "https://example.test/pull/7")
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["chat"] == reminded(store, "https://example.test/pull/7")
+    assert shown["if_asked_for_more"].startswith("deckhand signoff context ACME-1 --screen 1")
 
 
 def test_a_second_sign_off_holds_for_the_change_it_asked_for(
