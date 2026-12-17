@@ -149,10 +149,10 @@ def started(story: dict) -> bool:
     return bool(name) and name not in NOT_STARTED
 
 
-# A hand whose story waits on another starts again by itself, so nothing is wrong with it.
+# A hand whose story waits on another starts again by itself, unless it failed or waits for an answer.
 def _resting(story: dict, hand: Hand | None) -> str:
-    failed = hand is not None and hand.state == FAILED
-    return WAITS if strings(story, "blocked_by") and not failed else STOPPED
+    held = hand is not None and (hand.state == FAILED or bool(hand.waiting_for))
+    return WAITS if strings(story, "blocked_by") and started(story) and not held else STOPPED
 
 
 # Once a story's draft is in and no story hand has started, a hand that holds no slot is its finished draft hand.

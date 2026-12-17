@@ -2067,8 +2067,8 @@ def test_what_goes_to_the_hand_is_told_with_where_the_answer_comes_back(
 ):
     store, shell = reviewing(tmp_path, repo, state, capsys, [said("p1", "Why this order?")])
     out = in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()
-    [at] = [n for n, line in enumerate(out) if line.startswith("tell the person now: ")]
-    assert "went to ACME-1's hand, and its answers come back here in chat" in out[at]
+    [at] = [n for n, line in enumerate(out) if line.startswith("What you wrote went to ACME-1's hand")]
+    assert "its answers come back here in chat" in out[at]
     assert out[at + 1] == "You: src/a.py:1: Why this order?"
 
 

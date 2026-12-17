@@ -443,6 +443,14 @@ def test_a_hand_whose_story_waits_on_another_reads_as_waiting_and_names_it():
     assert [(row.ref, row.state) for row in section.rows] == [("ACME-17", "waits for ACME-15")]
 
 
+def test_a_hand_that_waits_for_an_answer_or_is_still_drafting_never_reads_as_waiting_on_a_story():
+    asking = waiting_on_a_story(waiting_for="input needed")
+    drafting = waiting_on_a_story()
+    drafting["stories"] = [s | {"stage": {"name": "drafting"}} for s in drafting["stories"]]
+    for status in (asking, drafting):
+        assert (standing.WAITS, "ACME-17") not in kinds(status, standing.filed(status))
+
+
 def test_a_failed_hand_reads_as_stopped_even_when_its_story_waits():
     status = waiting_on_a_story(state="failed")
     assert (standing.STOPPED, "ACME-17") in kinds(status, standing.filed(status))

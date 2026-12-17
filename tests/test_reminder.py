@@ -57,6 +57,10 @@ def settled(*items: tuple[dict, str, bool]) -> list[Record]:
     return held
 
 
+def later_round(n: int = 2) -> Record:
+    return review.round_record("s1", "branch", review.RoundPlan(n, False, ""), f"hash{n}", [], "c2")
+
+
 def lines(*records: Record, url: str = URL) -> list[str]:
     return reminder.chat(Repos(), FEATURE, STORY, [summarized(), *records], "c2", url)
 
@@ -64,7 +68,7 @@ def lines(*records: Record, url: str = URL) -> list[str]:
 def test_the_reminder_lines():
     accepted = (found("api", "server.go", 54, "P3", "trailing JSON", "Accept"), "cheap to fix", False)
     declined = (found("web", "vite.config.ts", 4, "P2", "proxy port", "Decline"), "out of scope", False)
-    shown = lines(checked(), *settled(accepted, declined))
+    shown = lines(checked(), *settled(accepted, declined), later_round())
     assert shown[0].startswith("ACME-1 Charge each order once") and "Checkout" in shown[0]
     assert "api and web" in shown[1]
     assert (
@@ -168,7 +172,7 @@ def test_a_second_look_says_what_changed_and_repeats_nothing():
     stub = decided(*numbered(5), {"item": "Emails?", "draft": "Delete them", "customer_data": True})
     first = lines(checked(), stub, *settled(old))
     looked = seen.Seen("c1", frozenset(first), ["Changed since you last looked, at c1:", "- 9a8b7c6 fix: retry once"])
-    records = [summarized(), checked(), stub, *settled(old, new)]
+    records = [summarized(), checked(), stub, *settled(old, new), later_round()]
     assert reminder.chat(Repos(), FEATURE, STORY, records, "c2", URL, looked) == [
         "ACME-1 Charge each order once, a story of Checkout",
         "Changed since you last looked, at c1:",
@@ -201,7 +205,7 @@ def test_a_nit_left_open_is_counted_as_left_open():
 
 def test_the_findings_screen_lists_every_settled_finding():
     accepted = (found("api", "server.go", 54, "P3", "trailing JSON", "Accept"), "cheap to fix", False)
-    assert reminder.settled(settled(accepted), "s1") == [
+    assert reminder.settled([*settled(accepted), later_round()], "s1") == [
         "1 settled by the agent: 1 accepted, 0 declined",
         "- In api server.go:54: trailing JSON (P3). The agent agreed to fix it: cheap to fix.",
     ]
@@ -214,9 +218,8 @@ def test_a_grouped_finding_is_one_line_under_its_head():
     round = review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", findings, "c2")
     data = {"answer": "Accept", "reason": "cheap to fix", "by": "agent"}
     decided = [Record(review.DECISION, f["id"], "hash1", settle.AUTHOR, data) for f in round.data["findings"]]
-    assert any(
-        s.startswith("The agent settled 1 minor finding: 1 accepted. ") for s in lines(checked(), round, *decided)
-    )
+    shown = lines(checked(), round, *decided, later_round())
+    assert "The agent settled 1 minor finding: 1 accepted. Ask to see them." in shown
 
 
 def test_a_persons_decision_is_not_the_agents():
@@ -367,6 +370,23 @@ def test_the_digest_lists_a_p1_the_agent_fixed_and_what_it_touches():
     reason = SETTLED["reason"]
     said = f"- In api server.go:9: empty cart (P1). The agent agreed to fix it: {reason.rstrip('.')}."
     assert shown[digest + 1] == f"{said} This touches Contract: returns 400."
+
+
+def test_an_accepted_finding_no_later_review_shows_fixed_says_so_and_outlasts_a_long_dialog():
+    held = settled((found("api", "server.go", 9, "P2", "slow retry", "Accept"), "cheap", False))
+    said = "- In api server.go:9: slow retry (P2). The agent agreed to fix it"
+    shown = lines(checked(), *held)
+    [line] = [line for line in shown if line.startswith(said)]
+    assert line == f"{said}, but no later review shows it fixed: cheap."
+    assert rank_of(line, shown) == screen.KEPT
+    shown = lines(checked(), *held, later_round())
+    assert rank_of(f"{said}: cheap.", shown) == screen.REST
+
+
+def test_a_minor_finding_no_later_review_shows_fixed_is_counted_apart():
+    held = settled((found("api", "server.go", 9, "P3", "slow retry", "Accept"), "cheap", False))
+    counted = "The agent settled 1 minor finding: 1 accepted but not shown fixed. Ask to see them."
+    assert counted in lines(checked(), *held)
 
 
 def test_a_declined_finding_says_what_its_fix_would_have_touched():

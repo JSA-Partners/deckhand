@@ -32,7 +32,7 @@ ANSWER_RULE = (
 ANSWERED = "{key}'s hand answered you:"
 UNANSWERED = "{key}'s hand has not answered you yet:"
 HEARD = (
-    "tell the person now: what you wrote went to {key}'s hand, and its answers come back here in chat."
+    "What you wrote went to {key}'s hand, and its answers come back here in chat."
     " It changes code only where you asked for a change. This is what it got:"
 )
 

@@ -11,10 +11,12 @@ from deckhand.store import Store
 
 INTENTS, CHOICES, TAIL = 3, 3, 5
 ACCEPTED, DECLINED, LEFT_OPEN = "accepted", "declined", "left open"
+UNSHOWN = "accepted but not shown fixed"
 DECIDED = "Decided in planning:"
 CUSTOMER = "Your answers about customer data:"
 DID = {
     ACCEPTED: "The agent agreed to fix it",
+    UNSHOWN: "The agent agreed to fix it, but no later review shows it fixed",
     DECLINED: "The agent decided against a fix",
     LEFT_OPEN: "The agent left it as it is",
 }
@@ -98,7 +100,7 @@ def checks(records: list[Record], story: dict, head: str) -> list[str]:
 
 
 def _settled(records: list[Record], story: str) -> list[tuple[str, dict, str]]:
-    found = []
+    found, open = [], {item.get("group", item["id"]) for item in review.unfixed(records)}
     for id, decision in review.decisions(records).items():
         located = review.locate(records, id) if decision.author == settle.AUTHOR else None
         if located is None or located[0].subject.split(":")[:2] not in ([story, "plan"], [story, "branch"]):
@@ -108,11 +110,13 @@ def _settled(records: list[Record], story: str) -> list[tuple[str, dict, str]]:
             continue
         if decision.data.get("answer") == review.DECLINE:
             how = DECLINED
+        elif decision.data.get("left_unfixed"):
+            how = LEFT_OPEN
         else:
-            how = LEFT_OPEN if decision.data.get("left_unfixed") else ACCEPTED
+            how = UNSHOWN if id in open else ACCEPTED
         found.append((how, item, str(decision.data.get("reason", ""))))
     found += [(ACCEPTED, item, item["settle"]["reason"]) for item in _fixed_p1(records, story)]
-    order = (ACCEPTED, DECLINED, LEFT_OPEN)
+    order = (ACCEPTED, UNSHOWN, DECLINED, LEFT_OPEN)
     return sorted(found, key=lambda f: order.index(f[0]))
 
 
@@ -131,9 +135,9 @@ def _fixed_p1(records: list[Record], story: str) -> list[dict]:
 
 def settled(records: list[Record], story: str) -> list[str]:
     found = _settled(records, story)
-    counts = {how: sum(f[0] == how for f in found) for how in (ACCEPTED, DECLINED, LEFT_OPEN)}
+    counts = {how: sum(f[0] == how for f in found) for how in DID}
     head = f"{len(found)} settled by the agent: {counts[ACCEPTED]} accepted, {counts[DECLINED]} declined"
-    head += f", {counts[LEFT_OPEN]} left open" if counts[LEFT_OPEN] else ""
+    head += "".join(f", {counts[how]} {how}" for how in (UNSHOWN, LEFT_OPEN) if counts[how])
     return [head, *(_finding(*f) for f in found)] if found else []
 
 
@@ -148,7 +152,7 @@ def _finding(how: str, item: dict, reason: str) -> str:
     return f"{line} {'This changes' if accepted else 'A fix would change'} what the story delivers."
 
 
-# What the agent fixed can wait behind what it declined or left as it was.
+# What the agent fixed can wait behind what it declined, left as it was, or never showed fixed.
 def _marked(how: str, item: dict, reason: str) -> str:
     line = _finding(how, item, reason)
     return line if how == ACCEPTED else Kept(line)
@@ -167,7 +171,7 @@ def _digest(records: list[Record], story: str) -> list[list[str]]:
         return [[f"branch review: {screens.NOTHING}"]] if clean else []
     eye = [_marked(*f) for f in found if _for_the_eye(f[0], f[1])]
     nits = [how for how, item, _ in found if not _for_the_eye(how, item)]
-    counts = ", ".join(f"{nits.count(how)} {how}" for how in (ACCEPTED, LEFT_OPEN) if how in nits)
+    counts = ", ".join(f"{nits.count(how)} {how}" for how in (ACCEPTED, UNSHOWN, LEFT_OPEN) if how in nits)
     said = f"The agent settled {wording.count(len(nits), 'minor finding')}: {counts}. Ask to see them."
     return [*([[Kept(EYE), *eye]] if eye else []), *([[said]] if nits else [])]
 
