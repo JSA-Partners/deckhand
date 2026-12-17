@@ -2062,6 +2062,16 @@ def test_the_command_for_the_whole_account_goes_to_the_captain_and_never_into_th
         assert not any("deckhand signoff" in line for line in shown["chat"])
 
 
+def test_what_goes_to_the_hand_is_told_with_where_the_answer_comes_back(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, [said("p1", "Why this order?")])
+    out = in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()
+    [at] = [n for n, line in enumerate(out) if line.startswith("tell the person now: ")]
+    assert "went to ACME-1's hand, and its answers come back here in chat" in out[at]
+    assert out[at + 1] == "You: src/a.py:1: Why this order?"
+
+
 def test_a_new_head_shows_only_what_changed_once_the_person_answered_the_reminder(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
