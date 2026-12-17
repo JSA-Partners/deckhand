@@ -132,13 +132,14 @@ def failed_turn(failures: int) -> bool:
 
 
 # A failed turn's nudge and the person's Restart keep the one restart; any other idle nudge spends it.
-def nudges(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
+# A hand told its blocker is Done needs no nudge beside it, which would spend that restart.
+def nudges(tick: _Tick, store: Store, feature: Feature, told: frozenset[str] = frozenset()) -> list[Action]:
     found: list[Action] = []
     edges = order.edges(store, feature) if tick.facts.readable and tick.facts.idle else []
     for story in feature.live if tick.facts.readable else []:
         name, records = fleet.hand_name(story["identifier"]), records_of(feature, story)
         row, session = tick.facts.hands.get(name), tick.alive(name)
-        if name not in tick.facts.idle or row is None or not row.turn_ended or session is None:
+        if name not in tick.facts.idle or name in told or row is None or not row.turn_ended or session is None:
             continue
         launch = startable.launch_of(startable.kind(feature, story))
         known = startable.clone_of(story, tick.facts.clones) in tick.facts.policies
@@ -153,15 +154,20 @@ def nudges(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
             continue
         key = f"nudge:{story['id']}:{row.turn_ended}"
         if failed_turn(row.turn_failures):
-            found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], None))
+            post = Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], None)
         elif stalls.auto_restart(records, launch, row.restarts):
             start = asks.hand_start(story, records, launch)
-            found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start, restart=True))
+            post = Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start, restart=True)
         elif not features.done(story) and stalls.stall_answer(records, launch) == stalls.RESTART:
             start = asks.hand_start(story, records, launch)
-            found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start))
+            post = Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start)
         elif features.done(story) or stalls.stall_answer(records, launch) is not None:
             found.append(tick.take(Stop(name, session.id, "idle"), slot=False))
+            continue
+        else:
+            continue
+        if tick.wake(name):
+            found.append(post)
     return found
 
 
@@ -195,12 +201,15 @@ def sync(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
                 continue
             if key in tick.facts.posted or order.blocked(feature, other, edges):
                 continue
+            if waited and not tick.wake(name):
+                continue
             body = wakes.unblocked_body(done) if waited else wakes.sync_body(done)
+            kind = wakes.UNBLOCKED if waited else wakes.SYNC
             record = Record(asks.UNBLOCKED, f"{other['id']}:{done['id']}", "1", HAND, {}) if waited else None
             cwd, records, approved = Path(row.cwd), records_of(feature, other), queue.approved_of(store, feature, other)
             # A story that waited for this merge needs it to build, so only a plain sibling's is held.
             held = not waited and behind.with_person(records, other["id"], tick.facts.heads(cwd), approved)
-            found.append(Post(name, key, wakes.SYNC, body, other["id"], record, clash=cwd if held else None))
+            found.append(Post(name, key, kind, body, other["id"], record, clash=cwd if held else None))
     return found
 
 

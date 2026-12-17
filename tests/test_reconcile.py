@@ -1156,7 +1156,7 @@ def test_an_idle_hand_is_nudged_once_per_turn_end_as_its_restart(clone: Path):
     assert nudge == Post("hand-ACME-1", f"nudge:s1:{ENDED}", wakes.NUDGE, wakes.nudge_body(), "s1", start, True)
 
 
-def test_an_idle_hand_whose_story_gained_a_blocker_waits_and_is_nudged_once_it_is_done(clone: Path):
+def test_an_idle_hand_whose_story_gained_a_blocker_waits_and_is_woken_once_when_it_is_done(clone: Path):
     store = alone()
     store.assign("s1", ME)
     started(store)
@@ -1164,7 +1164,7 @@ def test_an_idle_hand_whose_story_gained_a_blocker_waits_and_is_nudged_once_it_i
     assert reconcile(idle_facts(store, held(turn_ended=ENDED)), store) == []
     store.set_issue_state("s2", "Done")
     actions = reconcile(idle_facts(store, held(turn_ended=ENDED)), store)
-    assert [a.key for a in actions if isinstance(a, Post) and a.kind == wakes.NUDGE] == [f"nudge:s1:{ENDED}"]
+    assert [(a.kind, a.restart) for a in actions if isinstance(a, Post)] == [(wakes.UNBLOCKED, False)]
 
 
 STORY = {"outcome": "O.", "depends_on": [], "unknowns": [], "new_here": [], "tier": "none", "missed_by": "spike"}
@@ -2319,7 +2319,7 @@ def synced(store: FakeStore, head: str | None = "c2") -> dict[str, Path | None]:
     sessions = (row("ACME-2", "working", "busy"), row("ACME-3", "working", "busy"))
     hands = (held("ACME-2", issue="s2"), held("ACME-3", issue="s3"))
     found = reconcile(facts(store, *sessions, hands=hands, cap=2, heads=headed(head)), store)
-    return {a.name: a.clash for a in found if isinstance(a, Post) and a.kind == wakes.SYNC}
+    return {a.name: a.clash for a in found if isinstance(a, Post) and a.kind in (wakes.SYNC, wakes.UNBLOCKED)}
 
 
 HELD, SENT = {"hand-ACME-2": Path("/w/acme-2"), "hand-ACME-3": None}, {"hand-ACME-2": None, "hand-ACME-3": None}

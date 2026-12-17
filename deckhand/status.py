@@ -37,6 +37,7 @@ def _hands(sessions: list[fleet.Session], idle: frozenset[str], resuming: frozen
             "idle": s.name in idle,
             "resuming": s.name in resuming,
             "alive": fleet.alive(s),
+            "resting": s.resting,
         }
         for ref, s in held
     ]

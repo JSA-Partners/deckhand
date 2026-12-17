@@ -26,6 +26,7 @@ class Hand:
     idle: bool = False
     resuming: bool = False
     alive: bool = True
+    resting: bool = False
 
     @property
     def live(self) -> bool:
@@ -33,12 +34,13 @@ class Hand:
 
     @property
     def retrying(self) -> bool:
-        return fleet.retries(self.state, self.status or None, self.waiting_for or None, self.alive)
+        waiting = self.waiting_for or None
+        return not self.resting and fleet.retries(self.state, self.status or None, waiting, self.alive)
 
     @property
     def holds(self) -> bool:
         held = fleet.holds(self.state, self.status or None, self.waiting_for or None, self.alive)
-        return self.resuming or (held and not self.idle)
+        return self.resuming or (held and not self.idle and not self.resting)
 
 
 @dataclass(frozen=True)
@@ -106,6 +108,7 @@ def filed(status: dict) -> dict[str, Hand]:
             idle=h.get("idle") is True,
             resuming=h.get("resuming") is True,
             alive=h.get("alive") is not False,
+            resting=h.get("resting") is True,
         )
         for h in dicts(status, "hands")
     }
@@ -132,6 +135,7 @@ def live(
             ref in idle,
             ref in resuming,
             fleet.alive(s),
+            s.resting,
         )
         for ref, s, spike in held
     }

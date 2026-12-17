@@ -92,6 +92,7 @@ def test_snapshot_shape():
                 "idle": False,
                 "resuming": False,
                 "alive": True,
+                "resting": False,
             },
             {
                 "name": "spike-0123456789ab",
@@ -103,6 +104,7 @@ def test_snapshot_shape():
                 "idle": False,
                 "resuming": False,
                 "alive": True,
+                "resting": False,
             },
         ],
         "chores": 0,
