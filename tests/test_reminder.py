@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from deckhand import asks, checks, gaps, reminder, review, seeding, seen, settle, signoff, versions
+from deckhand import asks, checks, gaps, reminder, review, screen, seeding, seen, settle, signoff, versions
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.summary import parse_summary
@@ -127,6 +127,17 @@ def test_a_story_that_joined_after_the_approval_shows_every_decision():
     late = Record(versions.ADDED, "s1", "v", "agent:stories", {versions.LATE: True})
     shown = lines(decided(*numbered(7)), late)
     assert "- Item 6: d6" in shown and not any(MORE in line for line in shown)
+
+
+def rank_of(line: str, shown: list[str]) -> int:
+    return screen.ranks(shown)[shown.index(line)]
+
+
+def test_only_decisions_the_person_never_approved_outlast_a_long_dialog():
+    late = Record(versions.ADDED, "s1", "v", "agent:stories", {versions.LATE: True})
+    for records, rank in (([], screen.REST), ([late], screen.KEPT)):
+        shown = lines(decided(*numbered(2)), *records)
+        assert [rank_of(line, shown) for line in (reminder.DECIDED, "- Item 1: d1")] == [rank, rank]
 
 
 def test_a_long_answer_is_cut_to_its_first_sentence_and_counted():
@@ -358,3 +369,9 @@ def test_a_p1_waiting_for_the_person_is_not_settled_by_the_agent():
     id = round.data["findings"][0]["id"]
     proposal = asks.proposal_record(id, "hash1", "why", "Accept", "empty cart")
     assert not any("settled by the agent" in line for line in lines(checked(), round, proposal))
+
+
+def test_only_a_failed_seeding_outlasts_a_long_dialog() -> None:
+    seeded, failed = said(built(), Record(seeding.KIND, "s1", "r1", "e", {"seeded": 1})), said(built())
+    assert rank_of("tuicr: 1 reason is seeded as a comment", seeded) == screen.REST
+    assert rank_of("tuicr comments were not seeded: the engine has not seeded them yet", failed) == screen.KEPT

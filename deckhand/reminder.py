@@ -59,11 +59,13 @@ def _account(store: Store, story: dict, records: list[Record], head: str) -> lis
     said = [(intent.title, " ".join(intent.lines)) for intent in intents]
     customer = {wording.plain(item) for item in versions.customer_items(records)}
     chosen = [pair for pair in screens.decided(records) if pair[0] not in customer]
-    room = len(chosen) if versions.added(records) else CHOICES
+    late = versions.added(records)
+    room = len(chosen) if late else CHOICES
     shown = [*said[:INTENTS], *chosen[:room]]
     none = "no change summary is saved at this head" if summary is None else "the change summary names no intent"
     lines = [where, *(map(_line, said[:INTENTS]) if said else [f"- {none}"])]
-    lines += [DECIDED, *map(_line, chosen[:room])] if chosen else []
+    decided = [DECIDED, *map(_line, chosen[:room])] if chosen else []
+    lines += kept(decided) if late else decided
     cut = sum(wording.brief(text) != " ".join(text.split()) for _, text in shown)
     counted = [(len(said) - INTENTS, "more change"), (len(chosen) - room, "more decision")]
     return lines + wording.left_out(counted, cut, f"deckhand signoff context {story['identifier']} --screen 1")
