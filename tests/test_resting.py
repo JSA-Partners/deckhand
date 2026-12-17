@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, config, features, fleet, queue, reading, resting, stalls, standing, wakes
+from deckhand import answers, asks, config, features, fleet, queue, reading, resting, stalls, standing, status, wakes
 from deckhand import idle as idling
 from deckhand.actions import Launch, Post, Resume, Stop
 from deckhand.policy import Policy
@@ -16,6 +16,7 @@ from deckhand.slots import used
 from deckhand.store.fake import FakeStore
 from deckhand.store.state import HandRow, Message
 from tests.shell import Shell, row
+from tests.test_captain_flow import Flow
 from tests.test_engine import Rig
 from tests.test_reconcile import (
     ME,
@@ -452,6 +453,56 @@ def test_the_engine_counts_a_wake_still_on_its_way(clone: Path, claude: Path):
     assert names(rig.worker.submitted, Post) == [name]
     assert names(rig.worker.submitted, Launch) == []
     assert rig.shown()["slots"] == {"used": 1, "cap": 1}
+
+
+def test_the_engine_wakes_a_waiting_hand_once_when_its_merged_blocker_gives_back_the_only_slot(
+    clone: Path, claude: Path
+):
+    configure(clone, 1)
+    store = plan(("s2", "s1"))
+    flow = Flow(store)
+    flow.world.rows = [working("ACME-1"), working("ACME-2")]
+    for issue, ref in (("s1", "ACME-1"), ("s2", "ACME-2")):
+        name = f"hand-{ref}"
+        started(store, issue)
+        flow.state.want(name, ref, issue, queue.STORY_HAND, f"/w/{ref.lower()}")
+        flow.state.adopt(name, f"id-{ref}", f"sid-{ref}")
+        flow.state.turn_started(name)
+        recorded(claude, ref, [{"type": "user"}])
+    waiting, blocker = "hand-ACME-1", "hand-ACME-2"
+    mail: dict[int, Message] = {}
+
+    def turns(count: int = 3) -> dict:
+        for _ in range(count):
+            flow.turn()
+            mail.update({m.seq: m for m in flow.state.pending()})
+        return status.read(answers.state_dir())["slots"]
+
+    def rest(name: str) -> None:
+        flow.clock.t += 1
+        flow.state.turn_ended(name)
+        recorded(claude, fleet.ref_of(name))
+
+    rest(waiting)
+    assert (turns(), mail) == ({"used": 1, "cap": 1}, {})
+
+    store.set_issue_state("s2", "Done")
+    assert (turns(), mail) == ({"used": 1, "cap": 1}, {})
+
+    rest(blocker)
+    assert turns() == {"used": 1, "cap": 1}
+    [told] = mail.values()
+    assert (told.hand, told.kind) == (waiting, wakes.UNBLOCKED)
+    assert "ACME-2 is Done, so your story waits for it no more" in told.body
+
+    flow.state.turn_started(waiting)
+    flow.state.ack(waiting, told.seq)
+    recorded(claude, "ACME-1", [{"type": "user"}])
+    turns()
+    rest(waiting)
+    assert turns() == {"used": 0, "cap": 1}
+    assert list(mail) == [told.seq]
+    assert flow.world.launches() == 0
 
 
 UNREADABLE = [
