@@ -8,8 +8,8 @@ from deckhand import fleet, queue, stalls
 DONE = "Done"
 DRIFT = "{} merged on GitHub; Linear still shows {}, which is Linear's to move"
 NEEDS, WORKING, STOPPED, QUEUED, MERGED = "needs you", "working", "stopped", "queued", "done today"
-TEAM = "team"
-ORDER = (NEEDS, WORKING, STOPPED, QUEUED, TEAM, MERGED)
+TEAM, WAITS = "team", "waiting"
+ORDER = (NEEDS, WORKING, WAITS, STOPPED, QUEUED, TEAM, MERGED)
 NOT_STARTED = ("drafting", "planning")
 FAILED = "failed"
 
@@ -149,15 +149,21 @@ def started(story: dict) -> bool:
     return bool(name) and name not in NOT_STARTED
 
 
+# A hand whose story waits on another starts again by itself, unless it failed or waits for an answer.
+def _resting(story: dict, hand: Hand | None) -> str:
+    held = hand is not None and (hand.state == FAILED or bool(hand.waiting_for))
+    return WAITS if strings(story, "blocked_by") and started(story) and not held else STOPPED
+
+
 # Once a story's draft is in and no story hand has started, a hand that holds no slot is its finished draft hand.
 def _story(story: dict, hand: Hand | None) -> str:
     if hand is not None and not hand.holds and story.get("drafted") is True:
         hand = None
     if hand is not None and (hand.holds or story.get("mine") is not False):
-        return WORKING if hand.holds else STOPPED
+        return WORKING if hand.holds else _resting(story, hand)
     if story.get("mine") is False:
         return TEAM
-    return STOPPED if started(story) else QUEUED
+    return _resting(story, hand) if started(story) else QUEUED
 
 
 def classify(status: dict, hands: dict[str, Hand], today: float | None = None) -> list[Entry]:

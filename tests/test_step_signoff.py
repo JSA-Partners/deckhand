@@ -2051,18 +2051,39 @@ def test_the_tuicr_dialog_itself_shows_what_changed_and_the_command_at_every_loo
         assert screen[-2:] == ["", "Finished reviewing ACME-1 in tuicr?"]
 
 
+def test_the_command_for_the_whole_account_goes_to_the_captain_and_never_into_the_dialog(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, [])
+    first = asked(store, shell, repo, capsys, "tuicr")
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    for shown in (first, asked(store, shell, repo, capsys, "tuicr")):
+        assert shown["if_asked_for_more"].startswith("deckhand signoff context ACME-1 --screen 1")
+        assert not any("deckhand signoff" in line for line in shown["chat"])
+
+
+def test_what_goes_to_the_hand_is_told_with_where_the_answer_comes_back(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store, shell = reviewing(tmp_path, repo, state, capsys, [said("p1", "Why this order?")])
+    out = in_tuicr(store, shell, repo, state, capsys, "Done").splitlines()
+    [at] = [n for n, line in enumerate(out) if line.startswith("What you wrote went to ACME-1's hand")]
+    assert "its answers come back here in chat" in out[at]
+    assert out[at + 1] == "You: src/a.py:1: Why this order?"
+
+
 def test_a_new_head_shows_only_what_changed_once_the_person_answered_the_reminder(
     tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
 ):
     store, shell = reviewing(tmp_path, repo, state, capsys, [])
     in_tuicr(store, shell, repo, state, capsys, "Done")
     again = asked(store, shell, repo, capsys, "tuicr")["chat"]
-    assert again[1] == seen.SAME and reminder.FULL.format(key="ACME-1") in again
+    assert again[1] == seen.SAME and reminder.FULL in again
     chat = looked_again(store, shell, tmp_path, repo, capsys)["chat"]
     assert chat[1:8] == [
         "Changed since you last looked, at c2:",
         *(f"- 9a8b7c{n} fix: part {n}" for n in range(5)),
-        "and 2 more commits: git log --first-parent c2..c3",
+        "and 2 more commits",
     ]
     assert not any(line.startswith("What it does") for line in chat)
 

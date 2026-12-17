@@ -68,8 +68,7 @@ def _answers(feature: Feature) -> list[str]:
     rest = [(item, answer) for item, answer in turns if f"{item}: {answer}" not in own]
     said = [f"{wording.plain(item)}: {wording.brief(answer)}" for item, answer in rest[:CHOICES]]
     cut = sum(wording.brief(answer) != " ".join(answer.split()) for _, answer in rest[:CHOICES])
-    whole = f"deckhand plan context approval --project {feature.project['id']}"
-    said += wording.left_out([(len(rest) - CHOICES, "more decision")], cut, whole)
+    said += wording.left_out([(len(rest) - CHOICES, "more decision")], cut)
     return (kept([YOURS, *own]) if own else []) + ([CHOSEN, *said] if said else [])
 
 

@@ -398,8 +398,7 @@ def test_the_approval_names_the_first_decisions_of_each_story_and_counts_the_res
     at = chat.index(approval.CHOSEN)
     named = ["s1 item 0", "s2 item 0", "s1 item 1", "s2 item 1", "s1 item 2"]
     assert chat[at + 1 : at + 6] == [f"{item}: Do {item[-1]} ..." for item in named]
-    whole = f"deckhand plan context approval --project {P1}"
-    assert chat[at + 6] == f"3 more decisions and the rest of 5 lines cut short above: {whole}"
+    assert chat[at + 6] == "Left out here: 3 more decisions and the rest of 5 lines cut short above. Ask to see them."
 
 
 def test_the_approval_never_cuts_a_customer_data_answer():

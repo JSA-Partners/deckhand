@@ -787,24 +787,25 @@ def test_an_item_fixed_outside_the_session_is_said_once_and_never_asked(
     assert captain.SAY not in output([], capsys)
 
 
-KEEPS = f"{captain.SAY} what keeps coming up:"
+KEEPS = f"{captain.SAY} this has happened before:"
 
 
 def test_what_keeps_coming_up_is_said_once_for_all_and_never_asked_or_rung(
     state: Path, capsys: pytest.CaptureFixture[str]
 ):
     folder = answers.state_dir()
-    seeded(folder, items=[], recurring={"lens:red-team": 2, "missed:example": 2, "lens:tests": 8})
+    seeded(folder, items=[], recurring={"lens:red-team": 2, "missed:external": 2, "lens:tests": 8})
     beat()
     [line] = [shown for shown in output([], capsys).splitlines() if shown.startswith(KEEPS)]
     assert (
-        "tests findings in 8 features, red team findings in 2 features, late stories (example) in 2 features;" in line
+        "in 8 features, the tests review found problems; in 2 features, the red team review found problems;"
+        " in 2 features, stories were added after approval because something outside the project changed." in line
     )
     assert "deckhand:" not in line
     assert KEEPS not in output([], capsys)
     seeded(folder, items=[], recurring={"lens:tests": 9, "lens:idiomatic": 2})
     [line] = [shown for shown in output([], capsys).splitlines() if shown.startswith(KEEPS)]
-    assert "idiomatic findings in 2 features" in line and "tests" not in line
+    assert "in 2 features, the idiomatic review found problems" in line and "tests" not in line
     read = status.read(folder)
     assert read is not None and watch.notes(read) == ()
     assert json.loads(output(["--json"], capsys))["top"] is None

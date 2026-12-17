@@ -31,7 +31,10 @@ ANSWER_RULE = (
 )
 ANSWERED = "{key}'s hand answered you:"
 UNANSWERED = "{key}'s hand has not answered you yet:"
-HEARD = "{key}'s hand has your words and answers each; it changes code only where you asked for a change:"
+HEARD = (
+    "What you wrote went to {key}'s hand, and its answers come back here in chat."
+    " It changes code only where you asked for a change. This is what it got:"
+)
 
 
 # An edited comment changes its content, so it counts as a new one and is sent again.

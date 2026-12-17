@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, conversation, features, planning, queue, standing, status, versions, watch
+from deckhand import answers, conversation, features, later, planning, queue, standing, status, versions, watch
 from deckhand.records import Record
 from deckhand.steps.captain import Captain
 from deckhand.steps.feature import Feature
@@ -219,6 +219,12 @@ def test_a_talked_plan_ready_for_approval_is_shown_with_its_next_step_and_never_
     assert f"with the person: the plan of Alpha, at: {queue.READY};" in shown
     assert "\nnext: /deckhand:feature\n" in shown
     assert plan.facts()["top"] is None
+    [item] = status.read(answers.state_dir())["items"]
+    with LocalState(default_path()) as rows:
+        rows.put(f"{later.ITEM}{item['key']}", {"at": "2026-11-24T09:00:00.000Z"})
+    shown = plan.printed()
+    assert f"at: {queue.READY};" in shown
+    assert "next: /deckhand:feature" not in shown
 
 
 def test_a_planning_command_on_an_approved_feature_keeps_an_added_story_the_captains_work(planned):

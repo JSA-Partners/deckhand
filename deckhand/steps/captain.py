@@ -223,7 +223,11 @@ def _facts(shown: dict | None, running: bool, now: float, held: frozenset[str] =
     worded = [item for item in items if item.get("put_off") is True and item.get("kind") != queue.PROMPT]
     facts["put_off"] = [command for item in worded for command in item["next"]]
     facts["talked"] = [
-        {"ref": i["ref"], "at": i["lines"][-1], "ready": i["lines"][0] in (queue.READY, queue.REAPPROVE)}
+        {
+            "ref": i["ref"],
+            "at": i["lines"][-1],
+            "ready": i["lines"][0] in (queue.READY, queue.REAPPROVE) and i["key"] not in held,
+        }
         for i in items
         if i.get("talked") is True and i.get("lines")
     ]

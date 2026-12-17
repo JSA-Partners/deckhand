@@ -195,10 +195,16 @@ def _unrecorded(status: dict) -> list[str]:
     return [f"the budget of {clean(standing.text(b, 'feature'))} {unread}" for b in named.values()]
 
 
+def waits_for(story: dict) -> str:
+    return f"waits for {', '.join(clean(b) for b in standing.strings(story, 'blocked_by'))}"
+
+
 def _quiet(status: dict, now: float, g: Glyphs) -> str:
-    tally = standing.counts(standing.classify(status, standing.filed(status)))
+    entries = standing.classify(status, standing.filed(status))
+    tally = standing.counts(entries)
     stopped = tally[standing.STOPPED]
     parts = [f"{g.working} {tally[standing.WORKING]} working"]
+    parts += [f"{g.queued} {clean(e.ref)} {waits_for(e.story)}" for e in entries if e.kind == standing.WAITS]
     parts += [f"{g.stopped} {stopped} stopped"] if stopped else []
     parts.append(f"{g.queued} {tally[standing.QUEUED]} queued")
     if not standing.needs(status["items"]) and not unknown(status) and not floor(status):
