@@ -8,9 +8,22 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, conversation, features, later, planning, queue, standing, status, versions, watch
+from deckhand import (
+    answers,
+    approval,
+    conversation,
+    features,
+    later,
+    planning,
+    queue,
+    standing,
+    status,
+    versions,
+    watch,
+)
 from deckhand.records import Record
-from deckhand.steps.captain import Captain
+from deckhand.steps.captain import SAY, Captain
+from deckhand.steps.decide import Decide
 from deckhand.steps.feature import Feature
 from deckhand.steps.hook import Hook
 from deckhand.steps.plan import Plan as Plans
@@ -21,10 +34,11 @@ from deckhand.store.state import LocalState
 from deckhand.watch import Seen
 from tests.shell import Shell
 from tests.test_captain_flow import Flow
-from tests.test_feature_approval import P1, approve_everything, approved, load, reviewed, setup, taken
+from tests.test_feature_approval import P1, approve_everything, approved, load, mapped, reviewed, setup, taken
 from tests.test_feature_items import map_everything
 from tests.test_features import opened_feature
 from tests.test_queue import ME, asked
+from tests.test_step_decide import record_answer
 from tests.test_step_hand import TEAM, clone, state
 from tests.test_step_watch import passes
 from tests.test_watch import T
@@ -227,6 +241,114 @@ def test_a_talked_plan_ready_for_approval_is_shown_with_its_next_step_and_never_
     assert "next: /deckhand:feature" not in shown
 
 
+def test_an_approval_answered_change_is_not_offered_again_until_the_person_writes(planned):
+    plan = planned(())
+    for story in ("s1", "s2"):
+        taken(plan.store, story)
+    reviewed(plan.store)
+    plan.plans()
+    plan.flow.turn()
+    plan.capsys.readouterr()
+    Decide(plan.store).context(["feature-approval", P1, *TEAM, "--json"])
+    shown = json.loads(plan.capsys.readouterr().out)
+    record_answer(answers.state_dir(), shown["tool_input"]["questions"][0], "Change")
+    Decide(plan.store).apply([shown["nonce"], *TEAM])
+    plan.hook("stop")
+    plan.flow.turn()
+    assert "next: /deckhand:feature" not in plan.printed()
+    plan.types("Name the story Checkout.")
+    plan.flow.turn()
+    assert "\nnext: /deckhand:feature\n" in plan.printed()
+
+
+def add_story(store: FakeStore, labels: tuple[str, ...] = ("widgets",), tier: str = "") -> None:
+    store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, list(labels))
+    store.put_record("s3", Record(versions.ADDED, "refunds", "1", versions.MAP_AUTHOR, {versions.LATE: True}))
+    if tier:
+        mapped(store, "s3", tier, "stateDiagram-v2\n  [*] --> Paid")
+
+
+def change_contract(store: FakeStore) -> None:
+    planning.save_section(store, load(store), "Contract", "POST /orders returns 202.", True)
+
+
+def reshape_with_a_draft(store: FakeStore) -> None:
+    store.create_issue("s4", "ACME", "Receipts", "Outcome: a receipt is sent.", P1, ["widgets"])
+    mapped(store, "s4")
+    store.put_record("s4", Record(queue.DRAFT, "s4", "d1", "agent:draft", {}))
+
+
+def captains_gaps(store: FakeStore) -> list[str]:
+    feature = load(store)
+    if feature.reapproval_due:
+        return approval.split(store, "ACME", feature).planning
+    return [line for s in feature.live for state, line in approval.added_gaps(feature, s) if state == queue.PLANNING]
+
+
+# Every way an approved feature hands the captain work again, through the captain's whole turn and a restart.
+@pytest.mark.parametrize(
+    "change",
+    [add_story, partial(add_story, tier="concurrency"), change_contract, reshape_with_a_draft],
+    ids=["no tier", "no model", "contract", "draft"],
+)
+def test_no_planning_gap_of_an_approved_feature_is_ever_silent(planned, change):
+    plan = planned(())
+    approve_everything(plan.store)
+    plan.flow.turn()
+
+    def captains() -> None:
+        gaps = captains_gaps(plan.store)
+        assert gaps and plan.facts()["top"]["lines"][-1] in gaps
+
+    assert plan.rings(lambda: change(plan.store)) == [watch.PLANNING]
+    captains()
+    assert plan.rings(plan.plans, lambda: plan.hook("stop")) == []
+    captains()
+    plan.hook("session", source="startup")
+    plan.flow.turn()
+    captains()
+
+
+def test_the_approval_of_a_replan_stays_with_the_person(planned):
+    plan = planned(())
+    approve_everything(plan.store)
+    change_contract(plan.store)
+    reviewed(plan.store)
+    plan.plans()
+    assert plan.rings(lambda: plan.hook("stop")) == []
+    facts = plan.facts()
+    assert facts["top"] is None and facts["talked"][0]["at"] == queue.REAPPROVE
+
+
+def test_a_question_found_while_replanning_stays_with_the_person(planned):
+    plan = planned(())
+    approve_everything(plan.store)
+
+    def save() -> None:
+        change_contract(plan.store)
+        item = {"item": "Keep emails", "customer_data": True}
+        plan.store.put_record("s2", Record("stub", "receipts", "1", "agent:stories", {"decisions": [item]}))
+
+    assert plan.rings(plan.plans, save, plan.plans, lambda: plan.hook("stop")) == []
+    facts = plan.facts()
+    assert facts["top"] is None and "Keep emails has no answer" in facts["talked"][0]["at"]
+
+
+def test_a_story_with_no_clone_here_is_told_once_with_what_to_do(planned):
+    plan = planned(())
+    approve_everything(plan.store)
+    plan.flow.turn()
+
+    def add() -> None:
+        add_story(plan.store, ("gadgets",), "none")
+
+    [rung] = plan.rings(add)
+    assert "ACME-3 cannot start: this machine has no clone of gadgets" in rung and "/deckhand:setup" in rung
+    assert "no clone of gadgets" in plan.printed()
+    assert "no clone of gadgets; " not in plan.printed().partition(SAY)[2]
+    assert plan.rings(lambda: plan.hook("stop")) == []
+
+
 def test_a_planning_command_on_an_approved_feature_keeps_an_added_story_the_captains_work(planned):
     plan = planned(())
     approve_everything(plan.store)
@@ -272,7 +394,7 @@ def test_a_second_outage_after_the_person_wrote_rings_again():
     assert rung == [watch.ANSWERS, watch.ANSWERS]
 
 
-def test_a_save_that_voids_the_approval_keeps_the_plan_with_the_person(planned, tmp_path):
+def test_a_save_that_voids_the_approval_leaves_its_review_as_the_captains_work(planned, tmp_path):
     plan = planned(())
     approve_everything(plan.store)
     path = tmp_path / "contract.md"
@@ -283,9 +405,10 @@ def test_a_save_that_voids_the_approval_keeps_the_plan_with_the_person(planned, 
         lambda: Plans(plan.store).apply(["Contract", *TEAM, "--drafted", "--file", str(path)]),
         lambda: plan.hook("stop"),
     )
-    assert plan.rings(*turn) == []
+    assert plan.rings(*turn) == [watch.PLANNING]
     assert load(plan.store).reapproval_due
-    assert [t["ref"] for t in plan.facts()["talked"]] == ["Alpha"]
+    facts = plan.facts()
+    assert facts["talked"] == [] and "review" in facts["top"]["lines"][-1]
 
 
 def test_a_feature_being_built_leaves_the_one_plan_to_the_talk(planned):

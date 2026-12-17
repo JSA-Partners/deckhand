@@ -6,7 +6,21 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, asks, config, features, fleet, queue, reading, resting, stalls, standing, status, wakes
+from deckhand import (
+    answers,
+    asks,
+    config,
+    features,
+    fleet,
+    queue,
+    reading,
+    resting,
+    stalls,
+    standing,
+    status,
+    wakes,
+    watch,
+)
 from deckhand import idle as idling
 from deckhand.actions import Launch, Post, Resume, Stop
 from deckhand.policy import Policy
@@ -538,7 +552,7 @@ def test_an_unreadable_job_file_frees_the_slot_ten_minutes_after_the_turn_and_te
     assert (used(early), names(reconcile(early, store), Launch), items(store, early)) == (1, [], [])
     assert (used(late), names(reconcile(late, store), Launch)) == (0, ["hand-ACME-3"])
     [item] = items(store, late)
-    assert (item.kind, item.state, item.next) == (stalls.UNREAD, queue.PLANNING, [])
+    assert (item.kind, item.state, item.next) == (stalls.UNREAD, queue.WAITING, [])
     assert stalls.FREED in item.lines
 
 
@@ -601,7 +615,11 @@ def test_the_engine_says_one_line_for_an_unread_job_file_until_it_reads_again(cl
     rig.step()
     line = stalls.UNREAD_LINE.format("hand-ACME-1")
     assert rig.engine.note() == line
-    assert [i["kind"] for i in rig.shown()["items"] if i["ref"] == "ACME-1"] == [stalls.UNREAD]
+    shown = rig.shown()
+    assert [i["kind"] for i in shown["items"] if i["ref"] == "ACME-1"] == [stalls.UNREAD]
+    assert standing.asked([i for i in shown["items"] if i["ref"] == "ACME-1"]) is None
+    [(_, note)] = [found for found in watch.notes(shown) if line in found[1]]
+    assert stalls.FREED in note
     recorded(claude, "ACME-1")
     read()
     assert line not in rig.engine.note()

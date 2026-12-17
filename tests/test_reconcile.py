@@ -1244,6 +1244,27 @@ def test_a_hand_that_told_of_missing_work_waits_for_the_added_story_and_resumes_
         assert isinstance(resume, Resume) and resume.seqs == (1,) and "waits for it no more" in resume.text
 
 
+def test_a_hand_told_its_blocker_is_done_hears_nothing_of_the_merges_before_it(clone: Path, tmp_path: Path):
+    store = telling_hand("gadgets")
+    blocker = add_blocker(store, tmp_path, "widgets")
+    store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
+    hand = held(turn_ended=ENDED, restarts=1)
+
+    def tick(*posted: str) -> list[Post]:
+        found = carried(store, reconcile(idle_facts(store, hand, posted=frozenset(posted), cap=3), store))
+        return [post for post in found if post.kind in (wakes.SYNC, wakes.UNBLOCKED)]
+
+    store.set_issue_state("s3", "Done")
+    assert tick() == []
+    store.set_issue_state(blocker, "Done")
+    [told] = tick()
+    assert told.kind == wakes.UNBLOCKED
+    assert tick(told.key) == []
+    store.create_issue("s4", "ACME", "Receipts", "Outcome: a receipt is sent.", P1, ["widgets"])
+    store.set_issue_state("s4", "Done")
+    assert [post.kind for post in tick(told.key)] == [wakes.SYNC]
+
+
 def test_a_spent_hand_with_nothing_said_is_resumed_once_its_other_repository_blocker_is_done(
     clone: Path, tmp_path: Path
 ):

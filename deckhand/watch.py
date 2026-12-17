@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from deckhand import brief, fleet, standing
+from deckhand import brief, fleet, stalls, standing
 from deckhand.records import epoch
 from deckhand.step import Refusal
 from deckhand.store import state
@@ -63,9 +63,12 @@ def _said(read: dict) -> tuple[tuple[str, str], ...]:
     return tuple((f"said:{ref}:{line}", f"deckhand: {ref}'s hand says: {line}") for ref, line in said)
 
 
-# An item the person fixes outside the session is said, never asked; it rings again once its wording changes.
+# What is fixed outside the session, or is a job file nobody can read, is said, never asked.
+# It rings again once its wording changes.
 def _fixed_outside(read: dict) -> tuple[tuple[str, str], ...]:
-    held = [item for item in standing.needs(standing.dicts(read, "items")) if not item.get("next")]
+    items = standing.dicts(read, "items")
+    held = [item for item in standing.needs(items) if not item.get("next")]
+    held += [item for item in items if item.get("kind") == stalls.UNREAD]
     said = [(standing.text(item, "key"), "; ".join(standing.strings(item, "lines"))) for item in held]
     return tuple((f"{key}:{line}", f"deckhand: {line}") for key, line in said)
 

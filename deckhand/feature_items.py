@@ -61,11 +61,14 @@ def items(
     return found + _spikes(store, feature, read, restarts, failures, idle, quiet, now, {i.ref for i in prompts})
 
 
+# Once a feature was approved, the captain's gaps hold up a build and ring; a question for the person waits in the talk.
 # A plan that only waits on its draft hands does not wait on the person.
 def _talked(feature: Feature, found: list[queue.Item]) -> list[queue.Item]:
     talked, waits = conversation.held(feature)
     if not talked:
         return found
+    if feature.approved_once:
+        return [replace(i, talked=i.state == queue.ASKS) for i in found]
     found = [replace(i, talked=True) for i in found]
     return [
         replace(i, state=queue.ASKS, lines=[conversation.WAITS, i.lines[-1]])

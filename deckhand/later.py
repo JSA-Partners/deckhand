@@ -22,7 +22,9 @@ from deckhand.store.state import LocalState
 
 ITEM = f"{fleet.LATER}item:"
 PASTED = "<pasted_content"
-HOLDS = (signoff.LATER, signoff.BACK)
+# A bare Change on an approval waits for the person to say in chat what to change.
+CHANGE = "Change"
+HOLDS = (signoff.LATER, signoff.BACK, CHANGE)
 PLANNED = (
     features.APPROVAL,
     "finding",
