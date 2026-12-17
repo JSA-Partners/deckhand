@@ -24,8 +24,15 @@ TITLE = "Close report"
 DONE, LATER = "Done", "Later"
 OPTIONS = [DONE, LATER]
 DESCRIPTIONS = ["the report is read", signoff.AGAIN]
-CLASSES = {"lens": "{} findings", "missed": "late stories ({})"}
-KEEPS = "what keeps coming up: {}; ask for a check on any of them, or ignore this"
+LATE = "stories were added after approval because {}"
+MISSED = {
+    "rule": "a rule was missing from the plan",
+    "example": "an example was missing from the plan",
+    "invariant": "an invariant was missing from the plan",
+    "spike": "a fact was never tried out first",
+    "external": "something outside the project changed",
+}
+KEEPS = "this has happened before: {}. You can ask for a check that catches it earlier, or ignore this."
 MAKE = (
     'if the person asks for a check: deckhand feature apply new --name "Check: NAME" --park,'
     " planned as a lint rule, else a type, else a test, else a planning question, else a lens"
@@ -290,12 +297,14 @@ def recurring(team_records: Iterable[Record], me: str) -> dict[str, int]:
 
 def _class(name: str) -> str:
     kind, _, value = name.partition(":")
-    return CLASSES.get(kind, kind + " {}").format(value.replace("-", " "))
+    if kind == "missed":
+        return LATE.format(MISSED.get(value, f"planning missed the {value}"))
+    return f"the {value.replace('-', ' ')} review found problems"
 
 
 def keeps(found: dict[str, int]) -> str:
     often = sorted(found.items(), key=lambda entry: (-entry[1], entry[0]))
-    return KEEPS.format(", ".join(f"{_class(name)} in {n} features" for name, n in often))
+    return KEEPS.format("; ".join(f"in {n} features, {_class(name)}" for name, n in often))
 
 
 def pin(team_records: Iterable[Record], team: str, feature: Feature, me: str) -> Pin:
