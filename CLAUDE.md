@@ -82,7 +82,8 @@
   what a long one gives up first, `chat.py` the person's own chat words read from the captain's transcript,
   `unanswered.py` the one refusal of a dialog asked over a typed message nobody answered,
   `later.py` an item answered Later or Back, or whose dialog was dismissed, held until the
-  person's next message, `hand_pins.py` the decisions a hand raises (its box, a prompt, a stalled spike), `timing.py` the
+  person's next message, `conversation.py` the plan the captain talks through with the person, which
+  never rings and is never the next item, and whether it waits on their words, `hand_pins.py` the decisions a hand raises (its box, a prompt, a stalled spike), `timing.py` the
   queue time recorded for each answer, `effects.py` what an answer writes and the notes it leaves
 - `improve` reads recent transcripts in `transcripts.py`, their signals in `evidence.py`, deckhand's own
   state and the wait on the queue in `pulse.py`, and keeps the findings in `candidates.py`

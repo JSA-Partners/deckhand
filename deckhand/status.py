@@ -21,7 +21,7 @@ def item_key(item: Item) -> str:
 def _item(item: Item) -> dict:
     keys = {"key": item_key(item), "kind": item.kind, "ref": item.ref, "title": item.title}
     found = keys | {"since": item.at or None, "next": item.next, "head": item.head or None, "lines": item.lines}
-    return found | {"put_off": item.put_off, "state": item.state}
+    return found | {"put_off": item.put_off, "state": item.state, "talked": item.talked}
 
 
 def _hands(sessions: list[fleet.Session], idle: frozenset[str], resuming: frozenset[str]) -> list[dict]:
@@ -108,6 +108,7 @@ def _item_ok(found: object) -> bool:
         return False
     timed = found.get("since") is None or _when(found["since"])
     held = isinstance(found.get("put_off", False), bool) and found.get("state", queue.ASKS) in STATES
+    held = held and isinstance(found.get("talked", False), bool)
     return timed and held and _maybe(found.get("head"), str) and _strings(found.get("lines", []))
 
 

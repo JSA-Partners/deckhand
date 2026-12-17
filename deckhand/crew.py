@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from deckhand import features, order
+from deckhand import conversation, features, order
 from deckhand.features import Feature, Phase
 from deckhand.step import Refusal
 from deckhand.store import Store
@@ -72,6 +72,14 @@ def planned(
     project: str = "",
     holds: Callable[[Feature], bool] | None = None,
     outside: str = "",
+) -> Feature:
+    feature = _planned(store, team, me, project, holds, outside)
+    conversation.begin(feature)
+    return feature
+
+
+def _planned(
+    store: Store, team: str, me: str, project: str, holds: Callable[[Feature], bool] | None, outside: str
 ) -> Feature:
     found, _ = features.open_features(store, team)
     if project:

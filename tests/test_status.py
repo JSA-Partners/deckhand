@@ -77,6 +77,7 @@ def test_snapshot_shape():
                 "lines": ["ACME-1 Orders"],
                 "put_off": False,
                 "state": queue.ASKS,
+                "talked": False,
             }
         ],
         "stories": [ROW],

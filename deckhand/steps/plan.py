@@ -2,7 +2,20 @@ from __future__ import annotations
 
 import json
 
-from deckhand import answers, approval, claims, crew, features, inputs, planning, sections, spec, spikes, timebox
+from deckhand import (
+    answers,
+    approval,
+    claims,
+    conversation,
+    crew,
+    features,
+    inputs,
+    planning,
+    sections,
+    spec,
+    spikes,
+    timebox,
+)
 from deckhand.step import Refusal, register, team_key
 from deckhand.store import Store
 from deckhand.store.open import Stores
@@ -104,4 +117,6 @@ class Plan:
             held = sections.parse(name, body, waiting | answered, running)
             body = sections.render(name, sections.stamped(store, feature, held) if name == "Facts" else held)
         planning.save_section(store, feature, name, body, parsed["drafted"])
+        # A save that voids the approval starts the planning again.
+        conversation.begin(features.load(store, feature.project))
         print(f"done: saved {name}")

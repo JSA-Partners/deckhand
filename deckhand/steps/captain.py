@@ -15,6 +15,7 @@ from deckhand import (
     chat,
     close,
     config,
+    conversation,
     fleet,
     frame,
     git,
@@ -210,7 +211,7 @@ def _encoding() -> str | None:
 # A frozen snapshot would ask an answered item again, so a stopped engine shows no item.
 def _facts(shown: dict | None, running: bool, now: float, held: frozenset[str] = frozenset()) -> dict:
     facts: dict = {"engine": RUNNING if running else STOPPED, "brief": None, "top": None, "own": None, "put_off": []}
-    facts["cycle"], facts["end"] = [], END_UNREAD if running else END_DOWN
+    facts["talked"], facts["cycle"], facts["end"] = [], [], END_UNREAD if running else END_DOWN
     if not running or shown is None:
         return facts
     items = shown["items"]
@@ -221,6 +222,11 @@ def _facts(shown: dict | None, running: bool, now: float, held: frozenset[str] =
     # A prompt answered Later waits on its hand, not on the person's words.
     worded = [item for item in items if item.get("put_off") is True and item.get("kind") != queue.PROMPT]
     facts["put_off"] = [command for item in worded for command in item["next"]]
+    facts["talked"] = [
+        {"ref": i["ref"], "at": i["lines"][-1], "ready": i["lines"][0] in (queue.READY, queue.REAPPROVE)}
+        for i in items
+        if i.get("talked") is True and i.get("lines")
+    ]
     facts["cycle"] = shown.get("cycle", [])
     return facts
 
@@ -270,6 +276,10 @@ def _print(facts: dict) -> None:
             print(f"{OWN} {brief.clean(line)}")
         for command in facts["own"]["next"]:
             print(f"{OWN} run {command}")
+    for plan in facts["talked"]:
+        print(conversation.SHOWN.format(brief.clean(plan["ref"]), brief.clean(plan["at"])))
+        if plan["ready"] and facts["top"] is None:
+            print(f"next: {queue.FEATURE_SKILL}")
     for command in facts["put_off"]:
         print(f"{PUT_OFF} {command}")
     if facts["cycle"]:
