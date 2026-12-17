@@ -3,24 +3,31 @@ from __future__ import annotations
 import io
 import json
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from deckhand import answers, planning, queue, standing, status, watch
+from deckhand import answers, conversation, features, planning, queue, standing, status, versions, watch
 from deckhand.records import Record
 from deckhand.steps.captain import Captain
 from deckhand.steps.feature import Feature
 from deckhand.steps.hook import Hook
+from deckhand.steps.plan import Plan as Plans
 from deckhand.steps.watch import Watch
 from deckhand.store.fake import FakeStore
+from deckhand.store.local import default_path
+from deckhand.store.state import LocalState
+from deckhand.watch import Seen
 from tests.shell import Shell
 from tests.test_captain_flow import Flow
-from tests.test_feature_approval import approved, load, setup
+from tests.test_feature_approval import P1, approve_everything, approved, load, reviewed, setup, taken
 from tests.test_feature_items import map_everything
+from tests.test_features import opened_feature
 from tests.test_queue import ME, asked
 from tests.test_step_hand import TEAM, clone, state
 from tests.test_step_watch import passes
+from tests.test_watch import T
 
 __all__ = ["clone", "state"]
 
@@ -109,7 +116,9 @@ def test_a_plan_shown_to_the_person_neither_rings_nor_is_offered_until_they_writ
     facts = plan.facts()
     assert (facts["top"], facts["own"]) == (None, None)
     assert plan.needs() == ["planning"]
-    assert "with the person: the plan of Alpha" in plan.printed()
+    shown = plan.printed()
+    assert "with the person: the plan of Alpha, at: the Invariants section is not saved;" in shown
+    assert "next:" not in shown
 
     assert plan.rings(lambda: plan.types("Make it smaller."), lambda: plan.hook("stop")) == []
     assert plan.needs() == ["planning"]
@@ -197,3 +206,86 @@ def test_another_features_planning_is_still_the_next_item(planned):
     other = talked | {"key": "k2", "ref": "Beta", "state": queue.PLANNING, "talked": False}
     assert standing.asked([talked, other]) == other
     assert standing.behind([talked, other], {"state": queue.ASKS}) == other
+
+
+def test_a_talked_plan_ready_for_approval_is_shown_with_its_next_step_and_never_rings(planned):
+    plan = planned(())
+    for story in ("s1", "s2"):
+        taken(plan.store, story)
+    reviewed(plan.store)
+    plan.plans()
+    assert plan.rings(lambda: plan.hook("stop")) == []
+    shown = plan.printed()
+    assert f"with the person: the plan of Alpha, at: {queue.READY};" in shown
+    assert "\nnext: /deckhand:feature\n" in shown
+    assert plan.facts()["top"] is None
+
+
+def test_a_planning_command_on_an_approved_feature_keeps_an_added_story_the_captains_work(planned):
+    plan = planned(())
+    approve_everything(plan.store)
+    Plans(plan.store).context(TEAM)
+    plan.store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
+    plan.store.put_record("s3", Record(versions.ADDED, "refunds", "1", versions.MAP_AUTHOR, {versions.LATE: True}))
+    plan.flow.turn()
+    plan.flow.turn()
+    facts = plan.facts()
+    assert facts["top"]["lines"] == ["ACME-3: the story map gives no tier; save the map again"]
+    assert facts["talked"] == []
+
+
+def test_a_talked_plan_rings_once_when_linear_answers_again(planned):
+    plan = planned()
+    plan.plans()
+    plan.hook("stop")
+    plan.flow.turn()
+    good = plan.flow.turn
+
+    def turn(up: bool) -> None:
+        good()
+        if not up:
+            with LocalState(default_path()) as rows:
+                status.put(rows, status.stale(status.get(rows), "2026-11-24T09:00:00.000Z", "unreachable"))
+
+    def run(*ups: bool) -> list[str]:
+        steps = {n: partial(turn, up) for n, up in enumerate(ups, start=1)}
+        said: list[str] = []
+        plan.monkeypatch.setattr("deckhand.steps.watch._say", said.extend)
+        with pytest.raises(StopIteration):
+            Watch(sleep=passes(steps, len(ups)), clock=plan.flow.clock).apply(["captain"])
+        return said
+
+    assert run(True, False, True, True, False, True, True) == [watch.ANSWERS]
+
+
+def test_a_second_outage_after_the_person_wrote_rings_again():
+    seen, rung = Seen("", True, 0, T), []
+    for n, (stale, talked) in enumerate([(True, "a"), (False, "a"), (False, "b"), (True, "a"), (False, "a")], start=1):
+        seen, lines = watch.captain(seen, "", False, T + n, T + n, stale=stale, talked=talked)
+        rung += lines
+    assert rung == [watch.ANSWERS, watch.ANSWERS]
+
+
+def test_a_save_that_voids_the_approval_keeps_the_plan_with_the_person(planned, tmp_path):
+    plan = planned(())
+    approve_everything(plan.store)
+    path = tmp_path / "contract.md"
+    path.write_text("POST /orders returns 202.")
+    turn = (
+        lambda: plan.types("Return 202 instead."),
+        lambda: Captain(clock=plan.flow.clock).apply(["hold"]),
+        lambda: Plans(plan.store).apply(["Contract", *TEAM, "--drafted", "--file", str(path)]),
+        lambda: plan.hook("stop"),
+    )
+    assert plan.rings(*turn) == []
+    assert load(plan.store).reapproval_due
+    assert [t["ref"] for t in plan.facts()["talked"]] == ["Alpha"]
+
+
+def test_a_feature_being_built_leaves_the_one_plan_to_the_talk(planned):
+    plan = planned(())
+    approve_everything(plan.store)
+    beta = opened_feature(plan.store, "Beta")
+    plan.plans()
+    open = {f.project["id"]: conversation.held(f)[0] for f in features.open_features(plan.store, "ACME")[0]}
+    assert open == {P1: False, beta: True}

@@ -10,19 +10,20 @@ from deckhand.store.state import LocalState
 PLAN = "plan:"
 WAITS = "the plan waits for your words"
 SHOWN = (
-    "with the person: the plan of {}; go on only with what they write about it, through /deckhand:feature, and after"
-    " a restart say where it stands and ask them; a draft, spike or review that lands is still yours to carry through"
+    "with the person: the plan of {}, at: {}; go on once they write about it or answer its dialog, through"
+    " /deckhand:feature, and after a restart say where it stands and ask them; a draft, spike or review that lands"
+    " is still yours to carry through"
 )
 
 
-# An approval, and a change that voids it, each start a new conversation.
-def _stage(feature: Feature) -> list:
-    return [feature.approval.at if feature.approval is not None else None, features.replanning(feature)]
+# An approval ends the conversation, so planning after it starts a new one.
+def _stage(feature: Feature) -> str:
+    return feature.approval.at if feature.approval is not None else ""
 
 
 # From the captain's first planning command on, the plan moves in its talk with the person and never as queue work.
 def begin(feature: Feature) -> None:
-    if os.environ.get("DECKHAND_ROLE") != "captain":
+    if os.environ.get("DECKHAND_ROLE") != "captain" or not features.replanning(feature):
         return
     key, stage = f"{PLAN}{feature.project['id']}", _stage(feature)
     with LocalState(default_path()) as rows:
@@ -34,7 +35,7 @@ def begin(feature: Feature) -> None:
 def held(feature: Feature) -> tuple[bool, bool]:
     with LocalState(default_path()) as rows:
         body = rows.get(f"{PLAN}{feature.project['id']}") or {}
-    talked = bool(body) and body.get("stage") == _stage(feature)
+    talked = body.get("stage") == _stage(feature) and features.replanning(feature)
     return talked, talked and body.get("waits") is True
 
 

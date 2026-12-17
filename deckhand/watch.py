@@ -11,6 +11,7 @@ QUEUE = "deckhand: something needs the person"
 PLANNING = "deckhand: planning work waits for the captain"
 STOPPED = "deckhand: the engine stopped"
 RUNNING = "deckhand: the engine is running"
+ANSWERS = "deckhand: Linear answers again"
 MAIL = "deckhand: a message waits"
 SPIKE = "deckhand: a spike was answered"
 STUCK = "deckhand: a spike needs the person"
@@ -96,7 +97,7 @@ def captain(
     drafts: tuple[tuple[str, str], ...] = (),
     notes: tuple[tuple[str, str], ...] = (),
     planning: bool = False,
-    talked: bool = False,
+    talked: str = "",
 ) -> tuple[Seen, list[str]]:
     if now - seen.at > state.SLEEP_GAP:
         return replace(seen, at=now), []
@@ -105,8 +106,13 @@ def captain(
     shown = "" if seen.engine is False and engine else seen.top
     # A Linear error ends the captain's turn unasked, so its top rings once more when Linear reads clean.
     recovered = seen.recovered
-    if top is not None and seen.stale and not stale and top != recovered:
+    back = seen.stale and not stale
+    if top and back and top != recovered:
         shown, recovered = "", top
+    # A talked plan is never the top, so its captain is told once, and again for an outage after the plan moved on.
+    if top == "" and talked and talked != recovered:
+        lines += [ANSWERS] if back else []
+        recovered = talked if back else ""
     if top == "":
         shown = ""
     elif top is not None and top != shown and not held:

@@ -81,12 +81,13 @@ class Facts(NamedTuple):
     planning: bool
     live: frozenset[str]
     stops: int
-    talked: bool = False
+    talked: str = ""
 
 
 def _captain_facts(rows: LocalState, before: Facts | None = None) -> Facts:
     read, top, spikes, drafts, notes = status.read(answers.state_dir()), None, (), (), ()
-    talked = read is not None and any(item.get("talked") is True for item in read.get("items") or [])
+    plans = [i for i in (read or {}).get("items") or [] if i.get("talked") is True]
+    talked = json.dumps([[i["key"], i.get("lines", [])] for i in plans]) if plans else ""
     planning, live, stops = False, before.live if before else frozenset(), before.stops if before else 0
     if read is not None:
         live = _live(read)

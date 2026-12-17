@@ -54,10 +54,9 @@ def items(
         return [i for i in planned if i.lines[0] in (queue.READY, queue.REAPPROVE)]
     cap = _cap(feature) if features.replanning(feature) else []
     prompts = _gap_prompts(feature, read, now)
-    added = _added(feature, at) if features.phase(feature) is Phase.BUILDING else []
-    found = _findings(feature) + cap + _talked(feature, planned + added) + prompts
+    found = _findings(feature) + cap + _talked(feature, planned) + prompts
     if features.phase(feature) is Phase.BUILDING:
-        return found
+        return found + _added(feature, at)
     restarts, failures = counts
     return found + _spikes(store, feature, read, restarts, failures, idle, quiet, now, {i.ref for i in prompts})
 

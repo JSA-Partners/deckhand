@@ -7,6 +7,7 @@ from deckhand import (
     approval,
     claims,
     contracts,
+    conversation,
     crew,
     cuts,
     drafts,
@@ -362,7 +363,8 @@ class Stories:
             print(line)
         # Read again only for an approved feature, since only the saved map says what its version is now.
         due = feature.approval is not None and not feature.reapproval_due
-        if due and features.of_project(store, team, project).reapproval_due:
+        if due and (saved := features.of_project(store, team, project)).reapproval_due:
+            conversation.begin(saved)
             print(REAPPROVE.format(feature=feature.project["name"]))
 
 

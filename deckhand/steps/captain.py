@@ -222,7 +222,11 @@ def _facts(shown: dict | None, running: bool, now: float, held: frozenset[str] =
     # A prompt answered Later waits on its hand, not on the person's words.
     worded = [item for item in items if item.get("put_off") is True and item.get("kind") != queue.PROMPT]
     facts["put_off"] = [command for item in worded for command in item["next"]]
-    facts["talked"] = [item["ref"] for item in items if item.get("talked") is True]
+    facts["talked"] = [
+        {"ref": i["ref"], "at": i["lines"][-1], "ready": i["lines"][0] in (queue.READY, queue.REAPPROVE)}
+        for i in items
+        if i.get("talked") is True and i.get("lines")
+    ]
     facts["cycle"] = shown.get("cycle", [])
     return facts
 
@@ -272,8 +276,10 @@ def _print(facts: dict) -> None:
             print(f"{OWN} {brief.clean(line)}")
         for command in facts["own"]["next"]:
             print(f"{OWN} run {command}")
-    for name in facts["talked"]:
-        print(conversation.SHOWN.format(brief.clean(name)))
+    for plan in facts["talked"]:
+        print(conversation.SHOWN.format(brief.clean(plan["ref"]), brief.clean(plan["at"])))
+        if plan["ready"] and facts["top"] is None:
+            print(f"next: {queue.FEATURE_SKILL}")
     for command in facts["put_off"]:
         print(f"{PUT_OFF} {command}")
     if facts["cycle"]:
