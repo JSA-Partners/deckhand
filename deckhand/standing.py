@@ -69,7 +69,9 @@ def needs(items: list[dict]) -> list[dict]:
 # A sign-off held with a bare Not yet is asked again only once a head or words change it.
 # An item with no next line is fixed outside the session, so it is said in chat and never asked.
 # A held item was put off in a dialog and comes back with the person's next message.
+# A plan talked through with the person moves in that talk, so it is never the next item.
 def asked(items: list[dict], held: frozenset[str] = frozenset()) -> dict | None:
+    items = [item for item in items if item.get("talked") is not True]
     waiting = (item for item in needs(items) if item.get("put_off") is not True and item.get("next"))
     ready = (item for item in waiting if text(item, "key") not in held)
     planning = (item for item in items if text(item, "state") == queue.PLANNING)
@@ -80,7 +82,8 @@ def asked(items: list[dict], held: frozenset[str] = frozenset()) -> dict | None:
 def behind(items: list[dict], top: dict | None) -> dict | None:
     if top is None or text(top, "state") != queue.ASKS:
         return None
-    return next((item for item in items if text(item, "state") == queue.PLANNING), None)
+    own = (item for item in items if text(item, "state") == queue.PLANNING and item.get("talked") is not True)
+    return next(own, None)
 
 
 def strings(found: object, key: str) -> list[str]:

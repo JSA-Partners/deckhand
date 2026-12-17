@@ -156,6 +156,7 @@ def test_captain_context_with_a_stale_heartbeat_withholds_every_item(clone: Path
         "top": None,
         "own": None,
         "put_off": [],
+        "talked": [],
         "cycle": [],
         "end": captain.END_DOWN,
         "settings": None,

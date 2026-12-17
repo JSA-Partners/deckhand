@@ -83,6 +83,7 @@ def _fresh(heard: tuple[str, ...], found: tuple[tuple[str, str], ...], held: boo
 # A top of None is a snapshot that could not be read: it neither rings nor clears what was shown.
 # A top that is the captain's own planning rings as its work, never as something the person must do.
 # spikes and drafts pair a key with its ring line; while held, only a key not seen before rings.
+# While a plan is talked through it tops nothing, so a draft that lands for it rings by itself.
 # A note rings once under its key, held or not, and its key stays said.
 def captain(
     seen: Seen,
@@ -95,6 +96,7 @@ def captain(
     drafts: tuple[tuple[str, str], ...] = (),
     notes: tuple[tuple[str, str], ...] = (),
     planning: bool = False,
+    talked: bool = False,
 ) -> tuple[Seen, list[str]]:
     if now - seen.at > state.SLEEP_GAP:
         return replace(seen, at=now), []
@@ -112,7 +114,8 @@ def captain(
         shown = top
     heard, drafted = seen.spikes, seen.drafts
     if top is not None:
-        lines += _fresh(heard, spikes, held) + _fresh(drafted, drafts, held)
+        landed = drafts if held else tuple(d for d in drafts if talked and d[1] == DRAFT)
+        lines += _fresh(heard, spikes, held) + _fresh(drafted, landed, True)
         heard, drafted = tuple(key for key, _ in spikes), tuple(key for key, _ in drafts)
     if seen.engine is not None and engine != seen.engine:
         lines.append(RUNNING if engine else STOPPED)

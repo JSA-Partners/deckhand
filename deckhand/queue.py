@@ -60,6 +60,7 @@ class Item:
     head: str = ""
     put_off: bool = False
     state: str = ASKS
+    talked: bool = False
 
 
 def story_item(kind: str, rank: int, story: dict, at: str, lines: list[str], next: list[str], head: str = "") -> Item:

@@ -11,6 +11,7 @@ from deckhand import (
     clock,
     close,
     config,
+    conversation,
     cuts,
     features,
     git,
@@ -123,6 +124,8 @@ class Feature:
                     },
                 }
             )
+        if len(found) == 1 and features.replanning(found[0]):
+            conversation.begin(found[0])
         if len(found) > 1:
             names = ", ".join(features.describe(f.project) for f in found)
             facts["anomaly"] = f"more than one feature is open: {names}"
@@ -234,6 +237,7 @@ class Feature:
         )
         _lead(store, id)
         target = clock.start(store, team, _project(store, id), self._now())
+        conversation.begin(features.load(store, _project(store, id)))
         print(f"done: opened {name} ({id}), target {target}")
 
     def _move(self, action: str, parsed: dict) -> None:
@@ -255,6 +259,7 @@ class Feature:
             self._refresh()
             _lead(store, project["id"])
             target = clock.start(store, team, _project(store, project["id"]), self._now())
+            conversation.begin(features.load(store, _project(store, project["id"])))
             print(f"done: picked {project['name']}, target {target}")
             return
         if feature.approval is not None:

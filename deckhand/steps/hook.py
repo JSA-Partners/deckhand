@@ -27,7 +27,7 @@ from deckhand import (
     spec,
     unanswered,
 )
-from deckhand.later import lift
+from deckhand.later import ended, lift
 from deckhand.step import hand_role, own_ref, register, team_key
 from deckhand.steps.build import StoryStep
 from deckhand.steps.captain import Captain
@@ -291,7 +291,7 @@ class Hook(StoryStep):
         if os.environ.get("DECKHAND_ROLE") == "captain":
             if action == "stop":
                 with LocalState(default_path()) as rows:
-                    rows.drop(HOLD)
+                    ended(rows)
             else:
                 lift(_read())
             return
