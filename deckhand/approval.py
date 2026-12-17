@@ -23,6 +23,7 @@ from deckhand import (
 )
 from deckhand.features import Feature
 from deckhand.records import Record, content_hash
+from deckhand.screen import act, kept
 from deckhand.store import Store
 
 if TYPE_CHECKING:
@@ -69,16 +70,20 @@ def _answers(feature: Feature) -> list[str]:
     cut = sum(wording.brief(answer) != " ".join(answer.split()) for _, answer in rest[:CHOICES])
     whole = f"deckhand plan context approval --project {feature.project['id']}"
     said += wording.left_out([(len(rest) - CHOICES, "more decision")], cut, whole)
-    return ([YOURS, *own] if own else []) + ([CHOSEN, *said] if said else [])
+    return (kept([YOURS, *own]) if own else []) + ([CHOSEN, *said] if said else [])
 
 
 def _review_changes(feature: Feature) -> list[str]:
     marks = {review_gaps.LEFT: " (left as it was)", review_gaps.OWED: " (not made yet)"}
     found = [f"- {c.title}: {c.reason}{marks.get(c.state, '')}" for c in review_outcome(feature).changed]
     records = [r for s in feature.live for r in feature.records.get(s["id"], [])]
-    left = review_gaps.left_as_written(records, f"{feature.project['id']}:feature")
+    prefix = f"{feature.project['id']}:feature"
+    more = review_gaps.others(records, prefix)
+    counted = [f"- {more} {'more ' if found else ''}accepted, not a change to what is built"] if more else []
+    left = review_gaps.left_as_written(records, prefix)
     count = f"{len(left)} finding{'' if len(left) == 1 else 's'}"
-    return ([REVIEWED, *found] if found else []) + ([LEFT.format(count=count, titles="; ".join(left))] if left else [])
+    lines = [*act([REVIEWED]), *kept(found), *act(counted)] if found or counted else []
+    return lines + (kept([LEFT.format(count=count, titles="; ".join(left))]) if left else [])
 
 
 def chat(store: Store, feature: Feature) -> list[str]:
@@ -95,9 +100,8 @@ def chat(store: Store, feature: Feature) -> list[str]:
     lines = [
         *_answers(feature),
         *_review_changes(feature),
-        stories,
-        *lean_lines(store, feature),
-        *contract_choices(store, feature),
+        *kept([stories]),
+        *act([*lean_lines(store, feature), *contract_choices(store, feature)]),
     ]
     contract = planning.document(store, feature, "Contract")
     links = (
@@ -105,7 +109,7 @@ def chat(store: Store, feature: Feature) -> list[str]:
         ("Plan", feature.project.get("url")),
         ("Contract", contract.get("url") if contract else None),
     )
-    return lines + [f"{label}: {url}" for label, url in links if url]
+    return lines + kept([f"{label}: {url}" for label, url in links if url])
 
 
 # Contract tests are a repository's own choice, so a crossing without one is the person's call, never a gap.

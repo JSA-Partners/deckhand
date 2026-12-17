@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
-from deckhand import approval, features, planning, queue, review, review_gaps, sections, settle, versions
+from deckhand import approval, features, planning, queue, review, review_gaps, screen, sections, settle, versions
 from deckhand.records import Record, content_hash
 from deckhand.steps.settle import Settle
 from deckhand.store.fake import FakeStore
@@ -276,10 +277,30 @@ def test_approval_chat_names_what_the_feature_review_changed():
     chat = approval.chat(store, load(store))
     at = chat.index(approval.REVIEWED)
     assert chat[at + 1 : at + 3] == ["- Empty cart is a 400: it was open", "- Refunds wait: Refunds wait is why"]
+    assert chat[at + 3] == "- 1 more accepted, not a change to what is built"
     assert not any("Skip tax" in line or "Plain" in line for line in chat)
     other = load(store)
     other.records = {id: [r for r in held if r.kind != review.KIND] for id, held in other.records.items()}
     assert approval.REVIEWED in approval.chat(store, other)
+
+
+def test_a_long_approval_keeps_what_the_review_changed_and_gives_up_planning_decisions(monkeypatch):
+    store = two_mapped()
+    feature_round(store, 1, choice("Refunds wait"), raw(severity="P2", settle=settled(title="Plain")), target="old")
+    settle_feature(store)
+    feature_round(store, 2)
+    settle_feature(store)
+    monkeypatch.setattr(approval, "_answers", lambda feature: [f"Choice {n}: " + "x" * 150 for n in range(30)])
+    lean = "ACME-1 needs a Lean proof"
+    monkeypatch.setattr(approval, "lean_lines", lambda *_: [lean])
+    monkeypatch.setattr(approval, "contract_choices", lambda *_: ["no contract test: approve without one, or add"])
+    chat = approval.chat(store, load(store))
+    found = screen.fit("Approve Alpha?", chat, screen.ranks(chat), Path("/s/a.txt"))
+    for line in (approval.REVIEWED, "- Refunds wait: Refunds wait is why", lean, "2 stories in widgets"):
+        assert line in found.lines
+    assert "- 1 more accepted, not a change to what is built" in found.lines
+    assert "no contract test: approve without one, or add" in found.lines
+    assert found.cut and all(chat[n].startswith("Choice ") for n in found.cut)
 
 
 def test_approval_waits_for_an_accepted_contract_change_the_newest_round_still_raises():

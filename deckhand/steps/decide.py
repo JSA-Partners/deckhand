@@ -29,6 +29,7 @@ from deckhand import (
     planning,
     queue,
     review,
+    screen,
     seen,
     settings,
     signoff,
@@ -170,7 +171,7 @@ class Decide(StoryStep):
         )
         if at is not None and at.head:
             changed = bypass.said(at.path or at.clone, DEFAULT_BASE, at.head, self._runner)
-            pin = replace(pin, chat=[*pin.chat, *changed])
+            pin = replace(pin, chat=[*pin.chat, *screen.act(changed)])
         self._ask(kind, pin, parsed["json"], repo)
 
     def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
@@ -179,14 +180,15 @@ class Decide(StoryStep):
         question = decisions.make_question(kind, pin)
         chat = wording.chat(kind, pin)
         shown = iso(int(self._now().timestamp() * 1000))
-        decisions.save_pending(question, replace(pin, chat=chat), answers.state_dir(), repo, shown)
+        state = answers.state_dir()
+        held = decisions.save_pending(question, replace(pin, chat=chat), state, repo, shown)
+        fitted = decisions.fitted(held, state)
         tool_input = as_tool_input(question)
         if as_json:
-            print(json.dumps({"chat": chat, "nonce": question.nonce, "tool_input": tool_input}, indent=2))
+            found = {"chat": chat, "cut": screen.unshown(chat, fitted), "nonce": question.nonce}
+            print(json.dumps(found | {"tool_input": tool_input}, indent=2))
             return
-        print("the dialog shows:")
-        for line in chat:
-            print(line)
+        print("\n".join(screen.told(chat, fitted)))
         print(f"nonce: {question.nonce}")
         print(json.dumps(tool_input, indent=2))
 
@@ -244,7 +246,7 @@ class Decide(StoryStep):
             return
         path = git.worktree_path(self._clone(story["labels"]), branch)
         if path.is_dir() and talk.unread(path, built.data, records, sid, key, self._runner):
-            decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
+            decisions.drop(pending.nonce, state)
             why = f"tuicr holds comments on {key} the hand does not have yet"
             raise Refusal(f"{why}, so nothing is signed; next: decide context tuicr {key}")
 
@@ -288,7 +290,7 @@ class Decide(StoryStep):
         timing.record(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))
         if recorded:
             seen.note(pending)
-            decisions.pending_path(nonce, state).unlink(missing_ok=True)
+            decisions.drop(nonce, state)
             if pending.kind == features.APPROVAL:
                 with LocalState(default_path()) as rows:
                     rows.drop(watch.HOLD)
@@ -305,7 +307,7 @@ class Decide(StoryStep):
             elif pending.kind == signoff.IN_TUICR:
                 print(f"next: decide context sign-off {pending.key}")
             return
-        decisions.pending_path(nonce, state).unlink(missing_ok=True)
+        decisions.drop(nonce, state)
         found = answers.find(nonce, pending.question, state)
         print(f"done: answered {found.answer if found else ''}, no {pending.kind} recorded")
         later.answered(found, pending.item)
@@ -368,7 +370,7 @@ def _spike_stall(pending: decisions.Pending, state: Path) -> Answer:
         elif found.answer == stalls.LEAVE:
             key = timebox.ROW.format(key=pending.subject)
             rows.put(key, (rows.get(key) or {}) | {"stopped": True})
-    decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
+    decisions.drop(pending.nonce, state)
     print(f"done: answered {found.answer} for the spike {pending.subject}")
     return found
 
@@ -382,7 +384,7 @@ def _prompted(pending: decisions.Pending, state: Path) -> Answer:
     if found.answer in held:
         with LocalState(default_path()) as rows:
             rows.put(*held[found.answer])
-    decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
+    decisions.drop(pending.nonce, state)
     print(f"done: answered {found.answer} for {pending.label}")
     say_again(found, dialogs.DESCRIPTIONS[queue.PROMPT][-1])
     return found

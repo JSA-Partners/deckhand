@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from deckhand import git, signoff, talk, wording
-from deckhand.decisions import Pending
+from deckhand import answers, git, signoff, talk, wording
+from deckhand.decisions import Pending, fitted
 from deckhand.records import Record
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
@@ -33,7 +33,8 @@ def note(pending: Pending) -> None:
     if not pending.head:
         return
     key = f"{KEY}{pending.stories[0]}"
-    shown = set(pending.chat) - set(pending.words.splitlines())
+    cut = set(fitted(pending, answers.state_dir()).cut)
+    shown = {line for n, line in enumerate(pending.chat) if n not in cut} - set(pending.words.splitlines())
     with LocalState(default_path()) as rows:
         held = (rows.get(key) or {}).get("lines", [])
         rows.put(key, {"head": pending.head, "lines": sorted({*held, *shown})})

@@ -12,6 +12,7 @@ from deckhand import (
     places,
     queue,
     review,
+    screen,
     signoff,
     stalls,
     timebox,
@@ -187,6 +188,6 @@ LINES = {
 # A sign-off's chat names its story in the reminder's first line, so the label is not repeated.
 def chat(kind: str, pin: Pin) -> list[str]:
     signing = kind in (signoff.KIND, signoff.SECOND, signoff.IN_TUICR)
-    named = [pin.label] if pin.label and pin.label not in (pin.key, pin.name) and not signing else []
+    named = screen.kept([pin.label]) if pin.label and pin.label not in (pin.key, pin.name) and not signing else []
     said = ["You said in chat:", *pin.words.splitlines()] if pin.words else []
     return [*named, *pin.chat, *said]

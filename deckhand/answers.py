@@ -121,12 +121,13 @@ def bound(tool_use_id: str, state: Path) -> str | None:
 def _pending_question(path: Path) -> dict[str, str]:
     try:
         held = json.loads(path.read_text(encoding="utf-8"))
-        question, chat = held.get("question"), screen.lines(held.get("chat"))
+        question = held.get("question")
     except (OSError, ValueError, AttributeError):
         return {}
     if not isinstance(question, str):
         return {}
-    return dict.fromkeys((question, screen.shown(question, chat, screen.full(path))), question)
+    shown = screen.fit(question, held.get("chat"), held.get("ranks"), screen.full(path)).text
+    return dict.fromkeys((question, shown), question)
 
 
 def _pending_questions(state: Path) -> set[str]:

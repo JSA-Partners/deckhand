@@ -17,6 +17,7 @@ from deckhand import (
     reminder,
     review,
     review_gaps,
+    screen,
     signoff,
     stalls,
     startable,
@@ -153,7 +154,10 @@ def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, l
     if missing and version is None:
         raise Refusal(f"{story['identifier']} is not ready for sign-off: " + "; ".join(missing))
     if missing:
-        chat = [f"{key} is not ready for sign-off: " + "; ".join(missing), *reminder.checks(records, story, head)]
+        chat = [
+            screen.Kept(f"{key} is not ready for sign-off: " + "; ".join(missing)),
+            *reminder.checks(records, story, head),
+        ]
         return _story_pin(story, story["id"], version, chat=chat, options=[signoff.NOT_YET, signoff.BACK])
     built = versions.held(records, signoff.TUICR, story["id"])
     reviewed = built is not None and built.data.get("head") == head and built.data.get("sha")
@@ -166,7 +170,7 @@ def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, l
     told = asked is not None and talk.answer_of(records, story["id"], asked) is not None
     told = told or (asked is not None and signoff.signed_head(asked) != head)
     shown = talk.replied(records, story["id"], key, head) if told else []
-    chat, read = (shown, "") if shown else (chat, read)
+    chat, read = (screen.kept(shown), "") if shown else (chat, read)
     return _story_pin(story, story["id"], version, chat=chat, replied=shown, head=read)
 
 
@@ -186,7 +190,7 @@ def _tuicr_pin(
     if not held.data.get("sha"):
         ref = story["identifier"]
         raise Refusal(f"no hunk of {ref} is selected for review at {head}, so tuicr has nothing to show")
-    chat = [*_reminded(store, feature, story, head, link, looked), *told]
+    chat = [*_reminded(store, feature, story, head, link, looked), *screen.act(told)]
     return _story_pin(story, story["id"], held.data["sha"], chat=chat, head=head)
 
 

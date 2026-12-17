@@ -18,6 +18,7 @@ from deckhand import (
     features,
     ops,
     review,
+    screen,
     signoff,
     stalls,
     versions,
@@ -57,6 +58,7 @@ class Pending:
     item: str = ""
     replied: list[str] = field(default_factory=list)
     head: str = ""
+    ranks: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -115,7 +117,7 @@ _PIN_FIELDS = tuple(f.name for f in fields(Pin))
 _NAMED = ("subject", "version", "stories", "options")
 
 
-def save_pending(question: Question, pin: Pin, state: Path, repo: str = "", shown_at: str = "") -> None:
+def save_pending(question: Question, pin: Pin, state: Path, repo: str = "", shown_at: str = "") -> Pending:
     descriptions = [o["description"] for o in as_tool_input(question)["questions"][0]["options"]]
     held = {name: getattr(pin, name) for name in _PIN_FIELDS if name not in _NAMED}
     pending = Pending(
@@ -129,14 +131,25 @@ def save_pending(question: Question, pin: Pin, state: Path, repo: str = "", show
         descriptions=descriptions,
         repo=repo,
         shown_at=shown_at,
+        ranks=screen.ranks(pin.chat),
         **held,
     )
     folder = state / PENDING
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     folder.chmod(0o700)
+    screen.forget(folder, {pending.nonce for pending in asked(question.text, state)})
     fd = os.open(folder / f"{question.nonce}.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(json.dumps(asdict(pending)))
+    return pending
+
+
+def fitted(pending: Pending, state: Path) -> screen.Fit:
+    return screen.fit(pending.question, pending.chat, pending.ranks, screen.full(pending_path(pending.nonce, state)))
+
+
+def drop(nonce: str, state: Path) -> None:
+    screen.drop(pending_path(nonce, state))
 
 
 def pending_path(nonce: str, state: Path) -> Path:

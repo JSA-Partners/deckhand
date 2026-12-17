@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import re
-
 from deckhand import review, signoff, versions, wording
 from deckhand.checks import KIND as CHECKS
 from deckhand.records import Record
 
 NOTHING = "Nothing found."
-_ESCAPE = re.compile(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|.)")
 
 
 def finding(item: dict, where: str = "") -> str:
@@ -57,13 +54,3 @@ def evidence(records: list[Record], story: str, head: str | None) -> list[str]:
         lines += [f"screenshot: {shot}" for shot in summary.screenshots]
         lines += [f"state diagram: {summary.state_diagram}"] if summary.state_diagram else []
     return lines
-
-
-# A check tail holds terminal escapes, so only printable text reaches the chat.
-def clean(lines: list[str]) -> list[str]:
-    found = []
-    for text in lines:
-        for line in _ESCAPE.sub("", str(text)).expandtabs(4).splitlines():
-            kept = "".join(c for c in line if c.isprintable()).rstrip()
-            found += [kept] if kept.strip() else []
-    return found

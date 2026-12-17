@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from deckhand import answers, asks, claims, decisions, git, ops, queue, screens, signoff, tuicr, versions
+from deckhand import answers, asks, claims, decisions, git, ops, queue, screen, signoff, tuicr, versions
 from deckhand.answers import Answer
 from deckhand.git import Runner
 from deckhand.records import HAND, Record, content_hash, epoch
@@ -77,7 +77,7 @@ def _code(worktree: Path, built: dict, comment: dict, runner: Runner) -> list[st
         text = git.show(worktree, commit, path, runner)
     except git.GitError:
         return []
-    return screens.clean(around(text, first, last)) if first <= len(text.splitlines()) else []
+    return screen.clean(around(text, first, last)) if first <= len(text.splitlines()) else []
 
 
 # A Not yet typed in the sign-off dialog carries its words alone, so they are its one item.
@@ -182,7 +182,7 @@ def parse_reply(text: str, record: Record) -> dict[str, str]:
         raise Refusal(f"answer every item and only those: {', '.join(ids)}")
     if any(not isinstance(said, str) for said in found.values()):
         raise Refusal("every answer must be a non-empty string")
-    said = {id: "\n".join(screens.clean([found[id]])).strip() for id in ids}
+    said = {id: "\n".join(screen.clean([found[id]])).strip() for id in ids}
     if not all(said.values()):
         raise Refusal("every answer must be a non-empty string")
     for id, answer in said.items():
@@ -194,7 +194,7 @@ def parse_reply(text: str, record: Record) -> dict[str, str]:
 
 # A message is shown as one line, so a newline or an escape code can never start a forged line.
 def joined(said: str) -> str:
-    return " ".join(" ".join(screens.clean([said])).split())
+    return " ".join(" ".join(screen.clean([said])).split())
 
 
 def reply_record(story: str, record: Record, answers: dict[str, str]) -> Record:

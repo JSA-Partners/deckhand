@@ -204,6 +204,15 @@ def changes(records: list[Record], prefix: str) -> tuple[Change, ...]:
     return tuple(found)
 
 
+# Accepted findings that are neither a change to the delivery nor a choice are counted, never listed.
+def others(records: list[Record], prefix: str) -> int:
+    answers, taken = decided(records), accepted(records)
+    apart = {*_left(records, prefix), *(change.id for change in changes(records, prefix))}
+    items = _heads(records, {f["id"]: f for r in rounds_of(records, prefix) for f in r.data["findings"]})
+    said = {id: answers.get(id, (item.get("settle") or {}).get("answer")) for id, item in items.items()}
+    return sum((id in taken or answer == ACCEPT) and id not in apart for id, answer in said.items())
+
+
 # A finding no later round fixes is named at approval; a change to the Contract is already among the changes.
 def left_as_written(records: list[Record], prefix: str) -> list[str]:
     shown = {change.id for change in changes(records, prefix)}

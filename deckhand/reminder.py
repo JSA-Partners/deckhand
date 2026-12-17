@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from deckhand import gaps, review, review_gaps, screens, seeding, settle, signoff, terminal, versions, wording
+from deckhand import gaps, review, review_gaps, screen, screens, seeding, settle, signoff, terminal, versions, wording
 from deckhand.checks import KIND as CHECKS
 from deckhand.checks import untested
 from deckhand.features import Feature
 from deckhand.records import Record
+from deckhand.screen import Kept, kept
 from deckhand.seen import Seen
 from deckhand.store import Store
 
@@ -29,14 +30,15 @@ def chat(
     looked: Seen | None = None,
 ) -> list[str]:
     id, key = story["id"], story["identifier"]
-    titled = f"{key} {story['title']}, a story of {feature.project['name']}"
-    ran, eye = checks(records, story, head), [_customer(records), *_digest(records, id, key), gaps.denials(records)]
+    titled = Kept(f"{key} {story['title']}, a story of {feature.project['name']}")
+    ran, warned = kept(checks(records, story, head)), [kept(_customer(records)), kept(gaps.denials(records))]
+    eye = [warned[0], *_digest(records, id, key), warned[1]]
     if looked is not None:
         fresh = [line for part in eye for line in _fresh(part, looked.lines)]
         seeds = [line for line in seeding.said(records, id, head) if line not in looked.lines]
-        return [titled, *looked.changed, *ran, *fresh, *seeds, FULL.format(key=key)]
+        return [titled, *kept(looked.changed), *ran, *fresh, *seeds, FULL.format(key=key)]
     lines = [titled, *_account(store, story, records, head), *ran, *(line for part in eye for line in part)]
-    return [*lines, *seeding.said(records, id, head), *([f"Pull request: {pr_url}"] if pr_url else [])]
+    return [*lines, *seeding.said(records, id, head), *([Kept(f"Pull request: {pr_url}")] if pr_url else [])]
 
 
 def _fresh(part: list[str], shown: frozenset[str]) -> list[str]:
@@ -84,7 +86,7 @@ def checks(records: list[Record], story: dict, head: str) -> list[str]:
     if held.data.get("passed"):
         shown = "checks: passed at this head" if held.data.get("commands") != [] else "checks: none configured"
         return [shown, *(f"checks: {line}" for line in untested(records, story["id"], head))]
-    tail = screens.clean([str(held.data.get("tail") or "")])
+    tail = screen.clean([str(held.data.get("tail") or "")])
     return [f"checks: {held.data.get('command')} failed", *(line.strip() for line in tail[-TAIL:])]
 
 
@@ -134,6 +136,12 @@ def _finding(how: str, item: dict, reason: str) -> str:
     return f"- {how} {item['severity']} {wording.where(item)}: {title} ({reason}){touches}"
 
 
+# What the agent fixed can wait behind what it declined or left as it was.
+def _marked(how: str, item: dict, reason: str) -> str:
+    line = _finding(how, item, reason)
+    return line if how == ACCEPTED else Kept(line)
+
+
 def _for_the_eye(how: str, item: dict) -> bool:
     choice = item.get("changes_delivery") or (item.get("settle") or {}).get("product_choice")
     return how == DECLINED or item["severity"] != "P3" or bool(choice)
@@ -145,11 +153,11 @@ def _digest(records: list[Record], story: str, key: str) -> list[list[str]]:
         last = review.last(review.counted(records, f"{story}:branch")[0])
         clean = last is not None and not last.data.get("findings")
         return [[f"branch review: {screens.NOTHING}"]] if clean else []
-    eye = [_finding(*f) for f in found if _for_the_eye(f[0], f[1])]
+    eye = [_marked(*f) for f in found if _for_the_eye(f[0], f[1])]
     nits = [how for how, item, _ in found if not _for_the_eye(how, item)]
     counts = ", ".join(f"{nits.count(how)} {how}" for how in (ACCEPTED, LEFT_OPEN) if how in nits)
     said = f"{len(nits)} P3 settled by the agent: {counts}; to read them: deckhand signoff context {key} --screen 3"
-    return [*([[EYE, *eye]] if eye else []), *([[said]] if nits else [])]
+    return [*([[Kept(EYE), *eye]] if eye else []), *([[said]] if nits else [])]
 
 
 # The captain's own copy can fail unseen, so only what the engine did, and stamped, is told.

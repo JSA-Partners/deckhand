@@ -162,10 +162,10 @@ def _ask(hook_input: dict) -> None:
 
 
 def _shown(pending: decisions.Pending, state: Path) -> str:
-    said, path = screen.lines(pending.chat), screen.full(decisions.pending_path(pending.nonce, state))
-    if said and not screen.fits(pending.question, said):
-        screen.keep(said, path)
-    return screen.shown(pending.question, said, path)
+    fitted = decisions.fitted(pending, state)
+    if fitted.cut:
+        screen.keep(pending.chat, screen.full(decisions.pending_path(pending.nonce, state)))
+    return fitted.text
 
 
 # A request reaches this hook only when the captain's allow list does not hold the call.

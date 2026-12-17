@@ -34,6 +34,7 @@ from deckhand import chat as chats
 from deckhand.actions import Attach
 from deckhand.policy import FILE, ORIGIN
 from deckhand.records import Record
+from deckhand.screen import CUT
 from deckhand.step import Refusal
 from deckhand.steps.ask import Ask
 from deckhand.steps.checks import Checks
@@ -2142,6 +2143,33 @@ class BypassOn(Diffing):
         if argv == ["git", "show", f"c2:{FILE}"]:
             return subprocess.CompletedProcess(argv, 0, "admin_merge = true\n", "")
         return super().__call__(argv, cwd, stdin, timeout)
+
+
+def test_a_long_tuicr_dialog_keeps_the_command_and_the_bypass_and_hands_the_cut_lines_to_the_captain(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    chat_words(monkeypatch, "one thing\nanother thing\na third thing")
+    does = [f"- intent {n}: " + "x" * 150 for n in range(20)]
+    monkeypatch.setattr(reminder, "_account", lambda *_: does)
+    store, _ = reviewing(tmp_path, repo, state, capsys, [])
+    shell = BypassOn(sessions=[{"slug": SLUG}])
+    capsys.readouterr()
+    Decide(store, runner=shell, repo=repo).context(["tuicr", "ACME-1", *TEAM])
+    printed = capsys.readouterr().out
+    nonce, _, dialog = printed.partition("nonce: ")[2].partition("\n")
+    seen_by_person = on_screen({"tool_input": json.loads(dialog)}, monkeypatch, capsys)
+    assert any(line.startswith("Run this in a terminal tab: cd ") for line in seen_by_person)
+    assert bypass.ON in seen_by_person and does[0] in seen_by_person and does[-1] not in seen_by_person
+    said = printed.partition("nonce: ")[0].splitlines()
+    to_say = said[said.index(CUT) + 1 :]
+    assert {does[-1], "You said in chat:", "a third thing"} <= set(to_say) and does[0] not in to_say
+    whole = state / "pending" / f"{nonce}.txt"
+    assert whole.exists()
+    in_tuicr(store, shell, repo, state, capsys, "Done")
+    assert not whole.exists()
+    with LocalState(default_path()) as rows:
+        held = rows.get(f"{seen.KEY}s1")["lines"]
+    assert does[0] in held and does[-1] not in held
 
 
 def test_a_story_that_turns_on_the_bypass_is_named_before_tuicr_and_at_sign_off(

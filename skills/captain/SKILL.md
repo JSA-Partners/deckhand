@@ -24,7 +24,7 @@ line:
 
 - A skill line, such as `/deckhand:signoff REF` or `/deckhand:feature`: run that skill. A planning
   item is your own work, a waiting one a wait; neither is asked.
-- A `decide context` line: run it with `deckhand` in front, pass its JSON
+- A `decide context` line: run it with `deckhand` in front, say any cut lines, pass its JSON
   unchanged to the dialog, then run `deckhand decide apply NONCE` once answered. A hand's prompt,
   `deckhand decide context prompt ID`, is the person's to answer.
 - A link and `/deckhand:feature`, for a spike's answer: give the link, then run the skill.
