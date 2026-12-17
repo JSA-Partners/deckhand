@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import gaps, review, review_gaps, screen, screens, seeding, settle, signoff, terminal, versions, wording
+from deckhand import gaps, review, screen, screens, seeding, settle, signoff, terminal, versions, wording
 from deckhand.checks import KIND as CHECKS
 from deckhand.checks import untested
 from deckhand.features import Feature
@@ -13,6 +13,11 @@ INTENTS, CHOICES, TAIL = 3, 3, 5
 ACCEPTED, DECLINED, LEFT_OPEN = "accepted", "declined", "left open"
 DECIDED = "Decided in planning:"
 CUSTOMER = "Your answers about customer data:"
+DID = {
+    ACCEPTED: "The agent agreed to fix it",
+    DECLINED: "The agent decided against a fix",
+    LEFT_OPEN: "The agent left it as it is",
+}
 EYE = "Settled by the agent, worth your eye:"
 FULL = "Ask to see the whole account, or every finding."
 OPENED = "deckhand opened the tuicr line for {key} in a new tab: {line}"
@@ -134,8 +139,13 @@ def settled(records: list[Record], story: str) -> list[str]:
 
 def _finding(how: str, item: dict, reason: str) -> str:
     title = (item.get("settle") or {}).get("title") or item.get("summary", "")
-    touches = f"; {review_gaps.delivery_line(item)}" if item.get("changes_delivery") else ""
-    return f"- {how} {item['severity']} {wording.where(item)}: {title} ({reason}){touches}"
+    line = f"- In {wording.where(item)}: {title.rstrip('.')} ({item['severity']}). {DID[how]}: {reason.rstrip('.')}."
+    if not item.get("changes_delivery"):
+        return line
+    touched, accepted = str(item.get("touches") or ""), how == ACCEPTED
+    if touched:
+        return f"{line} {'This touches' if accepted else 'A fix would touch'} {touched.rstrip('.')}."
+    return f"{line} {'This changes' if accepted else 'A fix would change'} what the story delivers."
 
 
 # What the agent fixed can wait behind what it declined or left as it was.
@@ -158,7 +168,7 @@ def _digest(records: list[Record], story: str) -> list[list[str]]:
     eye = [_marked(*f) for f in found if _for_the_eye(f[0], f[1])]
     nits = [how for how, item, _ in found if not _for_the_eye(how, item)]
     counts = ", ".join(f"{nits.count(how)} {how}" for how in (ACCEPTED, LEFT_OPEN) if how in nits)
-    said = f"{len(nits)} P3 settled by the agent: {counts}. Ask to see them."
+    said = f"The agent settled {wording.count(len(nits), 'minor finding')}: {counts}. Ask to see them."
     return [*([[Kept(EYE), *eye]] if eye else []), *([[said]] if nits else [])]
 
 

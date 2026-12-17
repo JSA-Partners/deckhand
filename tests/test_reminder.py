@@ -73,8 +73,8 @@ def test_the_reminder_lines():
     assert "checks: passed at this head" in shown
     eye = shown.index(reminder.EYE)
     assert shown[eye + 1 : eye + 3] == [
-        "- declined P2 web vite.config.ts:4: proxy port (out of scope)",
-        "1 P3 settled by the agent: 1 accepted. Ask to see them.",
+        "- In web vite.config.ts:4: proxy port (P2). The agent decided against a fix: out of scope.",
+        "The agent settled 1 minor finding: 1 accepted. Ask to see them.",
     ]
     assert shown[-1] == "Pull request: https://github.com/acme/widgets/pull/7"
 
@@ -175,7 +175,7 @@ def test_a_second_look_says_what_changed_and_repeats_nothing():
         "- 9a8b7c6 fix: retry once",
         "checks: passed at this head",
         reminder.EYE,
-        "- accepted P2 api server.go:9: slow retry (cheap)",
+        "- In api server.go:9: slow retry (P2). The agent agreed to fix it: cheap.",
         reminder.FULL,
     ]
 
@@ -189,19 +189,21 @@ def test_the_digest_lists_accepts_left_open_past_the_cap():
     declined = (found("web", "vite.config.ts", 4, "P2", "proxy port", "Decline"), "out of scope", False)
     left = (found("api", "server.go", 90, "P2", "slow retry", "Accept"), "worth a story", True)
     shown = lines(checked(), *settled(accepted, declined, left))
-    assert "- left open P2 api server.go:90: slow retry (worth a story)" in shown
+    assert "- In api server.go:90: slow retry (P2). The agent left it as it is: worth a story." in shown
 
 
 def test_a_nit_left_open_is_counted_as_left_open():
     left = (found("api", "server.go", 90, "P3", "slow retry", "Accept"), "worth a story", True)
-    assert any(line.startswith("1 P3 settled by the agent: 1 left open. ") for line in lines(checked(), *settled(left)))
+    assert any(
+        line.startswith("The agent settled 1 minor finding: 1 left open. ") for line in lines(checked(), *settled(left))
+    )
 
 
 def test_the_findings_screen_lists_every_settled_finding():
     accepted = (found("api", "server.go", 54, "P3", "trailing JSON", "Accept"), "cheap to fix", False)
     assert reminder.settled(settled(accepted), "s1") == [
         "1 settled by the agent: 1 accepted, 0 declined",
-        "- accepted P3 api server.go:54: trailing JSON (cheap to fix)",
+        "- In api server.go:54: trailing JSON (P3). The agent agreed to fix it: cheap to fix.",
     ]
 
 
@@ -212,14 +214,16 @@ def test_a_grouped_finding_is_one_line_under_its_head():
     round = review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", findings, "c2")
     data = {"answer": "Accept", "reason": "cheap to fix", "by": "agent"}
     decided = [Record(review.DECISION, f["id"], "hash1", settle.AUTHOR, data) for f in round.data["findings"]]
-    assert any(s.startswith("1 P3 settled by the agent: 1 accepted. ") for s in lines(checked(), round, *decided))
+    assert any(
+        s.startswith("The agent settled 1 minor finding: 1 accepted. ") for s in lines(checked(), round, *decided)
+    )
 
 
 def test_a_persons_decision_is_not_the_agents():
     accepted = (found("api", "server.go", 54, "P3", "trailing JSON", "Accept"), "cheap to fix", False)
     held = settled(accepted)
     person = Record(review.DECISION, held[1].subject, "hash1", "person:sess", {"answer": "Decline"})
-    assert not any("settled by the agent" in line for line in lines(checked(), *held, person))
+    assert not any("agent" in line for line in lines(checked(), *held, person))
 
 
 def test_the_decisions_a_story_carries_are_named_with_its_purpose():
@@ -361,7 +365,16 @@ def test_the_digest_lists_a_p1_the_agent_fixed_and_what_it_touches():
     shown = lines(checked(), round)
     digest = shown.index(reminder.EYE)
     reason = SETTLED["reason"]
-    assert shown[digest + 1] == f"- accepted P1 api server.go:9: empty cart ({reason}); touches: Contract: returns 400"
+    said = f"- In api server.go:9: empty cart (P1). The agent agreed to fix it: {reason.rstrip('.')}."
+    assert shown[digest + 1] == f"{said} This touches Contract: returns 400."
+
+
+def test_a_declined_finding_says_what_its_fix_would_have_touched():
+    scope = {"changes_delivery": True, "touches": "README changes"}
+    declined = found("web", "docs/testing.md", 4, "P3", "no entry", "Decline") | scope
+    shown = lines(checked(), *settled((declined, "Docs are out of scope.", False)))
+    said = "The agent decided against a fix: Docs are out of scope. A fix would touch README changes."
+    assert f"- In web docs/testing.md:4: no entry (P3). {said}" in shown
 
 
 def test_a_p1_waiting_for_the_person_is_not_settled_by_the_agent():
@@ -369,7 +382,7 @@ def test_a_p1_waiting_for_the_person_is_not_settled_by_the_agent():
     [round, _] = settled((asked, "", False))
     id = round.data["findings"][0]["id"]
     proposal = asks.proposal_record(id, "hash1", "why", "Accept", "empty cart")
-    assert not any("settled by the agent" in line for line in lines(checked(), round, proposal))
+    assert not any("agent" in line for line in lines(checked(), round, proposal))
 
 
 def test_only_a_failed_seeding_outlasts_a_long_dialog() -> None:
