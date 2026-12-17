@@ -362,8 +362,11 @@ class Stories:
         for line in signed:
             print(line)
         # Read again only for an approved feature, since only the saved map says what its version is now.
-        due = feature.approval is not None and not feature.reapproval_due
-        if due and (saved := features.of_project(store, team, project)).reapproval_due:
+        if feature.approval is None or feature.reapproval_due:
+            return
+        saved = features.of_project(store, team, project)
+        conversation.added([s for s in saved.live if s["id"] in ids.values() and approval.added_gaps(saved, s)])
+        if saved.reapproval_due:
             conversation.begin(saved)
             print(REAPPROVE.format(feature=feature.project["name"]))
 

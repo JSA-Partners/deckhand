@@ -119,8 +119,11 @@ def _prompting(session: fleet.Session, held: list[dict]) -> bool:
 def _added(feature: Feature, at: str) -> list[queue.Item]:
     if features.replanning(feature):
         return []
-    gaps = [gap for story in feature.live for gap in approval.added_gaps(feature, story)]
-    return [_planning_item(feature, line, at, state=state) for state, line in sorted(gaps)[:1]]
+    talked = conversation.talked_stories()
+    gaps = [(s["id"] in talked, *gap) for s in feature.live for gap in approval.added_gaps(feature, s)]
+    return [
+        replace(_planning_item(feature, line, at, state=state), talked=held) for held, state, line in sorted(gaps)[:1]
+    ]
 
 
 def _planning_item(

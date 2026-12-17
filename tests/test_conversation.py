@@ -11,9 +11,11 @@ import pytest
 from deckhand import answers, conversation, features, later, planning, queue, standing, status, versions, watch
 from deckhand.records import Record
 from deckhand.steps.captain import Captain
+from deckhand.steps.decide import Decide
 from deckhand.steps.feature import Feature
 from deckhand.steps.hook import Hook
 from deckhand.steps.plan import Plan as Plans
+from deckhand.steps.stories import Stories
 from deckhand.steps.watch import Watch
 from deckhand.store.fake import FakeStore
 from deckhand.store.local import default_path
@@ -25,6 +27,7 @@ from tests.test_feature_approval import P1, approve_everything, approved, load, 
 from tests.test_feature_items import map_everything
 from tests.test_features import opened_feature
 from tests.test_queue import ME, asked
+from tests.test_step_decide import record_answer
 from tests.test_step_hand import TEAM, clone, state
 from tests.test_step_watch import passes
 from tests.test_watch import T
@@ -225,6 +228,69 @@ def test_a_talked_plan_ready_for_approval_is_shown_with_its_next_step_and_never_
     shown = plan.printed()
     assert f"at: {queue.READY};" in shown
     assert "next: /deckhand:feature" not in shown
+
+
+def test_an_approval_answered_change_is_not_offered_again_until_the_person_writes(planned):
+    plan = planned(())
+    for story in ("s1", "s2"):
+        taken(plan.store, story)
+    reviewed(plan.store)
+    plan.plans()
+    plan.flow.turn()
+    plan.capsys.readouterr()
+    Decide(plan.store).context(["feature-approval", P1, *TEAM, "--json"])
+    shown = json.loads(plan.capsys.readouterr().out)
+    record_answer(answers.state_dir(), shown["tool_input"]["questions"][0], "Change")
+    Decide(plan.store).apply([shown["nonce"], *TEAM])
+    plan.hook("stop")
+    plan.flow.turn()
+    assert "next: /deckhand:feature" not in plan.printed()
+    plan.types("Name the story Checkout.")
+    plan.flow.turn()
+    assert "\nnext: /deckhand:feature\n" in plan.printed()
+
+
+ADDED = {"title": "Refunds", "repository": "widgets", "outcome": "O.", "depends_on": [], "unknowns": [], "new_here": []}
+ADDED |= {"key": "refunds", "tier": "none", "missed_by": "spike"}
+WHICH = {"item": "Keep which emails?", "customer_data": True}
+
+
+@pytest.fixture
+def added(planned, tmp_path: Path) -> tuple[Plan, Callable[[], None]]:
+    plan = planned(())
+    plan.store.add_repository_label("ACME", "widgets")
+    approve_everything(plan.store)
+    plan.flow.turn()
+    path = tmp_path / "map.json"
+    path.write_text(json.dumps([ADDED | {"decisions": [WHICH]}]))
+
+    def add() -> None:
+        Captain(clock=plan.flow.clock).apply(["hold"])
+        Stories(plan.store).apply([*TEAM, "--file", str(path)])
+
+    return plan, add
+
+
+def test_an_added_storys_gap_stays_with_the_person_until_they_answer_and_then_is_the_captains(added):
+    plan, add = added
+    assert plan.rings(add, lambda: plan.hook("stop")) == []
+    facts = plan.facts()
+    assert facts["top"] is None
+    assert "Keep which emails" in facts["talked"][0]["at"]
+    assert plan.rings(lambda: plan.types("None of them."), lambda: plan.hook("stop")) == [watch.QUEUE]
+    assert "Keep which emails" in plan.facts()["top"]["lines"][0]
+
+
+def test_another_added_storys_gap_still_rings(added):
+    plan, add = added
+    add()
+
+    def other() -> None:
+        plan.store.create_issue("s4", "ACME", "Receipts", "Outcome: a receipt is sent.", P1, ["widgets"])
+        plan.store.put_record("s4", Record(versions.ADDED, "receipts", "1", versions.MAP_AUTHOR, {versions.LATE: True}))
+
+    assert plan.rings(lambda: plan.hook("stop"), other) == [watch.PLANNING]
+    assert "the story map gives no tier" in plan.facts()["top"]["lines"][0]
 
 
 def test_a_planning_command_on_an_approved_feature_keeps_an_added_story_the_captains_work(planned):

@@ -126,6 +126,8 @@ class Feature:
             )
         if len(planned := [f for f in found if features.replanning(f)]) == 1:
             conversation.begin(planned[0])
+        for feature in (f for f in found if not features.replanning(f)):
+            conversation.added([s for s in feature.live if approval.added_gaps(feature, s)])
         if len(found) > 1:
             names = ", ".join(features.describe(f.project) for f in found)
             facts["anomaly"] = f"more than one feature is open: {names}"
