@@ -320,6 +320,20 @@ def test_the_approval_of_a_replan_stays_with_the_person(planned):
     assert facts["top"] is None and facts["talked"][0]["at"] == queue.REAPPROVE
 
 
+def test_a_question_found_while_replanning_stays_with_the_person(planned):
+    plan = planned(())
+    approve_everything(plan.store)
+
+    def save() -> None:
+        change_contract(plan.store)
+        item = {"item": "Keep emails", "customer_data": True}
+        plan.store.put_record("s2", Record("stub", "receipts", "1", "agent:stories", {"decisions": [item]}))
+
+    assert plan.rings(plan.plans, save, plan.plans, lambda: plan.hook("stop")) == []
+    facts = plan.facts()
+    assert facts["top"] is None and "Keep emails has no answer" in facts["talked"][0]["at"]
+
+
 def test_a_story_with_no_clone_here_is_told_once_with_what_to_do(planned):
     plan = planned(())
     approve_everything(plan.store)
