@@ -367,6 +367,8 @@ def _feature_items(
                 at = now.timestamp() if now is not None else None
                 found += _prompt(story, records, session, rank, at, ref in idle, read.read_at or at)
                 waits = launch == STORY_HAND and order.blocked(feature, story, edges)
+                if waits and session is not None and session.unread:
+                    found.append(stalls.unread(story, session))
                 if launch == STORY_HAND and session is not None and fleet.alive(session) and ref in restarts:
                     waits = waits or _unheard(feature, story, records, edges)
                 found += [] if waits else stalls.told(story, records, rank)

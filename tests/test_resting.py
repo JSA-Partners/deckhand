@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, config, features, fleet, queue, reading, resting, standing, wakes
+from deckhand import asks, config, features, fleet, queue, reading, resting, stalls, standing, wakes
 from deckhand import idle as idling
 from deckhand.actions import Launch, Post, Resume, Stop
 from deckhand.policy import Policy
@@ -71,7 +71,7 @@ def working(ref: str, state: str = "working") -> dict:
 
 
 def seen(found: Facts) -> Facts:
-    read = fleet.claimed(found.read, found.hands, "")
+    read = fleet.claimed(replace(found.read, read_at=found.now), found.hands, "")
     idle = idling.idle(read, found.hands, found.pending, found.now, 0.0, resting.closed)
     return replace(found, read=read, idle=idle)
 
@@ -452,3 +452,105 @@ def test_the_engine_counts_a_wake_still_on_its_way(clone: Path, claude: Path):
     assert names(rig.worker.submitted, Post) == [name]
     assert names(rig.worker.submitted, Launch) == []
     assert rig.shown()["slots"] == {"used": 1, "cap": 1}
+
+
+UNREADABLE = [
+    None,
+    "{",
+    "[]",
+    "{}",
+    '{"inFlight": null}',
+    '{"inFlight": {"tasks": 1}, "fan": []}',
+    '{"inFlight": {"tasks": 1, "queued": 0}}',
+    '{"inFlight": {"tasks": 1, "queued": 0}, "fan": [{"name": "watch"}]}',
+]
+
+
+def unreadable(home: Path, ref: str, text: str | None) -> None:
+    job = home / "jobs" / f"id-{ref}" / "state.json"
+    job.unlink()
+    if text is not None:
+        job.write_text(text)
+
+
+@pytest.mark.parametrize("text", UNREADABLE)
+def test_an_unreadable_job_file_frees_the_slot_ten_minutes_after_the_turn_and_tells_the_captain(
+    clone: Path, claude: Path, text: str | None
+):
+    store = plan(("s3", "s1"))
+    started(store)
+    recorded(claude, "ACME-1")
+    unreadable(claude, "ACME-1", text)
+    early, late = (
+        seen(facts(store, working("ACME-1"), hands=(ended("ACME-1"),), now=T - 60 + since)) for since in (600, 601)
+    )
+    assert (used(early), names(reconcile(early, store), Launch), items(store, early)) == (1, [], [])
+    assert (used(late), names(reconcile(late, store), Launch)) == (0, ["hand-ACME-3"])
+    [item] = items(store, late)
+    assert (item.kind, item.state, item.next) == (stalls.UNREAD, queue.PLANNING, [])
+    assert stalls.FREED in item.lines
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [{"type": "assistant"}, REST[1] | {"pendingBackgroundAgentCount": 1}],
+        [{"type": "assistant"}, REST[1] | {"pendingWorkflowCount": 1}],
+        [*REST, {"type": "user"}],
+    ],
+)
+def test_an_unread_job_file_keeps_the_slot_while_the_transcript_shows_work(clone: Path, claude: Path, lines):
+    store = plan(("s3", "s1"))
+    started(store)
+    recorded(claude, "ACME-1", lines)
+    unreadable(claude, "ACME-1", None)
+    found = seen(facts(store, working("ACME-1"), hands=(ended("ACME-1"),), now=T + 86400))
+    assert (used(found), names(reconcile(found, store), Launch)) == (1, [])
+    [item] = items(store, found)
+    assert stalls.KEPT.format("id-ACME-1") in item.lines
+
+
+def test_a_readable_busy_hand_or_one_with_no_blocker_gives_no_unread_item(clone: Path, claude: Path):
+    store = plan(("s3", "s1"))
+    started(store)
+    recorded(claude, "ACME-1", fan=(WATCH, {"kind": "shell", "label": "uv run pytest"}))
+    found = seen(facts(store, working("ACME-1"), hands=(ended("ACME-1"),), now=T + 86400))
+    assert (used(found), items(store, found)) == (1, [])
+    free = plan()
+    started(free)
+    unreadable(claude, "ACME-1", None)
+    found = seen(facts(free, working("ACME-1"), hands=(ended("ACME-1"),), now=T + 601))
+    assert stalls.UNREAD not in [i.kind for i in items(free, found)]
+
+
+def test_the_engine_says_one_line_for_an_unread_job_file_until_it_reads_again(clone: Path, claude: Path):
+    configure(clone, 1)
+    store = plan(("s3", "s1"))
+    started(store)
+    rig = Rig(store)
+    rig.state.want("hand-ACME-1", "ACME-1", "s1", queue.STORY_HAND, "/w/acme-1")
+    rig.state.adopt("hand-ACME-1", "id-ACME-1", "sid-ACME-1")
+    rig.state.turn_started("hand-ACME-1")
+    rig.clock.t += 5
+    rig.state.turn_ended("hand-ACME-1")
+    recorded(claude, "ACME-1")
+    unreadable(claude, "ACME-1", None)
+
+    def read() -> None:
+        rig.fleets.value = replace(fleet.sessions(Shell(working("ACME-1"))), read_at=rig.clock())
+        rig.landed()
+        rig.step()
+
+    rig.ready()
+    read()
+    assert "job file" not in rig.engine.note()
+    rig.clock.t += 601
+    read()
+    rig.link()
+    rig.step()
+    line = stalls.UNREAD_LINE.format("hand-ACME-1")
+    assert rig.engine.note() == line
+    assert [i["kind"] for i in rig.shown()["items"] if i["ref"] == "ACME-1"] == [stalls.UNREAD]
+    recorded(claude, "ACME-1")
+    read()
+    assert line not in rig.engine.note()

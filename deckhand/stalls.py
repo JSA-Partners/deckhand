@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from deckhand.decisions import Pin
     from deckhand.store.state import HandRow
 
-STALLED = "stalled"
+STALLED, UNREAD = "stalled", "unread"
 ANSWER_FILE = "ANSWER.md"
 RESTART, LEAVE = "Restart", "Leave it stopped"
 STUCK = "its hand never started its first turn and is still listed working though the engine stopped it"
@@ -107,6 +107,18 @@ ANSWER_IT = (
     "add the story with blocks naming {ref}, or send the hand on with your answer;"
     " ask the person first only for a product choice or a change to the approved Contract"
 )
+
+
+UNREAD_LINE = "cannot read Claude Code's job file for {}, so what it left running is unknown"
+FREED = "its turn is over, so its slot was freed for the story it waits on"
+KEPT = "its slot stays taken, so the story it waits on may never start; claude attach {} shows what it does"
+TELL = "tell the person once, in one sentence: Claude Code may have changed the file"
+
+
+# A waiting hand with an unread job file may hold the slot its blocker needs, and nothing else would say so.
+def unread(story: dict, session: fleet.Session) -> queue.Item:
+    lines = [UNREAD_LINE.format(session.name), FREED if session.resting else KEPT.format(session.id), TELL]
+    return replace(queue.story_item(UNREAD, queue.WORDS_RANK, story, "", lines, []), state=queue.PLANNING)
 
 
 # What a hand told the captain is the captain's own work, never a question for the person.
