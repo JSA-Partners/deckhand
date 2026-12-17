@@ -55,8 +55,9 @@ from deckhand.ops import create_id
 from deckhand.policy import Policy
 from deckhand.reading import Reading
 from deckhand.reassign import IN_PROGRESS
-from deckhand.reconcile import Facts, mirrors_due, reconcile, reserved
+from deckhand.reconcile import Facts, mirrors_due, reconcile
 from deckhand.records import HAND, Record, content_hash, epoch, iso
+from deckhand.slots import reserved
 from deckhand.steps.after import After
 from deckhand.steps.build import WORKTREE, Build, worktree_branch
 from deckhand.steps.decide import Decide

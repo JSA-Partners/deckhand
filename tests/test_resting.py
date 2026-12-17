@@ -10,13 +10,27 @@ from deckhand import asks, config, features, fleet, queue, reading, resting, sta
 from deckhand import idle as idling
 from deckhand.actions import Launch, Post, Resume, Stop
 from deckhand.policy import Policy
-from deckhand.reconcile import Facts, reconcile, used
+from deckhand.reconcile import Facts, reconcile
 from deckhand.shown import held as shown_held
+from deckhand.slots import used
 from deckhand.store.fake import FakeStore
 from deckhand.store.state import HandRow, Message
 from tests.shell import Shell, row
 from tests.test_engine import Rig
-from tests.test_reconcile import ME, P1, T, add_blocker, alone, at, facts, held, started
+from tests.test_reconcile import (
+    ME,
+    P1,
+    T,
+    add_blocker,
+    alone,
+    at,
+    facts,
+    headed,
+    held,
+    merged_with_two_open,
+    started,
+    summarized,
+)
 from tests.test_step_hand import clone, configure
 
 __all__ = ["clone"]
@@ -236,7 +250,7 @@ def test_a_hand_whose_blocker_is_done_waits_for_a_slot_then_starts_once(clone: P
     [post] = [a for a in actions if isinstance(a, Post)]
     assert (post.name, post.kind, names(actions, Launch)) == ("hand-ACME-1", wakes.UNBLOCKED, [])
 
-    flying, actions = tick(busy=frozenset({"hand-ACME-1"}))
+    flying, actions = tick(busy=frozenset({"hand-ACME-1"}), waking=frozenset({"hand-ACME-1"}))
     assert (used(flying), names(actions, Post), names(actions, Launch)) == (1, [], [])
 
     store.put_record("s1", post.record)
@@ -333,4 +347,108 @@ def test_the_engine_starts_the_blocker_in_the_slot_a_waiting_hand_gave_back(clon
     rig.landed()
     rig.step()
     assert names(rig.worker.submitted, Launch) == ["hand-ACME-3"]
+    assert rig.shown()["slots"] == {"used": 1, "cap": 1}
+
+
+def siblings(clone: Path, claude: Path) -> FakeStore:
+    store = merged_with_two_open(clone)
+    for issue, ref in (("s2", "ACME-2"), ("s3", "ACME-3")):
+        store.assign(issue, ME)
+        started(store, issue)
+        recorded(claude, ref)
+    return store
+
+
+RESTING = (ended("ACME-2", "s2"), ended("ACME-3", "s3"))
+
+
+def test_a_merge_wakes_only_the_siblings_that_have_a_slot(clone: Path, claude: Path):
+    store = siblings(clone, claude)
+    both = (working("ACME-2"), working("ACME-3"))
+
+    def tick(*others: dict, cap: int = 1, **rest: object) -> tuple[int, list[str]]:
+        found = seen(facts(store, *both, *others, hands=RESTING, cap=cap, **rest))
+        return used(found), names(reconcile(found, store), Post)
+
+    assert tick(working("ACME-9")) == (1, [])
+    assert tick(working("ACME-9"), cap=2) == (1, ["hand-ACME-2"])
+    assert tick() == (0, ["hand-ACME-2"])
+    assert tick(cap=2) == (0, ["hand-ACME-2", "hand-ACME-3"])
+    [post] = [a for a in reconcile(seen(facts(store, *both, hands=RESTING)), store) if isinstance(a, Post)]
+    assert tick(pending=(message(post),), posted=frozenset({post.key})) == (1, [])
+
+
+def test_a_message_held_for_the_person_takes_no_slot(clone: Path, claude: Path):
+    store = siblings(clone, claude)
+    summarized(store, "s2", "c2")
+    sessions = (working("ACME-2"), working("ACME-3"))
+    found = seen(facts(store, *sessions, hands=RESTING, heads=headed("c2")))
+    posts = {a.name: a.clash for a in reconcile(found, store) if isinstance(a, Post)}
+    assert posts == {"hand-ACME-2": Path("/w/acme-2"), "hand-ACME-3": None}
+    flying = replace(found, busy=frozenset({"hand-ACME-2"}))
+    assert (used(flying), names(reconcile(flying, store), Post)) == (0, ["hand-ACME-3"])
+
+
+def test_an_approval_waits_for_a_slot(clone: Path, claude: Path, monkeypatch: pytest.MonkeyPatch):
+    store = alone()
+    store.assign("s1", ME)
+    started(store)
+    recorded(claude, "ACME-1")
+    monkeypatch.setattr(wakes, "approval_due", lambda feature, story: "approval:1" if story["id"] == "s1" else None)
+    for others, expected in (((working("ACME-9"),), []), ((), [wakes.APPROVAL])):
+        found = seen(facts(store, working("ACME-1"), *others, hands=(ended("ACME-1"),)))
+        assert [a.kind for a in reconcile(found, store) if isinstance(a, Post)] == expected
+
+
+def test_an_answer_goes_at_once_and_counts_in_the_same_tick(clone: Path, claude: Path):
+    store = plan()
+    store.create_issue("s3", "ACME", "Refunds", "Outcome: a refund is paid.", P1, ["widgets"])
+    started(store)
+    recorded(claude, "ACME-1")
+    store.put_record("s1", asks.said_record("s1", "It needs a table.", store.records("s1")))
+    store.put_record("s1", asks.said_record("s1", "Build it here.", store.records("s1"), asks.REPLIED))
+    for others in ((), (working("ACME-9"),)):
+        found = seen(facts(store, working("ACME-1"), *others, hands=(ended("ACME-1"),)))
+        actions = reconcile(found, store)
+        assert (names(actions, Post), names(actions, Launch)) == (["hand-ACME-1"], [])
+        [post] = [a for a in actions if isinstance(a, Post)]
+        sent = replace(found, pending=[message(post)], posted=frozenset({post.key}))
+        assert used(sent) == 1 + len(others)
+
+
+def test_two_deaf_answered_hands_past_the_cap_resume_one_at_a_time(clone: Path, claude: Path):
+    store = plan()
+    for issue, ref in (("s1", "ACME-1"), ("s2", "ACME-2")):
+        started(store, issue)
+        recorded(claude, ref)
+    sent = tuple(Message(n, f"said:{n}", f"hand-ACME-{n}", wakes.REPLY, "x", at(T), None, None) for n in (1, 2))
+    both, hands = (working("ACME-1"), working("ACME-2")), (ended("ACME-1"), ended("ACME-2", "s2"))
+    rest = {"hands": hands, "pending": sent, "now": T + 601}
+    assert names(reconcile(seen(facts(store, *both, **rest)), store), Stop) == ["hand-ACME-1"]
+    assert names(reconcile(seen(facts(store, *both, working("ACME-9"), **rest)), store), Stop) == []
+
+
+def test_the_engine_counts_a_wake_still_on_its_way(clone: Path, claude: Path):
+    configure(clone, 1)
+    store = merged_with_two_open(clone)
+    store.assign("s2", ME)
+    started(store, "s2")
+    rig = Rig(store)
+    name = "hand-ACME-2"
+    rig.state.want(name, "ACME-2", "s2", queue.STORY_HAND, "/w/acme-2")
+    store.set_issue_state("s1", "Backlog")
+    rig.clock.t += 5
+    store.set_issue_state("s1", "Done")
+    rig.state.adopt(name, "id-ACME-2", "sid-ACME-2")
+    rig.state.turn_started(name)
+    rig.clock.t += 5
+    rig.state.turn_ended(name)
+    recorded(claude, "ACME-2")
+    rig.fleets.value = fleet.claimed(fleet.sessions(Shell(working("ACME-2"))), rig.state.hands(), "")
+    rig.ready()
+    rig.landed()
+    for _ in range(3):
+        rig.step()
+    assert names(rig.worker.submitted, Post) == [name]
+    assert names(rig.worker.submitted, Launch) == []
     assert rig.shown()["slots"] == {"used": 1, "cap": 1}

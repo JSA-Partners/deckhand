@@ -4,12 +4,12 @@ from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from deckhand import clone_items, fleet, idle, queue, reading, starts, status
+from deckhand import clone_items, fleet, idle, queue, reading, slots, starts, status
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines
 from deckhand.linker import Linked
 from deckhand.reading import Reading
-from deckhand.reconcile import Facts, reserved, used
+from deckhand.reconcile import Facts
 from deckhand.records import iso
 from deckhand.step import Refusal
 from deckhand.store.state import HandRow, LocalState
@@ -18,10 +18,10 @@ from deckhand.worker import problem
 
 # Only a launch, resume or stop in flight holds a story; a posted message or an adoption does not.
 def held(facts: Facts, holding: frozenset[str]) -> tuple[frozenset[str], int, frozenset[str]]:
-    resuming = reserved(replace(facts, busy=frozenset()))
+    resuming = slots.reserved(replace(facts, busy=frozenset()))
     nudged = idle.nudged(facts.pending, facts.now, facts.woke)
     quiet = frozenset(fleet.ref_of(name) for name in resuming | nudged | holding)
-    return quiet, used(replace(facts, busy=holding, holds=holding)), resuming
+    return quiet, slots.used(replace(facts, busy=holding, holds=holding)), resuming
 
 
 Seen = dict[str, tuple[str, str]]

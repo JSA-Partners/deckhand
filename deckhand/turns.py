@@ -85,6 +85,7 @@ def answers(tick: _Tick, feature: Feature) -> list[Action]:
         wake = Record(asks.WAKE, story["id"], version, HAND, {"decision": due.kind})
         body = wakes.body(story, decisions, records_of(feature, story))
         name = fleet.hand_name(story["identifier"])
+        tick.wake(name, always=True)
         found.append(Post(name, f"wake:{story['id']}:{version}", due.kind, body, story["id"], wake))
     return found
 
@@ -178,7 +179,7 @@ def approvals(tick: _Tick, feature: Feature) -> list[Action]:
         key, row = wakes.approval_due(feature, story), tick.facts.hands.get(name)
         if key is None or feature.approval is None or row is None or row.kind != queue.STORY_HAND:
             continue
-        if claims.holds(story, records, tick.me) and key not in tick.facts.posted:
+        if claims.holds(story, records, tick.me) and key not in tick.facts.posted and tick.wake(name):
             body = wakes.approval_body(story, feature.approval)
             found.append(Post(name, key, wakes.APPROVAL, body, story["id"], None))
     return found
@@ -201,14 +202,15 @@ def sync(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
                 continue
             if key in tick.facts.posted or order.blocked(feature, other, edges):
                 continue
-            if waited and not tick.wake(name):
-                continue
             body = wakes.unblocked_body(done) if waited else wakes.sync_body(done)
             kind = wakes.UNBLOCKED if waited else wakes.SYNC
             record = Record(asks.UNBLOCKED, f"{other['id']}:{done['id']}", "1", HAND, {}) if waited else None
             cwd, records, approved = Path(row.cwd), records_of(feature, other), queue.approved_of(store, feature, other)
             # A story that waited for this merge needs it to build, so only a plain sibling's is held.
             held = not waited and behind.with_person(records, other["id"], tick.facts.heads(cwd), approved)
+            # A held message may never go, so it takes no slot.
+            if not held and not tick.wake(name):
+                continue
             found.append(Post(name, key, kind, body, other["id"], record, clash=cwd if held else None))
     return found
 
@@ -222,6 +224,7 @@ def replies(tick: _Tick, feature: Feature) -> list[Action]:
         if said is None or name not in tick.facts.hands or not claims.holds(story, records, tick.me):
             continue
         if (key := f"said:{said.subject}") not in tick.facts.posted:
+            tick.wake(name, always=True)
             body = wakes.reply_body(str(said.data.get("text", "")))
             found.append(Post(name, key, wakes.REPLY, body, story["id"], None))
     return found
@@ -236,6 +239,7 @@ def prompted(tick: _Tick) -> list[Action]:
         if row is None or session is None or session.waiting_for or posted in tick.facts.posted or name in tick.acted:
             continue
         if answer.get("short") == session.id:
+            tick.wake(name, always=True)
             found.append(Post(name, posted, wakes.NUDGE, wakes.nudge_body(), row.issue, None))
     return found
 
@@ -272,7 +276,8 @@ def stalled_spikes(tick: _Tick, store: Store, feature: Feature | None) -> list[A
         if session is not None and row.name in tick.facts.idle and row.turn_ended:
             key = f"nudge:{row.ref}:{row.turn_ended}"
             restart = not failed_turn(row.turn_failures)
-            found.append(Post(row.name, key, wakes.NUDGE, wakes.nudge_body(), row.issue, None, restart=restart))
+            if tick.wake(row.name):
+                found.append(Post(row.name, key, wakes.NUDGE, wakes.nudge_body(), row.issue, None, restart=restart))
         elif session is None and not row.restarts and tick.free() and not tick.backing_off(row.name):
             found += [tick.take(action, slot=True) for action in _restarted_spike(tick, row)]
     return found
