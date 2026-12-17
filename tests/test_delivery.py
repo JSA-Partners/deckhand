@@ -4,8 +4,9 @@ from pathlib import Path
 
 from deckhand import queue, reassign, wakes
 from deckhand.actions import Leave, Resume, Stop
-from deckhand.reconcile import reconcile, reserved
+from deckhand.reconcile import reconcile
 from deckhand.records import HAND, Record
+from deckhand.slots import reserved
 from deckhand.steps.after import After
 from deckhand.store.state import Message
 from tests.shell import row

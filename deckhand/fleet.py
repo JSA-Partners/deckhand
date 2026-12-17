@@ -42,6 +42,8 @@ class Session:
     turned: bool = True
     # Its turn is over and nothing it started still runs, whatever state Claude Code reads from its last words.
     resting: bool = False
+    # Its turn ended a while ago, and its job file cannot say what it left running.
+    unread: bool = False
 
 
 @dataclass(frozen=True)
@@ -142,9 +144,9 @@ def claimed(read: Fleet, rows: Mapping[str, HandRow], operator: str) -> Fleet:
         mine = row is not None and session.id == row.short
         # Read from the raw state, since the engine claims a read that was claimed before.
         held = holds(session.state, session.status, session.waiting_for, alive(session))
-        rests = mine and not starting and held and resting.resting(row)
+        rests, unread = resting.rest(row, read.read_at) if mine and not starting and held else (False, False)
         own = replace(session, name=name, starting=starting, turned=not mine or turned(session, row))
-        named.append(replace(own, resting=rests))
+        named.append(replace(own, resting=rests, unread=unread))
     return replace(read, sessions=named, operator=read.operator if owned else operator)
 
 

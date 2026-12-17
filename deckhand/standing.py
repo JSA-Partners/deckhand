@@ -164,7 +164,7 @@ def classify(status: dict, hands: dict[str, Hand], today: float | None = None) -
     waiting = {text(i, "ref") for i in items}
     found = {kind: [] for kind in ORDER}
     for i in items:
-        own = STOPPED if text(i, "kind") == stalls.STALLED else WORKING
+        own = STOPPED if text(i, "kind") in (stalls.STALLED, stalls.UNREAD) else WORKING
         kind = NEEDS if text(i, "state") == queue.ASKS else own
         found[kind].append(Entry(kind, text(i, "ref"), by_ref.get(text(i, "ref"), {}), i, hands.get(text(i, "ref"))))
     for story in [*stories, *dicts(status, "team_stories")]:

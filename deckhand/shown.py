@@ -4,12 +4,12 @@ from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from deckhand import clone_items, fleet, idle, queue, reading, starts, status
+from deckhand import clone_items, fleet, idle, queue, reading, slots, stalls, starts, status
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines
 from deckhand.linker import Linked
 from deckhand.reading import Reading
-from deckhand.reconcile import Facts, reserved, used
+from deckhand.reconcile import Facts
 from deckhand.records import iso
 from deckhand.step import Refusal
 from deckhand.store.state import HandRow, LocalState
@@ -18,10 +18,10 @@ from deckhand.worker import problem
 
 # Only a launch, resume or stop in flight holds a story; a posted message or an adoption does not.
 def held(facts: Facts, holding: frozenset[str]) -> tuple[frozenset[str], int, frozenset[str]]:
-    resuming = reserved(replace(facts, busy=frozenset()))
+    resuming = slots.reserved(replace(facts, busy=frozenset()))
     nudged = idle.nudged(facts.pending, facts.now, facts.woke)
     quiet = frozenset(fleet.ref_of(name) for name in resuming | nudged | holding)
-    return quiet, used(replace(facts, busy=holding, holds=holding)), resuming
+    return quiet, slots.used(replace(facts, busy=holding, holds=holding)), resuming
 
 
 Seen = dict[str, tuple[str, str]]
@@ -55,6 +55,7 @@ class Shown:
         self._quiet: frozenset[str] = frozenset()
         self._idle: frozenset[str] = frozenset()
         self._used: int | None = None
+        self._unread = ""
         # None until the first patch, so a restart clears what the last run left.
         self._kept: dict[str, str | None] | None = None
         self._seen: Seen = {}
@@ -78,6 +79,18 @@ class Shown:
         if previous is not None:
             self._write(previous | kept, previous)
             self._kept = kept
+
+    # Said only when it changes, so it never hides a newer line.
+    def _say_unread(self, read: fleet.Fleet, waiting: list[queue.Item]) -> None:
+        refs = {item.ref for item in waiting if item.kind == stalls.UNREAD}
+        names = ", ".join(sorted(s.name for s in read.sessions if s.unread and fleet.ref_of(s.name) in refs))
+        if names == self._unread:
+            return
+        self._unread = names
+        if names:
+            self._lines.say(stalls.UNREAD, stalls.UNREAD_LINE.format(names))
+        else:
+            self._lines.clear(stalls.UNREAD)
 
     def read(
         self,
@@ -112,6 +125,7 @@ class Shown:
             return None
         self._fleet, self._quiet, self._idle, self._used = read, quiet, idle, slots[0]
         self._lines.clear("read")
+        self._say_unread(read, found.waiting)
         previous = status.get(self._state)
         held = found.crewed or [found.feature]
         broken = {i.ref: i for f in held for i in clone_items.policy_items(f, good.local.clones, good.broken)}

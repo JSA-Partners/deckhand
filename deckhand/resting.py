@@ -12,6 +12,8 @@ WATCHER = "deckhand rows for this session"
 # Rows Claude Code writes only inside a turn; a stamp-less turn, such as one a task notice opens, still writes them.
 TURN_ROWS = frozenset({"user", "assistant", "attachment", "queue-operation"})
 TAIL = 256 * 1024
+PENDING = ("pendingBackgroundAgentCount", "pendingWorkflowCount")
+UNREAD_AFTER = 600.0
 
 
 def ended(row: HandRow) -> bool:
@@ -22,22 +24,25 @@ def ended(row: HandRow) -> bool:
 
 # The transcript's last turn row is before its last turn end only once the turn is over.
 def closed(row: HandRow) -> bool:
-    if not row.session:
-        return False
-    found = False
-    for path in (sandbox.claude_dir() / "projects").glob(f"*/{row.session}.jsonl"):
-        found = _closed(path)
+    return _turn_end(row) is not None
+
+
+def _turn_end(row: HandRow) -> dict | None:
+    found = None
+    if row.session:
+        for path in (sandbox.claude_dir() / "projects").glob(f"*/{row.session}.jsonl"):
+            found = _last_end(path)
     return found
 
 
-def _closed(path: os.PathLike) -> bool:
+def _last_end(path: os.PathLike) -> dict | None:
     try:
         with open(path, "rb") as handle:
             handle.seek(max(0, handle.seek(0, os.SEEK_END) - TAIL))
             lines = handle.read().decode("utf-8", errors="replace").splitlines()
     except OSError:
-        return False
-    over = False
+        return None
+    end = None
     for line in lines:
         try:
             entry = json.loads(line)
@@ -45,31 +50,42 @@ def _closed(path: os.PathLike) -> bool:
             continue
         kind = entry.get("type") if isinstance(entry, dict) else None
         if kind == "system" and entry.get("subtype") == "turn_duration":
-            over = True
+            end = entry
         elif kind in TURN_ROWS:
-            over = False
-    return over
+            end = None
+    return end
+
+
+def _count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 # A subagent or a background check outlives the turn that started it, and only the job file lists both.
-def _alone(short: str | None) -> bool:
-    if not short:
-        return False
+# None when the file is gone or has another shape.
+def _alone(short: str | None) -> bool | None:
     try:
-        job = json.loads((sandbox.claude_dir() / "jobs" / short / "state.json").read_text(encoding="utf-8"))
+        job = json.loads((sandbox.claude_dir() / "jobs" / (short or "") / "state.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return False
-    flight, fan = (job.get("inFlight"), job.get("fan") or []) if isinstance(job, dict) else (None, [])
-    if not isinstance(flight, dict) or not isinstance(fan, list) or flight.get("queued") != 0:
-        return False
-    running = [
-        t.get("label") if isinstance(t, dict) else None for t in fan if not isinstance(t, dict) or "doneAt" not in t
-    ]
-    return flight.get("tasks") == len(running) and all(label == WATCHER for label in running)
+        return None
+    flight, fan = (job.get("inFlight"), job.get("fan")) if isinstance(job, dict) else (None, None)
+    if not isinstance(flight, dict) or not _count(flight.get("tasks")) or not _count(flight.get("queued")):
+        return None
+    fan = [] if fan is None and not flight["tasks"] else fan
+    if not isinstance(fan, list) or not all(isinstance(task, dict) and "label" in task for task in fan):
+        return None
+    running = [task["label"] for task in fan if "doneAt" not in task]
+    return not flight["queued"] and flight["tasks"] == len(running) and all(label == WATCHER for label in running)
 
 
-# Anything unreadable counts as a turn still open, so a hand at work is never taken for one at rest.
-def resting(row: HandRow) -> bool:
+# Whether the turn is over with nothing it started still running, and whether its job file went unread too long.
+# The turn end counts the subagents left running too, so past the wait only a background command could be missed.
+def rest(row: HandRow, now: float) -> tuple[bool, bool]:
     if not ended(row) or (row.resumed and epoch(row.resumed) >= epoch(row.turn_ended or "")):
-        return False
-    return closed(row) and _alone(row.short)
+        return False, False
+    alone = _alone(row.short)
+    if alone is not None:
+        return alone and closed(row), False
+    if now - epoch(row.turn_ended or "") <= UNREAD_AFTER:
+        return False, False
+    end = _turn_end(row)
+    return end is not None and not any(end.get(key) for key in PENDING), True
