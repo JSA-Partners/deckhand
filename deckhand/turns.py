@@ -187,7 +187,7 @@ def approvals(tick: _Tick, feature: Feature) -> list[Action]:
 
 # A merge reaches each open hand of its repository, and each hand whose story waited for it, whatever the repository.
 def sync(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
-    found: list[Action] = []
+    found: list[Post] = []
     merged = [s for s in feature.live if features.done(s) and s.get("completed_at")]
     edges = order.edges(store, feature) if merged else []
     for done in merged:
@@ -206,13 +206,19 @@ def sync(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
             kind = wakes.UNBLOCKED if waited else wakes.SYNC
             record = Record(asks.UNBLOCKED, f"{other['id']}:{done['id']}", "1", HAND, {}) if waited else None
             cwd, records, approved = Path(row.cwd), records_of(feature, other), queue.approved_of(store, feature, other)
+            # A hand told that its blocker is done brings in every merge before that one message.
+            if not waited and any(
+                r.kind == asks.UNBLOCKED and epoch(r.at) >= epoch(done["completed_at"]) for r in records
+            ):
+                continue
             # A story that waited for this merge needs it to build, so only a plain sibling's is held.
             held = not waited and behind.with_person(records, other["id"], tick.facts.heads(cwd), approved)
             # A held message may never go, so it takes no slot.
             if not held and not tick.wake(name):
                 continue
             found.append(Post(name, key, kind, body, other["id"], record, clash=cwd if held else None))
-    return found
+    woken = {post.name for post in found if post.kind == wakes.UNBLOCKED}
+    return [post for post in found if post.kind == wakes.UNBLOCKED or post.name not in woken]
 
 
 # The captain's answer reaches the hand that told it something, and lets a stopped one resume.
