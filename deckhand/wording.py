@@ -71,12 +71,20 @@ def brief(text: str) -> str:
     return said if kept == said else f"{kept.rstrip('.')} ..."
 
 
-# Every cut is counted, and the command shows what it left out.
-def left_out(counted: list[tuple[int, str]], cut: int, command: str) -> list[str]:
+# The person types no command, so the line says what to ask for, and more() gives the captain the command.
+def left_out(counted: list[tuple[int, str]], cut: int) -> list[str]:
     parts = [count(n, thing) for n, thing in counted if n > 0]
     parts += [f"the rest of {count(cut, 'line')} cut short above"] if cut else []
     said = " and ".join(filter(None, [", ".join(parts[:-1]), *parts[-1:]]))
-    return [f"{said}: {command}"] if parts else []
+    return [f"Left out here: {said}. Ask to see them."] if parts else []
+
+
+def more(kind: str, pin: Pin) -> dict[str, str]:
+    if kind in (signoff.KIND, signoff.IN_TUICR):
+        return {"if_asked_for_more": f"deckhand signoff context {pin.key} --screen 1, or --screen 3 for the findings"}
+    if kind == "feature-approval":
+        return {"if_asked_for_more": f"deckhand plan context approval --project {pin.subject}"}
+    return {}
 
 
 def _lowered(title: str) -> str:

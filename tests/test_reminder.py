@@ -74,7 +74,7 @@ def test_the_reminder_lines():
     eye = shown.index(reminder.EYE)
     assert shown[eye + 1 : eye + 3] == [
         "- declined P2 web vite.config.ts:4: proxy port (out of scope)",
-        "1 P3 settled by the agent: 1 accepted; to read them: deckhand signoff context ACME-1 --screen 3",
+        "1 P3 settled by the agent: 1 accepted. Ask to see them.",
     ]
     assert shown[-1] == "Pull request: https://github.com/acme/widgets/pull/7"
 
@@ -110,13 +110,14 @@ def numbered(count: int) -> list[dict]:
     return [{"item": f"Item {n}?", "draft": f"d{n}"} for n in range(count)]
 
 
-MORE = "deckhand signoff context ACME-1 --screen 1"
+MORE = "Ask to see them."
 
 
 def test_a_story_with_many_decisions_names_three_and_counts_the_rest():
     shown = lines(decided(*numbered(7)))
     at = shown.index(reminder.DECIDED)
-    assert shown[at + 1 : at + 5] == ["- Item 0: d0", "- Item 1: d1", "- Item 2: d2", f"4 more decisions: {MORE}"]
+    assert shown[at + 1 : at + 4] == ["- Item 0: d0", "- Item 1: d1", "- Item 2: d2"]
+    assert shown[at + 4] == f"Left out here: 4 more decisions. {MORE}"
 
 
 def test_a_story_with_three_decisions_has_no_count():
@@ -144,7 +145,7 @@ def test_a_long_answer_is_cut_to_its_first_sentence_and_counted():
     item = {"item": "Which files?", "draft": "Only the named ones. With none it prints a usage message."}
     shown = lines(decided(item))
     at = shown.index("- Which files: Only the named ones ...")
-    assert shown[at + 1] == f"the rest of 1 line cut short above: {MORE}"
+    assert shown[at + 1] == f"Left out here: the rest of 1 line cut short above. {MORE}"
 
 
 def test_every_customer_data_answer_shows_in_full():
@@ -158,7 +159,7 @@ def test_intents_past_three_are_counted():
     made = {"intents": [{"title": f"Part {n}", "lines": []} for n in range(5)], "new_here": [], "screenshots": []}
     summary = parse_summary(json.dumps(made | {"state_diagram": None, "to_check": []}))
     shown = reminder.chat(Repos(), FEATURE, STORY, [signoff.summary_record("s1", "c2", summary)], "c2", "")
-    assert "- Part 2" in shown and "- Part 3" not in shown and f"2 more changes: {MORE}" in shown
+    assert "- Part 2" in shown and "- Part 3" not in shown and f"Left out here: 2 more changes. {MORE}" in shown
 
 
 def test_a_second_look_says_what_changed_and_repeats_nothing():
@@ -175,7 +176,7 @@ def test_a_second_look_says_what_changed_and_repeats_nothing():
         "checks: passed at this head",
         reminder.EYE,
         "- accepted P2 api server.go:9: slow retry (cheap)",
-        reminder.FULL.format(key="ACME-1"),
+        reminder.FULL,
     ]
 
 
@@ -193,7 +194,7 @@ def test_the_digest_lists_accepts_left_open_past_the_cap():
 
 def test_a_nit_left_open_is_counted_as_left_open():
     left = (found("api", "server.go", 90, "P3", "slow retry", "Accept"), "worth a story", True)
-    assert any(line.startswith("1 P3 settled by the agent: 1 left open; ") for line in lines(checked(), *settled(left)))
+    assert any(line.startswith("1 P3 settled by the agent: 1 left open. ") for line in lines(checked(), *settled(left)))
 
 
 def test_the_findings_screen_lists_every_settled_finding():
@@ -211,7 +212,7 @@ def test_a_grouped_finding_is_one_line_under_its_head():
     round = review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", findings, "c2")
     data = {"answer": "Accept", "reason": "cheap to fix", "by": "agent"}
     decided = [Record(review.DECISION, f["id"], "hash1", settle.AUTHOR, data) for f in round.data["findings"]]
-    assert any(s.startswith("1 P3 settled by the agent: 1 accepted; ") for s in lines(checked(), round, *decided))
+    assert any(s.startswith("1 P3 settled by the agent: 1 accepted. ") for s in lines(checked(), round, *decided))
 
 
 def test_a_persons_decision_is_not_the_agents():

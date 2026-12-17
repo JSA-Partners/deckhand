@@ -14,7 +14,7 @@ ACCEPTED, DECLINED, LEFT_OPEN = "accepted", "declined", "left open"
 DECIDED = "Decided in planning:"
 CUSTOMER = "Your answers about customer data:"
 EYE = "Settled by the agent, worth your eye:"
-FULL = "To read the whole account: deckhand signoff context {key} --screen 1, and --screen 3 for the findings"
+FULL = "Ask to see the whole account, or every finding."
 OPENED = "deckhand opened the tuicr line for {key} in a new tab: {line}"
 CLIPBOARD = "deckhand put the tuicr line for {key} on your clipboard."
 PENDING = "The engine is opening the tuicr line for {key} in a new tab, or copying it: {line}"
@@ -32,11 +32,11 @@ def chat(
     id, key = story["id"], story["identifier"]
     titled = Kept(f"{key} {story['title']}, a story of {feature.project['name']}")
     ran, warned = kept(checks(records, story, head)), [kept(_customer(records)), kept(gaps.denials(records))]
-    eye = [warned[0], *_digest(records, id, key), warned[1]]
+    eye = [warned[0], *_digest(records, id), warned[1]]
     if looked is not None:
         fresh = [line for part in eye for line in _fresh(part, looked.lines)]
         seeds = [line for line in seeding.said(records, id, head) if line not in looked.lines]
-        return [titled, *kept(looked.changed), *ran, *fresh, *seeds, FULL.format(key=key)]
+        return [titled, *kept(looked.changed), *ran, *fresh, *seeds, FULL]
     lines = [titled, *_account(store, story, records, head), *ran, *(line for part in eye for line in part)]
     return [*lines, *seeding.said(records, id, head), *([Kept(f"Pull request: {pr_url}")] if pr_url else [])]
 
@@ -68,7 +68,7 @@ def _account(store: Store, story: dict, records: list[Record], head: str) -> lis
     lines += kept(decided) if late else decided
     cut = sum(wording.brief(text) != " ".join(text.split()) for _, text in shown)
     counted = [(len(said) - INTENTS, "more change"), (len(chosen) - room, "more decision")]
-    return lines + wording.left_out(counted, cut, f"deckhand signoff context {story['identifier']} --screen 1")
+    return lines + wording.left_out(counted, cut)
 
 
 def _line(pair: tuple[str, str]) -> str:
@@ -149,7 +149,7 @@ def _for_the_eye(how: str, item: dict) -> bool:
     return how == DECLINED or item["severity"] != "P3" or bool(choice)
 
 
-def _digest(records: list[Record], story: str, key: str) -> list[list[str]]:
+def _digest(records: list[Record], story: str) -> list[list[str]]:
     found = _settled(records, story)
     if not found:
         last = review.last(review.counted(records, f"{story}:branch")[0])
@@ -158,7 +158,7 @@ def _digest(records: list[Record], story: str, key: str) -> list[list[str]]:
     eye = [_marked(*f) for f in found if _for_the_eye(f[0], f[1])]
     nits = [how for how, item, _ in found if not _for_the_eye(how, item)]
     counts = ", ".join(f"{nits.count(how)} {how}" for how in (ACCEPTED, LEFT_OPEN) if how in nits)
-    said = f"{len(nits)} P3 settled by the agent: {counts}; to read them: deckhand signoff context {key} --screen 3"
+    said = f"{len(nits)} P3 settled by the agent: {counts}. Ask to see them."
     return [*([[Kept(EYE), *eye]] if eye else []), *([[said]] if nits else [])]
 
 

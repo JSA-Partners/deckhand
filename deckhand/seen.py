@@ -61,7 +61,7 @@ def _commits(path: Path, old: str, head: str, runner: git.Runner) -> list[str]:
     except git.GitError:
         return ["- the commits since then cannot be read here"]
     more = len(found) - COMMITS
-    rest = f"and {wording.count(more, 'more commit')}: git log --first-parent {old[:12]}..{head[:12]}"
+    rest = f"and {wording.count(more, 'more commit')}"
     return [f"- {line}" for line in found[:COMMITS]] + ([rest] if more > 0 else [])
 
 

@@ -168,6 +168,7 @@ def asked_approval(store: FakeStore, capsys, state: Path, answer: str) -> None:
     shown = json.loads(capsys.readouterr().out)
     asked = shown["tool_input"]["questions"][0]
     assert [o["label"] for o in asked["options"]] == ["Approve", "Change"]
+    assert shown["if_asked_for_more"] == f"deckhand plan context approval --project {P1}"
     record_answer(state, asked, answer)
     Decide(store).apply([shown["nonce"], *TEAM])
     capsys.readouterr()

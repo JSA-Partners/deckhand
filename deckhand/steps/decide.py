@@ -186,9 +186,11 @@ class Decide(StoryStep):
         tool_input = as_tool_input(question)
         if as_json:
             found = {"chat": chat, "cut": screen.unshown(chat, fitted), "nonce": question.nonce}
-            print(json.dumps(found | {"tool_input": tool_input}, indent=2))
+            print(json.dumps(found | wording.more(kind, pin) | {"tool_input": tool_input}, indent=2))
             return
         print("\n".join(screen.told(chat, fitted)))
+        for command in wording.more(kind, pin).values():
+            print(f"if they ask to see more: {command}")
         print(f"nonce: {question.nonce}")
         print(json.dumps(tool_input, indent=2))
 
