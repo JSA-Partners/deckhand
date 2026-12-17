@@ -23,7 +23,9 @@ from deckhand import (
     launch,
     ops,
     records,
+    screen,
     spec,
+    unanswered,
 )
 from deckhand.later import lift
 from deckhand.step import hand_role, own_ref, register, team_key
@@ -34,11 +36,11 @@ from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 from deckhand.watch import HOLD
 
-CAPTAIN_DENIED = "the captain runs deckhand commands only; check the fact with Read or Grep, or ask a spike"
+CAPTAIN_DENIED = "the captain runs deckhand commands only; check the fact with Read, Grep or Glob, or ask a spike"
 BASH_DENIED = (
     "the captain runs deckhand commands only: deckhand, then words of letters, digits and _./:=@,+%-,"
     " 'single-quoted' text or \"double-quoted\" text without $ ` \\ !, separated by spaces;"
-    " check the fact with Read or Grep, or ask a spike"
+    " check the fact with Read, Grep or Glob, or ask a spike"
 )
 # Quoted text is printable ASCII, and double quotes also leave out $ ` \ ! since bash expands them there.
 BARE = re.compile(r"""deckhand(?: +(?:[A-Za-z0-9_./:=@,+%-]+|'[ -&(-~]*'|"[ #%-\[\]-_a-~]*"))*""")
@@ -120,9 +122,15 @@ def _denied(hook_input: dict, state: Path) -> tuple[str | None, list[str]]:
         return UNPENDING, []
     if nonces and not answers.valid_tool_use_id(hook_input.get("tool_use_id")):
         return NO_TOOL_USE_ID, []
-    if captain and _words_changed(hook_input, [p for p in exact_ones if p.kind in dialogs.WORDS]):
+    if captain and _words_changed(hook_input, _carrying(exact_ones)):
         return WORDS_CHANGED, []
+    if captain and nonces and unanswered.refuses(hook_input.get("transcript_path"), hook_input.get("tool_use_id")):
+        return unanswered.REASON, []
     return None, nonces
+
+
+def _carrying(found: list[decisions.Pending]) -> list[decisions.Pending]:
+    return [p for p in found if p.kind in dialogs.WORDS and not decisions.conversed(p.kind, p)]
 
 
 # The words are read again from the session that shows the dialog, and its path is kept for the next context.
@@ -130,8 +138,7 @@ def _words_changed(hook_input: dict, carrying: list[decisions.Pending]) -> bool:
     path = hook_input.get("transcript_path")
     if not carrying or not isinstance(path, str) or not path:
         return False
-    said = chat.said(path)
-    if all(said == p.words for p in carrying):
+    if all(chat.carried(path, p.kind, p.key) == p.words for p in carrying):
         return False
     chat.keep(hook_input.get("session_id"), path)
     return True
@@ -144,15 +151,21 @@ def _ask(hook_input: dict) -> None:
         _pre_tool_denial(reason)
     for nonce in nonces:
         answers.bind(hook_input["tool_use_id"], nonce, state)
-    # The hand's answers are shown by Claude Code itself, so they reach the person whatever the captain says.
-    shown = [line for nonce in nonces for line in _replied(decisions.load_pending(nonce, state))]
-    if shown:
-        print(json.dumps({"systemMessage": "\n".join(shown)}))
+    # The dialog carries its own lines, since the captain may leave them unsaid.
+    shown = {p.question: _shown(p, state) for p in (decisions.load_pending(nonce, state) for nonce in nonces)}
+    if any(text != question for question, text in shown.items()):
+        tool_input = hook_input["tool_input"]
+        items = [i | {"question": shown.get(i["question"], i["question"])} for i in tool_input["questions"]]
+        # Auto mode may deny a changed call that comes back without a decision.
+        output = {"permissionDecision": "ask", "updatedInput": tool_input | {"questions": items}}
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse"} | output}))
 
 
-def _replied(pending: decisions.Pending) -> list[str]:
-    lines = pending.replied if isinstance(pending.replied, list) else []
-    return [line for line in lines if isinstance(line, str)]
+def _shown(pending: decisions.Pending, state: Path) -> str:
+    fitted = decisions.fitted(pending, state)
+    if fitted.cut:
+        screen.keep(pending.chat, screen.full(decisions.pending_path(pending.nonce, state)))
+    return fitted.text
 
 
 # A request reaches this hook only when the captain's allow list does not hold the call.

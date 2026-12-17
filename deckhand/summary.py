@@ -68,12 +68,13 @@ def location(where: str) -> tuple[str, int]:
     return _path(path, "where"), int(line)
 
 
-def around(text: str, line: int) -> list[str]:
+def around(text: str, line: int, last: int = 0) -> list[str]:
     lines = text.splitlines()
     if line > len(lines):
         return [f"the file has {len(lines)} lines, fewer than {line}"]
-    shown = range(max(1, line - 1), min(len(lines), line + 1) + 1)
-    return [f"{'>' if n == line else ' '} {n} {lines[n - 1]}" for n in shown]
+    last = max(line, last)
+    shown = range(max(1, line - 1), min(len(lines), last + 1) + 1)
+    return [f"{'>' if line <= n <= last else ' '} {n} {lines[n - 1]}" for n in shown]
 
 
 def _entries(document: dict, name: str, fields: tuple[str, ...]) -> list[dict]:

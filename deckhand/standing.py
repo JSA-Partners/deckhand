@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from deckhand import fleet, queue
+from deckhand import fleet, queue, stalls
 
 DONE = "Done"
 DRIFT = "{} merged on GitHub; Linear still shows {}, which is Linear's to move"
@@ -26,6 +26,7 @@ class Hand:
     idle: bool = False
     resuming: bool = False
     alive: bool = True
+    resting: bool = False
 
     @property
     def live(self) -> bool:
@@ -33,12 +34,13 @@ class Hand:
 
     @property
     def retrying(self) -> bool:
-        return fleet.retries(self.state, self.status or None, self.waiting_for or None, self.alive)
+        waiting = self.waiting_for or None
+        return not self.resting and fleet.retries(self.state, self.status or None, waiting, self.alive)
 
     @property
     def holds(self) -> bool:
         held = fleet.holds(self.state, self.status or None, self.waiting_for or None, self.alive)
-        return self.resuming or (held and not self.idle)
+        return self.resuming or (held and not self.idle and not self.resting)
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,13 @@ def asked(items: list[dict], held: frozenset[str] = frozenset()) -> dict | None:
     return next(ready, None) or next(planning, None)
 
 
+# The captain's own first work, when a question for the person outranks it.
+def behind(items: list[dict], top: dict | None) -> dict | None:
+    if top is None or text(top, "state") != queue.ASKS:
+        return None
+    return next((item for item in items if text(item, "state") == queue.PLANNING), None)
+
+
 def strings(found: object, key: str) -> list[str]:
     value = found.get(key) if isinstance(found, dict) else None
     return [entry for entry in value if isinstance(entry, str)] if isinstance(value, list) else []
@@ -99,6 +108,7 @@ def filed(status: dict) -> dict[str, Hand]:
             idle=h.get("idle") is True,
             resuming=h.get("resuming") is True,
             alive=h.get("alive") is not False,
+            resting=h.get("resting") is True,
         )
         for h in dicts(status, "hands")
     }
@@ -125,6 +135,7 @@ def live(
             ref in idle,
             ref in resuming,
             fleet.alive(s),
+            s.resting,
         )
         for ref, s, spike in held
     }
@@ -153,7 +164,8 @@ def classify(status: dict, hands: dict[str, Hand], today: float | None = None) -
     waiting = {text(i, "ref") for i in items}
     found = {kind: [] for kind in ORDER}
     for i in items:
-        kind = NEEDS if text(i, "state") == queue.ASKS else WORKING
+        own = STOPPED if text(i, "kind") in (stalls.STALLED, stalls.UNREAD) else WORKING
+        kind = NEEDS if text(i, "state") == queue.ASKS else own
         found[kind].append(Entry(kind, text(i, "ref"), by_ref.get(text(i, "ref"), {}), i, hands.get(text(i, "ref"))))
     for story in [*stories, *dicts(status, "team_stories")]:
         ref, hand = text(story, "ref"), hands.get(text(story, "ref"))

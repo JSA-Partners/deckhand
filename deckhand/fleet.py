@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 
-from deckhand import config, git
+from deckhand import config, git, resting
 from deckhand.records import epoch, iso
 from deckhand.step import Refusal
 from deckhand.store.local import default_path
@@ -40,6 +40,10 @@ class Session:
     since: str = ""
     # False once the hand's row shows no turn since this session's launch or resume.
     turned: bool = True
+    # Its turn is over and nothing it started still runs, whatever state Claude Code reads from its last words.
+    resting: bool = False
+    # Its turn ended a while ago, and its job file cannot say what it left running.
+    unread: bool = False
 
 
 @dataclass(frozen=True)
@@ -138,7 +142,11 @@ def claimed(read: Fleet, rows: Mapping[str, HandRow], operator: str) -> Fleet:
             continue
         starting = session.starting or _attaching(session, row, read.read_at)
         mine = row is not None and session.id == row.short
-        named.append(replace(session, name=name, starting=starting, turned=not mine or turned(session, row)))
+        # Read from the raw state, since the engine claims a read that was claimed before.
+        held = holds(session.state, session.status, session.waiting_for, alive(session))
+        rests, unread = resting.rest(row, read.read_at) if mine and not starting and held else (False, False)
+        own = replace(session, name=name, starting=starting, turned=not mine or turned(session, row))
+        named.append(replace(own, resting=rests, unread=unread))
     return replace(read, sessions=named, operator=read.operator if owned else operator)
 
 
@@ -234,11 +242,11 @@ def holds(state: str, status: str | None, waiting_for: str | None, alive: bool) 
 
 
 def retrying(session: Session) -> bool:
-    return retries(session.state, session.status, session.waiting_for, alive(session))
+    return not session.resting and retries(session.state, session.status, session.waiting_for, alive(session))
 
 
 def holds_slot(session: Session) -> bool:
-    return holds(session.state, session.status, session.waiting_for, alive(session))
+    return not session.resting and holds(session.state, session.status, session.waiting_for, alive(session))
 
 
 def slots_used(sessions: list[Session]) -> int:

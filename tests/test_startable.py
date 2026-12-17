@@ -53,7 +53,7 @@ def test_no_story_hand_starts_without_a_current_approval(approval: str, before: 
     if owner is not None:
         store.assign("s1", owner)
     if approval == "agent":
-        version = versions.version_for(store, load(store), features.APPROVAL, P1)
+        version = versions.feature_version(store, load(store))
         anchor = features.anchor(store, load(store))["id"]
         store.put_record(anchor, Record(features.APPROVAL, P1, version, "agent:captain", {"answer": "Approve"}))
     elif approval != "missing":

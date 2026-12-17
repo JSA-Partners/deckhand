@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from deckhand import asks, chores, config, cuts, features, fleet, order, planning, queue, stalls
+from deckhand import approval, asks, chores, config, cuts, features, fleet, order, planning, queue, stalls
 from deckhand.features import Feature, Phase
 from deckhand.policy import Policy
 from deckhand.records import Record
@@ -24,7 +24,7 @@ def clone_of(story: dict, clones: Mapping[str, Path]) -> Path | None:
     return next((clones[label] for label in story["labels"] if label in clones), None)
 
 
-def _blocked_by(story: dict, edges: list[tuple[str, str]], by_id: dict[str, dict]) -> list[str]:
+def blocked_by(story: dict, edges: list[tuple[str, str]], by_id: dict[str, dict]) -> list[str]:
     blockers = [by_id[blocker] for blocker, blocked in edges if blocked == story["id"] and blocker in by_id]
     return [s["identifier"] for s in blockers if not features.done(s)]
 
@@ -67,10 +67,13 @@ def why_not(
     elif feature.reapproval_due and queue.last_start(feature.records.get(story["id"], []), queue.STORY_HAND) is None:
         return f"{ref} waits for the changed plan's approval"
     else:
-        waiting = _blocked_by(story, edges, {s["id"]: s for s in feature.live})
+        waiting = blocked_by(story, edges, {s["id"]: s for s in feature.live})
         if waiting:
             verb = "is" if len(waiting) == 1 else "are"
             return f"{ref} waits on {', '.join(waiting)}, which {verb} not Done"
+        gaps = approval.added_gaps(feature, story)
+        if gaps:
+            return f"{ref} waits on its planning: {gaps[0][1]}"
     if clone_of(story, clones) is None:
         return f"no clone for {', '.join(story['labels'])} in {config.config_dir() / config.FILE}"
     return None

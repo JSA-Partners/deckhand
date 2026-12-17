@@ -18,6 +18,7 @@ from deckhand import (
     features,
     ops,
     review,
+    screen,
     signoff,
     stalls,
     versions,
@@ -30,8 +31,6 @@ from deckhand.step import Refusal
 from deckhand.store import Store, shared
 
 PENDING = answers.PENDING
-# These kinds take free text as the answer itself rather than as a note beside an option.
-WORDS_ANSWER = (dialogs.ITEM, "feature-approval")
 
 
 @dataclass(frozen=True)
@@ -47,7 +46,6 @@ class Pending:
     detail: str = ""
     label: str = ""
     story_labels: list[str] = field(default_factory=list)
-    draft: str = ""
     stage: str = ""
     repo: str = ""
     shown_at: str = ""
@@ -59,6 +57,8 @@ class Pending:
     words: str = ""
     item: str = ""
     replied: list[str] = field(default_factory=list)
+    head: str = ""
+    ranks: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -70,7 +70,6 @@ class Pin:
     label: str = ""
     story_labels: list[str] = field(default_factory=list)
     options: list[str] = field(default_factory=list)
-    draft: str = ""
     stage: str = ""
     key: str = ""
     name: str = ""
@@ -80,6 +79,12 @@ class Pin:
     words: str = ""
     item: str = ""
     replied: list[str] = field(default_factory=list)
+    head: str = ""
+
+
+# Once the hand's answers are shown, the last chat words say to go on, not what to change.
+def conversed(kind: str, pin: Pin | Pending) -> bool:
+    return kind == signoff.KIND and bool(pin.replied)
 
 
 def make_question(kind: str, pin: Pin) -> Question:
@@ -92,31 +97,27 @@ def make_question(kind: str, pin: Pin) -> Question:
     held = featured or dialogs.DESCRIPTIONS.get(kind)
     if kind in dialogs.EACH:
         held = [dialogs.EACH[kind]] * len(options)
-    if kind == dialogs.ITEM and options == dialogs.CUSTOMER_OPTIONS:
-        held = dialogs.CUSTOMER_DESCRIPTIONS
     by_option = dialogs.BY_OPTION.get(kind)
     descriptions = [by_option.get(o, "") for o in options] if by_option is not None else held
     if pin.words and kind == signoff.IN_TUICR:
         options, descriptions = dialogs.TUICR_WORDS, dialogs.tuicr_words(pin.words)
     elif pin.words and kind in dialogs.WORDS:
-        descriptions = _carrying(kind, options, list(descriptions or [""] * len(options)))
-    if kind == signoff.IN_TUICR and pin.replied:
-        descriptions = [dialogs.with_replies(descriptions[0], pin.replied), *descriptions[1:]]
+        descriptions = _carrying(kind, options, list(descriptions or [""] * len(options)), pin.words)
     text = wording.question(kind, pin)
     header = dialogs.HEADERS[kind]
     return build(kind, pin.label or pin.subject, text, options, descriptions, header, pin.recommended, pin.reason)
 
 
-def _carrying(kind: str, options: list[str], descriptions: list[str]) -> list[str]:
+def _carrying(kind: str, options: list[str], descriptions: list[str], words: str) -> list[str]:
     pairs = zip(options, descriptions, strict=False)
-    return [dialogs.WORDS_SENT if o.removesuffix(MARK) == dialogs.WORDS[kind] else d for o, d in pairs]
+    return [dialogs.sends(words) if o.removesuffix(MARK) == dialogs.WORDS[kind] else d for o, d in pairs]
 
 
 _PIN_FIELDS = tuple(f.name for f in fields(Pin))
 _NAMED = ("subject", "version", "stories", "options")
 
 
-def save_pending(question: Question, pin: Pin, state: Path, repo: str = "", shown_at: str = "") -> None:
+def save_pending(question: Question, pin: Pin, state: Path, repo: str = "", shown_at: str = "") -> Pending:
     descriptions = [o["description"] for o in as_tool_input(question)["questions"][0]["options"]]
     held = {name: getattr(pin, name) for name in _PIN_FIELDS if name not in _NAMED}
     pending = Pending(
@@ -130,14 +131,25 @@ def save_pending(question: Question, pin: Pin, state: Path, repo: str = "", show
         descriptions=descriptions,
         repo=repo,
         shown_at=shown_at,
+        ranks=screen.ranks(pin.chat),
         **held,
     )
     folder = state / PENDING
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     folder.chmod(0o700)
+    screen.forget(folder, {pending.nonce for pending in asked(question.text, state)})
     fd = os.open(folder / f"{question.nonce}.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(json.dumps(asdict(pending)))
+    return pending
+
+
+def fitted(pending: Pending, state: Path) -> screen.Fit:
+    return screen.fit(pending.question, pending.chat, pending.ranks, screen.full(pending_path(pending.nonce, state)))
+
+
+def drop(nonce: str, state: Path) -> None:
+    screen.drop(pending_path(nonce, state))
 
 
 def pending_path(nonce: str, state: Path) -> Path:
@@ -189,8 +201,6 @@ def changed(item: dict, pending: Pending) -> str | None:
 def _creates_record(pending: Pending, answer: str, note: str | None) -> bool:
     if pending.kind == chores.AFTER and answer == chores.DROP:
         return note is not None
-    if pending.kind == dialogs.ITEM:
-        return bool(answer.strip()) and answer not in ("Change", *dialogs.CUSTOMER_OPTIONS)
     if pending.kind == signoff.KIND and answer == signoff.BACK:
         return False
     if pending.kind == deadline.KIND:
@@ -211,9 +221,6 @@ def _saw_the_options(pending: Pending, found: Answer) -> bool:
 def in_own_words(pending: Pending, answer: str) -> bool:
     picked = [*pending.options, *(dialogs.recorded(pending.kind, o) for o in pending.options)]
     if pending.kind not in dialogs.OWN_WORDS or not answer.strip() or answer in picked:
-        return False
-    # Typed tuicr text is a reply only where the hand's answer was shown, so a typed "finished" stays no answer.
-    if pending.kind == signoff.IN_TUICR and not pending.replied:
         return False
     return not answers.only_labels(answer, [*dialogs.SIGN_OFF_LABELS, *picked])
 
@@ -332,17 +339,12 @@ def decide(
     answer = dialogs.OWN_WORDS[pending.kind] if note is not None else found.answer
     # A bare option that carries chat words takes them as typed words, so typed words win.
     if pending.words and found.answer == dialogs.WORDS.get(pending.kind):
-        if pending.kind in WORDS_ANSWER:
-            answer = pending.words
-        else:
-            note = pending.words
+        note = pending.words
     # Words sent from tuicr still finish the tuicr review, so sign-off is offered once the change ends.
     if pending.kind == signoff.IN_TUICR and answer == signoff.SEND_WORDS:
         answer = signoff.DONE
     if not _creates_record(pending, answer, note):
         return False
-    if pending.kind == dialogs.ITEM and answer == "Yes" and pending.draft:
-        answer = pending.draft
     if pending.kind == signoff.KIND:
         _owner_signs(store, pending, by)
     if pending.kind == signoff.SECOND:
@@ -364,13 +366,16 @@ def decide(
         f"person:{found.session_id}",
         {"answer": answer, "question": pending.question, "nonce": pending.nonce, "by": by, "via": answers.role()}
         | ({"note": note} if note is not None else {})
-        | ({"item": pending.detail} if pending.kind == dialogs.ITEM else {})
         | ({"name": name} if name and pending.kind in dialogs.MIRRORED else {})
         | ({"repo": pending.repo} if pending.repo and pending.kind == signoff.KIND else {})
         | (made(answer) if made is not None else {})
         | kept,
     )
     if pending.kind == signoff.KIND:
+        if note is not None:
+            from deckhand import talk
+
+            record = talk.carrying(record, store.records(pending.stories[0]), talk.typed([], note))
         _void_replaced(store, pending.stories[0], record)
     homes = pending.stories[:1] if pending.kind in shared.FEATURE_KINDS else pending.stories
     group = [pending.subject]

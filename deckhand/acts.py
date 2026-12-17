@@ -9,8 +9,10 @@ from pathlib import Path
 from deckhand import (
     answers,
     asks,
+    behind,
     chores,
     claiming,
+    clone_items,
     close,
     config,
     cuts,
@@ -24,7 +26,6 @@ from deckhand import (
     ops,
     planning,
     projects,
-    queue,
     reassign,
     seeding,
     spikes,
@@ -320,7 +321,7 @@ class Acts:
 
     # The untrusted row is the one place a trust refusal is kept; deckhand never accepts trust itself.
     def _start(self, clone: Path, argv: list[str], cwd: Path | None) -> tuple[str, str]:
-        key = f"{queue.UNTRUSTED}{clone}"
+        key = f"{clone_items.UNTRUSTED}{clone}"
         try:
             found = git.streams(argv, cwd, self._runner)
         except git.GitError as error:
@@ -386,6 +387,8 @@ class Acts:
         raise Refusal(f"the resume started session {new} instead of continuing {continued}, so {new} is removed")
 
     def _post(self, action: Post) -> None:
+        if action.clash and not behind.clashes(self._state, action.key, action.clash, self._now(), self._runner):
+            return
         if self._state.post(action.key, action.name, action.kind, action.body) and action.restart:
             self._state.restarted(action.name)
         answered = f"{wakes.PROMPTED}{action.name}"

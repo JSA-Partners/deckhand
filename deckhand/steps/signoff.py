@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from deckhand import (
+    bypass,
     claims,
     gh,
     git,
@@ -17,11 +18,13 @@ from deckhand import (
     review,
     screens,
     signoff,
+    talk,
     terminal,
     tuicr,
     versions,
     wakes,
 )
+from deckhand import chat as chats
 from deckhand.checks import passing, untested
 from deckhand.records import Record
 from deckhand.step import Refusal, hand_role, register, team_key
@@ -34,15 +37,14 @@ from deckhand.summary import (
     instruction_files,
     location,
     parse_summary,
-    policy_files,
 )
 
 USAGE = (
     "signoff takes REF and [--team-key KEY] on both verbs; context [--screen 1-5] [--json],"
-    " apply summary --summary SUMMARY.json or apply review"
+    " apply summary --summary SUMMARY.json, apply review or apply reply"
 )
 SCREENS = ("what changed", "evidence", "findings", "what to check", "tuicr")
-ACTIONS = ("summary", "review")
+ACTIONS = ("summary", "review", "reply")
 
 
 def _parse(args: list[str], usage: str) -> dict:
@@ -110,7 +112,8 @@ class Signoff(StoryStep):
         missing = [gap.hand if hand_role() else gap.person for gap in found_gaps]
         standing = signoff.standing(at.records, sid, head, at.policy.second_signoff, approved)
         missing += [standing] if standing and standing not in missing else []
-        lines = ["missing:", *(f"- {m}" for m in missing)] if missing else []
+        lines = [] if hand_role() else talk.show(self._store_for_run(), at.records, sid, at.story["identifier"], head)
+        lines += ["missing:", *(f"- {m}" for m in missing)] if missing else []
         lines += [f"sign-off for {at.story['identifier']} at {head}"]
         lines += [f"{n} {name}: {status[name]}" for n, name in enumerate(SCREENS, start=1)]
         lines += [] if missing else ["signed off at this head"]
@@ -142,8 +145,7 @@ class Signoff(StoryStep):
         except git.GitError:
             return [f"the changed files cannot be read at {at.head}", *left]
         lines = [f"instruction file changed: {path}" for path in instruction_files(changed)]
-        lines += [f"policy file changed: {path}" for path in policy_files(changed)]
-        return lines + left
+        return lines + bypass.named(at.path or at.clone, changed, DEFAULT_BASE, at.head or "", self._runner) + left
 
     def _to_check(self, at: Located) -> list[str]:
         summary = signoff.held_summary(at.records, at.story["id"], at.head)
@@ -162,7 +164,8 @@ class Signoff(StoryStep):
     def _findings(self, at: Located) -> list[str]:
         last = _last_branch(at.records, at.story["id"])
         if not last:
-            return ["the branch review has not run", *_open_plan(at.records, at.story)]
+            settled = reminder.settled(at.records, at.story["id"])
+            return ["the branch review has not run", *_open_plan(at.records, at.story), *settled]
         lines = [f"branch round {last['n']}"]
         if last.get("head") and last["head"] != at.head:
             lines += [f"reviewed at {last['head']}, not this head", *_unreviewed(at, last["head"], self._runner)]
@@ -170,7 +173,7 @@ class Signoff(StoryStep):
         lines += _open_plan(at.records, at.story)
         declined = _declined(at.records)
         lines += ["declined by the person:", *(screens.finding(f) for f in declined)] if declined else []
-        return lines
+        return lines + reminder.settled(at.records, at.story["id"])
 
     def _pr_diff(self, at: Located) -> str:
         try:
@@ -195,15 +198,16 @@ class Signoff(StoryStep):
     def apply(self, args: list[str]) -> None:
         parsed = _parse(args, USAGE)
         if len(parsed["words"]) != 2 or parsed["words"][1] not in ACTIONS:
-            raise Refusal(f"apply takes REF and summary or review; {USAGE}")
+            raise Refusal(f"apply takes REF and summary, review or reply; {USAGE}")
         at = self.locate(parsed["words"][0], team_key(parsed))
         if at.path is None or at.head is None:
-            ref = at.story["identifier"]
-            raise Refusal(f"{ref} has no worktree; run build apply {ref} worktree")
+            raise Refusal("{0} has no worktree; run build apply {0} worktree".format(at.story["identifier"]))
         if parsed["words"][1] == "summary":
             self._summary(at, parsed)
-            return
-        self._review(at)
+        elif parsed["words"][1] == "reply":
+            self._reply(at)
+        else:
+            self._review(at)
 
     def _summary(self, at: Located, parsed: dict) -> None:
         self.owned(at)
@@ -219,6 +223,16 @@ class Signoff(StoryStep):
         record = replace(record, data=record.data | claims.stamp(at.records))
         ops.ensure_record(self._store_for_run(), at.story["id"], record)
         print(f"done: saved the change summary for {at.story['identifier']} at {at.head}")
+
+    def _reply(self, at: Located) -> None:
+        if hand_role():
+            raise Refusal(f"a hand answers with ask apply {at.story['identifier']} --reply")
+        self.owned(at)
+        sid, key = at.story["id"], at.story["identifier"]
+        words, session = chats.typed_since(key)
+        record = talk.follow_up(at.records, at.story, at.head, words, session, self.viewer())
+        ops.ensure_record(self._store_for_run(), sid, record)
+        print(*talk.unshown(at.records, sid, key), *talk.heard(record, key), sep="\n")
 
     def _review(self, at: Located) -> None:
         sid, head = at.story["id"], at.head
@@ -247,6 +261,10 @@ class Signoff(StoryStep):
         if not sha:
             print(f"done: no hunk of {at.story['identifier']} is selected for review")
             return
+        if signoff.done_in_tuicr(at.records, sid, sha):
+            key = at.story["identifier"]
+            print(UNREAD if talk.unread(at.path, held.data, at.records, sid, key, self._runner) else FINISHED, key)
+            return
         first, command, *reasons = _tuicr_lines(at.path, held.data)
         terminal.ask_engine(
             tuicr.command(held.data["base"], sha), at.path, f"tuicr {at.story['identifier']}", time.time()
@@ -268,6 +286,8 @@ def pull_request_url(at: Located, runner: git.Runner) -> str:
         return ""
 
 
+FINISHED = "done: tuicr is finished at this head; next: decide context sign-off"
+UNREAD = "done: tuicr holds comments the hand does not have yet; next: decide context tuicr"
 ENGINE = "the engine opens it in a new tab, or copies it"
 
 

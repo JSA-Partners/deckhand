@@ -34,12 +34,6 @@ def finding(**changes: Any) -> decisions.Pin:
 
 
 VARIANTS = {
-    "decision-item": ("decision-item", story(name="Accept heights from -10 m to 9000 m?", draft="-10 m to 9000 m")),
-    "decision-item, customer data": (
-        "decision-item",
-        story(name="Keep email addresses", options=list(dialogs.CUSTOMER_OPTIONS)),
-    ),
-    "lean": ("lean", story()),
     "feature-approval": ("feature-approval", feature(detail=wording.stories_line(3, ["api", "web"]))),
     "finding, proposes to decline": ("finding", finding(recommended=dialogs.LEAVE, reason="out of scope")),
     "finding, proposes to accept": ("finding", finding(recommended=dialogs.FIX, reason="the spec allows it")),
@@ -62,19 +56,13 @@ VARIANTS = {
     "prompt, story": ("prompt", story(stories=[])),
     "prompt, spike": ("prompt", spike()),
     "crew-join": ("crew-join", feature()),
-    "budget": ("budget", feature()),
-    "priority": ("priority", feature()),
     "cut, past budget": (deadline.KIND, feature()),
     "cut, early": (deadline.KIND, feature(options=deadline.OPTIONS_EARLY)),
     "spike-box": ("spike-box", spike()),
     "close": ("close", feature()),
-    "check-offer": ("check-offer", feature(subject="lens:security", name="lens:security")),
 }
 
 LINES = {
-    "decision-item": "Accept heights from -10 m to 9000 m?",
-    "decision-item, customer data": "Keep email addresses?",
-    "lean": "Prove the algorithm of TDW-2 in Lean?",
     "feature-approval": "Approve Tides: 3 stories across api and web?",
     "finding, proposes to decline": "Fix trailing JSON in api server.go:54?",
     "finding, proposes to accept": "Fix trailing JSON in api server.go:54?",
@@ -94,22 +82,17 @@ LINES = {
     "prompt, story": "Answered the permission prompt in the session of TDW-2?",
     "prompt, spike": "Answered the permission prompt of the cors spike?",
     "crew-join": "Join Tides and start its unassigned stories?",
-    "budget": "Give Tides one week or two?",
-    "priority": "Which priority does Tides take?",
     "cut, past budget": "Tides is past its budget: cut or reshape its open stories?",
     "cut, early": "Cut or reshape the open stories of Tides?",
     "spike-box": "Give the cors spike another box?",
     "close": "Read the close report of Tides?",
-    "check-offer": "Make a check for the security lens, seen in two features?",
 }
 
 OPTIONS = {
     "finding, proposes to decline": ["Leave it (Recommended)", "Fix it"],
     "finding, proposes to accept": ["Fix it (Recommended)", "Leave it"],
     "finding, feature stage": ["Fix it", "Leave it"],
-    "lean": ["Prove in Lean", "Not needed"],
     "after-merge": ["Done", "Drop", "Make a story"],
-    "check-offer": ["Make a story", "Not now"],
     "cut, early": ["Cut", "Reshape", "Keep building"],
     "sign-off, not ready": ["Not yet", "Back"],
 }
@@ -199,7 +182,7 @@ def test_the_approval_story_count(count: int, repos: list[str], line: str):
 
 def test_the_chat_block_names_the_story_in_full_before_the_pins_lines():
     assert wording.chat("stalled", story(chat=["no output"])) == ["TDW-2 Tide tables", "no output"]
-    assert wording.chat("budget", feature()) == []
+    assert wording.chat("close", feature()) == []
 
 
 @pytest.mark.parametrize("kind", ["sign-off", "second-sign-off", "tuicr"])
@@ -242,12 +225,6 @@ def test_a_place_too_long_for_any_line_drops_the_name_and_keeps_one_space():
     deep = {"repo": "api", "path": "a/" * 30 + "handlers_" + "x" * 70 + ".go", "line": 54}
     text = wording.question("finding", finding(detail=wording.where(deep)))
     assert text == "Fix the finding?"
-
-
-def test_a_check_offer_names_its_class_in_plain_words():
-    assert wording.question("check-offer", feature(name="missed:spec-gap")) == (
-        "Make a check for misses by spec gap, seen in two features?"
-    )
 
 
 def test_the_review_cap_question_counts_the_rounds_from_the_cap(monkeypatch: pytest.MonkeyPatch):

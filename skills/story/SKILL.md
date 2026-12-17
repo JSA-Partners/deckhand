@@ -12,16 +12,16 @@ allowed-tools: Bash Read Write Edit Grep Glob Agent Skill(superpowers:*) Skill(i
 
 !`deckhand build context $story`
 
-Above: your worktree and the approved spec; build to it. REF is $story. Never address the person or
-name a command in text. Answer sign-off items with `--reply`, never a question; their decision, or a
-choice you'd settle in prose, goes to `deckhand ask apply REF --file FOLDER/QUESTION.json`, shaped,
-options too, as `deckhand ask context REF` prints; then stop. A Claude Code config change adds
-`--edit`. On `deckhand: a message waits` or a turn opening with one, do what `deckhand mail context
-REF` says, then `deckhand mail apply REF ack SEQ`. A rerun resumes at the first undone step;
+Above: your worktree and approved spec; build to it. REF is $story. Never address the person or
+name a command in text. Work outside your plan, missing, broken or removed elsewhere, goes first to
+the captain: `deckhand ask apply REF --say --file FOLDER/NOTE.md`. Only a choice your story's plan
+leaves open is a question, `--file FOLDER/QUESTION.json` as `deckhand ask context REF` prints; then
+stop. A Claude Code config change adds `--edit`, sign-off answers `--reply`.
+On `deckhand: a message waits` or a turn opening with one, do what `deckhand mail context REF` says,
+then `deckhand mail apply REF ack SEQ`. A rerun resumes at the first undone step;
 `deckhand merge context REF` shows a sign-off. Fix the rule a refusing command names; on
 RATELIMITED, wait in-turn and rerun. Run every deckhand command alone. Write input files in the
-context's input folder, FOLDER, by literal path, never a variable. Never narrate reviewer returns or
-reread contexts.
+input folder, FOLDER, by literal path. Never narrate reviewer returns or reread contexts.
 
 Plan with superpowers:writing-plans and a manifest shaped as
 `deckhand implplan context REF` prints; save both with `deckhand implplan apply REF --plan FOLDER/PLAN.md --manifest FOLDER/MANIFEST.json`.
@@ -31,10 +31,10 @@ lens at once, each given its stage, scope, lens, target, spec paths and carried 
 deckhand:confidence on the joined list, target, spec and the settle shape context prints. Save
 with `deckhand review apply REF round --stage plan --findings FOLDER/FILE --target HASH`, then
 `deckhand settle apply REF --stage plan`. Resolve only P1s and what a gap line names, with
-`deckhand review apply REF resolve --stage plan --accept ID` (repeatable) or, one per call,
+`deckhand review apply REF resolve --stage plan --accept ID` (repeatable) or
 `--propose-accept ID` or `--propose-decline ID` with `--title TEXT --reason TEXT`.
-A P1 left unfixed, a product choice, a scope change and the review cap are the person's; no docs
-decision excuses one. Fix, then rerun context.
+A P1 left unfixed, a fix that changes the Contract and the review cap are the person's; no docs
+decision excuses one. Fix, rerun context.
 
 Build with superpowers:test-driven-development, and impeccable:impeccable when a person sees it;
 commit with `deckhand build apply REF commit --message FOLDER/FILE`, then deckhand:document,

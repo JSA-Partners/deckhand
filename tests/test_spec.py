@@ -6,15 +6,14 @@ from pathlib import Path
 import pytest
 
 from deckhand import features, launch, planning, spec, versions
-from deckhand.records import Record, content_hash
+from deckhand.records import Record
 from deckhand.steps.stories import map_records
 from deckhand.store.fake import FakeStore
 from tests.test_step_decide import feature_store
 
 
-def item(store: FakeStore, story: str, text: str, data: dict) -> None:
-    subject = versions.item_subject(text)
-    store.put_record(story, Record("decision-item", subject, content_hash(subject), "person:x", data))
+def items(store: FakeStore, story: str, *held: dict) -> None:
+    store.put_record(story, Record("stub", story, "1", versions.MAP_AUTHOR, {"decisions": list(held)}))
 
 
 def loaded(store: FakeStore) -> tuple[features.Feature, dict]:
@@ -28,42 +27,43 @@ def test_gather_reads_the_three_sections_and_the_answered_items():
     feature, _ = loaded(store)
     planning.save_section(store, feature, "Examples", "An order of two.", False)
     planning.save_section(store, feature, "Invariants", "Totals never go negative.", True)
-    item(store, "s1", "Ids are UUIDs", {"answer": "Keep", "item": "Ids are UUIDs", "question": "Q?"})
-    item(store, "s1", "Refunds wait", {"answer": "Change", "item": "Refunds wait", "question": "Q?"})
+    items(store, "s1", {"item": "Ids are UUIDs", "draft": "Keep"}, {"item": "Refunds wait", "draft": "Two days"})
     found = spec.gather(store, *loaded(store))
     assert found.contract == "POST /orders."
     assert found.examples == "An order of two."
     assert found.invariants == "Totals never go negative."
     assert found.scope == "One\n\nOutcome."
-    answered = [
+    assert found.decisions == [
         {"item": "Ids are UUIDs", "answer": "Keep", "note": None},
-        {"item": "Refunds wait", "answer": "Change", "note": None},
+        {"item": "Refunds wait", "answer": "Two days", "note": None},
     ]
-    assert found.decisions == sorted(answered, key=lambda d: versions.item_subject(d["item"]))
 
 
 def test_an_unanswered_decision_item_is_left_out():
     store = feature_store()
-    item(store, "s1", "Ids are UUIDs", {"item": "Ids are UUIDs"})
-    item(store, "s2", "Refunds wait", {"answer": "Discuss", "item": "Refunds wait"})
-    item(store, "s1", "Refunds wait", {"answer": "Discuss", "item": "Refunds wait"})
-    assert spec.gather(store, *loaded(store)).decisions == [{"item": "Refunds wait", "answer": "Discuss", "note": None}]
+    items(store, "s1", {"item": "Keep emails", "customer_data": True}, {"item": "Refunds wait", "draft": "Two days"})
+    assert spec.gather(store, *loaded(store)).decisions == [
+        {"item": "Refunds wait", "answer": "Two days", "note": None}
+    ]
 
 
-def test_a_decision_item_no_person_answered_is_left_out():
+def test_a_persons_recorded_answer_to_the_same_draft_reaches_the_hand():
     store = feature_store()
-    subject = versions.item_subject("Ids are UUIDs")
-    said = {"answer": "Keep", "item": "Ids are UUIDs"}
-    store.put_record("s1", Record("decision-item", subject, content_hash(subject), "agent:hand", said))
-    assert spec.gather(store, *loaded(store)).decisions == []
-    item(store, "s1", "Ids are UUIDs", {"answer": "Change", "item": "Ids are UUIDs"})
-    assert spec.gather(store, *loaded(store)).decisions == [{"item": "Ids are UUIDs", "answer": "Change", "note": None}]
+    items(store, "s1", {"item": "Refunds wait", "draft": "Two days"})
+    subject, version = versions.item_subject("Refunds wait"), versions.item_version("Refunds wait", "Two days")
+    said = {"answer": "A week", "item": "Refunds wait", "note": "Finance asked"}
+    store.put_record("s1", Record("decision-item", subject, version, "agent:hand", said | {"answer": "Never"}))
+    assert spec.gather(store, *loaded(store)).decisions[0]["answer"] == "Two days"
+    store.put_record("s1", Record("decision-item", subject, version, "person:x", said))
+    assert spec.gather(store, *loaded(store)).decisions == [
+        {"item": "Refunds wait", "answer": "A week", "note": "Finance asked"}
+    ]
 
 
 def test_each_story_reads_only_its_own_answers():
     store = feature_store()
-    item(store, "s1", "Greeting wording", {"answer": "Bonjour", "item": "Greeting wording"})
-    item(store, "s2", "Greeting wording", {"answer": "Hola", "item": "Greeting wording"})
+    items(store, "s1", {"item": "Greeting wording", "draft": "Bonjour"})
+    items(store, "s2", {"item": "Greeting wording", "draft": "Hola"})
     feature, _ = loaded(store)
     for ref, said in (("ACME-1", "Bonjour"), ("ACME-2", "Hola")):
         found = spec.gather(store, feature, features.story(store, feature, ref))
@@ -192,7 +192,7 @@ def test_gather_returns_plain_fields_and_the_saved_section_stays_raw():
     feature, _ = loaded(store)
     raw = "See [x.io](<http://x.io>), a\\_b."
     planning.save_section(store, feature, "Examples", raw, False)
-    item(store, "s1", "Ids", {"answer": "tests/\\*", "item": "Ids", "question": "Q?"})
+    items(store, "s1", {"item": "Ids", "draft": "tests/\\*"})
     found = spec.gather(store, *loaded(store))
     assert found.examples == "See x.io, a_b."
     assert found.decisions[0]["answer"] == "tests/*"

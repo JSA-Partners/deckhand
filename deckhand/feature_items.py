@@ -32,7 +32,7 @@ from deckhand.store.state import LocalState
 BEHIND_HAND = queue.POLICY_RANK
 
 
-# A crew member who did not plan the feature answers its decision items and its approval, never its planning.
+# A crew member who did not plan the feature answers its approval, never its planning.
 def items(
     store: Store,
     team: str,
@@ -50,12 +50,12 @@ def items(
     at = clock.since(store, team, feature.project)
     planned = _planning(store, team, feature, at, asking or {})
     if role == crew.CREWS:
-        return _decisions(feature, at) + [i for i in planned if i.lines[0] in (queue.READY, queue.REAPPROVE)]
+        return [i for i in planned if i.lines[0] in (queue.READY, queue.REAPPROVE)]
     cap = _cap(feature) if features.replanning(feature) else []
     prompts = _gap_prompts(feature, read, now)
     found = _findings(feature) + cap + planned + prompts
     if features.phase(feature) is Phase.BUILDING:
-        return found
+        return found + _added(feature, at)
     restarts, failures = counts
     return found + _spikes(store, feature, read, restarts, failures, idle, quiet, now, {i.ref for i in prompts})
 
@@ -101,9 +101,11 @@ def _prompting(session: fleet.Session, held: list[dict]) -> bool:
     return bool(since and isinstance(at, str) and at) and epoch(at) >= epoch(since) - blocked.SLACK
 
 
-def _decisions(feature: Feature, at: str) -> list[queue.Item]:
-    gaps = approval.decision_gaps(feature) if features.replanning(feature) else []
-    return [_planning_item(feature, gaps[0], at)] if gaps else []
+def _added(feature: Feature, at: str) -> list[queue.Item]:
+    if features.replanning(feature):
+        return []
+    gaps = [gap for story in feature.live for gap in approval.added_gaps(feature, story)]
+    return [_planning_item(feature, line, at, state=state) for state, line in sorted(gaps)[:1]]
 
 
 def _planning_item(
@@ -150,8 +152,8 @@ def _planning(store: Store, team: str, feature: Feature, at: str, asking: Mappin
     if not features.replanning(feature):
         return []
     gaps = approval.split(store, team, feature)
-    if gaps.asking:
-        return [_planning_item(feature, gaps.asking[0], at)]
+    if gaps.asks:
+        return [_planning_item(feature, gaps.asks[0], at)]
     if gaps.planning:
         return [_waiting_on_hands(feature, gaps.planning, at, asking)]
     if gaps.waits:

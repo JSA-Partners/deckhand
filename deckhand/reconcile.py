@@ -20,6 +20,7 @@ from deckhand import (
     retry,
     review_gaps,
     seeding,
+    slots,
     stalls,
     startable,
     strays,
@@ -27,7 +28,7 @@ from deckhand import (
     turns,
     wakes,
 )
-from deckhand.actions import Action, Adopt, Close, Flush, Launch, Leave, Mirror, Remove, Resume, Stop
+from deckhand.actions import Action, Adopt, Close, Flush, Launch, Leave, Mirror, Post, Remove, Resume, Stop
 from deckhand.features import Feature, Phase, phase
 from deckhand.idle import began
 from deckhand.policy import Policy
@@ -49,6 +50,8 @@ class Facts:
     cap: int
     busy: frozenset[str] = frozenset()
     holds: frozenset[str] = frozenset()
+    # The hands a message is on its way to, less one held for the person, which may never go.
+    waking: frozenset[str] = frozenset()
     backoff: Mapping[str, tuple[int, float]] = field(default_factory=dict)
     clones: Mapping[str, Path] = field(default_factory=dict)
     policies: Mapping[Path, Policy] = field(default_factory=dict)
@@ -77,12 +80,27 @@ class _Tick:
     used: int
     acted: set[str] = field(default_factory=set)
     reserved: set[str] = field(default_factory=set)
+    coming: set[str] = field(default_factory=set)
 
     def free(self) -> bool:
         return self.used < self.facts.cap
 
     def room(self, name: str) -> bool:
         return name in self.reserved or self.free()
+
+    # A live hand starts its turn as soon as it reads a message, so its slot is taken with the post.
+    # The person's answer and the captain's reply never wait, so they count even past the cap.
+    def wake(self, name: str, always: bool = False) -> bool:
+        session = self.alive(name)
+        if session is None or fleet.holds_slot(session) or name in self.reserved or name in self.coming:
+            return True
+        if self.free():
+            self.reserved.add(name)
+        elif not always:
+            return False
+        self.used += 1
+        self.coming.add(name)
+        return True
 
     def alive(self, name: str) -> fleet.Session | None:
         return max((s for s in self.sessions if s.name == name and fleet.alive(s)), key=_started, default=None)
@@ -123,7 +141,8 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
     found: list[Action] = [*removed, *_adopt(facts, sessions), *_flush(facts, store)]
     reading = facts.reading
     if reading is not None and reading.me is not None:
-        tick = _Tick(facts, sessions, reading.me, used(facts), set(facts.busy), set(reserved(facts)))
+        kept, coming = set(slots.reserved(facts) | slots.fitting(facts)), set(slots.woken(facts))
+        tick = _Tick(facts, sessions, reading.me, slots.used(facts), set(facts.busy), kept, coming)
         hands = fleet.hands(sessions)
         stopped = [s for held in reading.held for s in stops(held, tick.me, hands)]
         stopped += cuts.actions(reading.team_records, tick.me, hands, facts.clones, reading.closed_pulls)
@@ -136,7 +155,9 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         found += turns.answered(tick) + turns.never_started(tick)
         for feature in reading.worked:
             found += turns.finished(tick, feature) + turns.answers(tick, feature) + turns.changes_ended(tick, feature)
-            found += turns.nudges(tick, store, feature) + turns.sync(tick, feature) + turns.approvals(tick, feature)
+            synced = turns.sync(tick, store, feature)
+            found += turns.replies(tick, feature) + turns.nudges(tick, store, feature, unblocked(synced))
+            found += synced + turns.approvals(tick, feature)
         for chore in reading.chores:
             found += turns.finished(tick, chore) + turns.answers(tick, chore) + turns.nudges(tick, store, chore)
         found += turns.prompted(tick) + delivery.deliver(tick, reading.held)
@@ -154,6 +175,10 @@ def reconcile(facts: Facts, store: Store) -> list[Action]:
         found += merged.checks(store, reading.held, tick.me, facts.clones) if facts.readable else []
         found += seeding.due(reading.held, tick.me, facts.clones)
     return [action for action in found if action.name not in facts.busy]
+
+
+def unblocked(synced: list[Action]) -> frozenset[str]:
+    return frozenset(a.name for a in synced if isinstance(a, Post) and a.kind == wakes.UNBLOCKED)
 
 
 def _closes(feature: Feature, me: str, reading: Reading) -> bool:
@@ -209,25 +234,6 @@ def mirrors_due(facts: Facts) -> frozenset[str] | None:
     if not facts.readable or reading is None or reading.me is None:
         return None
     return frozenset(action.key for action in _mirrors(facts, reading))
-
-
-def _holding(facts: Facts) -> set[str]:
-    return {s.name for s in facts.read.sessions if fleet.holds_slot(s)}
-
-
-# A hand stopped as unheard keeps its slot until the Resume that carries its mail.
-def reserved(facts: Facts) -> frozenset[str]:
-    stopped = {m.hand for m in facts.pending if m.delivered is None and m.seq in facts.unheard}
-    return frozenset(name for name in stopped - _holding(facts) - facts.busy if _resumable(facts, name))
-
-
-def _resumable(facts: Facts, name: str) -> bool:
-    sessions = [s for s in facts.read.sessions if s.name == name]
-    return not any(fleet.alive(s) for s in sessions) and delivery.resumable_session(facts, name) is not None
-
-
-def used(facts: Facts) -> int:
-    return fleet.slots_used(facts.read.sessions) + len(facts.holds - _holding(facts)) + len(reserved(facts))
 
 
 def _copies(facts: Facts) -> tuple[list[Remove], list[fleet.Session]]:

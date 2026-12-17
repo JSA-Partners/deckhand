@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from deckhand import checks, gaps, reminder, review, seeding, settle, signoff, versions
+from deckhand import asks, checks, gaps, reminder, review, screen, seeding, seen, settle, signoff, versions
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.summary import parse_summary
@@ -67,12 +67,14 @@ def test_the_reminder_lines():
     shown = lines(checked(), *settled(accepted, declined))
     assert shown[0].startswith("ACME-1 Charge each order once") and "Checkout" in shown[0]
     assert "api and web" in shown[1]
-    assert "- Retries reuse the idempotency key" in shown and "- The proxy forwards the key" in shown
+    assert (
+        "- Retries reuse the idempotency key: one charge per order" in shown and "- The proxy forwards the key" in shown
+    )
     assert "checks: passed at this head" in shown
-    digest = shown.index("2 settled by the agent: 1 accepted, 1 declined")
-    assert shown[digest + 1 : digest + 3] == [
-        "- accepted P3 api server.go:54: trailing JSON (cheap to fix)",
+    eye = shown.index(reminder.EYE)
+    assert shown[eye + 1 : eye + 3] == [
         "- declined P2 web vite.config.ts:4: proxy port (out of scope)",
+        "1 P3 settled by the agent: 1 accepted; to read them: deckhand signoff context ACME-1 --screen 3",
     ]
     assert shown[-1] == "Pull request: https://github.com/acme/widgets/pull/7"
 
@@ -100,37 +102,81 @@ def test_the_checks_lines_stand_alone_for_a_dialog_that_is_not_the_reminder():
     assert reminder.checks([checked(passed=False)], STORY, "c2")[0] == "checks: uv run pytest failed"
 
 
-def test_a_story_with_many_decisions_names_five_and_counts_the_rest():
-    items = [{"item": f"Item {n}?", "draft": f"d{n}"} for n in range(7)]
-    stub = Record("stub", "s1", "v", "agent:stories", {"decisions": items})
-    answered = [
-        Record(
-            "decision-item",
-            versions.item_subject(i["item"]),
-            versions.item_version(i["item"], i["draft"]),
-            "person:s",
-            {"answer": i["draft"]},
-        )
-        for i in items
-    ]
-    purpose = lines(stub, *answered)[0]
-    assert "Item 4: d4" in purpose and "Item 5" not in purpose and purpose.endswith("; and 2 more")
+def decided(*items: dict) -> Record:
+    return Record("stub", "s1", "v", "agent:stories", {"decisions": list(items)})
 
 
-def test_a_story_with_five_decisions_has_no_count():
-    items = [{"item": f"Item {n}?", "draft": f"d{n}"} for n in range(5)]
-    stub = Record("stub", "s1", "v", "agent:stories", {"decisions": items})
-    answered = [
-        Record(
-            "decision-item",
-            versions.item_subject(i["item"]),
-            versions.item_version(i["item"], i["draft"]),
-            "person:s",
-            {"answer": i["draft"]},
-        )
-        for i in items
+def numbered(count: int) -> list[dict]:
+    return [{"item": f"Item {n}?", "draft": f"d{n}"} for n in range(count)]
+
+
+MORE = "deckhand signoff context ACME-1 --screen 1"
+
+
+def test_a_story_with_many_decisions_names_three_and_counts_the_rest():
+    shown = lines(decided(*numbered(7)))
+    at = shown.index(reminder.DECIDED)
+    assert shown[at + 1 : at + 5] == ["- Item 0: d0", "- Item 1: d1", "- Item 2: d2", f"4 more decisions: {MORE}"]
+
+
+def test_a_story_with_three_decisions_has_no_count():
+    assert not any(MORE in line for line in lines(decided(*numbered(3))))
+
+
+def test_a_story_that_joined_after_the_approval_shows_every_decision():
+    late = Record(versions.ADDED, "s1", "v", "agent:stories", {versions.LATE: True})
+    shown = lines(decided(*numbered(7)), late)
+    assert "- Item 6: d6" in shown and not any(MORE in line for line in shown)
+
+
+def rank_of(line: str, shown: list[str]) -> int:
+    return screen.ranks(shown)[shown.index(line)]
+
+
+def test_only_decisions_the_person_never_approved_outlast_a_long_dialog():
+    late = Record(versions.ADDED, "s1", "v", "agent:stories", {versions.LATE: True})
+    for records, rank in (([], screen.REST), ([late], screen.KEPT)):
+        shown = lines(decided(*numbered(2)), *records)
+        assert [rank_of(line, shown) for line in (reminder.DECIDED, "- Item 1: d1")] == [rank, rank]
+
+
+def test_a_long_answer_is_cut_to_its_first_sentence_and_counted():
+    item = {"item": "Which files?", "draft": "Only the named ones. With none it prints a usage message."}
+    shown = lines(decided(item))
+    at = shown.index("- Which files: Only the named ones ...")
+    assert shown[at + 1] == f"the rest of 1 line cut short above: {MORE}"
+
+
+def test_every_customer_data_answer_shows_in_full():
+    items = [{"item": f"Data {n}?", "draft": f"Keep it. For {n} years.", "customer_data": True} for n in range(5)]
+    shown = lines(decided(*items))
+    at = shown.index(reminder.CUSTOMER)
+    assert shown[at + 1 : at + 6] == [f"- Data {n}: Keep it. For {n} years." for n in range(5)]
+
+
+def test_intents_past_three_are_counted():
+    made = {"intents": [{"title": f"Part {n}", "lines": []} for n in range(5)], "new_here": [], "screenshots": []}
+    summary = parse_summary(json.dumps(made | {"state_diagram": None, "to_check": []}))
+    shown = reminder.chat(Repos(), FEATURE, STORY, [signoff.summary_record("s1", "c2", summary)], "c2", "")
+    assert "- Part 2" in shown and "- Part 3" not in shown and f"2 more changes: {MORE}" in shown
+
+
+def test_a_second_look_says_what_changed_and_repeats_nothing():
+    old = (found("web", "vite.config.ts", 4, "P2", "proxy port", "Decline"), "out of scope", False)
+    new = (found("api", "server.go", 9, "P2", "slow retry", "Accept"), "cheap", False)
+    stub = decided(*numbered(5), {"item": "Emails?", "draft": "Delete them", "customer_data": True})
+    first = lines(checked(), stub, *settled(old))
+    looked = seen.Seen("c1", frozenset(first), ["Changed since you last looked, at c1:", "- 9a8b7c6 fix: retry once"])
+    records = [summarized(), checked(), stub, *settled(old, new)]
+    assert reminder.chat(Repos(), FEATURE, STORY, records, "c2", URL, looked) == [
+        "ACME-1 Charge each order once, a story of Checkout",
+        "Changed since you last looked, at c1:",
+        "- 9a8b7c6 fix: retry once",
+        "checks: passed at this head",
+        reminder.EYE,
+        "- accepted P2 api server.go:9: slow retry (cheap)",
+        reminder.FULL.format(key="ACME-1"),
     ]
-    assert lines(stub, *answered)[0].endswith("Item 4: d4")
 
 
 def test_the_reminder_says_checks_have_not_run_at_this_head():
@@ -142,8 +188,20 @@ def test_the_digest_lists_accepts_left_open_past_the_cap():
     declined = (found("web", "vite.config.ts", 4, "P2", "proxy port", "Decline"), "out of scope", False)
     left = (found("api", "server.go", 90, "P2", "slow retry", "Accept"), "worth a story", True)
     shown = lines(checked(), *settled(accepted, declined, left))
-    digest = shown.index("3 settled by the agent: 1 accepted, 1 declined, 1 left open")
-    assert shown[digest + 3] == "- left open P2 api server.go:90: slow retry (worth a story)"
+    assert "- left open P2 api server.go:90: slow retry (worth a story)" in shown
+
+
+def test_a_nit_left_open_is_counted_as_left_open():
+    left = (found("api", "server.go", 90, "P3", "slow retry", "Accept"), "worth a story", True)
+    assert any(line.startswith("1 P3 settled by the agent: 1 left open; ") for line in lines(checked(), *settled(left)))
+
+
+def test_the_findings_screen_lists_every_settled_finding():
+    accepted = (found("api", "server.go", 54, "P3", "trailing JSON", "Accept"), "cheap to fix", False)
+    assert reminder.settled(settled(accepted), "s1") == [
+        "1 settled by the agent: 1 accepted, 0 declined",
+        "- accepted P3 api server.go:54: trailing JSON (cheap to fix)",
+    ]
 
 
 def test_a_grouped_finding_is_one_line_under_its_head():
@@ -153,7 +211,7 @@ def test_a_grouped_finding_is_one_line_under_its_head():
     round = review.round_record("s1", "branch", review.RoundPlan(1, False, ""), "hash1", findings, "c2")
     data = {"answer": "Accept", "reason": "cheap to fix", "by": "agent"}
     decided = [Record(review.DECISION, f["id"], "hash1", settle.AUTHOR, data) for f in round.data["findings"]]
-    assert "1 settled by the agent: 1 accepted, 0 declined" in lines(checked(), round, *decided)
+    assert any(s.startswith("1 P3 settled by the agent: 1 accepted; ") for s in lines(checked(), round, *decided))
 
 
 def test_a_persons_decision_is_not_the_agents():
@@ -168,7 +226,7 @@ def test_the_decisions_a_story_carries_are_named_with_its_purpose():
     stub = Record("stub", "s1", "v", "agent:stories", {"decisions": [{"item": item, "draft": draft}]})
     version = versions.item_version(item, draft)
     answered = Record("decision-item", versions.item_subject(item), version, "person:sess", {"answer": draft})
-    assert lines(stub, answered)[0].endswith("; decided: Retry how often: Three times")
+    assert "- Retry how often: Three times" in lines(stub, answered)
 
 
 def test_no_pull_request_leaves_no_link_line():
@@ -291,3 +349,29 @@ def test_a_sandbox_refusal_is_its_own_line_with_the_short_command_and_what_was_d
     start = shown.index(gaps.REFUSED)
     assert shown[start + 1 :][:1] == ["- Bash: cd, curl (network-outbound example.com:443, file-write-create)"]
     assert "/Users/me" not in "\n".join(shown)
+
+
+def test_the_digest_lists_a_p1_the_agent_fixed_and_what_it_touches():
+    fixed = found("api", "server.go", 9, "P1", "empty cart", "Accept") | {
+        "changes_delivery": True,
+        "touches": "Contract: returns 400",
+    }
+    [round, _] = settled((fixed, "", False))
+    shown = lines(checked(), round)
+    digest = shown.index(reminder.EYE)
+    reason = SETTLED["reason"]
+    assert shown[digest + 1] == f"- accepted P1 api server.go:9: empty cart ({reason}); touches: Contract: returns 400"
+
+
+def test_a_p1_waiting_for_the_person_is_not_settled_by_the_agent():
+    asked = found("api", "server.go", 9, "P1", "empty cart", "Accept")
+    [round, _] = settled((asked, "", False))
+    id = round.data["findings"][0]["id"]
+    proposal = asks.proposal_record(id, "hash1", "why", "Accept", "empty cart")
+    assert not any("settled by the agent" in line for line in lines(checked(), round, proposal))
+
+
+def test_only_a_failed_seeding_outlasts_a_long_dialog() -> None:
+    seeded, failed = said(built(), Record(seeding.KIND, "s1", "r1", "e", {"seeded": 1})), said(built())
+    assert rank_of("tuicr: 1 reason is seeded as a comment", seeded) == screen.REST
+    assert rank_of("tuicr comments were not seeded: the engine has not seeded them yet", failed) == screen.KEPT

@@ -69,8 +69,10 @@ def decided(store: FakeStore, kind: str, subject: str, answer: str, stories: lis
     if kind == "decision-item":
         version = versions.item_version(subject, DRAFT)
         subject, data = versions.item_subject(subject), {**data, "item": subject}
+    elif kind == "lean":
+        version = versions.lean_version(store.records(subject), subject)
     else:
-        version = versions.version_for(store, load(store), kind, subject)
+        version = versions.feature_version(store, load(store))
     for story in stories:
         ops.ensure_record(store, story, Record(kind, subject, version, "person:s", data))
 
@@ -147,13 +149,12 @@ def test_approval_gaps_name_each_unsaved_section_first():
     planning.save_section(store, load(store), "Shape", sample("Shape"), False)
     planning.save_section(store, load(store), "Contract", "The contract.", False)
     gaps = approval.approval_gaps(store, "ACME", load(store))
-    assert gaps[:7] == [
+    assert gaps[:6] == [
         "the Frame section is not saved",
         "the Examples section is not saved",
         "the Pre-mortem section is not saved",
         "the Facts section is not saved",
         "the Invariants section is not saved",
-        "the budget is not set",
         "ACME-1: the story map gives no tier; save the map again",
     ]
 
@@ -196,15 +197,16 @@ def expect(store: FakeStore, story: str, key: str, *items: str) -> None:
     store.put_record(story, Record("stub", key, "1", "agent:stories", data))
 
 
-@pytest.mark.parametrize("answer", ["Yes", "Salut"])
-def test_expected_decision_item_blocks_approval_until_answered(answer: str):
+def test_a_customer_data_item_blocks_approval_until_its_draft_holds_the_answer():
     store = setup()
     approve_everything(store)
-    expect(store, "s2", "receipts", "Send receipts by email")
+    item = {"item": "Keep emails", "customer_data": True}
+    store.put_record("s2", Record("stub", "receipts", "1", "agent:stories", {"decisions": [item]}))
     assert approval.approval_gaps(store, "ACME", load(store)) == [
-        "ACME-2: decision item Send receipts by email is not decided"
+        "ACME-2: Keep emails has no answer; ask the person in chat and save what they say as its draft"
     ]
-    decided(store, "decision-item", "Send receipts by email", answer, ["s2"])
+    answered = {"decisions": [item | {"draft": "Only for a year"}]}
+    store.put_record("s2", Record("stub", "receipts", "1", "agent:stories", answered))
     assert approval.approval_gaps(store, "ACME", load(store)) == []
 
 
@@ -217,61 +219,10 @@ def test_an_answer_in_own_words_stays_decided_once_the_map_takes_it_as_the_draft
     store.put_record("s2", Record("stub", "receipts", "1", "agent:stories", rewritten))
     assert features.undecided(load(store), load(store).live[1]) == []
     assert approval.approval_gaps(store, "ACME", load(store)) == []
+    assert "Send receipts by email: Only on request" in approval.chat(store, load(store))
     other = {"decisions": [{"item": "Send receipts by email", "draft": "Always"}]}
     store.put_record("s2", Record("stub", "receipts", "1", "agent:stories", other))
-    assert features.undecided(load(store), load(store).live[1]) == ["Send receipts by email"]
-
-
-def test_expected_decision_item_answered_on_another_story_still_blocks():
-    store = setup()
-    expect(store, "s2", "receipts", "Send receipts by email")
-    decided(store, "decision-item", "Send receipts by email", "Keep", ["s1"])
-    assert "ACME-2: decision item Send receipts by email is not decided" in approval.approval_gaps(
-        store, "ACME", load(store)
-    )
-
-
-@pytest.mark.parametrize("answer", ["Yes", "Salut"])
-def test_any_answer_settles_a_decision_item(answer: str):
-    store = setup()
-    decided(store, "decision-item", "Keep orders in one table", answer, ["s1"])
-    assert not any("decision item" in gap for gap in approval.approval_gaps(store, "ACME", load(store)))
-
-
-@pytest.mark.parametrize("canceled", ["s1", "s2"])
-def test_decision_item_only_on_a_dropped_story_is_open_whatever_the_order(canceled: str):
-    store = setup()
-    decided(store, "decision-item", "Keep orders in one table", "Change", ["s1", "s2"])
-    decided(store, "decision-item", "Keep orders in one table", "Keep", [canceled])
-    store.set_issue_state(canceled, "Canceled")
-    gaps = approval.approval_gaps(store, "ACME", load(store))
-    assert not any("decision item" in gap for gap in gaps)
-    store.set_issue_state("s1" if canceled == "s2" else "s2", "Duplicate")
-    store.create_issue("s3", "ACME", "Refunds", "Outcome.", P1, [])
-    gaps = approval.approval_gaps(store, "ACME", load(store))
-    assert "decision item Keep orders in one table is open" in gaps
-
-
-def agent_item(store: FakeStore, story: str, item: str, answer: str) -> None:
-    data = {"answer": answer, "item": item}
-    store.put_record(
-        story,
-        Record("decision-item", versions.item_subject(item), versions.item_version(item, DRAFT), "agent:captain", data),
-    )
-
-
-def test_an_agent_answer_leaves_an_expected_decision_item_undecided():
-    store = setup()
-    approve_everything(store)
-    expect(store, "s2", "receipts", "Send receipts by email")
-    agent_item(store, "s2", "Send receipts by email", DRAFT)
-    assert features.undecided(load(store), load(store).live[1]) == ["Send receipts by email"]
-
-
-def test_an_agent_answer_leaves_a_decision_item_open():
-    store = setup()
-    agent_item(store, "s1", "Keep orders in one table", "Keep")
-    assert "decision item Keep orders in one table is open" in approval.approval_gaps(store, "ACME", load(store))
+    assert "Send receipts by email: Always" in approval.chat(store, load(store))
 
 
 def test_a_tier_record_without_a_level_asks_for_the_map_again():
@@ -308,7 +259,7 @@ def test_an_invariants_edit_voids_the_approval_with_no_gap(capsys: pytest.Captur
     assert (held["phase"], held["gaps"], held["approval_void"]) == ("building", [], True)
 
 
-def test_feature_context_tells_the_captain_how_to_propose_a_delivery_finding(capsys: pytest.CaptureFixture[str]):
+def test_feature_context_tells_the_captain_to_settle_a_delivery_finding(capsys: pytest.CaptureFixture[str]):
     store = setup()
     target = content_hash(approval.review_text(store, load(store)))
     item = {"lens": "scope", "severity": "P2", "path": "Contract", "line": 1, "summary": "Ships late."}
@@ -321,8 +272,8 @@ def test_feature_context_tells_the_captain_how_to_propose_a_delivery_finding(cap
     [finding] = round.data["findings"]
     Feature(store).context([*TEAM, "--json"])
     shown = json.loads(capsys.readouterr().out)["open"][0]["gaps"]
-    assert any(gap.startswith(f"{finding['id']} changes what the feature delivers; propose") for gap in shown)
-    person = f"finding {finding['id']} changes what the feature delivers; it waits for a proposal"
+    assert any(gap.startswith(f"{finding['id']} changes what the feature delivers; run settle apply") for gap in shown)
+    person = f"finding {finding['id']} changes what the feature delivers; it waits for the captain"
     assert person in approval.approval_gaps(store, "ACME", load(store))
 
 
@@ -390,18 +341,6 @@ def test_feature_approval_through_the_dialog_reaches_building(state: Path, capsy
     assert asked["question"] == "Approve Alpha: 2 stories in widgets?"
 
 
-def test_a_changed_draft_is_asked_again():
-    store = setup()
-    expect(store, "s2", "receipts", "Send receipts by email")
-    decided(store, "decision-item", "Send receipts by email", "Yes", ["s2"])
-    assert not any("is not decided" in gap for gap in approval.approval_gaps(store, "ACME", load(store)))
-    data = {"unknowns": [], "new_here": [], "decisions": [{"item": "Send receipts by email", "draft": "By post"}]}
-    store.put_record("s2", Record("stub", "receipts", "1", "agent:stories", data))
-    assert "ACME-2: decision item Send receipts by email is not decided" in approval.approval_gaps(
-        store, "ACME", load(store)
-    )
-
-
 def test_a_decision_item_added_after_approval_voids_it():
     store = setup()
     expect(store, "s2", "receipts", "Send receipts by email")
@@ -411,7 +350,6 @@ def test_a_decision_item_added_after_approval_voids_it():
     expect(store, "s2", "receipts", "Send receipts by email", "Keep receipts a year")
     feature = load(store)
     assert features.phase(feature) is Phase.BUILDING and feature.reapproval_due
-    assert "ACME-2: decision item Keep receipts a year is not decided" in approval.approval_gaps(store, "ACME", feature)
 
 
 def test_a_state_chart_edited_after_approval_voids_it():
@@ -504,18 +442,14 @@ def ready_with_an_algorithm_story() -> FakeStore:
     return store
 
 
-def test_an_algorithm_story_waits_for_the_lean_answer():
+def test_an_algorithm_story_waits_for_no_lean_answer():
     store = ready_with_an_algorithm_story()
-    assert approval.approval_gaps(store, "ACME", load(store)) == ["ACME-1: whether to prove it in Lean is not decided"]
-    ops.ensure_record(store, "s1", Record("lean", "s1", "v", "agent:story", {"answer": "Not needed"}))
-    assert approval.approval_gaps(store, "ACME", load(store)) == ["ACME-1: whether to prove it in Lean is not decided"]
-    decided(store, "lean", "s1", "Not needed", ["s1"])
     assert approval.approval_gaps(store, "ACME", load(store)) == []
 
 
 @pytest.mark.parametrize(
     "answer,line",
-    [(None, "proof: Lean not decided"), ("Not needed", "proof: no Lean proof"), ("Prove it in Lean", "proof: Lean")],
+    [(None, "proof: Lean"), ("Not needed", "proof: no Lean proof"), ("Prove it in Lean", "proof: Lean")],
 )
 def test_the_approval_screen_shows_the_lean_choice(answer: str | None, line: str):
     store = ready_with_an_algorithm_story()
@@ -526,14 +460,10 @@ def test_the_approval_screen_shows_the_lean_choice(answer: str | None, line: str
     assert screen.count("proof:") == 1
 
 
-def test_a_feature_without_a_lean_answer_keeps_its_version():
+def test_an_approved_feature_keeps_its_version():
     store = setup()
     approve_everything(store)
     assert load(store).version == "3a392356f40fd5297e241e897634e98f3124a912c0400bb2ba3eb399ffdc0e81"
-    store = ready_with_an_algorithm_story()
-    assert load(store).version == "914a08b36a5b1997469ae0a985cb5e2ca4734100d89180ed785118855a3a8bc9"
-    ops.ensure_record(store, "s1", Record("lean", "s1", "v", "agent:story", {"answer": "Not needed"}))
-    assert load(store).version == "914a08b36a5b1997469ae0a985cb5e2ca4734100d89180ed785118855a3a8bc9"
 
 
 def test_a_lean_answer_changed_after_approval_asks_for_approval_again():

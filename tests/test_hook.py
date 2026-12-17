@@ -28,14 +28,12 @@ def asked(header: str, labels: list[str], question: str = "Q?", tool_use_id: str
     return payload
 
 
-def pending_for(
-    state: Path, nonce: str, question: str, options: list[str], at: int = 0, replied: object = False
-) -> None:
+def pending_for(state: Path, nonce: str, question: str, options: list[str], at: int = 0, chat: object = ()) -> None:
     folder = state / "pending"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{nonce}.json"
     fields = {"nonce": nonce, "kind": "tuicr", "subject": "s", "version": "v", "stories": ["s1"]}
-    fields |= {"question": question, "options": options, "descriptions": [""] * len(options), "replied": replied}
+    fields |= {"question": question, "options": options, "descriptions": [""] * len(options), "chat": chat}
     path.write_text(json.dumps(fields))
     if at:
         os.utime(path, ns=(at, at))
@@ -89,18 +87,60 @@ def test_the_ask_hook_binds_a_matching_dialog_to_its_pending_nonce(monkeypatch, 
 REPLIED = ["ACME-1's hand answered you:", "You: a.py:1: Why?", "Hand: Because.", "To answer the hand, type it."]
 
 
-def test_the_ask_hook_shows_the_person_the_hands_answers_with_the_dialog(monkeypatch, tmp_path: Path, capsys):
+@pytest.fixture(autouse=True)
+def no_wait(monkeypatch):
+    monkeypatch.setattr("deckhand.unanswered.WAIT", 0.0)
+
+
+def put(capsys) -> list[str]:
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert out["hookEventName"] == "PreToolUse" and out["permissionDecision"] == "ask"
+    return [item["question"] for item in out["updatedInput"]["questions"]]
+
+
+def test_the_ask_hook_puts_the_chat_lines_in_the_dialog_and_the_answer_still_counts(
+    monkeypatch, tmp_path: Path, capsys
+):
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
-    pending_for(tmp_path, "abcd1234", "Q?", ["Done", "Later"], replied=REPLIED)
+    pending_for(tmp_path, "abcd1234", "Q?", ["Done", "Later"], chat=REPLIED)
+    payload = asked("tuicr", ["Done", "Later"])
+    assert run(monkeypatch, ["ask"], payload) == 0
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    shown = "\n".join([*REPLIED, "", "Q?"])
+    item = payload["tool_input"]["questions"][0]
+    assert out["permissionDecision"] == "ask"
+    assert out["updatedInput"] == {"questions": [item | {"question": shown}]}
+    assert run(monkeypatch, ["answer"], answered([(shown, "Done")])) == 0
+    assert answers.find("abcd1234", "Q?", tmp_path).answer == "Done"
+
+
+def test_the_ask_hook_puts_each_question_under_its_own_lines(monkeypatch, tmp_path: Path, capsys):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    pending_for(tmp_path, "aaaa1111", "A?", ["Done", "Later"], chat=["About A."])
+    pending_for(tmp_path, "bbbb2222", "B?", ["Done", "Later"], chat=["About B."])
+    payload = asked("tuicr", ["Done", "Later"], "A?")
+    payload["tool_input"]["questions"] += asked("tuicr", ["Done", "Later"], "B?")["tool_input"]["questions"]
+    assert run(monkeypatch, ["ask"], payload) == 0
+    assert put(capsys) == ["About A.\n\nA?", "About B.\n\nB?"]
+
+
+def test_the_ask_hook_keeps_lines_too_long_for_the_dialog_in_a_private_file(monkeypatch, tmp_path: Path, capsys):
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    lines = [f"{n} " + "x" * 90 for n in range(40)]
+    pending_for(tmp_path, "abcd1234", "Q?", ["Done", "Later"], chat=lines)
     assert run(monkeypatch, ["ask"], asked("tuicr", ["Done", "Later"])) == 0
-    assert json.loads(capsys.readouterr().out) == {"systemMessage": "\n".join(REPLIED)}
-    assert answers.bound("toolu_1", tmp_path) == "abcd1234"
+    path = tmp_path / "pending" / "abcd1234.txt"
+    (shown,) = put(capsys)
+    assert str(path) in shown and shown.endswith("\n\nQ?")
+    assert path.read_text() == "\n".join(lines) + "\n" and path.stat().st_mode & 0o077 == 0
+    assert run(monkeypatch, ["answer"], answered([(shown, "Done")])) == 0
+    assert answers.find("abcd1234", "Q?", tmp_path).answer == "Done"
 
 
-@pytest.mark.parametrize("replied", [False, True, []])
-def test_the_ask_hook_shows_nothing_without_the_hands_answer_lines(monkeypatch, tmp_path: Path, capsys, replied):
+@pytest.mark.parametrize("chat", [False, True, []])
+def test_the_ask_hook_leaves_a_dialog_without_chat_lines_as_it_is(monkeypatch, tmp_path: Path, capsys, chat):
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
-    pending_for(tmp_path, "abcd1234", "Q?", ["Done", "Later"], replied=replied)
+    pending_for(tmp_path, "abcd1234", "Q?", ["Done", "Later"], chat=chat)
     assert run(monkeypatch, ["ask"], asked("tuicr", ["Done", "Later"])) == 0
     assert capsys.readouterr().out == ""
 
@@ -456,7 +496,9 @@ CAPTAIN_DENIAL = {
         "hookEventName": "PermissionRequest",
         "decision": {
             "behavior": "deny",
-            "message": "the captain runs deckhand commands only; check the fact with Read or Grep, or ask a spike",
+            "message": (
+                "the captain runs deckhand commands only; check the fact with Read, Grep or Glob, or ask a spike"
+            ),
         },
     }
 }
@@ -737,7 +779,7 @@ BASH_DENIAL = {
         "permissionDecisionReason": (
             "the captain runs deckhand commands only: deckhand, then words of letters, digits and _./:=@,+%-,"
             " 'single-quoted' text or \"double-quoted\" text without $ ` \\ !, separated by spaces;"
-            " check the fact with Read or Grep, or ask a spike"
+            " check the fact with Read, Grep or Glob, or ask a spike"
         ),
     }
 }
@@ -1205,7 +1247,7 @@ def test_session_hook_keeps_the_captain_transcript_path(monkeypatch, tmp_path: P
 def words_pending(state: Path, words: str) -> None:
     pending_for(state, "abcd1234", "Sign off ACME-2?", ["Sign off", "Not yet"])
     path = state / "pending" / "abcd1234.json"
-    path.write_text(json.dumps(json.loads(path.read_text()) | {"kind": "sign-off", "words": words}))
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"kind": "sign-off", "key": "ACME-2", "words": words}))
 
 
 @pytest.mark.parametrize(("typed_words", "denied"), [("Use a CI matrix", False), ("Use a matrix job", True)])
@@ -1213,12 +1255,12 @@ def test_the_ask_hook_denies_when_the_chat_words_changed(monkeypatch, tmp_path: 
     from deckhand import chat
     from deckhand.store.local import default_path
     from deckhand.store.state import LocalState
-    from tests.test_chat import typed, write
+    from tests.test_chat import skill, typed, write
 
     monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
     monkeypatch.setenv("DECKHAND_ROLE", "captain")
     words_pending(tmp_path, "Use a CI matrix")
-    transcript = write(tmp_path, [typed(typed_words, "u1")])
+    transcript = write(tmp_path, [typed("Plan the export.", "u0"), skill("ACME-2", "a1"), typed(typed_words, "u1")])
     payload = asked("Sign off", ["Sign off", "Not yet"], "Sign off ACME-2?") | {
         "session_id": "s2",
         "transcript_path": str(transcript),
@@ -1235,6 +1277,21 @@ def test_the_ask_hook_denies_when_the_chat_words_changed(monkeypatch, tmp_path: 
     else:
         assert out == ""
         assert answers.bound("toolu_1", tmp_path) == "abcd1234"
+
+
+def test_the_ask_hook_takes_a_sign_off_after_a_conversation_whatever_was_typed(monkeypatch, tmp_path: Path, capsys):
+    from tests.test_chat import typed, write
+
+    monkeypatch.setenv("DECKHAND_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("DECKHAND_ROLE", "captain")
+    words_pending(tmp_path, "")
+    path = tmp_path / "pending" / "abcd1234.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"chat": REPLIED, "replied": REPLIED}))
+    payload = asked("Sign off", ["Sign off", "Not yet"], "Sign off ACME-2?")
+    payload |= {"transcript_path": str(write(tmp_path, [typed("no, go on", "u1")]))}
+    run(monkeypatch, ["ask"], payload)
+    assert put(capsys) == ["\n".join([*REPLIED, "", "Sign off ACME-2?"])]
+    assert answers.bound("toolu_1", tmp_path) == "abcd1234"
 
 
 def test_the_ask_hook_ignores_chat_words_on_a_dialog_that_carries_none(monkeypatch, tmp_path: Path, capsys):

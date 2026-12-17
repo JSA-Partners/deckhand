@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 import posixpath
 import re
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import PurePosixPath
 
 from deckhand import fleet, review, review_gaps, settle, signoff
-from deckhand.questions import MAX_OPTIONS, MIN_OPTIONS, RECOMMENDED
+from deckhand.questions import MAX_OPTIONS, MIN_OPTIONS
 from deckhand.records import HAND, Record, content_hash
 from deckhand.step import Refusal
 
@@ -18,6 +19,13 @@ EDIT_REQUEST = "config-edit-request"
 PROPOSAL = review.PROPOSAL
 HAND_START = "hand-start"
 WAKE = "wake"
+SAID, REPLIED = "hand-said", "captain-said"
+UNBLOCKED = "hand-unblocked"
+SAY_LIMIT = 2000
+CAPTAIN = "captain"
+READ = "hand-reply-read"
+TALK = frozenset({SAID, REPLIED, UNBLOCKED, READ})
+QUIET = frozenset({"stalled", "queue-time", READ})
 EDIT_OPTIONS = ["Done", "Not doing it"]
 QUESTION_LIMIT = 64
 QUESTION_RULE = f"one sentence ending in ?, at most {QUESTION_LIMIT} characters"
@@ -77,8 +85,6 @@ def parse_question(text: str) -> dict:
     keys = [o.strip().casefold() for o in options]
     if len(set(keys)) != len(keys):
         raise Refusal("a question takes no duplicate option")
-    if any(RECOMMENDED.search(text) for text in [found["question"], found["why"], *options]):
-        raise Refusal("a question names no recommended option; the person chooses without a lean")
     if any(WAIVER.search(option) for option in options):
         raise Refusal("a question offers no waiver; deckhand has none a hand can ask for")
     return found
@@ -98,6 +104,25 @@ def on_the_board(found: dict, team: str, known: set[str]) -> None:
 def question_record(story: str, found: dict) -> Record:
     version = content_hash(json.dumps(found, sort_keys=True))
     return Record(QUESTION, f"{story}:{question_id(found['question'])}", version, HAND, found)
+
+
+# The same words said again after the other side spoke, or after a new start, are a new message.
+def said_record(story: str, text: str, records: Sequence[Record] = (), kind: str = SAID) -> Record:
+    since = (REPLIED, HAND_START) if kind == SAID else (SAID,)
+    turn = max((r.at for r in records if r.kind in since), default="")
+    author = HAND if kind == SAID else CAPTAIN
+    return Record(kind, f"{story}:{content_hash(turn + text)[:12]}", "1", author, {"text": text})
+
+
+# A hand that told the captain something waits, whatever else it records, until a reply, a Done blocker or a new start.
+def telling(records: Sequence[Record]) -> Record | None:
+    newest = max((r for r in records if r.kind == SAID), key=lambda r: r.at, default=None)
+    heard = max((r.at for r in records if r.kind in (REPLIED, UNBLOCKED, HAND_START)), default="")
+    return newest if newest is not None and newest.at > heard else None
+
+
+def said(records: list[Record]) -> list[str]:
+    return [str(r.data.get("text", "")) for r in records if r.kind == SAID]
 
 
 def parse_edit(text: str) -> dict:
@@ -187,7 +212,7 @@ def resolutions(
             raise Refusal(f"{id} is already decided: the person decided {decided[id].data.get('answer')}")
         if ids.count(id) > 1:
             raise Refusal(f"{id} takes one resolution in a call")
-        if id in accept and item.get("changes_delivery"):
+        if id in accept and item.get("changes_delivery") and stage != "feature" and not settle.fixable(item, stage):
             raise Refusal(
                 f"{id} changes what the story delivers, so the person answers it; propose an answer with"
                 f" --propose-accept {id} or --propose-decline {id} --reason TEXT --title TEXT"
@@ -224,12 +249,21 @@ def _waited(records: list[Record], decision: Record, story: str) -> bool:
     return decision.subject == story
 
 
+# A working hand writes records of its own, so only a wake or a start after a Not yet says the hand has it.
+def _not_yet(record: Record) -> bool:
+    return record.kind in (signoff.KIND, signoff.SECOND) and record.data.get("answer") == signoff.NOT_YET
+
+
 # A decision made before the merge was for the build the merge finished, so it is never due after.
 def wakes_due(records: list[Record], story: str, merged_at: str = "") -> list[Record]:
     if not any(r.kind == HAND_START for r in records):
         return []
-    floor = max([merged_at, *(r.at for r in records if not _person(r))])
-    due = [r for r in records if _person(r) and r.kind in WAITING and r.at > floor and _waited(records, r, story)]
+    floor = max([merged_at, *(r.at for r in records if not _person(r) and r.kind not in TALK)])
+    woken = max([merged_at, *(r.at for r in records if r.kind in (WAKE, HAND_START))])
+    newest = {r.kind: r.at for r in sorted(records, key=lambda r: r.at) if r.kind in (signoff.KIND, signoff.SECOND)}
+    due = [r for r in records if _person(r) and r.kind in WAITING and _waited(records, r, story)]
+    due = [r for r in due if r.at == newest.get(r.kind, r.at)]
+    due = [r for r in due if r.at > (woken if _not_yet(r) else floor)]
     due = [r for r in due if not signoff.wants_words(r)]
     return sorted(due, key=lambda r: r.at)
 

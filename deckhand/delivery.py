@@ -35,7 +35,7 @@ def deliver(tick: _Tick, held: list[Feature]) -> list[Action]:
         elif (
             unheard and _over(session, row, unheard) and not session.waiting_for and _deaf(tick, session, row, unheard)
         ):
-            if tick.free() or fleet.holds_slot(session):
+            if tick.room(name) or fleet.holds_slot(session):
                 stop = Stop(name, session.id, "unheard", tuple(m.seq for m in unheard))
                 found.append(tick.take(stop, slot=not fleet.holds_slot(session)))
     return found

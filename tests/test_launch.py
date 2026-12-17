@@ -591,9 +591,9 @@ def test_a_claude_config_dir_moves_the_claude_denies_with_it(
         assert not any(matches(pattern, str(skill)) for pattern in [*reads, *deny_read])
 
 
-def test_the_captain_opens_in_focus_view_and_a_hand_does_not(layout: dict) -> None:
-    assert layout["captain"]["viewMode"] == "focus"
-    assert "viewMode" not in layout["settings"]
+# Focus view hides what the captain says before a dialog, so the view is left to the person.
+def test_no_session_is_opened_in_a_view_of_its_own(layout: dict) -> None:
+    assert "viewMode" not in layout["captain"] and "viewMode" not in layout["settings"]
 
 
 LAUNCH_OUTPUT = (

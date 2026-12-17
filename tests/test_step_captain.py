@@ -15,7 +15,9 @@ import pytest
 
 from deckhand import (
     answers,
+    asks,
     checks,
+    clone_items,
     close,
     config,
     features,
@@ -152,6 +154,7 @@ def test_captain_context_with_a_stale_heartbeat_withholds_every_item(clone: Path
         "engine": "engine: not running",
         "brief": None,
         "top": None,
+        "own": None,
         "put_off": [],
         "cycle": [],
         "end": captain.END_DOWN,
@@ -379,6 +382,18 @@ def test_a_build_order_cycle_is_a_line_for_the_person(clone: Path, capsys: pytes
 
 
 FLOOR = "Claude Code 2.1.1 is older than 2.1.345, which a hand's sandbox settings are written for; update Claude Code"
+
+
+def test_a_hands_plain_message_is_said_once_and_needs_nothing(clone: Path, capsys: pytest.CaptureFixture[str]):
+    store = owned()
+    store.put_record("s1", asks.said_record("s1", "The import needs a queue table first."))
+    engine_wrote(store)
+    line = f"{captain.SAY} ACME-1's hand says: The import needs a queue table first."
+    assert line in output([], capsys).splitlines()
+    assert line not in output([], capsys).splitlines()
+    top = json.loads(output(["--json"], capsys))["top"]
+    assert top["next"] == ["stories context", f"ask apply ACME-1 --say --file {launch.input_folder() / 'ANSWER.md'}"]
+    assert "needs you:" not in output([], capsys)
 
 
 def test_a_claude_code_below_the_floor_is_said_once_and_never_an_all_clear(
@@ -659,6 +674,11 @@ def test_out_of_date_captain_settings_say_to_run_setup(
     assert "/deckhand:setup" in captain.OUTDATED
 
 
+def test_captain_settings_that_still_open_focus_view_say_to_run_setup(state: Path, capsys: pytest.CaptureFixture[str]):
+    installed(written() | {"viewMode": "focus"})
+    assert captain.OUTDATED in output([], capsys)
+
+
 def test_an_unreadable_install_file_still_prints_the_captain_context(
     state: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
@@ -712,9 +732,7 @@ def test_a_hand_that_stalls_again_after_a_restart_prints_a_new_item(state: Path,
     assert status.item_key(first) != status.item_key(second)
 
 
-def test_a_stalled_draft_hand_is_the_item_the_captain_prints_under_its_count(
-    state: Path, capsys: pytest.CaptureFixture[str]
-):
+def test_a_stalled_draft_hand_is_the_captains_item_and_needs_no_person(state: Path, capsys: pytest.CaptureFixture[str]):
     from tests.test_feature_items import STOPPED, drafting
     from tests.test_queue import waiting
 
@@ -723,8 +741,8 @@ def test_a_stalled_draft_hand_is_the_item_the_captain_prints_under_its_count(
     later = datetime.fromisoformat(found[0].at).timestamp() + 10 * 60
     beat(later)
     printed = output([], capsys, clock=later)
-    assert "## ● ACME-1 needs you" in printed
-    assert "next: decide context stalled ACME-1" in printed.splitlines()
+    assert "ACME-1 needs you" not in printed
+    assert f"next: ask apply ACME-1 --say --file {launch.input_folder() / 'ANSWER.md'}" in printed.splitlines()
     assert "being written" not in printed
 
 
@@ -737,7 +755,10 @@ def feature_item(key: str, lines: list[str], next: list[str], state: str) -> dic
 WAIT = feature_item("k-wait", ["planning, waiting on the CORS spike"], [queue.FEATURE_SKILL], queue.WAITING)
 UNSAVED = ["planning", "the Invariants section is not saved"]
 PLAN = feature_item("k-plan", UNSAVED, [queue.FEATURE_SKILL], queue.PLANNING)
-POLICY = {**feature_item("k-policy", ["hooks are missing", queue.POLICY_LINE], [], queue.ASKS), "kind": queue.POLICY}
+POLICY = {
+    **feature_item("k-policy", ["hooks are missing", clone_items.POLICY_LINE], [], queue.ASKS),
+    "kind": clone_items.POLICY,
+}
 
 
 def test_a_planning_item_is_still_the_captains_top_item(state: Path, capsys: pytest.CaptureFixture[str]):
@@ -761,13 +782,37 @@ def test_an_item_fixed_outside_the_session_is_said_once_and_never_asked(
     beat()
     shown = output([], capsys).splitlines()
     assert "item: k-plan" in shown
-    assert shown[-1] == f"{captain.SAY} hooks are missing; {queue.POLICY_LINE}"
+    assert shown[-1] == f"{captain.SAY} hooks are missing; {clone_items.POLICY_LINE}"
     assert captain.SAY not in output([], capsys)
+
+
+KEEPS = f"{captain.SAY} what keeps coming up:"
+
+
+def test_what_keeps_coming_up_is_said_once_for_all_and_never_asked_or_rung(
+    state: Path, capsys: pytest.CaptureFixture[str]
+):
+    folder = answers.state_dir()
+    seeded(folder, items=[], recurring={"lens:red-team": 2, "missed:example": 2, "lens:tests": 8})
+    beat()
+    [line] = [shown for shown in output([], capsys).splitlines() if shown.startswith(KEEPS)]
+    assert (
+        "tests findings in 8 features, red team findings in 2 features, late stories (example) in 2 features;" in line
+    )
+    assert "deckhand:" not in line
+    assert KEEPS not in output([], capsys)
+    seeded(folder, items=[], recurring={"lens:tests": 9, "lens:idiomatic": 2})
+    [line] = [shown for shown in output([], capsys).splitlines() if shown.startswith(KEEPS)]
+    assert "idiomatic findings in 2 features" in line and "tests" not in line
+    read = status.read(folder)
+    assert read is not None and watch.notes(read) == ()
+    assert json.loads(output(["--json"], capsys))["top"] is None
 
 
 def relaunched() -> str:
     settings = shlex.quote(str(config.config_dir() / launch.CAPTAIN_SETTINGS))
-    return f"cd {shlex.quote(str(Path.cwd()))} && claude --settings {settings} --name captain /deckhand:captain"
+    tools = "--allowedTools Grep,Glob"
+    return f"cd {shlex.quote(str(Path.cwd()))} && claude --settings {settings} {tools} --name captain /deckhand:captain"
 
 
 @pytest.mark.parametrize("role", [None, "plain", "hand"])
@@ -832,7 +877,8 @@ def test_outside_the_captain_the_captains_tab_opens_once_then_its_line_is_printe
     Captain(shell, clock=lambda: NOW).context([])
     line = relaunched()
     opened = [argv for argv, _ in shell.calls if argv[0] == "kitten"]
-    assert len(opened) == 1 and opened[0][-5:] == shlex.split(line)[4:]
+    launched = shlex.split(line)[4:]
+    assert len(opened) == 1 and opened[0][-len(launched) :] == launched
     assert opened[0][opened[0].index("--cwd") + 1] == str(Path.cwd())
     assert capsys.readouterr().out.splitlines() == [
         f"{captain.RELAUNCH}; opened in a new tab: {line}",
@@ -901,3 +947,18 @@ def test_the_line_the_board_and_the_json_read_in_any_session(
     Captain(shell, clock=lambda: NOW).context(args)
     assert ["pbcopy"] not in [argv for argv, _ in shell.calls]
     assert "not the captain" not in capsys.readouterr().out
+
+
+def test_a_stall_behind_a_question_is_printed_with_the_captains_input_folder(
+    clone: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = owned()
+    asked(store, "s2")
+    hand_started(store, "s1")
+    store.put_record("s1", asks.said_record("s1", "It needs a table.", store.records("s1")))
+    engine_wrote(store)
+    lines = output([], capsys).splitlines()
+    command = f"ask apply ACME-1 --say --file {launch.input_folder() / 'ANSWER.md'}"
+    assert "next: decide context question" in "\n".join(lines)
+    assert f"{captain.OWN} ACME-1's hand says: It needs a table." in lines
+    assert f"{captain.OWN} run {command}" in lines

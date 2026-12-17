@@ -16,12 +16,14 @@ from deckhand import (
     inputs,
     merged,
     ops,
+    order,
     proof,
     reassign,
     review,
     review_gaps,
     settings,
     spec,
+    startable,
     versions,
 )
 from deckhand.features import Phase
@@ -45,6 +47,7 @@ WORKTREE = "worktree"
 # The sandbox denies writes under the clone's .git, so add, fetch, checkout and stash fail in a hand.
 GIT = "git: read only here (log, show, diff, status); build apply {ref} commit --message FILE stages and commits,"
 GIT += " build apply {ref} sync fetches and merges, build apply {ref} push pushes"
+BLOCKED = "waits on: {refs}, not Done yet; do only what does not need it, then stop, and you are woken once it is Done"
 DEFAULT_BASE = ORIGIN
 
 
@@ -200,6 +203,9 @@ class Build(StoryStep):
             "story": story["identifier"],
             "title": story["title"],
             "description": story["description"] or "",
+            "blocked_by": startable.blocked_by(
+                story, order.edges(store, at.feature), {s["id"]: s for s in at.feature.live}
+            ),
             "tier": level.level if level else None,
             "checks": policy.checks,
             "worktree": str(git.worktree_path(clone, branch)),
@@ -345,6 +351,8 @@ def _worktree_of(at: Located) -> Path:
 def _print(facts: dict, approved: str, proved: list[str]) -> None:
     first = [f"story: {facts['story']} {facts['title']}", f"worktree: {facts['worktree']} (branch {facts['branch']})"]
     first.append(GIT.format(ref=facts["story"]))
+    if facts["blocked_by"]:
+        first.append(BLOCKED.format(refs=", ".join(facts["blocked_by"])))
     rest = [f"tier: {facts['tier'] if facts['tier'] is not None else 'not in the story map'}", "tools:"]
     rest += [f"- {tool['key']}: {tool['command']}" for tool in facts["tools"]]
     rest += ["checks:", *(f"- {check}" for check in facts["checks"]), *proved]

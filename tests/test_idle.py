@@ -6,8 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, fleet, queue, wakes
-from deckhand import idle as idle_module
+from deckhand import asks, fleet, queue, resting, wakes
 from deckhand.idle import IDLE_AFTER, WORKING_IDLE_AFTER, idle, nudged, unstarted
 from deckhand.records import iso
 from deckhand.store.state import HandRow, Message
@@ -94,14 +93,14 @@ def working() -> dict:
 
 def test_a_turn_started_after_it_ended_keeps_the_hand_working() -> None:
     started = hand(turn_ended=T, turn_started=T + 5)
-    assert not idle_module.ended(started)
+    assert not resting.ended(started)
     for now in (T + IDLE_AFTER + 1, T + 601, T + 86400):
         assert found(working(), row_=started, now=now) == frozenset()
 
 
 def test_a_working_hand_whose_turn_ended_ten_minutes_ago_is_idle() -> None:
     ended = hand(turn_ended=T, turn_started=T - 60)
-    assert idle_module.ended(ended)
+    assert resting.ended(ended)
     assert found(working(), row_=ended, now=T + 601) == {NAME}
     assert found(working(), row_=ended, now=T + 599) == frozenset()
     assert found(working(), row_=hand(turn_started=None), now=T + 601) == {NAME}
@@ -210,17 +209,17 @@ END = {"type": "system", "subtype": "turn_duration"}
 
 def test_a_transcript_whose_last_turn_row_precedes_its_turn_end_is_closed(tmp_path, monkeypatch) -> None:
     row_ = transcript(tmp_path, monkeypatch, {"type": "assistant"}, END, {"type": "last-prompt"}, {"type": "system"})
-    assert idle_module.closed(row_)
+    assert resting.closed(row_)
 
 
 @pytest.mark.parametrize("after", ["user", "queue-operation", "attachment", "assistant"])
 def test_a_turn_row_after_the_turn_end_opens_a_turn(tmp_path, monkeypatch, after: str) -> None:
-    assert not idle_module.closed(transcript(tmp_path, monkeypatch, END, {"type": after}))
+    assert not resting.closed(transcript(tmp_path, monkeypatch, END, {"type": after}))
 
 
 def test_no_transcript_or_no_turn_end_is_not_closed(tmp_path, monkeypatch) -> None:
-    assert not idle_module.closed(transcript(tmp_path, monkeypatch, {"type": "assistant"}))
-    assert not idle_module.closed(replace(hand(), session=None))
+    assert not resting.closed(transcript(tmp_path, monkeypatch, {"type": "assistant"}))
+    assert not resting.closed(replace(hand(), session=None))
 
 
 def test_the_transcript_is_read_only_while_it_could_change_the_answer() -> None:

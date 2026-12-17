@@ -5,6 +5,7 @@ from collections.abc import Callable
 from deckhand import answers, features, fleet, launch, spikes, stalls, timebox
 from deckhand.decisions import Pin
 from deckhand.records import Record
+from deckhand.screen import act
 from deckhand.step import Refusal
 from deckhand.store import Store
 from deckhand.store.local import default_path
@@ -44,11 +45,8 @@ def prompt_pin(
     if hand is None:
         raise Refusal(f"no hand runs as session {short}; {usage}")
     found = held if spiked else (story_gap(hand.ref) or Record("", "", "", "", {})).data
-    chat = [
-        line
-        for line in (_gap_line(found.get("tool"), found.get("command"), found.get("reason")), attach(short))
-        if line
-    ]
+    asked = _gap_line(found.get("tool"), found.get("command"), found.get("reason"))
+    chat = [*([asked] if asked else []), *act([attach(short)])]
     shown = {"name": spikes.name(answers.state_dir(), hand.ref)} if spiked else {"key": hand.ref}
     return Pin(hand.name, short, [], "", hand.ref, [hand.ref], chat=chat, **shown)
 

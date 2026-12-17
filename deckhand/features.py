@@ -75,6 +75,10 @@ def phase(feature: Feature) -> Phase:
     return Phase.BUILDING if feature.approved_once else Phase.PLANNING
 
 
+def approval_stands(feature: Feature) -> bool:
+    return phase(feature) is Phase.BUILDING and not feature.reapproval_due
+
+
 def replanning(feature: Feature) -> bool:
     current = phase(feature)
     return current is Phase.PLANNING or (current is Phase.BUILDING and feature.reapproval_due)
@@ -82,13 +86,7 @@ def replanning(feature: Feature) -> bool:
 
 def undecided(feature: Feature, story: dict) -> list[str]:
     records = feature.records.get(story["id"], [])
-    person = [r for r in records if r.author.startswith(review.PERSON)]
-    found = []
-    for item, draft in versions.drafts(records).items():
-        held = versions.held(person, "decision-item", versions.item_subject(item))
-        if held is None or not versions.settles(held, item, draft):
-            found.append(item)
-    return found
+    return [i for i, draft in versions.drafts(records).items() if versions.answer(records, i, draft) is None]
 
 
 def needs_draft(feature: Feature, story: dict) -> bool:

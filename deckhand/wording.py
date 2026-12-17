@@ -6,14 +6,13 @@ from typing import TYPE_CHECKING
 from deckhand import (
     asks,
     chores,
-    clock,
     close,
     crew,
     deadline,
     places,
-    projects,
     queue,
     review,
+    screen,
     signoff,
     stalls,
     timebox,
@@ -23,12 +22,10 @@ if TYPE_CHECKING:
     from deckhand.decisions import Pin
 
 QUESTION_LIMIT = 80
-ITEM = "decision-item"
 _MARKUP = re.compile(r"[`|\\*]+")
 _SPACE = re.compile(r"\s+")
 CAP_NEXT = {"plan": "the build", "branch": "sign-off", "feature": "approval"}
 STOP_WORDS = frozenset({"a", "an", "the", "of", "on", "in", "for", "to", "and", "or", "with"})
-CLASSES = {"lens": "the {} lens", "missed": "misses by {}"}
 _TRAILING = ",;:.-/"
 
 
@@ -56,6 +53,30 @@ def fit(name: str, room: int) -> str:
 def _fits(template: str, value: str, empty: str = "this") -> str:
     room = QUESTION_LIMIT - len(template.format(""))
     return template.format(fit(plain(value), room) or empty)
+
+
+SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[^a-z\s])")
+BRIEF = 160
+
+
+def count(n: int, thing: str) -> str:
+    return f"{n} {thing}{'' if n == 1 else 's'}"
+
+
+# The first sentence stands for the text, and the dots say that more of it was left out.
+def brief(text: str) -> str:
+    said = " ".join(text.split())
+    first = SENTENCE.split(said, maxsplit=1)[0]
+    kept = first if len(first) <= BRIEF else fit(first, BRIEF) or first[:BRIEF]
+    return said if kept == said else f"{kept.rstrip('.')} ..."
+
+
+# Every cut is counted, and the command shows what it left out.
+def left_out(counted: list[tuple[int, str]], cut: int, command: str) -> list[str]:
+    parts = [count(n, thing) for n, thing in counted if n > 0]
+    parts += [f"the rest of {count(cut, 'line')} cut short above"] if cut else []
+    said = " and ".join(filter(None, [", ".join(parts[:-1]), *parts[-1:]]))
+    return [f"{said}: {command}"] if parts else []
 
 
 def _lowered(title: str) -> str:
@@ -123,19 +144,11 @@ def _hand(pin: Pin) -> str:
     return f"{pin.key} asks: {asked}?" if asked else _fits("{} asks a question?", pin.key, "A hand")
 
 
-def _class(name: str) -> str:
-    kind, _, value = name.partition(":")
-    held = CLASSES.get(kind)
-    return held.format(value.replace("-", " ")) if held and value else name.replace(":", " ")
-
-
 def _story_or_spike(story: str, spike: str, pin: Pin) -> str:
     return _fits(story, pin.key) if pin.key else _fits(spike, pin.name)
 
 
 def question(kind: str, pin: Pin) -> str:
-    if kind == ITEM:
-        return _fits("{}?", pin.name, "Settle this decision")
     if kind == "finding":
         return _finding(pin)
     if kind == "feature-approval":
@@ -158,20 +171,15 @@ def question(kind: str, pin: Pin) -> str:
         return _fits("Cut or reshape the open stories of {}?", pin.key)
     if kind == timebox.KIND:
         return _fits("Give the {} spike another box?", pin.name)
-    if kind == close.OFFER:
-        return _fits("Make a check for {}, seen in two features?", _class(pin.name), "this class")
     return _fits(LINES[kind], pin.key)
 
 
 LINES = {
-    "lean": "Prove the algorithm of {} in Lean?",
     signoff.KIND: "Sign off {}?",
     signoff.SECOND: "Second sign-off on {}?",
     signoff.IN_TUICR: "Finished reviewing {} in tuicr?",
     asks.EDIT: "Made the Claude Code config change {} asks for?",
     crew.JOIN: "Join {} and start its unassigned stories?",
-    clock.BUDGET: "Give {} one week or two?",
-    projects.PRIORITY: "Which priority does {} take?",
     deadline.KIND: "{} is past its budget: cut or reshape its open stories?",
     close.KIND: "Read the close report of {}?",
 }
@@ -180,6 +188,6 @@ LINES = {
 # A sign-off's chat names its story in the reminder's first line, so the label is not repeated.
 def chat(kind: str, pin: Pin) -> list[str]:
     signing = kind in (signoff.KIND, signoff.SECOND, signoff.IN_TUICR)
-    named = [pin.label] if pin.label and pin.label not in (pin.key, pin.name) and not signing else []
+    named = screen.kept([pin.label]) if pin.label and pin.label not in (pin.key, pin.name) and not signing else []
     said = ["You said in chat:", *pin.words.splitlines()] if pin.words else []
     return [*named, *pin.chat, *said]

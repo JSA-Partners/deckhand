@@ -11,14 +11,24 @@ import pytest
 
 from deckhand import (
     answers,
+    approval,
+    config,
+    crew,
     cuts,
     decisions,
     dialogs,
+    feature_items,
     features,
+    fleet,
     ops,
+    order,
+    pins,
     planning,
+    queue,
     settings,
+    signoff,
     spikes,
+    startable,
     tiers,
     versions,
 )
@@ -30,10 +40,11 @@ from deckhand.step import Refusal
 from deckhand.steps.draft import Draft
 from deckhand.steps.feature import Feature
 from deckhand.steps.plan import Plan
-from deckhand.steps.stories import Stories
+from deckhand.steps.stories import REAPPROVE, Stories
 from deckhand.store.fake import FakeStore, WriteFailed
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
+from tests.origin import publish
 from tests.test_clock import started
 
 P1 = create_id("ACME:Alpha", "feature")
@@ -105,19 +116,8 @@ def test_map_creates_stubs_with_labels_and_blockers(tmp_path: Path):
     }
 
 
-ITEM = {
-    "item": "Keep orders in one table",
-    "draft": "Yes",
-    "ask": "Keep orders in one table?",
-    "name": "One orders table",
-    "why": "One table keeps the joins simple.",
-}
-CUSTOMER = {
-    "item": "Keep email addresses",
-    "customer_data": True,
-    "ask": "Keep customer email addresses?",
-    "name": "Email addresses",
-}
+ITEM = {"item": "Keep orders in one table", "draft": "Yes"}
+CUSTOMER = {"item": "Keep email addresses", "customer_data": True}
 
 
 def drafted(**over: object) -> dict:
@@ -160,8 +160,6 @@ def test_an_algorithm_story_is_mapped_with_the_fact(tmp_path: Path):
         ([drafted(draft=" ")], "^entry 1 item 0 field draft must be a non-empty string"),
         ([drafted(draft=3)], "^entry 1 item 0 field draft must be a non-empty string"),
         ([drafted(extra="x")], "^entry 1 item 0 has an unknown field extra"),
-        ([drafted(ask="Keep orders in one table")], '^entry 1 item 0 ask is one question ending in "\\?"'),
-        ([drafted(ask="Keep orders?\nIn one table?")], '^entry 1 item 0 ask is one question ending in "\\?"'),
     ],
 )
 def test_map_refuses_a_malformed_decisions_field(tmp_path: Path, bad: object, rule: str):
@@ -172,50 +170,13 @@ def test_map_refuses_a_malformed_decisions_field(tmp_path: Path, bad: object, ru
     assert store.writes == []
 
 
-def test_a_decision_item_without_its_ask_is_refused_with_no_write(tmp_path: Path):
+def test_a_customer_data_item_takes_the_persons_answer_as_its_draft(tmp_path: Path):
     store = setup()
+    run(store, tmp_path, [entry("api", decisions=[{**CUSTOMER, "draft": "Only for a year"}])])
+    assert versions.drafts(store.records(story_id("api"))) == {"Keep email addresses": "Only for a year"}
     store.writes.clear()
-    for field in ("ask", "name", "why"):
-        bare = {k: v for k, v in ITEM.items() if k != field}
-        with pytest.raises(Refusal, match=f"^entry 1 item 0 needs {field};"):
-            run(store, tmp_path, [entry("api"), entry("ui", decisions=[bare])])
-        assert store.writes == []
-    with pytest.raises(Refusal, match="^entry 0 item 0 needs ask;"):
-        run(store, tmp_path, [entry("api", decisions=[{k: v for k, v in CUSTOMER.items() if k != "ask"}])])
-    assert store.writes == []
-
-
-def test_an_ask_over_80_characters_is_refused(tmp_path: Path):
-    store = setup()
-    store.writes.clear()
-    long = "Keep every order, refund and receipt of every customer in one table for the year?"
-    with pytest.raises(Refusal) as refusal:
-        run(store, tmp_path, [entry("api", decisions=[drafted(ask=long)])])
-    assert str(refusal.value) == f"entry 0 item 0 ask is {len(long)} characters; at most 80"
-    assert store.writes == []
-    run(store, tmp_path, [entry("api", decisions=[drafted(ask=long[:79] + "?")])])
-
-
-@pytest.mark.parametrize(("field", "limit"), [("name", 30), ("why", 100)])
-def test_a_name_or_why_over_its_limit_is_refused_with_its_length(tmp_path: Path, field: str, limit: int):
-    store = setup()
-    store.writes.clear()
-    with pytest.raises(Refusal) as refusal:
-        run(store, tmp_path, [entry("api", decisions=[drafted(**{field: "x" * (limit + 1)})])])
-    assert str(refusal.value) == f"entry 0 item 0 {field} is {limit + 1} characters; at most {limit}"
-    assert store.writes == []
-
-
-def test_a_customer_data_item_with_a_draft_or_why_refuses(tmp_path: Path):
-    store = setup()
-    store.writes.clear()
-    for field, value in (("draft", "Yes"), ("why", "Because.")):
-        with pytest.raises(Refusal, match=f"entry 1 item 0 is about customer data, so it takes no {field}"):
-            run(store, tmp_path, [entry("api"), entry("ui", decisions=[{**CUSTOMER, field: value}])])
-        assert store.writes == []
-    bare = {**CUSTOMER, "customer_data": False}
-    with pytest.raises(Refusal, match="entry 1 item 0 has a customer_data that is not true"):
-        run(store, tmp_path, [entry("api"), entry("ui", decisions=[bare])])
+    with pytest.raises(Refusal, match="entry 0 item 0 has a customer_data that is not true"):
+        run(store, tmp_path, [entry("api", decisions=[{**CUSTOMER, "customer_data": False}])])
     assert store.writes == []
 
 
@@ -225,7 +186,6 @@ def test_a_customer_data_item_is_kept_in_the_stub_without_a_draft(tmp_path: Path
     run(store, tmp_path, [entry("api", decisions=held)])
     [stub] = [r for r in store.records(story_id("api")) if r.kind == "stub"]
     assert stub.data["decisions"] == held
-    assert versions.customer_items(store.records(story_id("api"))) == {"Keep email addresses"}
     assert versions.drafts(store.records(story_id("api"))) == {"Keep email addresses": "", "Greeting": "Hello"}
 
 
@@ -236,19 +196,6 @@ def test_map_refuses_a_decision_item_named_twice(tmp_path: Path):
     with pytest.raises(Refusal, match="entry 1 item 1 repeats the item Greeting wording"):
         run(store, tmp_path, [entry("api"), entry("ui", decisions=twice)])
     assert store.writes == []
-
-
-def test_stories_context_prints_each_field_limit(capsys: pytest.CaptureFixture[str]):
-    store = setup()
-    Stories(store).context(TEAM)
-    shown = capsys.readouterr().out
-    assert re.search(r'^    ask: .*ending in "\?", at most 80 characters', shown, re.MULTILINE)
-    assert re.search(r"^    name: .*at most 30 characters", shown, re.MULTILINE)
-    assert re.search(r"^    why: .*at most 100 characters", shown, re.MULTILINE)
-    Stories(store).context([*TEAM, "--json"])
-    held = json.loads(capsys.readouterr().out)["decision"]
-    assert set(held) == {"item", "draft", "ask", "name", "why", "customer_data"}
-    assert "at most 80 characters" in held["ask"]
 
 
 def test_map_twice_writes_once(tmp_path: Path):
@@ -458,12 +405,12 @@ def test_map_over_budget_hint_notes_but_does_not_refuse(tmp_path: Path, capsys: 
 def approve(store: FakeStore, *keys: str) -> None:
     feature = features.open_feature(store, "ACME")
     assert feature is not None
-    version = versions.version_for(store, feature, features.APPROVAL, P1)
+    version = versions.feature_version(store, feature)
     for key in keys:
         store.put_record(story_id(key), Record(features.APPROVAL, P1, version, "person:s", {}))
 
 
-def test_a_discovered_story_must_cut_one(tmp_path: Path):
+def test_a_story_new_after_approval_names_its_miss_and_cuts_only_a_story_of_the_feature(tmp_path: Path):
     store = setup()
     run(store, tmp_path, [entry("a"), entry("c")])
     approve(store, "a", "c")
@@ -472,7 +419,14 @@ def test_a_discovered_story_must_cut_one(tmp_path: Path):
     for bad, match in [
         (entry("b"), "missed_by"),
         (entry("b", missed_by="whim", cuts="c"), "missed_by"),
-        (entry("b", missed_by="rule"), "needs cuts"),
+        (
+            entry("b", missed_by="rule", blocks=["ghost"]),
+            "^b blocks ghost, which is nowhere in the map or the feature$",
+        ),
+        (
+            entry("b", missed_by="rule", depends_on=["ACME-2"], blocks=["ACME-2"]),
+            "^the dependencies form a cycle: c -> b -> c$",
+        ),
         (entry("b", missed_by="rule", spends_budget=True), "unknown field spends_budget"),
         (entry("b", missed_by="rule", cuts="ghost"), "ghost"),
         (entry("b", missed_by="rule", cuts="a"), "still in the map"),
@@ -482,44 +436,220 @@ def test_a_discovered_story_must_cut_one(tmp_path: Path):
     assert store.writes == []
 
 
+@pytest.mark.parametrize("approved", [False, True])
+def test_a_map_saved_again_without_algorithm_drops_the_lean_proof(tmp_path: Path, approved: bool):
+    store = setup()
+    run(store, tmp_path, [entry("a", algorithm=True)])
+    if approved:
+        approve(store, "a")
+    assert versions.lean(store.records(story_id("a")), story_id("a")) is True
+    run(store, tmp_path, [entry("a")])
+    assert versions.lean(store.records(story_id("a")), story_id("a")) is None
+    if approved:
+        assert features.open_feature(store, "ACME").reapproval_due
+
+
+def read_feature(store: FakeStore) -> features.Feature:
+    found = features.open_feature(store, "ACME")
+    assert found is not None
+    return found
+
+
+def test_a_story_added_after_approval_cuts_nothing_and_asks_no_new_approval(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    approve(store, "a", "c")
+    added = [entry("b", missed_by="spike", depends_on=["ACME-1"], blocks=["ACME-2"])]
+    run(store, tmp_path, added)
+    feature = read_feature(store)
+    assert {s["identifier"] for s in feature.live} == {"ACME-1", "ACME-2", "ACME-3"}
+    assert order.edges(store, feature) == sorted([(story_id("a"), story_id("b")), (story_id("b"), story_id("c"))])
+    assert not feature.reapproval_due
+    clones = {"widgets": tmp_path}
+    why = {
+        s["identifier"]: startable.why_not(store, feature, s, "me", order.edges(store, feature), clones)
+        for s in feature.live
+    }
+    assert why == {
+        "ACME-1": None,
+        "ACME-2": "ACME-2 waits on ACME-3, which is not Done",
+        "ACME-3": "ACME-3 waits on ACME-1, which is not Done",
+    }
+    store.writes.clear()
+    run(store, tmp_path, added)
+    assert store.writes == []
+    run(store, tmp_path, [entry("b", missed_by="spike", outcome="More.")])
+    assert not read_feature(store).reapproval_due
+
+
+def test_an_added_story_waits_for_the_persons_customer_data_answer_and_no_approval(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    asked = {"item": "Keep emails", "customer_data": True}
+    run(store, tmp_path, [entry("b", missed_by="rule", decisions=[asked])])
+    feature = read_feature(store)
+    [added] = [s for s in feature.live if s["id"] == story_id("b")]
+    gap = approval.UNANSWERED.format(ref="ACME-2", item="Keep emails")
+    why = startable.why_not(store, feature, added, "me", [], {"widgets": tmp_path})
+    assert why == f"ACME-2 waits on its planning: {gap}"
+    none = ({}, {})
+    planner = feature_items.items(store, "ACME", feature, fleet.Fleet([]), none, frozenset(), frozenset(), crew.PLANS)
+    assert [(i.kind, i.lines, i.state) for i in planner] == [("planning", [gap], queue.ASKS)]
+    capsys.readouterr()
+    Feature(store).context(TEAM)
+    lines = capsys.readouterr().out.splitlines()
+    assert f"gap: {gap}" in lines
+    assert "approval: it stands, so ask no approval; settle only the gaps listed" in lines
+    run(store, tmp_path, [entry("b", missed_by="rule", decisions=[asked | {"draft": "Delete them"}])])
+    feature = read_feature(store)
+    assert startable.why_not(store, feature, added, "me", [], {"widgets": tmp_path}) is None
+    assert not feature.reapproval_due
+
+
+def test_an_added_story_that_needs_a_lean_proof_says_so_at_the_save_and_keeps_the_approval(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    publish(tmp_path / "widgets", {".claude/deckhand.toml": 'repository_label = "widgets"\n'})
+    config.config_dir().mkdir(parents=True, exist_ok=True)
+    (config.config_dir() / config.FILE).write_text(f'[clones]\nwidgets = "{tmp_path / "widgets"}"\n')
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    capsys.readouterr()
+    run(store, tmp_path, [entry("b", missed_by="rule", algorithm=True)])
+    line = f"ACME-2 needs a Lean proof; {approval.NO_LEAN_TOOL.format(label='widgets')}"
+    assert line in capsys.readouterr().out.splitlines()
+    feature = read_feature(store)
+    assert versions.lean(feature.records[story_id("b")], story_id("b")) is True
+    assert not feature.reapproval_due
+    run(store, tmp_path, [entry("b", missed_by="rule")])
+    assert "Lean" not in capsys.readouterr().out
+    assert versions.lean(store.records(story_id("b")), story_id("b")) is None
+
+
+def test_a_story_counted_by_an_approval_before_the_upgrade_still_counts(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("b")])
+    store.put_record(story_id("b"), Record("discovered", "b", "1", versions.MAP_AUTHOR, {"missed_by": "rule"}))
+    feature = read_feature(store)
+    assert not versions.added(feature.records[story_id("b")])
+    run(store, tmp_path, [entry("a"), entry("b")])
+    approve(store, "a", "b")
+    assert not read_feature(store).reapproval_due
+    store.relate(story_id("a"), story_id("b"))
+    assert read_feature(store).reapproval_due
+
+
+def test_the_approval_stands_while_it_is_current_and_is_not_asked_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    run(store, tmp_path, [entry("b", missed_by="rule")])
+    capsys.readouterr()
+    Feature(store).context(TEAM)
+    assert "approval: it stands, so ask no approval; settle only the gaps listed" in capsys.readouterr().out
+    with pytest.raises(Refusal, match="^the approval of Alpha .*stands; no approval is due$"):
+        pins.pin(store, "ACME", read_feature(store), features.APPROVAL, P1, [])
+
+
+def test_blocks_refuses_a_done_story_and_warns_of_a_signed_one(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    approve(store, "a", "c")
+    store.set_issue_state(story_id("a"), "Done")
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^b blocks ACME-1, which is already Done$"):
+        run(store, tmp_path, [entry("b", missed_by="rule", blocks=["ACME-1"])])
+    assert store.writes == []
+    sign = Record(signoff.KIND, story_id("c"), "v", "person:s", {"answer": signoff.SIGN, "head": "c1"})
+    store.put_record(story_id("c"), sign)
+    run(store, tmp_path, [entry("b", missed_by="rule", blocks=["ACME-2"])])
+    assert "warning: ACME-2 is signed off, so it may merge before b" in capsys.readouterr().out.splitlines()
+
+
+def test_a_draft_started_before_an_added_story_was_marked_leaves_it_no_gap(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    run(store, tmp_path, [entry("b", missed_by="rule")])
+    id = story_id("b")
+    store.put_record(id, Record("hand-start", id, "", "hand", {"kind": queue.DRAFT_HAND, "session": "hand-ACME-2"}))
+    feature = read_feature(store)
+    [added] = [s for s in feature.live if s["id"] == id]
+    assert startable.why_not(store, feature, added, "me", [], {"widgets": tmp_path}) is None
+
+
+def test_an_added_tier_3_story_waits_for_its_model(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    tier = next(t for t in tiers.TIERS if t.level == 3)
+    run(store, tmp_path, [entry("b", missed_by="rule", tier=tier.fact, state_chart="open -> closed")])
+    feature = read_feature(store)
+    [added] = [s for s in feature.live if s["id"] == story_id("b")]
+    why = startable.why_not(store, feature, added, "me", [], {"widgets": tmp_path})
+    assert why == "ACME-2 waits on its planning: ACME-2: tier 3 needs a model its repository's checker holds"
+
+
+def test_a_save_that_failed_after_creating_an_added_story_still_marks_it_on_the_rerun(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    store.create_issue(story_id("b"), "ACME", "Story b", "Outcome: Outcome of b.", P1, ["widgets"])
+    run(store, tmp_path, [entry("b", missed_by="rule")])
+    assert not read_feature(store).reapproval_due
+
+
+def test_an_approved_story_saved_again_with_a_miss_still_voids_the_approval(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    run(store, tmp_path, [entry("a", missed_by="rule", outcome="Something else.")])
+    assert read_feature(store).reapproval_due
+
+
+def test_cutting_an_approved_story_still_asks_for_the_approval_again(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    approve(store, "a", "c")
+    run(store, tmp_path, [entry("b", missed_by="rule", cuts="c")])
+    assert read_feature(store).reapproval_due
+
+
+def test_an_added_story_counts_once_a_reshape_plans_it_again(tmp_path: Path):
+    store = setup()
+    run(store, tmp_path, [entry("a")])
+    approve(store, "a")
+    run(store, tmp_path, [entry("b", missed_by="rule")])
+    assert versions.added(read_feature(store).records[story_id("b")])
+    cuts.reshape(store, "ACME", read_feature(store), "viewer-1", "n1")
+    assert not versions.added(store.records(story_id("b")))
+
+
 OLD = {"item": "Keep orders in one table", "draft": "Yes"}
+WORDING = {"ask": "Keep orders in one table?", "name": "One orders table", "why": "Simple joins."}
 
 
-def saved_before_asks(store: FakeStore, key: str) -> None:
+def saved_with_wording(store: FakeStore, key: str) -> None:
     [stub] = [r for r in store.records(story_id(key)) if r.kind == "stub"]
-    store.put_record(story_id(key), Record("stub", key, "1", versions.MAP_AUTHOR, stub.data | {"decisions": [OLD]}))
+    store.put_record(
+        story_id(key), Record("stub", key, "1", versions.MAP_AUTHOR, stub.data | {"decisions": [OLD | WORDING]})
+    )
 
 
 def test_an_old_map_re_saves_with_only_a_cuts_change(tmp_path: Path):
     store = setup()
     run(store, tmp_path, [entry("a"), entry("c")])
-    saved_before_asks(store, "a")
+    saved_with_wording(store, "a")
     approve(store, "a", "c")
     run(store, tmp_path, [entry("a", decisions=[OLD]), entry("b", missed_by="rule", cuts="c")])
     [stub] = [r for r in store.records(story_id("a")) if r.kind == "stub"]
     assert stub.data["decisions"] == [OLD]
-
-
-def test_an_item_new_or_changed_since_the_last_save_still_needs_its_ask(tmp_path: Path):
-    store = setup()
-    run(store, tmp_path, [entry("a")])
-    saved_before_asks(store, "a")
-    store.writes.clear()
-    for bad in ({**OLD, "draft": "No"}, {**OLD, "item": "Keep refunds in one table"}):
-        with pytest.raises(Refusal, match="^entry 0 item 0 needs ask;"):
-            run(store, tmp_path, [entry("a", decisions=[bad])])
-        assert store.writes == []
-    with pytest.raises(Refusal, match="^entry 1 item 0 needs ask;"):
-        run(store, tmp_path, [entry("a", decisions=[OLD]), entry("b", decisions=[OLD])])
-    assert store.writes == []
-
-
-def test_a_re_save_keeps_the_ask_it_leaves_out(tmp_path: Path):
-    store = setup()
-    run(store, tmp_path, [entry("a", decisions=[ITEM])])
-    store.writes.clear()
-    run(store, tmp_path, [entry("a", decisions=[{"item": ITEM["item"], "draft": ITEM["draft"]}])])
-    assert store.writes == []
 
 
 def test_the_cut_story_carries_the_miss(tmp_path: Path):
@@ -528,7 +658,7 @@ def test_the_cut_story_carries_the_miss(tmp_path: Path):
     approve(store, "a", "c")
     run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="c")])
     [record] = [r for r in store.records(story_id("b")) if r.kind == "discovered"]
-    assert record.data == {"missed_by": "rule", "cuts": "c"}
+    assert record.data == {"missed_by": "rule", "cuts": "c", "added": True}
     [cut] = cuts.of(store.records(settings.issue_id("ACME")), P1)
     assert cut.subject == f"{P1}:{story_id('c')}"
     assert (cut.data["cause"], cut.data["for"], cut.data["missed_by"]) == ("discovered", "b", "rule")
@@ -630,6 +760,7 @@ FIELDS = {
     "decisions",
     "missed_by",
     "cuts",
+    "blocks",
 }
 
 
@@ -815,7 +946,7 @@ def test_a_discovered_story_lands_in_the_feature_of_the_story_it_cuts(tmp_path: 
     assert store.project_issues(P2) == []
     assert store.issue(story_id("c"))["project"] is None
     [record] = [r for r in store.records(story_id("b")) if r.kind == "discovered"]
-    assert record.data == {"missed_by": "example", "cuts": cut}
+    assert record.data == {"missed_by": "example", "cuts": cut, "added": True}
     store.writes.clear()
     run(store, tmp_path, discovered)
     assert store.writes == []
@@ -847,7 +978,8 @@ def test_a_map_with_two_features_open_and_none_named_is_refused(tmp_path: Path):
 
 
 APPROVED = (
-    "approved: a map now holds only the new stories, each with missed_by and cuts; a story left out of it is kept"
+    "approved: to add stories, save a map of only those, each with missed_by, with deckhand stories apply --file"
+    " MAP.json; no new approval is asked, a story left out is kept, and blocks names the stories that wait for one"
 )
 
 
@@ -906,6 +1038,7 @@ def test_a_map_after_approval_names_what_it_cut_and_what_it_kept(tmp_path: Path,
         "created: ACME-4 b",
         "cut: ACME-2 c",
         "kept: ACME-3 d",
+        REAPPROVE.format(feature="Alpha"),
     ]
 
 
@@ -970,3 +1103,17 @@ def test_a_map_before_approval_that_leaves_out_a_held_story_is_refused(tmp_path:
     store.set_issue_state(story_id("sentry"), "Canceled")
     run(store, tmp_path, [entry("lamp")])
     assert {s["id"] for s in store.project_issues(P1)} == {story_id(k) for k in ("log", "lamp", "sentry")}
+
+
+def test_a_save_that_makes_re_approval_due_says_so(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    store = setup()
+    run(store, tmp_path, [entry("a"), entry("c")])
+    assert "approv" not in capsys.readouterr().out
+    approve(store, "a", "c")
+    run(store, tmp_path, [entry("a"), entry("c")])
+    assert "approv" not in capsys.readouterr().out
+    run(store, tmp_path, [entry("late", missed_by="rule")])
+    assert REAPPROVE.format(feature="Alpha") not in capsys.readouterr().out
+    run(store, tmp_path, [entry("a"), entry("b", missed_by="rule", cuts="ACME-2")])
+    said = capsys.readouterr().out.splitlines()
+    assert said[-1] == REAPPROVE.format(feature="Alpha")

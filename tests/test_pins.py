@@ -97,7 +97,7 @@ def test_config_edit_pin_takes_an_item_id_and_names_the_edit():
 
 def test_guards_still_hold_for_the_other_kinds():
     store, feature = asked()
-    with pytest.raises(Refusal, match="--story applies only to decision-item and question"):
+    with pytest.raises(Refusal, match="--story applies only to question"):
         pins.pin(store, "ACME", feature, "feature-approval", "p", ["ACME-1"])
     with pytest.raises(Refusal, match="--item applies only to after-merge, config-edit"):
         pins.pin(store, "ACME", feature, "feature-approval", "p", [], item="1")
@@ -358,33 +358,6 @@ def mapped(*items: dict) -> tuple:
     feature = features.open_feature(store, "ACME")
     assert feature is not None
     return store, feature
-
-
-def test_the_decision_item_dialog_recommends_the_draft():
-    store, feature = mapped(HEIGHT)
-    held = pins.pin(store, "ACME", feature, "decision-item", "Height range", ["ACME-1"])
-    q = decisions.make_question("decision-item", held)
-    assert (q.text, q.options[0]) == ("Accept heights from -10 m to 9000 m?", "Yes (Recommended)")
-    assert q.options == ["Yes (Recommended)", "Change"]
-    assert q.descriptions[0] == HEIGHT["why"]
-    assert held.chat == ["Height range", "draft: -10 m to 9000 m"]
-    assert (held.detail, held.draft) == ("Height range", "-10 m to 9000 m")
-
-
-def test_a_customer_data_item_asks_its_line_with_no_recommendation():
-    store, feature = mapped(EMAILS, {**HEIGHT, "item": "Greeting", "draft": "Hi"})
-    held = pins.pin(store, "ACME", feature, "decision-item", "Keep email addresses", ["ACME-1"])
-    q = decisions.make_question("decision-item", held)
-    assert (held.draft, q.text, q.options) == ("", "Keep customer emails?", ["Discuss first", "Later"])
-    other = pins.pin(store, "ACME", feature, "decision-item", "Greeting", ["ACME-1"])
-    assert (other.draft, other.options) == ("Hi", [])
-
-
-def test_an_item_mapped_before_its_ask_reads_its_text_once():
-    store, feature = mapped({"item": "Keep orders in one table?", "draft": "Yes, one table?"})
-    held = pins.pin(store, "ACME", feature, "decision-item", "Keep orders in one table?", ["ACME-1"])
-    q = decisions.make_question("decision-item", held)
-    assert (q.text, q.options) == ("Keep orders in one table?", ["Yes", "Change"])
 
 
 def test_the_approval_dialog_carries_the_summary_in_chat():

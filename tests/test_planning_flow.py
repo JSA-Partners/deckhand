@@ -27,17 +27,20 @@ from tests.test_step_feature import Git
 TEAM: list[str] = []
 NOW = datetime(2026, 11, 20, 9, 15, tzinfo=UTC)
 ITEM = "Keep orders in one table"
-DECISION = {
-    "item": ITEM,
-    "draft": "Yes",
-    "ask": "Keep orders in one table?",
-    "name": "One orders table",
-    "why": "One table keeps the joins simple.",
-}
+DECISION = {"item": ITEM, "draft": "Yes"}
 
 
 def written(section: str) -> str:
     return json.dumps(SAMPLES[section]) if section in SAMPLES else f"The {section} of Alpha."
+
+
+# The person sees what the hook hands back, its chat lines above the question, or the dialog as it was passed.
+def on_screen(printed: str, tool_input: dict) -> dict:
+    if not printed:
+        return tool_input
+    shown = json.loads(printed)["hookSpecificOutput"]["updatedInput"]
+    assert shown["questions"][0]["question"].endswith("\n\n" + tool_input["questions"][0]["question"])
+    return shown
 
 
 class Session:
@@ -80,10 +83,10 @@ class Session:
 
     def decide(self, kind: str, subject: str, answer: str, *extra: str) -> None:
         shown = json.loads(self.run("decide", "context", kind, subject, *extra, *TEAM, "--json"))
-        asked = shown["tool_input"]["questions"][0]
         tool_use_id = f"toolu_{shown['nonce']}"
         ask = {"tool_use_id": tool_use_id, "tool_input": shown["tool_input"]}
-        assert self.run("hook", "apply", "ask", stdin=json.dumps(ask)) == ""
+        tool_input = on_screen(self.run("hook", "apply", "ask", stdin=json.dumps(ask)), shown["tool_input"])
+        asked = tool_input["questions"][0]
         hook = {
             "session_id": "sess",
             "tool_use_id": tool_use_id,
@@ -118,7 +121,7 @@ def test_a_feature_is_planned_approved_and_voided_by_a_contract_change(
 
     session.run("feature", "apply", "new", *TEAM, "--name", "Alpha")
     [alpha] = (p["id"] for p in store.team_projects("ACME"))
-    session.decide("budget", alpha, "Two weeks")
+    session.run("feature", "apply", "budget", *TEAM, "--project", alpha, "--weeks", "2")
 
     for section in planning.SECTIONS:
         session.save(section, written(section))
@@ -167,10 +170,8 @@ def test_a_feature_is_planned_approved_and_voided_by_a_contract_change(
 
     assert session.facts()["gaps"] == [
         "ACME-2: tier 3 needs a model its repository's checker holds",
-        f"ACME-2: decision item {ITEM} is not decided",
         "the feature review has not run",
     ]
-    session.decide("decision-item", ITEM, "Yes", "--story", "ACME-2")
     store.put_record(queue_story, models.record(queue_story, model(), PASS, TOOLS))
 
     assert session.facts()["gaps"] == ["the feature review has not run"]
@@ -207,7 +208,7 @@ def test_planning_flow_from_new_to_approval(tmp_path: Path, monkeypatch: pytest.
 
     session.run("feature", "apply", "new", *TEAM, "--name", "Alpha")
     [alpha] = (p["id"] for p in store.team_projects("ACME"))
-    session.decide("budget", alpha, "Two weeks")
+    session.run("feature", "apply", "budget", *TEAM, "--project", alpha, "--weeks", "2")
     for section in planning.SECTIONS:
         if section != "Contract":
             session.run("plan", "apply", section, *TEAM, "--drafted", "--file", session.write("s.md", written(section)))
@@ -224,8 +225,6 @@ def test_planning_flow_from_new_to_approval(tmp_path: Path, monkeypatch: pytest.
     assert drafts() == []
     contract = session.write("contract.md", "POST /orders returns 201.")
     session.run("plan", "apply", "Contract", *TEAM, "--drafted", "--file", contract)
-    assert drafts() == []
-    session.decide("decision-item", ITEM, "Yes", "--story", "ACME-2")
     assert drafts() == ["ACME-2"]
 
     session.run("draft", "apply", "ACME-2", *TEAM, "--file", session.write("draft.md", "Outcome: queued once, by id."))
@@ -242,7 +241,7 @@ def test_planning_flow_from_new_to_approval(tmp_path: Path, monkeypatch: pytest.
     assert features.phase(features.open_feature(store, "ACME")) is Phase.BUILDING
     [story] = store.project_issues(alpha)
     decided = sorted(r.kind for r in store.records(story["id"]) if r.author.startswith("person:"))
-    assert decided == ["decision-item", "feature-approval", "queue-time", "queue-time"]
+    assert decided == ["feature-approval", "queue-time"]
     with LocalState(default_path()) as rows:
         assert rows.get(watch.HOLD) is None
 
@@ -281,7 +280,7 @@ class SkillSession(Session):
         first, _, rest = printed[printed.index("nonce: ") :].partition("\n")
         nonce, tool_input = first.removeprefix("nonce: "), json.loads(rest)
         ask = {"tool_use_id": f"toolu_{nonce}", "tool_input": tool_input}
-        assert self.run("hook", "apply", "ask", stdin=json.dumps(ask)) == ""
+        tool_input = on_screen(self.run("hook", "apply", "ask", stdin=json.dumps(ask)), tool_input)
         asked = tool_input["questions"][0]
         hook = {
             "session_id": "sess",
@@ -304,7 +303,7 @@ def test_the_feature_skill_alone_reaches_building(tmp_path: Path, monkeypatch: p
 
     session.skill("feature", "apply", "new", *TEAM, "--name", "Alpha")
     [alpha] = (p["id"] for p in store.team_projects("ACME"))
-    session.ask("budget", alpha, "Two weeks")
+    session.skill("feature", "apply", "budget", *TEAM, "--project", alpha, "--weeks", "2")
     for section in planning.SECTIONS:
         assert section in session.skill("plan", "context", *TEAM)
         path = session.write(f"{section}.md", written(section))
@@ -324,7 +323,6 @@ def test_the_feature_skill_alone_reaches_building(tmp_path: Path, monkeypatch: p
         "created: ACME-3 owner",
     ]
 
-    session.ask("decision-item", ITEM, "Yes", "--story", "ACME-2")
     assert session.gaps() == ["the feature review has not run"]
     session.review_feature(session.skill)
     assert session.gaps() == []

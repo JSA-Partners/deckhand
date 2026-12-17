@@ -15,6 +15,7 @@ from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.decide import Decide
 from deckhand.steps.merge import Merge
+from deckhand.store.cached import CachedStore
 from deckhand.store.fake import FakeStore
 from tests.test_feature_approval import load
 from tests.test_step_build import Shell, repo, state
@@ -389,7 +390,7 @@ def test_a_sign_off_recorded_before_done_in_tuicr_does_not_merge(
 
 
 NOT_MERGEABLE = "X Pull request acme/widgets#7 is not mergeable: the merge commit cannot be cleanly created."
-BLOCKED = "X Pull request acme/widgets#7 is not mergeable: the base branch policy prohibits the merge."
+NOT_MERGEABLE = "X Pull request acme/widgets#7 is not mergeable."
 CONFLICT_REFUSAL = "the sign-off at c2 is void, merge conflict with the default branch; ACME-1 needs a new sign-off"
 
 
@@ -444,8 +445,8 @@ def test_a_not_mergeable_refusal_without_a_conflict_does_not_void(
     store = ready(tmp_path, repo, state, capsys)
     sign(store, repo, state, capsys)
     before = list(store.writes)
-    gh = Gh(mergeable=["MERGEABLE", "MERGEABLE", mergeable], refused=BLOCKED)
-    with pytest.raises(GhError, match="base branch policy prohibits the merge"):
+    gh = Gh(mergeable=["MERGEABLE", "MERGEABLE", mergeable], refused=NOT_MERGEABLE)
+    with pytest.raises(GhError, match="is not mergeable"):
         merge(store, repo, gh)
     assert voids(store) == [] and store.writes == before
     assert gh.ran("gh", "pr", "ready") == [["gh", "pr", "ready", "7", "--repo", "acme/widgets"]]
@@ -759,3 +760,253 @@ def test_a_story_linear_reopens_after_its_merge_is_not_merged_again(
     with pytest.raises(Refusal, match="ACME-1 has no open pull request"):
         merge(store, repo, Merged())
     assert store.writes == written
+
+
+PINNED = ["gh", "pr", "merge", "7", "--repo", "acme/widgets", "--squash", "--match-head-commit", "c2"]
+ON = 'repository_label = "widgets"\nadmin_merge = true\n'
+OPEN_PULL = {
+    "state": "open",
+    "draft": False,
+    "mergeable": True,
+    "head": {"sha": "c2"},
+    "base": {"ref": "main", "repo": {"default_branch": "main"}},
+}
+
+
+def passed(name: str, conclusion: str | None = "success", app: int = 5, n: int = 1) -> dict:
+    status = "completed" if conclusion else "queued"
+    return {"id": n, "name": name, "status": status, "conclusion": conclusion, "app": {"id": app}}
+
+
+class Ruled(Gh):
+    def __init__(
+        self,
+        policy: str = ON,
+        pull: dict | None = None,
+        rules: list[dict] | None = None,
+        runs: list[dict] | None = None,
+        broken: str = "",
+        **rest,
+    ) -> None:
+        super().__init__(**rest)
+        wanted = [{"context": "unit", "integration_id": 5}]
+        required = {"type": "required_status_checks", "parameters": {"required_status_checks": wanted}}
+        self.broken = broken
+        self.answers = {
+            "contents/.claude/deckhand.toml": policy,
+            "pulls/7": json.dumps(OPEN_PULL | (pull or {})),
+            "rules/branches/main": json.dumps([[{"type": "pull_request"}, required, *(rules or [])]]),
+            "branches/main": json.dumps({"protection": {"required_status_checks": {"contexts": [], "checks": []}}}),
+            "commits/c2/check-runs": json.dumps([{"check_runs": [passed("unit")] if runs is None else runs}]),
+            "commits/c2/status": json.dumps([{"statuses": []}]),
+        }
+
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:2] != ["gh", "api"]:
+            return super().__call__(argv, cwd, stdin)
+        self.argvs.append(argv)
+        path = argv[-1].removeprefix("repos/acme/widgets/").split("?")[0]
+        if path == self.broken:
+            return subprocess.CompletedProcess(argv, 1, "", "HTTP 502: Bad Gateway")
+        return subprocess.CompletedProcess(argv, 0, self.answers[path], "")
+
+
+def admin(repo: Path, more: str = "") -> None:
+    (repo / ".claude" / "deckhand.toml").write_text(ON + more)
+
+
+def test_admin_merge_adds_the_bypass_to_the_same_pinned_merge(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    admin(repo)
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh = Ruled()
+    merge(store, repo, gh)
+    assert gh.ran("gh", "pr", "merge") == [[*PINNED, "--admin"]] and voids(store) == []
+    assert "done: merged ACME-1 at c2" in capsys.readouterr().out
+
+
+def test_without_the_key_no_rule_is_read(tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh = Ruled()
+    merge(store, repo, gh)
+    assert gh.ran("gh", "pr", "merge") == [PINNED] and gh.ran("gh", "api") == []
+
+
+def test_a_key_github_does_not_hold_merges_without_the_bypass(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    admin(repo)
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh = Ruled(policy='repository_label = "widgets"\n')
+    merge(store, repo, gh)
+    assert gh.ran("gh", "pr", "merge") == [PINNED]
+
+
+IGNORING = 'ignored_checks = ["unit"]\n'
+
+
+@pytest.mark.parametrize(
+    ("made", "why"),
+    [
+        ({"runs": []}, "required check unit has not reported"),
+        ({"runs": [passed("unit", app=6)]}, "required check unit has not reported"),
+        ({"runs": [passed("unit", None)]}, "required check unit has not finished"),
+        ({"runs": [passed("unit", "failure")]}, "required check unit did not pass"),
+        ({"runs": [passed("unit", "skipped")]}, "required check unit did not pass"),
+        ({"runs": [passed("unit", "failure"), passed("unit", n=2)]}, "required check unit did not pass"),
+        ({"runs": [passed("unit", "failure")], "policy": ON + IGNORING}, "required check unit did not pass"),
+        ({"runs": [], "policy": ON + IGNORING}, "required check unit has not reported"),
+        ({"runs": [passed("unit"), passed("docs", "failure")]}, "check docs did not pass"),
+        ({"runs": [passed("unit"), passed("unit", "failure", app=6)], "policy": ON}, "check unit did not pass"),
+        ({"runs": [passed("unit"), passed("docs", None)]}, "check docs has not finished"),
+        ({"rules": [{"type": "workflows"}]}, "the base branch has a rule deckhand does not check: workflows"),
+        ({"pull": {"mergeable": False}}, "GitHub does not report it free of conflicts"),
+        ({"pull": {"mergeable": None}}, "GitHub does not report it free of conflicts"),
+        ({"pull": {"draft": True}}, "the pull request is not open and ready"),
+        ({"pull": {"head": {"sha": "c3"}}}, "the pull request is at c3"),
+        (
+            {"pull": {"base": {"ref": "live", "repo": {"default_branch": "main"}}}},
+            "the pull request merges into live, not the default branch main",
+        ),
+    ],
+)
+def test_admin_merge_holds_what_the_bypass_would_skip(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], made: dict, why: str
+):
+    admin(repo, IGNORING)
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh = Ruled(**made)
+    with pytest.raises(Refusal) as refused:
+        merge(store, repo, gh)
+    assert refused.value.rule == f"ACME-1 is not merged: {why}; the sign-off at c2 stands"
+    assert gh.ran("gh", "pr", "merge") == [] and voids(store) == []
+
+
+def test_admin_merge_leaves_out_an_ignored_check_no_rule_requires(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    admin(repo)
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    runs = [passed("unit"), passed("docs", "failure"), passed("extra", "skipped")]
+    gh = Ruled(policy=ON + 'ignored_checks = ["docs"]\n', runs=runs)
+    merge(store, repo, gh)
+    assert gh.ran("gh", "pr", "merge") == [[*PINNED, "--admin"]]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "contents/.claude/deckhand.toml",
+        "pulls/7",
+        "rules/branches/main",
+        "branches/main",
+        "commits/c2/check-runs",
+        "commits/c2/status",
+    ],
+)
+def test_admin_merge_takes_no_failed_read_for_a_pass(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], path: str
+):
+    admin(repo)
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh = Ruled(broken=path)
+    with pytest.raises(Refusal, match="^ACME-1 is not merged: GitHub could not be read, .*502.* stands$"):
+        merge(store, repo, gh)
+    assert gh.ran("gh", "pr", "merge") == [] and voids(store) == []
+
+
+def test_admin_merge_reads_the_sign_off_again_after_the_wait(
+    tmp_path: Path,
+    repo: Path,
+    state: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    admin(repo)
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    held = signoff.signed(store.records("s1"), "s1")
+    void = signoff.void_record("s1", held, "the person took it back", signoff.HEAD_MOVED)
+    gh, clock, read = Ruled(buckets=[["pending"], ["pass"]]), Clock(), store.project_issues
+
+    # Another machine's void reaches this one only with a new read of the feature's issues.
+    def sleep(seconds: float) -> None:
+        clock.sleep(seconds)
+        monkeypatch.setattr(store, "project_issues", lambda project: store.put_record("s1", void) and read(project))
+
+    with pytest.raises(Refusal, match="^ACME-1 is not merged, its sign-off changed while the checks ran: "):
+        Merge(CachedStore(store), gh, repo, sleep, clock).apply(["s1", *TEAM])
+    assert gh.ran("gh", "pr", "merge") == []
+
+
+def test_admin_merge_waits_for_a_second_sign_off_turned_on_during_the_wait(
+    tmp_path: Path,
+    repo: Path,
+    state: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    admin(repo)
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    gh, clock, team_read = Ruled(buckets=[["pending"], ["pass"]]), Clock(), store.feature_projects
+
+    # A teammate's change reaches this machine only with a read of the team.
+    def sleep(seconds: float) -> None:
+        clock.sleep(seconds)
+        monkeypatch.setattr(store, "feature_projects", lambda *args: two_signers(store) or team_read(*args))
+
+    with pytest.raises(Refusal, match="waiting for a second sign-off$"):
+        Merge(CachedStore(store), gh, repo, sleep, clock).apply(["s1", *TEAM])
+    assert gh.ran("gh", "pr", "merge") == []
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_a_merge_githubs_rules_block_is_one_plain_sentence(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str], on: bool
+):
+    if on:
+        admin(repo)
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    capsys.readouterr()
+    gh = Ruled(refused="X Pull request acme/widgets#7 is not mergeable: the base branch policy prohibits the merge.")
+    merge(store, repo, gh)
+    assert capsys.readouterr().out == (
+        "ACME-1 is not merged because GitHub's rules block it; the person can merge "
+        "https://example.test/pull/7 on GitHub at the signed head c2, and deckhand will pick that up\n"
+    )
+    assert voids(store) == [] and not any("--undo" in argv for argv in gh.ran("gh", "pr", "ready"))
+
+
+def test_a_branch_github_wants_brought_up_to_date_voids_so_its_hand_can_take_main(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    behind = "X Pull request acme/widgets#7 is not mergeable: the head branch is not up to date with the base branch."
+    gh = Gh(mergeable=["MERGEABLE"], refused=behind)
+    with pytest.raises(
+        Refusal, match="is void, GitHub merges only a branch that has main in it.*build apply ACME-1 sync"
+    ):
+        merge(store, repo, gh)
+    assert [v.data["cause"] for v in voids(store)] == ["conflict"]
+
+
+def test_a_branch_behind_main_keeps_its_sign_off_where_the_bypass_skips_that_rule(
+    tmp_path: Path, repo: Path, state: Path, capsys: pytest.CaptureFixture[str]
+):
+    admin(repo)
+    store = ready(tmp_path, repo, state, capsys)
+    sign(store, repo, state, capsys)
+    behind = "X Pull request acme/widgets#7 is not mergeable: the head branch is not up to date with the base branch."
+    gh = Ruled(refused=behind)
+    merge(store, repo, gh)
+    assert gh.ran("gh", "pr", "merge") == [[*PINNED, "--admin"]] and voids(store) == []

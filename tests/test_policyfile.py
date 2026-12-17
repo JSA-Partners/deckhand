@@ -30,6 +30,7 @@ facts = st.builds(
         st.from_regex(r"(\*\.)?[a-z0-9]{1,8}(-[a-z0-9]{1,4})?\.[a-z]{2,5}", fullmatch=True), max_size=3
     ),
     design=st.booleans(),
+    admin_merge=st.booleans(),
 )
 
 
@@ -42,6 +43,7 @@ def test_render_round_trips_through_policy_parse(label: str, chosen: Facts) -> N
         sensitive_paths=chosen.sensitive_paths,
         sandbox_domains=chosen.sandbox_domains,
         design=chosen.design,
+        admin_merge=chosen.admin_merge,
     )
     assert read.tier_tools == {} and read.extra_lenses == {} and read.second_signoff is False
 
@@ -64,6 +66,7 @@ def test_parse_reads_the_facts() -> None:
     facts = {"checks": ["make test"], "sensitive_paths": [], "sandbox_domains": ["pypi.org"], "design": False}
     text = json.dumps(facts)
     assert policyfile.parse(text) == Facts(checks=["make test"], sandbox_domains=["pypi.org"])
+    assert policyfile.parse(json.dumps(facts | {"admin_merge": True})).admin_merge is True
 
 
 @pytest.mark.parametrize(
@@ -75,6 +78,10 @@ def test_parse_reads_the_facts() -> None:
         ('{"checks": "make", "sensitive_paths": [], "sandbox_domains": [], "design": true}', "checks must be"),
         ('{"checks": [], "sensitive_paths": [], "sandbox_domains": [], "design": "yes"}', "design must be"),
         ('{"checks": [], "sensitive_paths": [], "sandbox_domains": [], "design": true, "x": 1}', "unknown key x"),
+        (
+            '{"checks": [], "sensitive_paths": [], "sandbox_domains": [], "design": true, "admin_merge": 1}',
+            "admin_merge must be true or false",
+        ),
     ],
 )
 def test_parse_names_the_missing_or_mistyped_key(text: str, rule: str) -> None:

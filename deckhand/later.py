@@ -4,17 +4,13 @@ from pathlib import Path
 
 from deckhand import (
     answers,
-    clock,
     decisions,
-    dialogs,
     features,
     fleet,
-    projects,
     queue,
     review,
     signoff,
     status,
-    versions,
 )
 from deckhand.decisions import Pin
 from deckhand.records import iso
@@ -26,11 +22,7 @@ ITEM = f"{fleet.LATER}item:"
 PASTED = "<pasted_content"
 HOLDS = (signoff.LATER, signoff.BACK)
 PLANNED = (
-    dialogs.ITEM,
     features.APPROVAL,
-    *versions.STORY_KINDS,
-    clock.BUDGET,
-    projects.PRIORITY,
     "finding",
     review.CAP_DECISION,
 )

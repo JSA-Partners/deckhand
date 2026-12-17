@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import answers, asks, config, features, fleet, launch, policy, spikes, startable
+from deckhand import answers, asks, config, features, fleet, launch, policy, spikes, startable, versions
 from deckhand.features import FEATURE_LABEL
 from deckhand.ops import create_id
 from deckhand.planning import save_section
@@ -20,8 +20,7 @@ from deckhand.store.state import HandRow, LocalState
 from tests.origin import publish
 from tests.shell import Shell, row
 from tests.test_clock import started as clocked
-from tests.test_feature_approval import P1, approve_everything, expect, setup
-from tests.test_feature_approval import decided as answered
+from tests.test_feature_approval import P1, approve_everything, setup
 from tests.test_queue import started
 from tests.test_step_stories import setup as empty_feature
 
@@ -322,18 +321,20 @@ def test_a_draft_hand_starts_once_the_contract_is_saved(clone: Path):
     assert [(w.story["identifier"], w.kind) for w in found] == [("ACME-1", "draft"), ("ACME-2", "draft")]
 
 
-def test_a_draft_hand_waits_until_each_decision_item_of_its_story_is_answered(clone: Path):
+def test_a_draft_hand_waits_for_the_persons_answer_about_customer_data(clone: Path):
     store = setup()
-    expect(store, "s2", "receipts", "Send receipts by email")
+    item = {"item": "Keep emails", "customer_data": True}
+    store.put_record("s2", Record("stub", "receipts", "1", versions.MAP_AUTHOR, {"decisions": [item]}))
     feature = features.open_feature(store, "ACME")
     assert feature is not None
     story = features.story(store, feature, "ACME-2")
     clones = config.local().clones
-    reason = "ACME-2 waits on its decision item Send receipts by email, not answered yet"
+    reason = "ACME-2 waits on its decision item Keep emails, not answered yet"
     assert startable.why_not(store, feature, story, ME, [], clones) == reason
     found = startable.startable(store, feature, ME, clones)
     assert [(w.story["identifier"], w.kind) for w in found] == [("ACME-1", "draft")]
-    answered(store, "decision-item", "Send receipts by email", "Only on request", ["s2"])
+    answered = {"decisions": [item | {"draft": "Only for a year"}]}
+    store.put_record("s2", Record("stub", "receipts", "1", versions.MAP_AUTHOR, answered))
     feature = features.open_feature(store, "ACME")
     assert feature is not None
     found = startable.startable(store, feature, ME, clones)

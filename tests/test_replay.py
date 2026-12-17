@@ -11,8 +11,8 @@ import pytest
 from deckhand import (
     asks,
     checks,
+    chores,
     claims,
-    clock,
     close,
     crew,
     deadline,
@@ -166,18 +166,16 @@ def approval(feature: str, *stories: str) -> Record:
 def test_each_feature_answer_on_one_issue_takes_the_feature_it_names(tmp_path: Path):
     path = put(
         tmp_path / "state.db",
-        (1, answer(clock.BUDGET, FEATURE, clock.OPTIONS[0])),
         (2, answer(deadline.KIND, OTHER, deadline.CUT)),
         (3, answer(close.KIND, close.subject(FEATURE, WRITER), close.DONE)),
-        (4, answer(close.OFFER, "lens:correctness", close.MAKE, OTHER)),
+        (4, answer(close.OFFER, "lens:correctness", chores.MAKE_STORY, OTHER)),
         issue=SETTINGS,
     )
     rows = exported(path, f"{SETTINGS}=nowhere")
     assert [(row["kind"], row["feature"]) for row in rows] == [
-        (clock.BUDGET, "feature-1"),
-        (deadline.KIND, "feature-2"),
-        (close.KIND, "feature-1"),
-        (close.OFFER, "feature-2"),
+        (deadline.KIND, "feature-1"),
+        (close.KIND, "feature-2"),
+        (close.OFFER, "feature-1"),
     ]
 
 
@@ -264,7 +262,7 @@ def test_an_own_sign_off_with_no_checks_or_review_in_this_state_fails(tmp_path: 
 
 
 def test_a_story_that_names_no_feature_refuses_when_the_one_feature_is_not_approved(tmp_path: Path):
-    path = put(tmp_path / "state.db", (1, answer(clock.BUDGET, FEATURE, clock.OPTIONS[0])), issue=SETTINGS)
+    path = put(tmp_path / "state.db", (1, answer(deadline.KIND, FEATURE, deadline.CUT)), issue=SETTINGS)
     put(path, (2, sign(signoff.SIGN)), issue=STORY)
     with pytest.raises(SystemExit) as refused:
         replay.main([str(path), str(path.with_suffix(".jsonl"))])

@@ -48,6 +48,14 @@ def test_injection_runs_a_registered_command(path: Path) -> None:
     assert verb in VERBS, f"{command} {verb}"
 
 
+# Claude Code gives an agent Grep and Glob only when its tools leave out Bash.
+@pytest.mark.parametrize("path", sorted((SKILLS.parent / "agents").glob("*.md")), ids=lambda p: p.stem)
+def test_an_agent_keeps_its_search_tools(path: Path) -> None:
+    tools = split(path)[0]["tools"].split(", ")
+    assert {"Read", "Grep", "Glob"} <= set(tools)
+    assert "Bash" not in tools
+
+
 WORD_LIMITS = {
     "captain": 400,
     "draft": 300,

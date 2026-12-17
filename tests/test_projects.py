@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from deckhand import asks, claims, cuts, features, projects, queue, settings
+from deckhand import asks, claims, cuts, features, projects, queue
 from deckhand.store.fake import FakeStore
 from tests.test_feature_approval import P1, load, setup
 from tests.test_step_hand import building
@@ -125,15 +125,9 @@ def test_ordered_features_keep_the_order_they_came_in_when_none_has_a_priority()
     assert projects.ordered([feature, urgent]) == [urgent, feature]
 
 
-def test_the_priority_pin_names_the_feature_on_the_settings_issue():
-    feature = load(setup())
-    pin = projects.priority_pin("ACME", feature, NOW)
-    assert (pin.subject, pin.stories, pin.key) == (P1, [settings.issue_id("ACME")], "Alpha")
-
-
-def test_a_priority_answer_sets_the_project_priority_once():
+def test_the_priority_is_written_once():
     store = setup()
-    assert projects.made(store, "ACME", P1, "High") == {"priority": 2}
-    assert projects.made(store, "ACME", P1, "High") == {"priority": 2}
+    projects.set_priority(store, "ACME", P1, 2)
+    projects.set_priority(store, "ACME", P1, 2)
     assert store.project(P1)["priority"] == 2
     assert [w for w in store.writes if w[0] == "set_project_priority"] == [("set_project_priority", P1, 2)]

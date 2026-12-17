@@ -24,12 +24,12 @@ TITLE = "Close report"
 DONE, LATER = "Done", "Later"
 OPTIONS = [DONE, LATER]
 DESCRIPTIONS = ["the report is read", signoff.AGAIN]
-MAKE, NOT_NOW = chores.MAKE_STORY, "Not now"
-OFFER_DESCRIPTIONS = [
-    "the check becomes its own parked feature, planned later as a lint rule, type, test, question or lens",
-    "nothing changes; it is offered again when the class returns",
-]
-CHECKS = "a lint rule, else a type, else a test, else a planning question, else a lens"
+CLASSES = {"lens": "{} findings", "missed": "late stories ({})"}
+KEEPS = "what keeps coming up: {}; ask for a check on any of them, or ignore this"
+MAKE = (
+    'if the person asks for a check: deckhand feature apply new --name "Check: NAME" --park,'
+    " planned as a lint rule, else a type, else a test, else a planning question, else a lens"
+)
 RANK = 3
 
 
@@ -276,35 +276,26 @@ def _releaser(data: dict, me: str) -> str:
     return f"{data.get('owner_name') or 'the owner'}'s"
 
 
-def _showing(records: list[Record], held: str) -> list[Record]:
-    return [r for r in _closed(records) if held in r.data.get("classes", {})]
-
-
-def offers(team_records: Iterable[Record], me: str) -> list[Item]:
-    from deckhand.queue import Item
-
+# An old offer once answered settled its class, so only an unanswered one is said.
+def recurring(team_records: Iterable[Record], me: str) -> dict[str, int]:
     records = list(team_records)
-    answers, found = _held(records), []
-    for held in sorted({c for r in _closed(records) for c in r.data.get("classes", {})}):
-        showing = _showing(records, held)
-        if len(showing) < 2 or me not in showing[-1].data.get("crew", []):
-            continue
-        answer = answers.get((OFFER, held))
-        said = answer.data.get("answer") if answer is not None else None
-        if said == MAKE or (said == NOT_NOW and answer is not None and answer.version == showing[-1].subject):
-            continue
-        names = ", ".join(str(r.data.get("name", "")) for r in showing)
-        lines = [f"{held} was seen in {names}", f"a check catches it next time: {CHECKS}"]
-        at = str(showing[-1].data.get("at", ""))
-        found.append(Item(OFFER, RANK, held, held, at, 0, lines, [f"decide context {OFFER} {held}"]))
+    answers, closes = _held(records), _closed(records)
+    found = {}
+    for held in sorted({c for r in closes for c in r.data.get("classes", {})}):
+        showing = [r for r in closes if held in r.data.get("classes", {})]
+        if len(showing) > 1 and me in showing[-1].data.get("crew", []) and (OFFER, held) not in answers:
+            found[held] = len(showing)
     return found
 
 
-def newest(team_records: Iterable[Record], found: str) -> str:
-    showing = _showing(list(team_records), found)
-    if len(showing) < 2:
-        raise Refusal(f"{found} is not in the close records of two features")
-    return showing[-1].subject
+def _class(name: str) -> str:
+    kind, _, value = name.partition(":")
+    return CLASSES.get(kind, kind + " {}").format(value.replace("-", " "))
+
+
+def keeps(found: dict[str, int]) -> str:
+    often = sorted(found.items(), key=lambda entry: (-entry[1], entry[0]))
+    return KEEPS.format(", ".join(f"{_class(name)} in {n} features" for name, n in often))
 
 
 def pin(team_records: Iterable[Record], team: str, feature: Feature, me: str) -> Pin:
@@ -318,29 +309,3 @@ def pin(team_records: Iterable[Record], team: str, feature: Feature, me: str) ->
         raise Refusal(f"only the crew of {name} reads its close report")
     chat = [f"report: {held.data['url']}"] if held.data.get("url") else []
     return Pin(subject(project, me), held.version, [settings.issue_id(team)], "", name, [name], key=name, chat=chat)
-
-
-def offer_pin(team_records: Iterable[Record], team: str, found: str) -> Pin:
-    from deckhand.decisions import Pin
-
-    records = list(team_records)
-    project = newest(records, found)
-    names = ", ".join(str(r.data.get("name", "")) for r in _showing(records, found))
-    return Pin(
-        found,
-        project,
-        [settings.issue_id(team)],
-        label=found,
-        story_labels=[found],
-        name=found,
-        chat=[f"{found}, seen in {names}"],
-    )
-
-
-def make_check(store: Store, team: str, found: str, team_records: Iterable[Record]) -> str:
-    names = ", ".join(str(r.data.get("name", "")) for r in _showing(list(team_records), found))
-    description = f"{found} was seen in the close reports of {names}.\n\nMake it {CHECKS}, in that order."
-    key = f"{team}:check:{found}"
-    return ops.ensure_project(
-        store, key, features.PURPOSE, team, f"Check: {found}", description, [features.FEATURE_LABEL]
-    )

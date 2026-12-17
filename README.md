@@ -48,12 +48,12 @@ flowchart TB
 
 | Step | Claude | You, to move it on |
 | --- | --- | --- |
-| Frame | Shapes the problem with you, then lists the facts it rests on and spikes the unverified ones | Write the frame, or take a draft |
-| Story map | Proposes one-line stories with their tiers, state charts, after-merge chores and drafted answers to the open decisions | Confirm each answer, or give your own |
-| Approval | Shows the contract, the examples, the invariants and the story map on one screen, and reviews the stories against each other | Approve or change. A plan changed during the build keeps building, and the stories not yet started wait for your approval again |
+| Frame | Shapes the problem with you, then lists the facts it rests on and spikes the unverified ones | Talk it through in chat |
+| Story map | Proposes one-line stories with their tiers, state charts, after-merge chores and an answer to each open choice | Discuss what you would change, in your own words |
+| Approval | Shows the contract, the examples, the invariants and the story map on one screen, and reviews the stories against each other | Approve or change. A plan changed during the build keeps building, and the stories not yet started wait for your approval again. A story found missing during the build is added without one, and you see it at its sign-off |
 | Hand | Writes the implementation plan and builds it with tests | Answer its questions |
-| Review | Reviews the plan and the branch in rounds, ordered by confidence | Decide what a hand cannot |
-| Sign-off | Shows what changed, the evidence and the riskiest lines with why each matters, then your pass in tuicr | Answer whether tuicr is done, then sign off |
+| Review | Reviews the plan and the branch in rounds, ordered by confidence | Decide only whether to leave a P1 unfixed, or to change the Contract you approved |
+| Sign-off | Shows what changed, the evidence and the riskiest lines with why each matters, then your pass in tuicr, whose comments the hand answers in chat | Answer whether tuicr is done, reply to the hand, then sign off |
 | Merge | Merges pinned to the commit you signed, then hands each after-merge chore to the hand once | Answer each chore: Done, Drop with a note, or Make a story |
 
 You talk only to the captain. The engine, in a terminal tab of its own, starts, resumes and stops
@@ -134,7 +134,7 @@ branch and never from a checkout. The keys:
 - `repository_label`: the label the repository carries on the team's board
 - `checks`: the commands that lint and test the repository
 - `tier_tools`: the commands checks run for a story at that risk tier, keyed `0` to `4`. Tier `4`
-  runs when the person chose a Lean proof
+  runs for a story the map marks `algorithm`
 - `model`: `check` is the model checker. It receives `DECKHAND_MODEL` and `DECKHAND_MODEL_CONFIG`
   (files in a temporary directory), `DECKHAND_REPOSITORY` (a checkout of the repository) and, for
   the runs of one invariant, `DECKHAND_INVARIANT`. `violation` lists the exit codes that mean an
@@ -151,23 +151,28 @@ branch and never from a checkout. The keys:
 - `second_signoff`: retired. Setup's `--second-signoff on|off` sets it for the whole team. The key
   still loads and changes nothing
 - `ignored_checks`: GitHub check names merge leaves out, for a check that fails by design
+- `admin_merge`: off by default. Merges a signed-off story with your admin bypass, for a repository
+  whose review rule you cannot meet on your own pull requests. The bypass skips every GitHub rule, so
+  deckhand first checks the sign-off, conflicts and every check on the signed head, and a check the
+  base branch requires must pass even when `ignored_checks` names it. It does not check that the
+  branch is up to date or that review threads are resolved
 - `sandbox.domains`: the hosts the tests reach, open to a hand's sandbox
 
 **Proof tiers.** A tier 2 story needs a state chart before code. A tier 3 story needs a model of its
-concurrency, with one broken copy per invariant, saved to the story. A tier 4 story, which you
-choose for a story the map marks `algorithm` when you decide to prove it in Lean, needs a Lean proof
-and a property-based test. Deckhand runs the commands the policy names and never chooses a tool. A
-model is limited to 64 KiB serialized. The first story of the model's repository in build order is
-its skeleton. Its worktree gets the approved model files for the hand to commit, and checks refuse
-while a model file differs. A model path must be ASCII, and sign-off waits until checks pass on the
-current version of every model the story carries. Tier, model and contract commands run with
-deckhand's access, like `checks`, but without secrets or the SSH agent in their environment, because
-a Lean file or a model can run code while it is checked. Plain `checks` keep their environment.
-`contract.test` with an empty `DECKHAND_CONTRACT_PEER` tests this side alone and must pass on a
-default branch that holds no contract yet. When a story crosses to another repository, each operator
-needs a clone of that repository in `config.toml`. A repository opts in with the `contract` table on
-its default branch. A crossing where either side has none gets no contract test, and approval and
-sign-off name it, so you can add a story that sets one up.
+concurrency, with one broken copy per invariant, saved to the story. A tier 4 story, one the map
+marks `algorithm`, needs a Lean proof and a property-based test, and your approval covers it.
+Deckhand runs the commands the policy names and never chooses a tool. A model is limited to 64 KiB
+serialized. The first story of the model's repository in build order is its skeleton. Its worktree
+gets the approved model files for the hand to commit, and checks refuse while a model file differs.
+A model path must be ASCII, and sign-off waits until checks pass on the current version of every
+model the story carries. Tier, model and contract commands run with deckhand's access, like
+`checks`, but without secrets or the SSH agent in their environment, because a Lean file or a model
+can run code while it is checked. Plain `checks` keep their environment. `contract.test` with an
+empty `DECKHAND_CONTRACT_PEER` tests this side alone and must pass on a default branch that holds no
+contract yet. When a story crosses to another repository, each operator needs a clone of that
+repository in `config.toml`. A repository opts in with the `contract` table on its default branch. A
+crossing where either side has none gets no contract test, and approval and sign-off name it, so you
+can add a story that sets one up.
 
 Four keys in `~/.config/deckhand/config.toml` are yours alone. `operator` names you in a shared
 team, and is described under Several operators. `open_tabs` is described under Opening tabs.
@@ -235,12 +240,11 @@ These are slash commands, typed in a Claude Code session in one of your reposito
 
 Run setup once per machine, and again when a repository joins. It opens the engine's tab and then
 the captain's, or prints their lines when it cannot. The captain's line starts Claude Code under the
-captain's own settings, in focus view: your prompt, a line summing up its tool calls, and its reply.
-Without a prompt, the captain runs deckhand, reads files, writes in deckhand's own input folders and
-asks you. Anything else is denied with a message rather than prompted, and it never messages another
-session. It runs the feature and sign-off skills for you when an item needs them. Typed in any other
-session, `/deckhand:captain` only opens the captain's tab, once, and prints its line, so you can
-quit that session.
+captain's own settings. Without a prompt, the captain runs deckhand, reads files, writes in
+deckhand's own input folders and asks you. Anything else is denied with a message rather than
+prompted, and it never messages another session. It runs the feature and sign-off skills for you
+when an item needs them. Typed in any other session, `/deckhand:captain` only opens the captain's
+tab, once, and prints its line, so you can quit that session.
 Hands run `story`, `spike` and `draft` on their own; you never type those.
 
 When the engine is not running, the captain opens it in a new tab. The engine opens the tuicr line
@@ -292,11 +296,11 @@ To turn it off, set `open_tabs = false` in `~/.config/deckhand/config.toml`.
 
 ### The budget and the deadline
 
-A feature's clock starts when the feature is made. In the Frame, you set one week or two through a
-dialog. The brief and the board show each open feature as `day N of M`, in calendar days, and a
-released feature shows no deadline. Linear's target date is set from your answer for teammates to
-see and is never read back. Once half of one week has passed with a feature still in planning, the
-captain of each crew member tells you once.
+A feature's clock starts when the feature is made. It has one week, or two when you say so in chat.
+The brief and the board show each open feature as `day N of M`, in calendar days, and a released
+feature shows no deadline. Linear's target date is set from the budget for teammates to see and is
+never read back. Once half of one week has passed with a feature still in planning, the captain of
+each crew member tells you once.
 
 When a feature passes its budget with stories still open, the crew is asked: Cut or
 Reshape. A feature stopped before its deadline also gets Keep building.
@@ -323,8 +327,8 @@ you is marked drafted until you approve it, and the owner's engine retries a mar
 A spike runs in a box of minutes, 120 by default. When it runs past the box, you are asked:
 Another box or Stop it. A fact resting on a stopped spike reads unverified.
 
-A decision about customer data is never drafted. You are offered Discuss first or Later, and only
-the answer you type in your own words is recorded.
+A choice about customer data is yours. The captain asks it in chat and saves what you say, and
+approval waits until you have answered and asks you to confirm the answer is yours.
 
 ### What a feature teaches
 
@@ -334,7 +338,8 @@ close item. It says the feature is ready to release and names who does the produ
 links one close report document: stories planned, discovered, cut and reshaped, the days used up
 to the last merge or cut against the budget, the classes of miss, and the queue time of the items
 answered on the owner's machine, since the owner's engine writes the report. A class of miss seen
-in two features is offered as a check: Make a story or Not now.
+in two features is said once in chat, with how many features it was seen in. Ask for a check on it,
+or ignore it.
 
 ### Parking a feature
 
@@ -354,8 +359,8 @@ their own machine.
   feature you do not crew, with an unassigned story ready to start, puts that item in your queue.
   `Not now` quiets it until the feature's approval changes. Only a crew member starts its stories.
 - **What each reaches.** Planning items, such as sections, drafts, spikes and findings, reach the
-  owner only. Approval, re-approval and decision items reach every crew member, and any of them
-  may answer; the approval names who gave it. While a feature is planned, its owner is its whole
+  owner only. Approval and re-approval reach every crew member, and any of them may answer; the
+  approval names who gave it. While a feature is planned, its owner is its whole
   crew. An operator outside the crew sees `waiting on NAME`. A story assigned to an operator
   belongs to that operator's engine, whatever the crew.
 - **Team settings.** One canceled issue named `deckhand team settings` holds the number of features

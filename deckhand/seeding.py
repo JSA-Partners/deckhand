@@ -15,6 +15,7 @@ from deckhand.actions import Seed
 from deckhand.chores import ENGINE
 from deckhand.features import Feature
 from deckhand.records import Record
+from deckhand.screen import Kept
 from deckhand.store.local import LocalRecords
 
 KIND = "tuicr-seeded"
@@ -66,7 +67,7 @@ def said(records: list[Record], story: str, head: str) -> list[str]:
     if count:
         return [f"tuicr: {count} reason{' is' if count == 1 else 's are'} seeded as {_comments(count)}"]
     why = str(held.data.get("why") or NOT_YET) if held is not None else NOT_YET
-    return [f"tuicr comments were not seeded: {why}"]
+    return [Kept(f"tuicr comments were not seeded: {why}")]
 
 
 def _comments(count: int) -> str:

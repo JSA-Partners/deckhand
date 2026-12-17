@@ -12,6 +12,7 @@ from deckhand import (
     asks,
     chores,
     claims,
+    clone_items,
     close,
     cuts,
     deadline,
@@ -377,7 +378,11 @@ def test_a_second_not_yet_with_words_waits_on_the_hand_not_the_second_signer(
     data = {"answer": signoff.NOT_YET, "note": "The refund path needs a test.", "by": OTHER}
     store.put_record("s1", Record(signoff.SECOND, "s1", signoff.second_version(held), "person:s2", data))
     [item] = waiting(store, me=OTHER, second=True)
-    assert (item.state, item.lines[0], item.next) == (queue.WAITING, "ACME-1 waits on its hand's change", [])
+    assert (item.state, item.lines[0], item.next) == (
+        queue.WAITING,
+        "ACME-1 waits on its hand, which has your words",
+        [],
+    )
 
 
 def test_a_change_asked_in_tuicr_holds_sign_off_at_its_head_through_a_new_summary(
@@ -388,10 +393,14 @@ def test_a_change_asked_in_tuicr_holds_sign_off_at_its_head_through_a_new_summar
     store, shell = reviewing(tmp_path, repo, state, capsys)
     in_tuicr(store, shell, repo, state, capsys, "Done")
     summarize(store, tmp_path, repo, summary(where="src/a.py:1"), ONE_HUNK)
-    with pytest.raises(Refusal, match="^ACME-1 waits on a change you asked for"):
+    with pytest.raises(Refusal, match="^ACME-1 waits on its hand, which has your words"):
         asked(store, shell, repo, capsys, "sign-off")
     [held] = [i for i in waiting(store) if i.kind == signoff.KIND]
-    assert (held.state, held.lines[0], held.next) == (queue.WAITING, "ACME-1 waits on its hand's change", [])
+    assert (held.state, held.lines[0], held.next) == (
+        queue.WAITING,
+        "ACME-1 waits on its hand, which has your words",
+        [],
+    )
 
 
 def test_a_change_its_hand_ended_at_the_same_head_asks_sign_off_again(
@@ -821,12 +830,12 @@ def test_a_broken_clone_is_one_item_for_the_clones_its_stories_use(tmp_path: Pat
     widgets, gadgets, unused = tmp_path / "widgets", tmp_path / "gadgets", tmp_path / "unused"
     clones = {"widgets": widgets, "gadgets": gadgets, "unused": unused}
     broken = {widgets: "widgets is broken", gadgets: "gadgets is broken", unused: "unused is broken"}
-    found = queue.policy_items(feature, clones, broken)
+    found = clone_items.policy_items(feature, clones, broken)
     assert [(i.kind, i.ref, i.lines, i.next) for i in found] == [
-        (queue.POLICY, "gadgets", ["gadgets is broken", queue.POLICY_LINE], []),
-        (queue.POLICY, "widgets", ["widgets is broken", queue.POLICY_LINE], []),
+        (clone_items.POLICY, "gadgets", ["gadgets is broken", clone_items.POLICY_LINE], []),
+        (clone_items.POLICY, "widgets", ["widgets is broken", clone_items.POLICY_LINE], []),
     ]
-    assert queue.policy_items(None, clones, broken) == []
+    assert clone_items.policy_items(None, clones, broken) == []
 
 
 def test_two_broken_clones_of_one_folder_name_are_told_apart_by_their_label(tmp_path: Path):
@@ -841,7 +850,7 @@ def test_two_broken_clones_of_one_folder_name_are_told_apart_by_their_label(tmp_
         path: policy.described(f"{path / policy.FILE}: {policy.NOT_ON_ORIGIN}", path, label)
         for label, path in clones.items()
     }
-    found = queue.policy_items(feature, clones, broken)
+    found = clone_items.policy_items(feature, clones, broken)
     merge = "merge the setup pull request"
     assert [(i.ref, i.title, i.lines[0]) for i in found] == [
         ("gadgets", "clone gadgets", f"{policy.FILE} is not on origin's default branch of clone gadgets; {merge}"),
@@ -854,10 +863,10 @@ def test_a_broken_clone_ranks_below_every_item_of_a_story_in_flight(tmp_path: Pa
     sessions = every_kind(store)
     feature = features.open_feature(store, "ACME")
     clones = {"widgets": tmp_path / "widgets"}
-    blocked = queue.policy_items(feature, clones, {tmp_path / "widgets": "widgets is broken"})
+    blocked = clone_items.policy_items(feature, clones, {tmp_path / "widgets": "widgets is broken"})
     found = queue.ranked([*blocked, *waiting(store, sessions=sessions)])
-    assert kinds(found)[-1] == (queue.POLICY, queue.POLICY_RANK, "widgets")
-    assert [i.kind for i in found].count(queue.POLICY) == 1
+    assert kinds(found)[-1] == (clone_items.POLICY, queue.POLICY_RANK, "widgets")
+    assert [i.kind for i in found].count(clone_items.POLICY) == 1
 
 
 def test_one_feature_finding_makes_one_queue_item_across_stories():
@@ -1068,7 +1077,7 @@ def test_a_bare_not_yet_waits_below_every_other_item(
     asked(store, "s2")
     feature = features.open_feature(store, "ACME")
     broken = {Path("/w"): "the policy file is missing"}
-    found = queue.ranked([*waiting(store), *queue.policy_items(feature, {"widgets": Path("/w")}, broken)])
+    found = queue.ranked([*waiting(store), *clone_items.policy_items(feature, {"widgets": Path("/w")}, broken)])
     assert kinds(found) == [("question", 2, "ACME-2"), ("policy", 5, "widgets"), ("sign-off", 6, "ACME-1")]
     assert found[-1].lines[1:] == [signoff.WORDS]
 
@@ -1146,8 +1155,8 @@ def test_a_spike_that_waits_or_idles_again_is_a_new_item(state: Path):
 
 def test_an_untrusted_clone_is_one_needs_you_item_naming_its_folder(tmp_path: Path):
     widgets, gadgets = tmp_path / "widgets", tmp_path / "gadgets"
-    rows = {f"{queue.UNTRUSTED}{widgets}": {}, f"{queue.UNTRUSTED}{tmp_path / 'gone'}": {}}
-    found = queue.trust_items(rows, {"widgets": widgets, "gadgets": gadgets})
+    rows = {f"{clone_items.UNTRUSTED}{widgets}": {}, f"{clone_items.UNTRUSTED}{tmp_path / 'gone'}": {}}
+    found = clone_items.trust_items(rows, {"widgets": widgets, "gadgets": gadgets})
     assert [(i.kind, i.state, i.lines[0]) for i in found] == [
         ("trust", queue.ASKS, f"Claude Code does not trust {widgets} yet")
     ]
@@ -1236,3 +1245,47 @@ def test_an_idle_hand_blocked_on_nothing_is_left_to_the_stall_item():
     read, when = Fleet([retrying_hand(since)]), datetime.fromtimestamp(since + 900, UTC)
     found = queue.items(store, "ACME", feature, ME, read, lambda s: Policy("w"), now=when, idle=frozenset({"ACME-1"}))
     assert [i for i in found if i.kind == "retrying"] == []
+
+
+def answered_at(store: FakeStore, summary_head: str = "c2") -> Record:
+    summarized(store, "s1", "c2")
+    version = signoff.version_at(store.records("s1"), "s1", "c2")
+    data = {"answer": signoff.NOT_YET, "note": "Why awk?", "nonce": "n1", "by": ME}
+    store.put_record("s1", Record(signoff.KIND, "s1", str(version), "person:sess", data))
+    [held] = [r for r in store.records("s1") if r.kind == signoff.KIND]
+    if summary_head != "c2":
+        store.put_record("s1", signoff.summary_record("s1", summary_head, SUMMARY))
+    return held
+
+
+@pytest.mark.parametrize("head", ["c2", "c3"])
+def test_a_saved_answer_is_ready_while_its_hand_works_and_waits_again_once_shown(head: str):
+    from deckhand import status, talk
+
+    store = alpha()
+    held = answered_at(store, head)
+    [item] = talk.items(held)
+    store.put_record("s1", talk.reply_record("s1", held, {item["id"]: "It is."}))
+    [ready] = [i for i in waiting(store) if i.ref == "ACME-1"]
+    assert (ready.kind, ready.rank, ready.state, ready.lines[1]) == (talk.REPLY, 0, queue.ASKS, talk.NEWS)
+    store.put_record("s1", signoff.summary_record("s1", "c4", SUMMARY))
+    [moved] = [i for i in waiting(store) if i.ref == "ACME-1"]
+    assert status.item_key(moved) == status.item_key(ready)
+    store.put_record("s1", signoff.summary_record("s1", head, SUMMARY))
+    reply = talk.answer_of(store.records("s1"), "s1", held)
+    store.put_record("s1", talk.read_record("s1", reply))
+    after = [(i.state, i.lines[0]) for i in waiting(store) if i.ref == "ACME-1"]
+    said = "ACME-1's hand answered you and is still at work; sign-off is asked once it stops"
+    assert after == ([(queue.WAITING, said)] if head == "c2" else [])
+
+
+def test_a_saved_answer_is_ready_beside_an_open_finding():
+    from deckhand import talk
+
+    store = alpha()
+    held = answered_at(store)
+    [item] = talk.items(held)
+    store.put_record("s1", talk.reply_record("s1", held, {item["id"]: "It is."}))
+    finding = p1_round(store, "c3")
+    store.put_record("s1", asks.proposal_record(finding, "c3", "it cannot happen"))
+    assert [i.kind for i in waiting(store) if i.ref == "ACME-1"] == [talk.REPLY, "finding"]

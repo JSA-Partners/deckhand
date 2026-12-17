@@ -6,12 +6,15 @@ from dataclasses import asdict, dataclass
 from deckhand import settle
 from deckhand.records import Record, content_hash
 from deckhand.review import (
+    ACCEPT,
     CAP,
+    PROCEED,
     accepted,
     at_cap,
     cap_answers,
     counted,
     decided,
+    decisions,
     declined,
     excused,
     group,
@@ -47,7 +50,9 @@ def undecided_delivery(records: list[Record], story: str, stage: str) -> list[di
     held, _ = counted(records, f"{story}:{stage}")
     settled = set(decided(records)) | waived(records, f"{story}:{stage}")
     found = _heads(records, {f["id"]: f for r in held for f in r.data["findings"] if f.get("changes_delivery")})
-    return [f for id, f in found.items() if id not in settled]
+    if stage == "feature":
+        settled |= accepted(records)
+    return [f for id, f in found.items() if id not in settled and not settle.fixable(f, stage)]
 
 
 def delivery_line(item: dict) -> str:
@@ -129,6 +134,17 @@ class Delivery:
     proposed: bool
 
 
+MADE, OWED, LEFT = "made", "owed", "left"
+
+
+@dataclass(frozen=True)
+class Change:
+    id: str
+    title: str
+    reason: str
+    state: str
+
+
 @dataclass(frozen=True)
 class Outcome:
     reviewed: str
@@ -138,6 +154,7 @@ class Outcome:
     cap: str = ""
     declined: tuple[str, ...] = ()
     accepted: tuple[str, ...] = ()
+    changed: tuple[Change, ...] = ()
 
     def data(self) -> dict:
         return json.loads(json.dumps(asdict(self)))
@@ -148,7 +165,8 @@ class Outcome:
             p1 = tuple(OpenP1(**item) for item in data["p1"])
             delivery = tuple(Delivery(**item) for item in data["delivery"])
             ids = {name: tuple(data[name]) for name in ("declined", "accepted")}
-            found = cls(data["reviewed"], p1, delivery, data["capped"], data["cap"], **ids)
+            changed = tuple(Change(**item) for item in data.get("changed", ()))
+            found = cls(data["reviewed"], p1, delivery, data["capped"], data["cap"], **ids, changed=changed)
         except (KeyError, TypeError):
             return None
         return found if _typed(found) else None
@@ -157,9 +175,49 @@ class Outcome:
 def _typed(found: Outcome) -> bool:
     texts = [found.reviewed, found.cap, *found.declined, *found.accepted, *(p.id for p in found.p1)]
     texts += [p.summary for p in found.p1] + [d.id for d in found.delivery]
+    texts += [text for c in found.changed for text in (c.id, c.title, c.reason, c.state)]
     flags = [found.capped, *(p.proposed for p in found.p1), *(p.settled for p in found.p1)]
     flags += [d.proposed for d in found.delivery]
     return all(isinstance(t, str) for t in texts) and all(isinstance(f, bool) for f in flags)
+
+
+# A rework starts the rounds over, so what an earlier round left no longer stands.
+def _left(records: list[Record], prefix: str) -> dict[str, dict]:
+    marked = {id for id, r in decisions(records).items() if r.data.get("left_unfixed")}
+    found = {f["id"]: f for r in counted(records, prefix)[0] for f in r.data["findings"] if f["id"] in marked}
+    return _heads(records, found)
+
+
+# An accepted P1 writes no decision, so the rounds are read; one the newest round still raises is not made yet.
+def changes(records: list[Record], prefix: str) -> tuple[Change, ...]:
+    rounds, answers, taken = rounds_of(records, prefix), decided(records), accepted(records)
+    raised = {f["id"] for f in rounds[-1].data["findings"]} if rounds else set()
+    left = set(_left(records, prefix)) | (waived(records, prefix) & raised)
+    found = []
+    for id, item in _heads(records, {f["id"]: f for r in rounds for f in r.data["findings"]}).items():
+        said = item.get("settle") or {}
+        answer = ACCEPT if id in taken else answers.get(id, said.get("answer", ACCEPT))
+        if answer != ACCEPT or not (item.get("changes_delivery") or said.get("product_choice")):
+            continue
+        state = LEFT if id in left else OWED if id in raised else MADE
+        found.append(Change(id, said.get("title") or item["summary"], said.get("reason") or delivery_line(item), state))
+    return tuple(found)
+
+
+# Accepted findings that are neither a change to the delivery nor a choice are counted, never listed.
+def others(records: list[Record], prefix: str) -> int:
+    answers, taken = decided(records), accepted(records)
+    apart = {*_left(records, prefix), *(change.id for change in changes(records, prefix))}
+    items = _heads(records, {f["id"]: f for r in rounds_of(records, prefix) for f in r.data["findings"]})
+    said = {id: answers.get(id, (item.get("settle") or {}).get("answer")) for id, item in items.items()}
+    return sum((id in taken or answer == ACCEPT) and id not in apart for id, answer in said.items())
+
+
+# A finding no later round fixes is named at approval; a change to the Contract is already among the changes.
+def left_as_written(records: list[Record], prefix: str) -> list[str]:
+    shown = {change.id for change in changes(records, prefix)}
+    items = [f for id, f in _left(records, prefix).items() if id not in shown]
+    return [f"{f['severity']} {(f.get('settle') or {}).get('title') or f['summary']}" for f in items]
 
 
 def outcome(project: str, records: list[Record]) -> Outcome:
@@ -186,6 +244,7 @@ def outcome(project: str, records: list[Record]) -> Outcome:
         str(answers[-1].data.get("answer", "")) if answers else "",
         tuple(sorted(declined(records) & ids)),
         tuple(sorted(accepted(records) & ids)),
+        changes(records, prefix),
     )
 
 
@@ -218,12 +277,19 @@ def _delivery_gap(item: Delivery, ref: str) -> Gap:
         person = f"finding {id} changes what the feature delivers; decide it"
     else:
         hand = (
-            f"{id} changes what the feature delivers; propose an answer with feature-review apply resolve"
-            f" --propose-accept {id} or --propose-decline {id} --reason TEXT --title TEXT, or settle a P2 or P3"
-            f" with settle apply {ref} --stage feature"
+            f"{id} changes what the feature delivers; run settle apply {ref} --stage feature, or accept one saved"
+            f" before settling with feature-review apply resolve --accept {id}"
         )
-        person = f"finding {id} changes what the feature delivers; it waits for a proposal"
+        person = f"finding {id} changes what the feature delivers; it waits for the captain"
     return Gap(id, hand, person)
+
+
+def _owed_gap(item: Change, ref: str, cap: str) -> Gap:
+    said = f"the accepted change {item.id}, {item.title}, is not made yet"
+    do = "change the Contract or a story for it, then run a feature round"
+    if cap == PROCEED:
+        do += f"; after Proceed, settle apply {ref} --stage feature leaves it as it was"
+    return Gap(item.id, f"{said}; {do}", f"{said}; it waits for the captain")
 
 
 def outcome_gaps(found: Outcome, at: str, ref: str) -> list[Gap]:
@@ -234,4 +300,10 @@ def outcome_gaps(found: Outcome, at: str, ref: str) -> list[Gap]:
         return [Gap("feature-review", f"{text}; run a feature round", f"{text}; a feature review is due")]
     held = {item.id for item in found.p1}
     p1 = [_p1_gap(found, item, ref) for item in found.p1]
-    return p1 + [_delivery_gap(item, ref) for item in found.delivery if item.id not in held]
+    delivery = [_delivery_gap(item, ref) for item in found.delivery if item.id not in held]
+    held |= {item.id for item in found.delivery}
+    return (
+        p1
+        + delivery
+        + [_owed_gap(item, ref, found.cap) for item in found.changed if item.state == OWED and item.id not in held]
+    )

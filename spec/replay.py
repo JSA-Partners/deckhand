@@ -19,7 +19,6 @@ from deckhand import (
     asks,
     checks,
     claims,
-    clock,
     close,
     deadline,
     dialogs,
@@ -37,7 +36,7 @@ from deckhand.policy import STAGES
 from deckhand.records import Record, epoch
 from deckhand.store import shared
 
-KINDS = {asks.HAND_START, checks.KIND, review.KIND, claims.KIND, *dialogs.KINDS}
+KINDS = {asks.HAND_START, checks.KIND, review.KIND, claims.KIND, close.OFFER, *dialogs.KINDS}
 LABELS = {
     "Approve",
     "Change",
@@ -145,7 +144,7 @@ def read(path: Path) -> tuple[list[Row], set[str], str | None]:
 def _owned(record: Record) -> str | None:
     if feature := shared.project_of(record.kind, record.subject):
         return feature
-    if record.kind in (clock.BUDGET, deadline.KIND):
+    if record.kind == deadline.KIND:
         return record.subject
     if record.kind == close.KIND:
         return record.subject.partition(":")[0]

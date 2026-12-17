@@ -163,7 +163,7 @@ def test_build_review_and_decide_contexts_read_each_object_at_most_once(
     runs = {
         "build": lambda: Build(None, BuildShell(), repo).context(["ACME-1", *TEAM, "--json"]),
         "review": lambda: Review(None, Git(BASE), repo).context(["ACME-1", "--stage", "plan", *TEAM, "--json"]),
-        "decide": lambda: Decide(None).context(["lean", "ACME-1", *TEAM, "--json"]),
+        "decide": lambda: Decide(None).context(["cut", P1, *TEAM, "--json"]),
     }
     found = {}
     for name, run in runs.items():
@@ -374,7 +374,7 @@ COMMANDS = {
     "review context": _alpha(
         lambda repo: Review(None, Git(BASE), repo).context(["ACME-1", "--stage", "plan", *TEAM, "--json"])
     ),
-    "decide context": _alpha(lambda repo: Decide(None).context(["lean", "ACME-1", *TEAM, "--json"])),
+    "decide context": _alpha(lambda repo: Decide(None).context(["cut", P1, *TEAM, "--json"])),
     "hand context": _alpha(lambda repo: Hand(None, Shell()).context([*TEAM, "--json"])),
     "decide apply on a sign-off": _signed,
     "signoff context": _ready(lambda repo: Signoff(None, BuildShell(), repo).context(["ACME-1", *TEAM, "--json"])),

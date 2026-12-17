@@ -1,29 +1,15 @@
 from __future__ import annotations
 
-from datetime import datetime
-from typing import TYPE_CHECKING
-
-from deckhand import claims, features, settings
+from deckhand import claims, features
 from deckhand.features import Feature, Phase
 from deckhand.store import Store
-
-if TYPE_CHECKING:
-    from deckhand.decisions import Pin
 
 PLANNED, STARTED, COMPLETED, CANCELED = "planned", "started", "completed", "canceled"
 # Linear deprecated the paused type, and a project paused under it had already started.
 RANK = {"backlog": 0, PLANNED: 1, "paused": 2, STARTED: 2, COMPLETED: 3, CANCELED: 3}
 UNSET = "the project status of {name} still reads {status}; set it to {wanted} in Linear"
-PRIORITY = "priority"
 LEVELS = {"Urgent": 1, "High": 2, "Medium": 3, "Low": 4}
-OPTIONS = list(LEVELS)
 NONE = "No priority"
-DESCRIPTIONS = [
-    "its stories start before every other feature's",
-    "its stories start before Medium, Low and unset features'",
-    "its stories start before Low and unset features'",
-    "its stories start before unset features' only",
-]
 
 
 # A status the person set at or past the one wanted is theirs, so deckhand only ever moves a project forward.
@@ -72,17 +58,6 @@ def ordered(found: list[Feature]) -> list[Feature]:
     return sorted(found, key=lambda f: features.by_priority(f.project))
 
 
-def priority_pin(team: str, feature: Feature, now: datetime) -> Pin:
-    from deckhand.clock import stamp
-    from deckhand.decisions import Pin
-
-    name = feature.project["name"]
-    return Pin(feature.project["id"], stamp(now), [settings.issue_id(team)], "", name, [name], key=name)
-
-
-def made(store: Store, team: str, project: str, answer: str) -> dict:
-    feature = features.of_project(store, team, project)
-    level = LEVELS[answer]
-    if feature.project.get("priority") != level:
+def set_priority(store: Store, team: str, project: str, level: int) -> None:
+    if features.of_project(store, team, project).project.get("priority") != level:
         store.set_project_priority(project, level)
-    return {"priority": level}

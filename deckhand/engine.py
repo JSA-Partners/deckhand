@@ -22,6 +22,7 @@ from deckhand import (
     idle,
     mirror,
     reading,
+    resting,
     shown,
     spikes,
     startable,
@@ -31,7 +32,7 @@ from deckhand import (
     wakes,
     watch,
 )
-from deckhand.actions import CheckFloor, Launch, Remove, Resume, Stop
+from deckhand.actions import Action, CheckFloor, Launch, Post, Remove, Resume, Stop
 from deckhand.linear.client import LinearError
 from deckhand.lines import Lines, Stories
 from deckhand.linker import Linked
@@ -107,7 +108,7 @@ class Engine:
         self._lines = Lines()
         self._shown = shown.Shown(team, state, self._lines)
         self._settling: dict[str, tuple[float, bool]] = {}
-        self._holding: set[str] = set()
+        self._flying: list[Action] = []
         self._poked_for = 0.0
         self._poked_at: float | None = None
         self._turn_poked = float("-inf")
@@ -156,7 +157,7 @@ class Engine:
             return
         read = fleet.claimed(read, hands, good.local.operator)
         due = now - self._reconciled >= RECONCILE_EVERY
-        self._idle = idle.idle(read, hands, self._state.pending(), now, self._woke, idle.closed)
+        self._idle = idle.idle(read, hands, self._state.pending(), now, self._woke, resting.closed)
         read = self._shown.stamp(read, self._idle)
         fresh = self._fresh_records(good) if due else None
         if fresh is not None:
@@ -169,7 +170,7 @@ class Engine:
         if due and began is not None and self._woke < began <= now and linked_since and self._reading is not None:
             self._reconciled = now
             self._reconcile(good, now_facts)
-        quiet, slots, resuming = shown.held(now_facts, frozenset(self._holding | self._settled()))
+        quiet, slots, resuming = shown.held(now_facts, self._holding())
         if changed or linked or fresh is not None or self._shown.moved(read, quiet, self._idle, slots):
             stale = (self._iso(now), self._newest.code) if self._newest is not None and self._newest.error else None
             found = self._shown.read(good, read, hands, self._idle, quiet, (slots, resuming), self._limit(now), stale)
@@ -211,8 +212,7 @@ class Engine:
     def _collect(self, now: float) -> frozenset[str]:
         busy = self._worker.busy()
         for action, line in self._worker.results():
-            if isinstance(action, HOLDS):
-                self._holding.discard(action.name)
+            self._flying = [flown for flown in self._flying if flown != action]
             self._lines.heard(action, line, now)
             if isinstance(action, SESSIONS):
                 self._settling[action.name] = (now, isinstance(action, HOLDS))
@@ -221,8 +221,9 @@ class Engine:
         self._settling = {n: kept for n, kept in self._settling.items() if began is None or began <= kept[0]}
         return busy | frozenset(self._settling)
 
-    def _settled(self) -> set[str]:
-        return {name for name, (_, holds) in self._settling.items() if holds}
+    def _holding(self) -> frozenset[str]:
+        settled = {name for name, (_, holds) in self._settling.items() if holds}
+        return frozenset(settled | {action.name for action in self._flying if isinstance(action, HOLDS)})
 
     def _facts(self, now: float, read: fleet.Fleet, hands: dict[str, HandRow], busy: frozenset[str]) -> Facts:
         good = self._good
@@ -236,7 +237,8 @@ class Engine:
             reading=self._reading,
             cap=local.slot_cap,
             busy=busy,
-            holds=frozenset(self._holding | self._settled()),
+            holds=self._holding(),
+            waking=frozenset(a.name for a in self._flying if isinstance(a, Post) and a.clash is None),
             backoff=self._lines.backoff(),
             clones=local.clones,
             policies=good.policies if good is not None else {},
@@ -307,8 +309,7 @@ class Engine:
         for action in found:
             if self._lines.backing_off(action, facts.now) or (self._newer and isinstance(action, Launch | Resume)):
                 continue
-            if isinstance(action, HOLDS):
-                self._holding.add(action.name)
+            self._flying.append(action)
             self._worker.submit(action)
 
     def refresh(self) -> None:

@@ -458,32 +458,41 @@ def test_without_a_clone_pick_refuses_before_any_write():
     assert (runner.calls, store.writes) == ([], [])
 
 
-def test_feature_context_names_the_planning_worktree_and_sha_without_fetching(capsys: pytest.CaptureFixture[str]):
-    clone = configured()
+def test_feature_context_moves_the_planning_worktree_to_origin_before_naming_it(capsys: pytest.CaptureFixture[str]):
+    clone, runner = configured(), Git()
     planning = clone / ".worktrees" / "planning"
-    missing = "read the code in: no planning worktree for widgets yet; fetch one"
-    step(FakeStore(), Git()).context(TEAM)
-    assert missing in capsys.readouterr().out
-    planning.mkdir(parents=True)
-    unlisted = Git()
-    step(FakeStore(), unlisted).context(TEAM)
-    assert missing in capsys.readouterr().out
-    assert unlisted.calls == []
-    (planning / ".git").write_text("gitdir: elsewhere\n")
-    step(FakeStore(), unlisted).context(TEAM)
-    assert missing in capsys.readouterr().out
-    assert unlisted.calls == [(["git", "worktree", "list", "--porcelain"], clone)]
-    runner = Git(planning)
     step(FakeStore(), runner).context(TEAM)
-    assert f"read the code in: {planning} at abc123" in capsys.readouterr().out.splitlines()
-    assert runner.calls == [
-        (["git", "worktree", "list", "--porcelain"], clone),
-        (["git", "rev-parse", "HEAD"], planning),
-    ]
+    assert runner.calls == refreshed(clone, add=True)
+    out = capsys.readouterr().out
+    assert f"read the code in: {planning} at abc123" in out.splitlines() and "may be old" not in out
     step(FakeStore(), runner).context([*TEAM, "--json"])
     assert json.loads(capsys.readouterr().out)["planning"] == [
-        {"label": "widgets", "path": str(planning), "sha": "abc123"}
+        {"label": "widgets", "path": str(planning), "sha": "abc123", "stale": ""}
     ]
+
+
+class Offline(Git):
+    def __call__(self, argv, cwd=None, stdin=None):
+        if argv[:2] == ["git", "fetch"]:
+            return subprocess.CompletedProcess(argv, 1, "", "fatal: could not resolve host")
+        return super().__call__(argv, cwd, stdin)
+
+
+def test_feature_context_says_the_code_may_be_old_when_origin_cannot_be_fetched(capsys: pytest.CaptureFixture[str]):
+    clone = configured()
+    planning = clone / ".worktrees" / "planning"
+    step(FakeStore(), Offline()).context(TEAM)
+    out = capsys.readouterr().out
+    assert "read the code in: no planning worktree for widgets yet; fetch one" in out and "no feature is open" in out
+    planning.mkdir(parents=True)
+    (planning / ".git").write_text("gitdir: elsewhere\n")
+    step(FakeStore(), Offline(planning)).context(TEAM)
+    said = capsys.readouterr().out.splitlines()
+    at = said.index(f"read the code in: {planning} at abc123")
+    assert said[at + 1] == (
+        "note: widgets could not be refreshed, so this code may be old; tell the person: "
+        "cannot fetch origin: fatal: could not resolve host"
+    )
 
 
 def test_a_worktree_that_lost_its_git_file_never_moves_or_names_the_clone(capsys: pytest.CaptureFixture[str]):
@@ -522,13 +531,31 @@ def test_new_starts_the_clock_with_one_week(capsys: pytest.CaptureFixture[str]):
     assert capsys.readouterr().out.splitlines()[-1] == f"done: opened Alpha ({P1}), target 2026-11-27"
 
 
-@pytest.mark.parametrize("action", [["new", "--name", "Alpha"], ["pick", "--project", P1]])
-def test_new_and_pick_take_no_weeks(action: list[str]):
+def test_budget_and_priority_are_saved_from_chat():
+    store = FakeStore()
+    parked(store)
+    step(store).apply(["pick", *TEAM, "--project", P1])
+    store.writes.clear()
+    step(store).apply(["budget", *TEAM, "--project", P1, "--weeks", "2"])
+    step(store).apply(["priority", *TEAM, "--project", P1, "--level", "high"])
+    started = NOW.date()
+    assert store.writes == [
+        ("set_project_dates", P1, started.isoformat(), (started + timedelta(days=14)).isoformat()),
+        ("put_record", settings.issue_id("ACME"), "budget", P1),
+        ("set_project_priority", P1, 2),
+    ]
+
+
+@pytest.mark.parametrize(
+    "args,rule",
+    [(["budget", "--weeks", "3"], "--weeks takes 1 or 2"), (["priority", "--level", "Top"], "--level takes")],
+)
+def test_a_budget_or_priority_off_its_values_is_refused(args: list[str], rule: str):
     store = FakeStore()
     parked(store)
     store.writes.clear()
-    with pytest.raises(Refusal, match="unknown argument --weeks"):
-        step(store).apply([*action, *TEAM, "--weeks", "1"])
+    with pytest.raises(Refusal, match=rule):
+        step(store).apply([*args, *TEAM, "--project", P1])
     assert store.writes == []
 
 
@@ -630,7 +657,7 @@ def test_context_says_the_budget_is_not_set_and_past_its_deadline(capsys: pytest
     Feature(store, lambda: NOW + timedelta(days=8), Git()).context(TEAM)
     out = capsys.readouterr().out.splitlines()
     assert "budget: 8 of 7 days used" in out and "past its deadline" in out
-    assert "budget not set: one week until the person sets it" in out
+    assert "budget not set: one week unless the person wants two" in out
 
 
 def test_feature_context_names_each_unread_spike_answer(capsys: pytest.CaptureFixture[str]):

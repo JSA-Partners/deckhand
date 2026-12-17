@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from deckhand import launch, planning, review, sections, versions
+from deckhand import launch, planning, sections, versions
 from deckhand.features import Feature
 from deckhand.records import Record
 from deckhand.store import Store
@@ -52,19 +52,13 @@ def plain(text: str) -> str:
 
 
 def _answered(records: list[Record]) -> list[dict]:
-    latest: dict[str, Record] = {}
-    for record in records:
-        if record.kind == "decision-item" and record.author.startswith(review.PERSON):
-            latest[record.subject] = record
-    return [
-        {
-            "item": plain(str(r.data.get("item", r.subject))),
-            "answer": plain(str(r.data["answer"])),
-            "note": plain(str(r.data["note"])) if r.data.get("note") else r.data.get("note"),
-        }
-        for r in latest.values()
-        if r.data.get("answer")
-    ]
+    found = []
+    for item, draft in versions.drafts(records).items():
+        if said := versions.answer(records, item, draft):
+            held = versions.answered(records, item, draft)
+            note = held.data.get("note") if held is not None else None
+            found.append({"item": plain(item), "answer": plain(said), "note": plain(str(note)) if note else None})
+    return found
 
 
 def gather(store: Store, feature: Feature, story: dict) -> Spec:

@@ -25,7 +25,7 @@ from deckhand.store.fake import FakeStore
 from tests import origin
 from tests.shell import REMOTE
 from tests.test_clock import started
-from tests.test_feature_approval import approve_everything, decided, mapped, reapprove, setup
+from tests.test_feature_approval import approve_everything, expect, mapped, reapprove, setup
 from tests.test_implplan import BASE, Git, manifest
 from tests.test_step_review import (
     CHOICE,
@@ -294,10 +294,10 @@ def test_wrong_place_run_refuses(tmp_path: Path, repo: Path):
     [
         ("person:s", "Prove it in Lean", [("tier_tools.0", "ruff"), ("tier_tools.4", "lake build")]),
         ("person:s", "Not needed", [("tier_tools.0", "ruff")]),
-        ("agent:story", "Prove it in Lean", [("tier_tools.0", "ruff")]),
+        ("agent:story", "Not needed", [("tier_tools.0", "ruff"), ("tier_tools.4", "lake build")]),
     ],
 )
-def test_only_a_persons_lean_choice_adds_the_tier_four_commands(
+def test_an_algorithm_story_runs_the_tier_four_commands_unless_the_person_said_not_needed(
     tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str], author: str, answer: str, tools: list[str]
 ):
     store = labeled(tmp_path, repo)
@@ -431,7 +431,7 @@ def test_a_long_examples_section_leaves_the_contract_and_decisions_inline(
 ):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     store = setup()
-    decided(store, "decision-item", "Ids are UUIDs", "Yes", ["s1"])
+    expect(store, "s1", "orders", "Ids are UUIDs")
     approve_everything(store)
     submit(store, tmp_path, repo)
     store.set_labels("s1", ["widgets"])

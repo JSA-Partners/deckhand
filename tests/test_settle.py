@@ -38,10 +38,10 @@ def parsed(*items: dict) -> list[review.Finding]:
     return review.parse_findings(json.dumps(list(items)))
 
 
-def round_of(n: int, *items: dict, target: str = "") -> Record:
+def round_of(n: int, *items: dict, target: str = "", stage: str = "branch") -> Record:
     plan = RoundPlan(n, scoped=n > 1, base_hash=f"t{n - 1}" if n > 1 else "")
     found = review.ordered(parsed(*items))
-    return review.round_record("s1", "branch", plan, target or f"t{n}", found, f"h{n}")
+    return review.round_record("s1", stage, plan, target or f"t{n}", found, f"h{n}")
 
 
 def written(*rounds: Record) -> list[Record]:
@@ -93,10 +93,44 @@ def test_a_malformed_settle_is_refused(bad: dict):
     assert str(refusal.value).startswith("finding 0")
 
 
-def test_an_agent_decline_of_a_p1_is_refused():
-    with pytest.raises(Refusal) as refusal:
-        parsed(raw(severity="P1", settle=settled("Decline")))
-    assert str(refusal.value).startswith("finding 0")
+def test_a_declined_p1_is_proposed_to_the_person_at_every_stage():
+    for stage in ("branch", "feature"):
+        held = round_of(1, raw(severity="P1", settle=settled("Decline")), stage=stage)
+        found = settle.records([held], f"s1:{stage}", held, "ann")
+        assert [(r.kind, r.author) for r in found] == [
+            (asks.PROPOSAL, "agent:review"),
+            (learning.PLANNABLE, settle.AUTHOR),
+        ]
+        assert review.decided([held, *found]) == {}
+
+
+def test_a_declined_p2_that_is_a_product_choice_is_settled_by_the_agent():
+    held = round_of(1, raw(severity="P2", settle=settled("Decline", product_choice=True)))
+    found = written(held)
+    assert [(r.kind, r.author) for r in found] == [
+        (review.DECISION, settle.AUTHOR),
+        (learning.PLANNABLE, settle.AUTHOR),
+    ]
+
+
+@pytest.mark.parametrize("severity", ["P1", "P2"])
+def test_an_accept_that_changes_the_contract_is_asked_of_a_story_and_never_of_a_feature(severity: str):
+    choice = raw(severity=severity, changes_delivery=True, settle=settled(product_choice=True))
+    story, feature = round_of(1, choice), round_of(1, choice, stage="feature")
+    assert [r.kind for r in written(story)] == [asks.PROPOSAL, learning.PLANNABLE]
+    found = settle.records([feature], "s1:feature", feature, "ann")
+    assert asks.PROPOSAL not in {r.kind for r in found}
+    assert not any(r.author.startswith(review.PERSON) for r in found)
+    assert review_gaps.undecided_delivery([feature, *found], "s1", "feature") == []
+    assert len(review.open_p1(feature, review.excused([feature, *found], "s1:feature"))) == (severity == "P1")
+
+
+def test_a_p1_fix_within_the_contract_waits_for_no_one():
+    held = round_of(1, raw(severity="P1", changes_delivery=True))
+    records = [held, *written(held)]
+    assert review_gaps.delivery_gaps(records, "s1", "branch", "S-1") == []
+    found = asks.resolutions(records, PREFIX, [held.data["findings"][0]["id"]], [], "", "S-1 branch", "S-1")
+    assert [(r.kind, r.author) for r in found] == [(review.HAND_ACCEPT, "agent:review")]
 
 
 def test_a_p3_product_choice_is_refused():
@@ -172,8 +206,63 @@ def test_an_accept_past_the_cap_is_left_open_not_fixed():
     assert review.accepted(records) == {record.subject}
 
 
-def test_an_accept_below_the_cap_is_not_left_unfixed():
-    assert "left_unfixed" not in written(round_of(1), round_of(2, raw()))[0].data
+def test_a_p2_accept_below_the_cap_is_not_left_unfixed():
+    assert "left_unfixed" not in written(round_of(1), round_of(2, raw(severity="P2")))[0].data
+
+
+def test_a_p3_of_the_first_round_is_fixed():
+    first = round_of(1, raw())
+    assert "left_unfixed" not in written(first)[0].data
+    late = settle.records([first, round_of(2)], PREFIX, round_of(2), "ann")
+    assert "left_unfixed" not in late[0].data
+
+
+def test_a_p3_of_a_later_round_is_left_for_sign_off():
+    rounds = [round_of(1), round_of(2, raw(), raw(summary="gap", severity="P2"))]
+    records = [*rounds, *written(*rounds)]
+    left = {r.subject for r in records if r.kind == review.DECISION and r.data.get("left_unfixed")}
+    p3 = next(f["id"] for f in rounds[1].data["findings"] if f["severity"] == "P3")
+    assert left == {p3}
+    assert [f["severity"] for f in review._unfixed(records, PREFIX)] == ["P2"]
+    assert review_gaps.left_open_gaps(records, "s1", "branch", "S-1") == []
+
+
+def test_a_p3_of_a_later_round_is_fixed_when_the_story_touches_a_sensitive_path():
+    rounds = [round_of(1), round_of(2, raw())]
+    assert "left_unfixed" not in settle.records(rounds, PREFIX, rounds[-1], "ann", sensitive=True)[0].data
+
+
+def test_a_p3_raised_again_by_a_later_round_is_rewritten_left_unfixed():
+    first = round_of(1, raw())
+    records = [first, *written(first), round_of(2, raw())]
+    found = settle.records(records, PREFIX, records[-1], "ann")
+    assert [(r.kind, r.data.get("left_unfixed")) for r in found] == [(review.DECISION, True)]
+
+
+def test_a_left_p3_raised_again_as_a_p2_is_fixed():
+    rounds = [round_of(1), round_of(2, raw())]
+    records = [*rounds, *written(*rounds), round_of(3, raw(severity="P2"), raw(severity="P1", summary="lost"))]
+    found = settle.records(records, PREFIX, records[-1], "ann")
+    [again] = [r for r in found if r.kind == review.DECISION]
+    assert again.data == {"answer": "Accept", "reason": "cheap", "by": "ann"}
+
+
+def carry_of(last: Record, n: int) -> Record:
+    return review.carry_record("s1", "branch", RoundPlan(n, scoped=True, base_hash="t"), last, f"h{n}")
+
+
+def test_a_sync_before_the_fix_never_leaves_the_first_rounds_p3():
+    first = round_of(1, raw())
+    held = carry_of(first, 2)
+    assert "left_unfixed" not in settle.records([first, held], PREFIX, held, "ann")[0].data
+    records = [first, *written(first), held]
+    assert settle.records(records, PREFIX, held, "ann") == []
+
+
+def test_a_sync_after_a_later_round_still_leaves_its_p3():
+    rounds = [round_of(1), round_of(2, raw())]
+    held = carry_of(rounds[-1], 3)
+    assert settle.records([*rounds, held], PREFIX, held, "ann")[0].data["left_unfixed"] is True
 
 
 def test_the_shape_names_every_field_with_its_limit():
@@ -183,10 +272,9 @@ def test_the_shape_names_every_field_with_its_limit():
     assert "- reason: at most 100 characters" in "\n".join(lines)
 
 
-def test_a_decline_of_a_group_holding_a_p1_is_refused():
-    with pytest.raises(Refusal) as refusal:
-        parsed(raw(settle=settled("Decline")), raw(severity="P1", lens="security", same_as=0))
-    assert str(refusal.value).startswith("finding 0: only the person declines a P1")
+def test_a_decline_of_a_group_holding_a_p1_is_proposed_to_the_person():
+    held = round_of(1, raw(settle=settled("Decline")), raw(severity="P1", lens="security", same_as=0))
+    assert [r.kind for r in written(held)] == [asks.PROPOSAL, learning.PLANNABLE]
 
 
 def test_a_group_holding_a_p1_writes_no_agent_decision_and_stays_open():

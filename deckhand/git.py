@@ -283,6 +283,14 @@ def merge_from(worktree: Path, base: str, runner: Runner = run) -> list[str]:
     return conflicts
 
 
+# Merged in the object store alone, so a hand at work in the worktree sees nothing move.
+def conflicts(worktree: Path, base: str, runner: Runner = run) -> bool:
+    done = runner(["git", "merge-tree", "--write-tree", "HEAD", base], worktree, None)
+    if done.returncode not in (0, 1):
+        raise GitError("git merge-tree", done.returncode, stderr_tail(done.stderr))
+    return done.returncode == 1
+
+
 def abort_merge(worktree: Path, runner: Runner = run) -> None:
     call(["git", "merge", "--abort"], worktree, runner)
 

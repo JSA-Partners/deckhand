@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from deckhand import claims, clock, close, deadline, dialogs, learning, ops, projects, spikes, timebox
+from deckhand import claims, close, deadline, dialogs, learning, ops, spikes, timebox
 from deckhand.answers import Answer
 from deckhand.decisions import Pending
 from deckhand.linear.client import LinearError
@@ -8,15 +8,12 @@ from deckhand.records import Record, iso
 from deckhand.step import Refusal
 from deckhand.store import Store
 
-PROJECT_KINDS = (clock.BUDGET, projects.PRIORITY, deadline.KIND)
-CLOSE_KINDS = (close.KIND, close.OFFER)
-
 
 def _project(store: Store, team: str, pending: Pending, by: str) -> str:
-    if pending.kind in PROJECT_KINDS:
+    if pending.kind == deadline.KIND:
         return pending.subject
-    if pending.kind in CLOSE_KINDS:
-        return pending.version if pending.kind == close.OFFER else pending.subject.partition(":")[0]
+    if pending.kind == close.KIND:
+        return pending.subject.partition(":")[0]
     try:
         story = store.issue(pending.stories[0]) if pending.stories else None
         if story is not None:

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from deckhand import answers, decisions, features, hand_pins, spikes, timebox, wording
+from pathlib import Path
+
+from deckhand import answers, decisions, features, hand_pins, screen, spikes, timebox, wording
 from deckhand.steps.decide import USAGE
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
@@ -41,3 +43,14 @@ def test_a_prompt_with_no_tool_names_the_prompts_own_words():
         rows.put("spike-gap:k1", [note])
     held = hand_pins.prompt_pin("1c8696c0", USAGE, lambda ref: None)
     assert held.chat == ["Claude needs network access", "claude attach 1c8696c0"]
+
+
+def test_the_attach_line_stays_under_a_command_too_long_for_the_dialog():
+    prompting_spike()
+    note = {"event": "Notification", "tool": "Bash", "command": "x" * 3000, "reason": ""}
+    with LocalState(default_path()) as rows:
+        rows.put("spike-gap:k1", [note])
+    held = hand_pins.prompt_pin("1c8696c0", USAGE, lambda ref: None)
+    found = screen.fit("Answered?", held.chat, screen.ranks(held.chat), Path("/s/a.txt"))
+    assert found.lines[0].startswith("Bash: xxx") and found.lines[-1] == "claude attach 1c8696c0"
+    assert found.cut == [0]

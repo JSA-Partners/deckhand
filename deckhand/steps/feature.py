@@ -30,9 +30,12 @@ from deckhand.store.open import Stores
 
 USAGE = (
     "feature takes [--team-key KEY] on both verbs, --json on context only, and on apply one of:"
-    " new --name N [--park] [--reference REF ...], pick --project ID, park --project ID, fetch"
+    " new --name N [--park] [--reference REF ...], pick --project ID, park --project ID, fetch,"
+    " budget --project ID --weeks 1|2, priority --project ID --level Urgent|High|Medium|Low"
 )
 PLANNING = "planning"
+MISSING = "no planning worktree for {label} yet; fetch one"
+STALE = "note: {label} could not be refreshed, so this code may be old; tell the person: {why}"
 
 
 def _parse(args: list[str]) -> dict:
@@ -43,13 +46,13 @@ def _parse(args: list[str]) -> dict:
             found["json"] = True
         elif arg == "--park":
             found["park"] = True
-        elif arg in ("--team-key", "--name", "--project", "--reference"):
+        elif arg in ("--team-key", "--name", "--project", "--reference", "--weeks", "--level"):
             value = next(rest, "")
             if arg == "--reference":
                 found["references"].append(value)
             else:
                 found[arg[2:].replace("-", "_")] = value
-        elif "action" not in found and arg in ("new", "pick", "park", "fetch"):
+        elif "action" not in found and arg in ("new", "pick", "park", "fetch", "budget", "priority"):
             found["action"] = arg
         else:
             raise Refusal(f"unknown argument {arg}; {USAGE}")
@@ -94,9 +97,12 @@ class Feature:
                     "priority": projects.priority_label(feature.project),
                     "stories": len(feature.stories),
                     "next_planning_step": planning.next_section(store, feature),
-                    "gaps": approval.approval_gaps(store, team, feature, captain=True) if replanning else [],
+                    "gaps": approval.approval_gaps(store, team, feature, captain=True)
+                    if replanning
+                    else [line for s in feature.live for _, line in approval.added_gaps(feature, s)],
                     "contracts": approval.contract_choices(store, feature, self._runner) if replanning else [],
                     "approval_void": feature.reapproval_due,
+                    "approval_stands": features.approval_stands(feature),
                     "unread_spikes": _unread(store, feature) if current is Phase.PLANNING else [],
                     "story_hint": None
                     if budget is None
@@ -127,10 +133,10 @@ class Feature:
         folder = _input_folder()
         if folder and not parsed["json"]:
             print(f"input folder: {folder}", flush=True)
-        read = self._planning()
+        read = planning_code(self._runner)
         if not parsed["json"]:
-            for row in read:
-                print(_read_line(row), flush=True)
+            for line in read_lines(read):
+                print(line, flush=True)
         facts = self._facts(self._store_for_run(), team_key(parsed)) | {"input_folder": folder, "planning": read}
         if parsed["json"]:
             print(json.dumps(facts, indent=2))
@@ -147,6 +153,8 @@ class Feature:
                 print(f"next planning step: {held['next_planning_step']}")
             if held["approval_void"]:
                 print("approval: the feature changed after it was approved; approve it again")
+            elif held["approval_stands"]:
+                print("approval: it stands, so ask no approval; settle only the gaps listed")
             for gap in held["gaps"]:
                 print(f"gap: {gap}")
             for choice in held["contracts"]:
@@ -174,8 +182,26 @@ class Feature:
             self._move(action, parsed)
         elif action == "fetch":
             self._refresh()
+        elif action == "budget":
+            self._budget(parsed)
+        elif action == "priority":
+            self._priority(parsed)
         else:
-            raise Refusal(f"apply takes new, pick, park or fetch; {USAGE}")
+            raise Refusal(f"apply takes new, pick, park, fetch, budget or priority; {USAGE}")
+
+    def _budget(self, parsed: dict) -> None:
+        weeks = {str(n): n for n in clock.WEEKS}.get(parsed.get("weeks", ""))
+        if weeks is None:
+            raise Refusal(f"--weeks takes 1 or 2; {USAGE}")
+        clock.set_budget(self._store_for_run(), team_key(parsed), parsed.get("project", ""), weeks, self._now())
+        print(f"done: budget {weeks} week{'s' if weeks > 1 else ''}")
+
+    def _priority(self, parsed: dict) -> None:
+        level = projects.LEVELS.get(parsed.get("level", "").capitalize())
+        if level is None:
+            raise Refusal(f"--level takes {', '.join(projects.LEVELS)}; {USAGE}")
+        projects.set_priority(self._store_for_run(), team_key(parsed), parsed.get("project", ""), level)
+        print(f"done: priority {parsed['level'].capitalize()}")
 
     # Planning reads every clone at a fresh origin, never the person's own checkout.
     def _refresh(self) -> None:
@@ -186,13 +212,6 @@ class Feature:
             fetch_origin(clone, self._runner)
             path = git.worktree_path(clone, PLANNING)
             print(f"read the code in: {path} at {git.refresh_detached(clone, path, DEFAULT_BASE, self._runner)}")
-
-    def _planning(self) -> list[dict]:
-        found = []
-        for label, clone in config.local().clones.items():
-            path = git.worktree_path(clone, PLANNING)
-            found.append({"label": label, "path": str(path), "sha": _sha(clone, path, self._runner)})
-        return found
 
     def _new(self, parsed: dict) -> None:
         name = parsed.get("name", "").strip()
@@ -292,7 +311,7 @@ def _budget_lines(name: str, budget: dict) -> None:
     if not budget["recorded"]:
         print(f"the budget of {name} is not recorded; read from Linear's dates")
     elif not budget["set"]:
-        print("budget not set: one week until the person sets it")
+        print("budget not set: one week unless the person wants two")
 
 
 def _lead(store: Store, project: str) -> None:
@@ -322,10 +341,28 @@ def _sha(clone: Path, path: Path, runner: git.Runner) -> str | None:
         return None
 
 
-def _read_line(row: dict) -> str:
-    if row["sha"] is None:
-        return f"read the code in: no planning worktree for {row['label']} yet; fetch one"
-    return f"read the code in: {row['path']} at {row['sha']}"
+# A context never fails, so code that cannot be refreshed is named at the commit it stands at.
+def planning_code(runner: git.Runner) -> list[dict]:
+    found = []
+    for label, clone in config.local().clones.items():
+        path, stale = git.worktree_path(clone, PLANNING), ""
+        try:
+            fetch_origin(clone, runner)
+            sha: str | None = git.refresh_detached(clone, path, DEFAULT_BASE, runner)
+        except (Refusal, git.GitError, OSError) as error:
+            sha, stale = _sha(clone, path, runner), str(error)
+        found.append({"label": label, "path": str(path), "sha": sha, "stale": stale})
+    return found
+
+
+def read_lines(read: list[dict]) -> list[str]:
+    found = []
+    for row in read:
+        at = f"{row['path']} at {row['sha']}" if row["sha"] else MISSING.format(label=row["label"])
+        found.append(f"read the code in: {at}")
+        if row["stale"]:
+            found.append(STALE.format(label=row["label"], why=" ".join(row["stale"].split())))
+    return found
 
 
 def _input_folder() -> str | None:

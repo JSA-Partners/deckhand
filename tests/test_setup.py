@@ -572,7 +572,8 @@ def test_setup_writes_config_once(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert captain == launch.captain_settings(launch.protected(config_dir, answers.state_dir()), clones=clones)
     copied_line = (
         f"copy this: cd {shlex.quote(str(Path.cwd()))} && "
-        f"claude --settings {config_dir / 'captain-settings.json'} --name captain /deckhand:captain"
+        f"claude --settings {config_dir / 'captain-settings.json'} --allowedTools Grep,Glob"
+        " --name captain /deckhand:captain"
     )
     assert out.splitlines()[-1] == copied_line
     assert f"wrote {config_dir / 'config.toml'}" in out
@@ -596,7 +597,7 @@ def test_setup_names_the_captain_with_the_operator(tmp_path: Path, capsys: pytes
     settings_file = config_dir / "captain-settings.json"
     assert capsys.readouterr().out.splitlines()[-1] == (
         f"copy this: cd {shlex.quote(str(Path.cwd()))} && "
-        f"claude --settings {settings_file} --name ana.captain /deckhand:captain"
+        f"claude --settings {settings_file} --allowedTools Grep,Glob --name ana.captain /deckhand:captain"
     )
     assert LocalConfig.load(config_dir / "config.toml").operator == "ana"
 
@@ -976,6 +977,27 @@ def test_setup_context_names_each_clones_policy_state(tmp_path: Path, capsys: py
     shell.pr = "https://example.test/pull/3"
     make(FakeLinear("ACME"), shell).context([*ARGS, "--clone", f"waiting={waiting}"])
     assert "policy waiting: pull request open https://example.test/pull/3" in capsys.readouterr().out.splitlines()
+
+
+def test_setup_context_names_admin_merge_where_it_is_on_or_proposed(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    merged, missing = (clone_at(tmp_path, name) for name in ("merged", "missing"))
+    facts = tmp_path / "facts.json"
+    facts.write_text(json.dumps(FACTS | {"admin_merge": True}))
+    shell = Shell({missing: "acme/missing"}, on_origin={merged})
+    clones = ["--clone", f"merged={merged}", "--clone", f"missing={missing}"]
+    args = [*ARGS, "--repository", "missing=acme/missing", *clones]
+    make(FakeLinear("ACME"), shell).context([*args, "--policy", f"missing={facts}"])
+    out = capsys.readouterr().out
+    assert f"policy missing: missing; pass --policy missing=FILE; {policyfile.ADMIN}" in out.splitlines()
+    assert "policy merged: on origin" in out.splitlines()
+    shell.policy = "repository_label = 'merged'\nadmin_merge = true\n"
+    make(FakeLinear("ACME"), shell).context(args)
+    out = capsys.readouterr().out.splitlines()
+    assert f"policy merged: on origin; {policyfile.ADMIN}" in out
+    assert "policy missing: missing; pass --policy missing=FILE" in out
+    facts.write_text("not json")
+    make(FakeLinear("ACME"), shell).context([*args, "--policy", f"missing={facts}"])
+    assert "policy missing: policy facts: not valid JSON" in capsys.readouterr().out.splitlines()
 
 
 def test_setup_apply_proposes_each_policy_once_everything_is_written(

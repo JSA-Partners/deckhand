@@ -22,7 +22,8 @@
   and their checks, review rounds and their stops, lenses, checks, the change summary and its lines
   to check, tuicr and the sign-off; `screens.py` the lines of the change summary, the evidence and
   the folded findings, cleaned of escape codes; `reminder.py` the sign-off reminder said in chat
-  before tuicr; `clipboard.py` copying a line for the person, proved by reading it back;
+  before tuicr; `seen.py` the head and lines of a reminder the person answered, so the next one shows
+  only what changed; `bypass.py` a story that changes `admin_merge`, named at its sign-off; `clipboard.py` copying a line for the person, proved by reading it back;
   `terminal.py` opening a line in a new tab of the person's terminal, else copying it, the tuicr
   line the engine opens or copies, and the one-time kitty command setup prints; `talk.py` the
   person's tuicr comments, each sent to the hand once as an item it answers in plain words or
@@ -32,7 +33,8 @@
   settle of P2 and P3 findings and its shape; `texts.py` the reviewed plan texts kept for the next
   round's diff; `review_gaps.py` the review's gaps, worded for the hand or the person, and the
   shared outcome of the feature review they are read from, and `approval.py` the feature's approval
-  screen and its gaps; `queue.py` the person's ranked items, `fleet.py` the Claude Code sessions and
+  screen and its gaps; `queue.py` the person's ranked items, `clone_items.py` its items
+  about a clone, `rows.py` the snapshot's story rows, `fleet.py` the Claude Code sessions and
   their slots, `startable.py` which stories a hand may start and when one is due, `claims.py` who
   owns a story, `asks.py` a hand's questions and wakes, `wakes.py` the text of the messages a hand
   is sent, `gaps.py` permission gaps and sandbox refusals, `spikes.py` spike questions and
@@ -51,7 +53,8 @@
   actions of `actions.py` and writes nothing, `idle.py` which live hands sit idle past their turn,
   `turns.py` a hand's turn rules, which finished hands and answered spikes stop, answers posted as
   wakes, a change its hand ended at the same head, nudges, sibling sync, and which spikes launch or
-  restart, `acts.py` carries one action out and builds every hand's launch, `starts.py` a hand that
+  restart, `behind.py` which story's sync waits behind the person's review and whether main conflicts,
+  `acts.py` carries one action out and builds every hand's launch, `starts.py` a hand that
   keeps failing to start and its needs-you item, `worker.py` runs them in order on one thread,
   `poller.py` reads the fleet and Linear on their own threads, `linker.py` the Linear read the
   engine takes from that thread, `lines.py` the failures the engine shows, `shown.py` the snapshot
@@ -73,9 +76,11 @@
   `deadline.py` the Cut, Reshape or Keep building item, `cuts.py` what a cut or a reshape does to
   the open stories and the story-cut records, `sections.py` the Shape, Pre-mortem and Facts
   sections and their JSON tail, `timebox.py` a spike's box, `learning.py` the plannable marks,
-  queue times and classes of miss, `close.py` the close report, its item and the check offers,
+  queue times and classes of miss, `close.py` the close report, its item and what keeps coming up,
   `dialogs.py` the dialog tables of each decision kind, `wording.py` each dialog's question line
-  and chat block, `chat.py` the person's own chat words read from the captain's transcript,
+  and chat block, `screen.py` the text a dialog shows, its chat lines above the question, and
+  what a long one gives up first, `chat.py` the person's own chat words read from the captain's transcript,
+  `unanswered.py` the one refusal of a dialog asked over a typed message nobody answered,
   `later.py` an item answered Later or Back, or whose dialog was dismissed, held until the
   person's next message, `hand_pins.py` the decisions a hand raises (its box, a prompt, a stalled spike), `timing.py` the
   queue time recorded for each answer, `effects.py` what an answer writes and the notes it leaves
@@ -180,8 +185,13 @@ install reaches them when the next fix or feature does.
 - A story's status is never written by deckhand; Linear moves a story from the pull request: draft
   to In Progress, ready to In Review, merged to Done. A feature's project status is the one deckhand
   writes, only forward and once per step, so a status the person sets by hand stays theirs
-- Every decision comes from a recorded dialog answer in the person's session, never from anything
-  else; a hand never asks, it records a question with `ask` and stops until its message arrives
+- Approval, sign-off and the answer to anything a hand raises for the person come from a recorded
+  dialog answer in the person's session, never from anything else; planning is settled in chat, and
+  the captain saves it
+- A finding is the person's only when a P1 would be declined or a story's fix would change the
+  approved Contract; the agent settles the rest, and approval covers what a feature review changed
+- A hand never asks. It tells the captain with `ask --say` of work outside its plan, and records a
+  question with `ask` only for a choice inside its story, then stops until its message arrives
 - A hand is a background session per story, draft or spike, under settings that hold no
   credential; every write it causes goes through `deckhand`, and a raw write fails
 - Sessions never message each other: a row in deckhand's local SQLite file is the message, and a
@@ -222,11 +232,14 @@ install reaches them when the next fix or feature does.
   `origin`, never the clone's own checkout
 - tuicr is never watched: the person says when it is done, and its comments are read then
 - Findings are ordered by confidence and never deleted; a doubtful one is folded, the agent
-  settles a P2 or P3, and only the person declines a P1
+  settles what is not the person's
 - Sign-off, the change summary and the checks are pinned to one head; merging is pinned to
   the signed head, never auto-merge, and a moved head, a merge conflict, or any check GitHub
   reports as failed on the pull request, required or not, voids the sign-off; a check named in
   the repository's `ignored_checks` is left out
+- `admin_merge` adds GitHub's admin bypass to the same pinned merge. The bypass skips every rule, so
+  right before it deckhand reads the key and the rules from GitHub, the checks on the signed head
+  and the sign-off again, and a failed read or a required check that is missing stops the merge
 - Several agents may share one checkout's index: commit with an explicit pathspec
   (`git commit -- <files>`), never `git add -A`, `git commit -a`, or a bare `git stash`, and let
   only the orchestrator commit. pre-commit stashes unstaged edits, so run it only when no other

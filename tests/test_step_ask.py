@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from deckhand import asks, settings
+from deckhand import asks, queue, settings, watch
+from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.steps.ask import Ask
 from deckhand.steps.decide import Decide
@@ -53,20 +54,6 @@ def test_hand_question_recorded_once(tmp_path: Path):
     [record] = store.records("s1")
     assert (record.kind, record.subject) == ("hand-question", f"s1:{QID}")
     assert record.data == QUESTION
-
-
-@pytest.mark.parametrize(
-    "over,match",
-    [
-        ({"options": ["Redis", "SQS (Recommended)"]}, "recommended"),
-        ({"question": "Is SQS the recommended queue?"}, "recommended"),
-    ],
-)
-def test_recommended_option_refused(tmp_path: Path, over: dict, match: str):
-    store = feature_store()
-    with pytest.raises(Refusal, match=match):
-        Ask(store).apply(["ACME-1", "--file", filed(tmp_path, QUESTION | over), *TEAM])
-    assert puts(store) == []
 
 
 def test_five_options_refused(tmp_path: Path):
@@ -218,3 +205,54 @@ def test_an_option_waiving_something_other_than_checks_is_recorded(tmp_path: Pat
     asked = QUESTION | {"options": ["Waive the line-length rule here", "Wrap the line"]}
     Ask(store).apply(["ACME-1", "--file", filed(tmp_path, asked), *TEAM])
     assert [r.kind for r in store.records("s1")] == [asks.QUESTION]
+
+
+def test_a_hands_plain_message_is_told_to_the_captain_and_asks_the_person_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("DECKHAND_ROLE", "hand")
+    store = feature_store()
+    path = filed(tmp_path, "The import needs\na queue table first.", "note.md")
+    Ask(store).apply(["ACME-1", "--say", "--file", path, *TEAM])
+    records = store.records("s1")
+    assert asks.said(records) == ["The import needs a queue table first."]
+    for rows in ("stories", "team_stories"):
+        [(_, line)] = watch.notes({rows: [{"ref": "ACME-1", "said": asks.said(records)}]})
+        assert line == "deckhand: ACME-1's hand says: The import needs a queue table first."
+    assert queue.for_person({"id": "s1", "identifier": "ACME-1", "title": "One", "state": "Todo"}, records, 2) == []
+
+
+def test_an_empty_message_is_refused_with_no_write(tmp_path: Path):
+    store = feature_store()
+    store.writes.clear()
+    with pytest.raises(Refusal, match="^the message is empty$"):
+        Ask(store).apply(["ACME-1", "--say", "--file", filed(tmp_path, " \n", "note.md"), *TEAM])
+    assert puts(store) == []
+
+
+def test_a_message_over_the_limit_is_refused_with_no_write(tmp_path: Path):
+    store = feature_store()
+    store.writes.clear()
+    long = filed(tmp_path, "x" * (asks.SAY_LIMIT + 1), "note.md")
+    with pytest.raises(Refusal, match="^the message is 2001 characters; at most 2000$"):
+        Ask(store).apply(["ACME-1", "--say", "--file", long, *TEAM])
+    assert puts(store) == []
+
+
+def test_a_message_keeps_an_answer_not_yet_delivered():
+    store = feature_store()
+    store.put_record("s1", asks.hand_start({"id": "s1", "identifier": "ACME-1"}, [], queue.STORY_HAND))
+    store.put_record("s1", asks.question_record("s1", QUESTION))
+    store.put_record("s1", Record(asks.ANSWER, QID, "1", "person:s", {"answer": "Redis"}))
+    store.put_record("s1", asks.said_record("s1", "Also, a table is missing.", store.records("s1")))
+    assert [r.kind for r in asks.wakes_due(store.records("s1"), "s1")] == [asks.ANSWER]
+
+
+def test_a_hand_keeps_telling_the_captain_through_its_own_later_records():
+    store = feature_store()
+    store.put_record("s1", asks.hand_start({"id": "s1", "identifier": "ACME-1"}, [], queue.STORY_HAND))
+    store.put_record("s1", asks.said_record("s1", "It needs a table.", store.records("s1")))
+    store.put_record("s1", Record("checks", "s1", "c1", "hand", {"passed": True}))
+    assert asks.telling(store.records("s1")) is not None
+    store.put_record("s1", asks.said_record("s1", "Build it here.", store.records("s1"), asks.REPLIED))
+    assert asks.telling(store.records("s1")) is None

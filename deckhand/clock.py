@@ -2,24 +2,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from typing import TYPE_CHECKING
 
 from deckhand import features, ops, settings
 from deckhand.records import Record
 from deckhand.step import Refusal
 from deckhand.store import Store
 
-if TYPE_CHECKING:
-    from deckhand.decisions import Pin
-
 CLOCK = "clock"
 BUDGET = "budget"
 AUTHOR = "person:feature"
+CAPTAIN = "agent:captain"
 STOPPED = "stopped"
-OPTIONS = ["One week", "Two weeks"]
-DESCRIPTIONS = ["the feature has 7 days from its start", "the feature has 14 days from its start"]
-WEEKS = {"One week": 1, "Two weeks": 2}
-UNSET = "the budget is not set"
+WEEKS = (1, 2)
 
 
 @dataclass(frozen=True)
@@ -75,7 +69,7 @@ def _held(store: Store, team: str, kind: str, project: str) -> Record | None:
 def _weeks(store: Store, team: str, project: str, since: datetime | None) -> int | None:
     held = _held(store, team, BUDGET, project)
     weeks = held.data.get("weeks") if held is not None else None
-    if held is None or type(weeks) is not int or weeks not in WEEKS.values():
+    if held is None or type(weeks) is not int or weeks not in WEEKS:
         return None
     answered = _moment(held.version)
     return weeks if since is None or (answered is not None and answered >= since) else None
@@ -146,18 +140,11 @@ def settable(feature: features.Feature) -> None:
         raise Refusal(f"{features.describe(feature.project)} is {current.value}; its budget is set only in planning")
 
 
-def budget_pin(team: str, feature: features.Feature, now: datetime) -> Pin:
-    from deckhand.decisions import Pin
-
-    settable(feature)
-    name = feature.project["name"]
-    return Pin(feature.project["id"], stamp(now), [settings.issue_id(team)], "", name, [name], key=name)
-
-
-def made(store: Store, team: str, project: str, answer: str) -> dict:
+def set_budget(store: Store, team: str, project: str, weeks: int, now: datetime) -> None:
     feature = features.of_project(store, team, project)
     settable(feature)
-    return set_weeks(store, team, feature.project, WEEKS[answer])
+    data = set_weeks(store, team, feature.project, weeks) | {"by": store.viewer()["id"]}
+    ops.ensure_record(store, settings.issue_id(team), Record(BUDGET, project, stamp(now), CAPTAIN, data))
 
 
 def set_weeks(store: Store, team: str, project: dict, weeks: int) -> dict:
@@ -165,11 +152,3 @@ def set_weeks(store: Store, team: str, project: dict, weeks: int) -> dict:
     if started is not None:
         _dates(store, project["id"], started, weeks)
     return {"weeks": weeks}
-
-
-def gaps(store: Store, team: str, feature: features.Feature) -> list[str]:
-    if feature.approved_once:
-        return []
-    started, recorded = _started(store, team, feature.project)
-    held = _weeks(store, team, feature.project["id"], started if recorded else None)
-    return [] if held is not None else [UNSET]

@@ -4,8 +4,9 @@ from deckhand import features, fleet, queue, review, signoff, talk, versions
 from deckhand.records import Record
 from deckhand.store.state import Message
 
-NUDGE, SYNC, APPROVAL = "nudge", "sync", "approval"
+NUDGE, SYNC, APPROVAL, REPLY, UNBLOCKED = "nudge", "sync", "approval", "reply", "unblocked"
 PROMPTED = "prompted:"
+_CARRY_ON = "carry on from the first step the contexts show undone."
 ACK = "Then acknowledge with: deckhand mail apply {ref} ack {seq}"
 
 
@@ -39,7 +40,7 @@ def body(story: dict, decisions: list[Record], records: list[Record]) -> str:
 
 
 def nudge_body() -> str:
-    return "Carry on from the first step the contexts show undone."
+    return _CARRY_ON.capitalize()
 
 
 def behind_body() -> str:
@@ -48,6 +49,14 @@ def behind_body() -> str:
 
 def sync_body(merged: dict) -> str:
     return f"{merged['identifier']} merged. Bring main in before your next commit."
+
+
+def unblocked_body(done: dict) -> str:
+    return f"{done['identifier']} is Done, so your story waits for it no more. Bring main in, then {_CARRY_ON}"
+
+
+def reply_body(text: str) -> str:
+    return f"The captain answers you: {text}\nThen {_CARRY_ON}"
 
 
 def approval_key(story: dict, approval: Record) -> str:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -28,9 +29,6 @@ def test_question_id_is_the_first_twelve_hex_of_the_question_hash():
 @pytest.mark.parametrize(
     "over,match",
     [
-        ({"options": ["Redis", "SQS (Recommended)"]}, "recommended"),
-        ({"question": "Is Redis the recommended queue?"}, "recommended"),
-        ({"why": "SQS is recommended by ops"}, "recommended"),
         ({"options": ["a", "b", "c", "d", "e"]}, "2 to 4 options"),
         ({"options": ["a"]}, "2 to 4 options"),
         ({"options": ["a", " "]}, "empty option"),
@@ -183,11 +181,42 @@ def test_proposed_is_the_newest_open_proposal_for_a_finding():
 def test_wakes_due_lists_every_decision_oldest_first_and_wake_due_is_the_newest():
     start = stamped("hand-start", "2026-11-19T10:00:00.000Z", "agent:hand")
     first = stamped("sign-off", "2026-11-19T10:10:00.000Z", "person:s1", "s1")
-    second = stamped("sign-off", "2026-11-19T10:20:00.000Z", "person:s1", "s1")
+    second = stamped("second-sign-off", "2026-11-19T10:20:00.000Z", "person:s1", "s1")
     assert asks.wakes_due([start, second, first], "s1") == [first, second]
     assert asks.wake_due([start, first, second], "s1") == second
     woke = stamped("wake", "2026-11-19T10:30:00.000Z", "agent:captain")
     assert asks.wakes_due([start, first, second, woke], "s1") == []
+
+
+def test_a_not_yet_the_person_decided_over_never_wakes_a_hand():
+    start = stamped("hand-start", "2026-11-19T10:00:00.000Z", "agent:hand")
+    asked = stamped("sign-off", "2026-11-19T10:10:00.000Z", "person:s1", "s1")
+    asked = replace(asked, data={"answer": "Not yet", "note": "Why?"})
+    signed = replace(stamped("sign-off", "2026-11-19T10:20:00.000Z", "person:s1", "s1"), data={"answer": "Sign off"})
+    merge = stamped("merge", "2026-11-19T10:30:00.000Z", "agent:merge", "s1")
+    assert asks.wakes_due([start, asked, signed], "s1") == [signed]
+    assert asks.wakes_due([start, asked, signed, merge], "s1") == []
+
+
+@pytest.mark.parametrize("kind", ["sign-off", "second-sign-off"])
+def test_a_not_yet_still_wakes_a_hand_that_wrote_another_record_after_it(kind: str):
+    start = stamped("hand-start", "2026-11-19T10:00:00.000Z", "agent:hand")
+    asked = stamped(kind, "2026-11-19T10:10:00.000Z", "person:s1", "s1")
+    asked = replace(asked, data={"answer": "Not yet", "note": "Why?"})
+    checks = stamped("checks", "2026-11-19T10:20:00.000Z", "agent:checks", "s1")
+    assert asks.wakes_due([start, asked, checks], "s1") == [asked]
+    woke = stamped("wake", "2026-11-19T10:30:00.000Z", "agent:hand")
+    assert asks.wakes_due([start, asked, checks, woke], "s1") == []
+
+
+@pytest.mark.parametrize("kind", sorted(asks.TALK))
+@pytest.mark.parametrize(("decided", "data"), [("sign-off", {"answer": "Not yet", "note": "Why?"}), ("review-cap", {})])
+def test_talk_between_a_hand_and_the_captain_never_swallows_the_persons_answer(kind: str, decided: str, data: dict):
+    start = stamped("hand-start", "2026-11-19T10:00:00.000Z", "agent:hand")
+    subject = "s1" if decided == "sign-off" else "s1:branch:3"
+    answer = replace(stamped(decided, "2026-11-19T10:10:00.000Z", "person:s1", subject), data=data)
+    said = stamped(kind, "2026-11-19T10:20:00.000Z", "agent:hand", "s1:x")
+    assert asks.wakes_due([start, answer, said], "s1") == [answer]
 
 
 @pytest.mark.parametrize("kind", ["sign-off", "second-sign-off"])

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
 from deckhand import (
@@ -18,6 +17,7 @@ from deckhand import (
     reminder,
     review,
     review_gaps,
+    screen,
     signoff,
     stalls,
     startable,
@@ -28,12 +28,11 @@ from deckhand import (
 )
 from deckhand.decisions import Pin
 from deckhand.records import Record
+from deckhand.seen import Seen
 from deckhand.step import Refusal
 from deckhand.store import Store, shared
 
-CUSTOMER = "this is about customer data, so nothing is drafted; answer in your own words"
 ITEM_KINDS = {chores.AFTER: "N", asks.EDIT: "ID"}
-STORY_ARGUMENT = ("decision-item", asks.ANSWER)
 NOTHING_TO_CHANGE = "tuicr and chat left nothing to change in {key}."
 UNCHANGED = "{key}'s hand stopped at this head without a change. You had asked:"
 
@@ -130,16 +129,21 @@ def _cap_pin(store: Store, feature: features.Feature, ref: str, stage: str) -> P
     return _story_pin(story, subject, version, chat=[detail])
 
 
-def _reminded(store: Store, feature: features.Feature, story: dict, head: str, link: str) -> list[str]:
-    return reminder.chat(store, feature, story, feature.records.get(story["id"], []), head, link)
+def _reminded(
+    store: Store, feature: features.Feature, story: dict, head: str, link: str, looked: Seen | None = None
+) -> list[str]:
+    return reminder.chat(store, feature, story, feature.records.get(story["id"], []), head, link, looked)
 
 
 def _held_for_change(held: Record | None, head: str, key: str, records: list[Record]) -> None:
     if signoff.held_for_change(held, head, records):
-        raise Refusal(f"{key} waits on a change you asked for; sign-off is asked again when its hand stops")
+        waits = f"{key} waits on its hand, which has your words"
+        if held is not None and signoff.answered(records, held):
+            waits = f"{key}'s hand answered you and is still at work"
+        raise Refusal(f"{waits}; sign-off is asked again when it stops")
 
 
-def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str) -> Pin:
+def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str, looked: Seen | None) -> Pin:
     story = features.story(store, feature, ref)
     records = feature.records.get(story["id"], [])
     approved = proof.approved(store, feature, story)
@@ -150,22 +154,35 @@ def _signoff_pin(store: Store, feature: features.Feature, ref: str, head: str, l
     if missing and version is None:
         raise Refusal(f"{story['identifier']} is not ready for sign-off: " + "; ".join(missing))
     if missing:
-        chat = [f"{key} is not ready for sign-off: " + "; ".join(missing), *reminder.checks(records, story, head)]
+        chat = [
+            screen.Kept(f"{key} is not ready for sign-off: " + "; ".join(missing)),
+            *reminder.checks(records, story, head),
+        ]
         return _story_pin(story, story["id"], version, chat=chat, options=[signoff.NOT_YET, signoff.BACK])
     built = versions.held(records, signoff.TUICR, story["id"])
     reviewed = built is not None and built.data.get("head") == head and built.data.get("sha")
-    chat = [NOTHING_TO_CHANGE.format(key=key)] if reviewed else _reminded(store, feature, story, head, link)
+    chat = [NOTHING_TO_CHANGE.format(key=key)] if reviewed else _reminded(store, feature, story, head, link, looked)
+    read = "" if reviewed else head
     asked = signoff.signed(records, story["id"])
     if asked is not None and asked.data.get("note") and signoff.lifted(records, asked):
-        chat = [UNCHANGED.format(key=key), *str(asked.data["note"]).splitlines()]
+        chat, read = [UNCHANGED.format(key=key), *str(asked.data["note"]).splitlines()], ""
     # An unanswered stop at the same head already reads as unchanged here.
     told = asked is not None and talk.answer_of(records, story["id"], asked) is not None
     told = told or (asked is not None and signoff.signed_head(asked) != head)
     shown = talk.replied(records, story["id"], key, head) if told else []
-    return _story_pin(story, story["id"], version, chat=shown or chat, replied=shown)
+    chat, read = (screen.kept(shown), "") if shown else (chat, read)
+    return _story_pin(story, story["id"], version, chat=chat, replied=shown, head=read)
 
 
-def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str, link: str, told: tuple[str, ...]) -> Pin:
+def _tuicr_pin(
+    store: Store,
+    feature: features.Feature,
+    ref: str,
+    head: str,
+    link: str,
+    told: tuple[str, ...],
+    looked: Seen | None,
+) -> Pin:
     story = features.story(store, feature, ref)
     held = versions.held(feature.records.get(story["id"], []), signoff.TUICR, story["id"])
     if held is None or held.data.get("head") != head:
@@ -173,9 +190,8 @@ def _tuicr_pin(store: Store, feature: features.Feature, ref: str, head: str, lin
     if not held.data.get("sha"):
         ref = story["identifier"]
         raise Refusal(f"no hunk of {ref} is selected for review at {head}, so tuicr has nothing to show")
-    replied = talk.replied(feature.records.get(story["id"], []), story["id"], story["identifier"], head)
-    chat = [*_reminded(store, feature, story, head, link), *replied, *told]
-    return _story_pin(story, story["id"], held.data["sha"], chat=chat, replied=replied)
+    chat = [*_reminded(store, feature, story, head, link, looked), *screen.act(told)]
+    return _story_pin(story, story["id"], held.data["sha"], chat=chat, head=head)
 
 
 def _second_pin(store: Store, feature: features.Feature, ref: str, link: str) -> Pin:
@@ -253,12 +269,10 @@ def _stalled_pin(store: Store, feature: features.Feature, ref: str) -> Pin:
 def check_arguments(kind: str, stories: list[str]) -> None:
     if kind not in dialogs.KINDS:
         raise Refusal(f"unknown decision kind {kind!r}, one of: {', '.join(dialogs.KINDS)}")
-    if kind not in STORY_ARGUMENT and stories:
-        raise Refusal(f"--story applies only to {' and '.join(STORY_ARGUMENT)}; every other kind finds its own stories")
+    if kind != asks.ANSWER and stories:
+        raise Refusal(f"--story applies only to {asks.ANSWER}; every other kind finds its own stories")
     if kind == asks.ANSWER and len(stories) != 1:
         raise Refusal("question needs exactly one --story")
-    if kind == "decision-item" and not stories:
-        raise Refusal("decision-item needs at least one --story")
 
 
 def pin(
@@ -274,6 +288,7 @@ def pin(
     head: str = "",
     link: str = "",
     told: tuple[str, ...] = (),
+    looked: Seen | None = None,
 ) -> Pin:
     check_arguments(kind, stories)
     if (kind == "finding") != bool(finding):
@@ -291,9 +306,9 @@ def pin(
     if kind in (signoff.KIND, signoff.IN_TUICR) and not head:
         raise Refusal(f"{kind} needs the head of the story's worktree")
     if kind == signoff.KIND:
-        return _signoff_pin(store, feature, subject, head, link)
+        return _signoff_pin(store, feature, subject, head, link, looked)
     if kind == signoff.IN_TUICR:
-        return _tuicr_pin(store, feature, subject, head, link, told)
+        return _tuicr_pin(store, feature, subject, head, link, told, looked)
     if kind == timebox.KIND:
         return hand_pins.box_pin(store, feature, subject)
     if kind == signoff.SECOND:
@@ -308,32 +323,12 @@ def pin(
         return _stalled_pin(store, feature, subject)
     if kind == asks.ANSWER:
         return _question_pin(store, feature, stories[0], subject)
-    if kind == "decision-item":
-        held = [features.story(store, feature, ref) for ref in stories]
-        found = {versions.drafts(feature.records.get(s["id"], [])).get(subject) for s in held}
-        if len(found) != 1 or None in found:
-            raise Refusal(f"{subject!r} is not a decision item of the story map with one draft for every --story")
-        draft = found.pop() or ""
-        ids, labels = [s["id"] for s in held], [_label(s) for s in held]
-        version = versions.item_version(subject, draft)
-        records = feature.records.get(held[0]["id"], [])
-        about_customers = all(subject in versions.customer_items(feature.records.get(s["id"], [])) for s in held)
-        options = dialogs.CUSTOMER_OPTIONS if about_customers else []
-        chat = [subject, CUSTOMER if about_customers else f"draft: {draft}"]
-        text = versions.item_text(records, subject)
-        shown = {"recommended": "Yes", "reason": text.why} if text.why and not about_customers else {}
-        found = Pin(versions.item_subject(subject), version, ids, subject, "", labels, options, draft, name=text.ask)
-        return replace(found, chat=chat, **shown)
-    if kind in versions.STORY_KINDS:
-        story = features.story(store, feature, subject)
-        if kind == "lean" and not versions.algorithm(feature.records.get(story["id"], []), story["id"]):
-            raise Refusal(f"{story['identifier']} is not marked algorithm in the story map")
-        version = versions.version_for(store, feature, kind, story["id"])
-        return _story_pin(story, story["id"], version)
     project = feature.project["id"]
     if subject != project:
         raise Refusal(f"{subject} is not the open feature; the open feature is {features.describe(feature.project)}")
     if kind == features.APPROVAL:
+        if features.approval_stands(feature):
+            raise Refusal(f"the approval of {features.describe(feature.project)} stands; no approval is due")
         gaps = approval.approval_gaps(store, team, feature)
         if gaps:
             raise Refusal("the feature is not ready for approval: " + "; ".join(gaps[:3]))
@@ -343,7 +338,7 @@ def pin(
     if kind in shared.FEATURE_KINDS:
         first = features.anchor(store, feature)
         live = [first, *(s for s in live if s["id"] != first["id"])]
-    version = versions.version_for(store, feature, kind, project)
+    version = versions.feature_version(store, feature)
     name, ids, labels = feature.project["name"], [s["id"] for s in live], [_label(s) for s in live]
     detail = ""
     if kind == features.APPROVAL:

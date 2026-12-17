@@ -5,10 +5,12 @@ from typing import TYPE_CHECKING
 
 from deckhand import (
     asks,
+    behind,
     chores,
     claims,
     features,
     fleet,
+    order,
     queue,
     signoff,
     spikes,
@@ -83,6 +85,7 @@ def answers(tick: _Tick, feature: Feature) -> list[Action]:
         wake = Record(asks.WAKE, story["id"], version, HAND, {"decision": due.kind})
         body = wakes.body(story, decisions, records_of(feature, story))
         name = fleet.hand_name(story["identifier"])
+        tick.wake(name, always=True)
         found.append(Post(name, f"wake:{story['id']}:{version}", due.kind, body, story["id"], wake))
     return found
 
@@ -130,12 +133,14 @@ def failed_turn(failures: int) -> bool:
 
 
 # A failed turn's nudge and the person's Restart keep the one restart; any other idle nudge spends it.
-def nudges(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
+# A hand told its blocker is Done needs no nudge beside it, which would spend that restart.
+def nudges(tick: _Tick, store: Store, feature: Feature, told: frozenset[str] = frozenset()) -> list[Action]:
     found: list[Action] = []
+    edges = order.edges(store, feature) if tick.facts.readable and tick.facts.idle else []
     for story in feature.live if tick.facts.readable else []:
         name, records = fleet.hand_name(story["identifier"]), records_of(feature, story)
         row, session = tick.facts.hands.get(name), tick.alive(name)
-        if name not in tick.facts.idle or row is None or not row.turn_ended or session is None:
+        if name not in tick.facts.idle or name in told or row is None or not row.turn_ended or session is None:
             continue
         launch = startable.launch_of(startable.kind(feature, story))
         known = startable.clone_of(story, tick.facts.clones) in tick.facts.policies
@@ -145,17 +150,25 @@ def nudges(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
         approved = queue.approved_of(store, feature, story)
         if not stalls.stalled(story, records, session, launch, second, idle=True, approved=approved):
             continue
+        waits = launch == queue.STORY_HAND and order.blocked(feature, story, edges)
+        if waits and not failed_turn(row.turn_failures):
+            continue
         key = f"nudge:{story['id']}:{row.turn_ended}"
         if failed_turn(row.turn_failures):
-            found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], None))
+            post = Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], None)
         elif stalls.auto_restart(records, launch, row.restarts):
             start = asks.hand_start(story, records, launch)
-            found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start, restart=True))
+            post = Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start, restart=True)
         elif not features.done(story) and stalls.stall_answer(records, launch) == stalls.RESTART:
             start = asks.hand_start(story, records, launch)
-            found.append(Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start))
+            post = Post(name, key, wakes.NUDGE, wakes.nudge_body(), story["id"], start)
         elif features.done(story) or stalls.stall_answer(records, launch) is not None:
             found.append(tick.take(Stop(name, session.id, "idle"), slot=False))
+            continue
+        else:
+            continue
+        if tick.wake(name):
+            found.append(post)
     return found
 
 
@@ -166,27 +179,54 @@ def approvals(tick: _Tick, feature: Feature) -> list[Action]:
         key, row = wakes.approval_due(feature, story), tick.facts.hands.get(name)
         if key is None or feature.approval is None or row is None or row.kind != queue.STORY_HAND:
             continue
-        if claims.holds(story, records, tick.me) and key not in tick.facts.posted:
+        if claims.holds(story, records, tick.me) and key not in tick.facts.posted and tick.wake(name):
             body = wakes.approval_body(story, feature.approval)
             found.append(Post(name, key, wakes.APPROVAL, body, story["id"], None))
     return found
 
 
-def sync(tick: _Tick, feature: Feature) -> list[Action]:
+# A merge reaches each open hand of its repository, and each hand whose story waited for it, whatever the repository.
+def sync(tick: _Tick, store: Store, feature: Feature) -> list[Action]:
     found: list[Action] = []
-    for done in feature.live:
-        if not features.done(done) or not done.get("completed_at"):
-            continue
+    merged = [s for s in feature.live if features.done(s) and s.get("completed_at")]
+    edges = order.edges(store, feature) if merged else []
+    for done in merged:
         labels = set(tick.facts.labels.get(done["team"], [])) & set(done["labels"])
         for other in feature.live:
-            if features.done(other) or not labels & set(other["labels"]):
+            waited = (done["id"], other["id"]) in edges
+            if features.done(other) or not (waited or labels & set(other["labels"])):
                 continue
             name = fleet.hand_name(other["identifier"])
             row, key = tick.facts.hands.get(name), f"sync:{done['id']}:{name}"
             if row is None or row.kind != queue.STORY_HAND or epoch(row.wanted) >= epoch(done["completed_at"]):
                 continue
-            if key not in tick.facts.posted:
-                found.append(Post(name, key, wakes.SYNC, wakes.sync_body(done), other["id"], None))
+            if key in tick.facts.posted or order.blocked(feature, other, edges):
+                continue
+            body = wakes.unblocked_body(done) if waited else wakes.sync_body(done)
+            kind = wakes.UNBLOCKED if waited else wakes.SYNC
+            record = Record(asks.UNBLOCKED, f"{other['id']}:{done['id']}", "1", HAND, {}) if waited else None
+            cwd, records, approved = Path(row.cwd), records_of(feature, other), queue.approved_of(store, feature, other)
+            # A story that waited for this merge needs it to build, so only a plain sibling's is held.
+            held = not waited and behind.with_person(records, other["id"], tick.facts.heads(cwd), approved)
+            # A held message may never go, so it takes no slot.
+            if not held and not tick.wake(name):
+                continue
+            found.append(Post(name, key, kind, body, other["id"], record, clash=cwd if held else None))
+    return found
+
+
+# The captain's answer reaches the hand that told it something, and lets a stopped one resume.
+def replies(tick: _Tick, feature: Feature) -> list[Action]:
+    found: list[Action] = []
+    for story in feature.live:
+        records, name = records_of(feature, story), fleet.hand_name(story["identifier"])
+        said = max((r for r in records if r.kind == asks.REPLIED), key=lambda r: r.at, default=None)
+        if said is None or name not in tick.facts.hands or not claims.holds(story, records, tick.me):
+            continue
+        if (key := f"said:{said.subject}") not in tick.facts.posted:
+            tick.wake(name, always=True)
+            body = wakes.reply_body(str(said.data.get("text", "")))
+            found.append(Post(name, key, wakes.REPLY, body, story["id"], None))
     return found
 
 
@@ -199,6 +239,7 @@ def prompted(tick: _Tick) -> list[Action]:
         if row is None or session is None or session.waiting_for or posted in tick.facts.posted or name in tick.acted:
             continue
         if answer.get("short") == session.id:
+            tick.wake(name, always=True)
             found.append(Post(name, posted, wakes.NUDGE, wakes.nudge_body(), row.issue, None))
     return found
 
@@ -235,7 +276,8 @@ def stalled_spikes(tick: _Tick, store: Store, feature: Feature | None) -> list[A
         if session is not None and row.name in tick.facts.idle and row.turn_ended:
             key = f"nudge:{row.ref}:{row.turn_ended}"
             restart = not failed_turn(row.turn_failures)
-            found.append(Post(row.name, key, wakes.NUDGE, wakes.nudge_body(), row.issue, None, restart=restart))
+            if tick.wake(row.name):
+                found.append(Post(row.name, key, wakes.NUDGE, wakes.nudge_body(), row.issue, None, restart=restart))
         elif session is None and not row.restarts and tick.free() and not tick.backing_off(row.name):
             found += [tick.take(action, slot=True) for action in _restarted_spike(tick, row)]
     return found

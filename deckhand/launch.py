@@ -259,7 +259,6 @@ def captain_settings(protected: Protected, temp: Path | None = None, clones: Ite
     planning = [str(git.worktree_path(clone, "planning")) for clone in sorted(clones)]
     return {
         "env": {"DECKHAND_ROLE": "captain"},
-        "viewMode": "focus",
         "preferredNotifChannel": "terminal_bell",
         "crossSessionInbound": "refuse",
         "permissions": {

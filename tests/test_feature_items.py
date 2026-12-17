@@ -4,16 +4,16 @@ from pathlib import Path
 
 from deckhand import answers, asks, crew, feature_items, features, fleet, queue, review_gaps, spikes, stalls
 from deckhand.fleet import Fleet, Session
-from deckhand.records import iso
+from deckhand.records import Record, iso
 from deckhand.store.fake import FakeStore
 from tests.test_clock import started
 from tests.test_crew import BEA, CY, joined, owned
-from tests.test_feature_approval import expect, load, mapped, reviewed, setup
+from tests.test_feature_approval import load, mapped, reviewed, setup
 from tests.test_queue import ME, QUESTION, Clock, alpha, asked, asked_spike, hand, kinds, spiked, waiting
 from tests.test_sections import saved, spike_fact
 from tests.test_step_build import state
 
-UNDECIDED = "ACME-2: decision item Send receipts by email is not decided"
+UNANSWERED = "ACME-2: Keep emails has no answer; ask the person in chat and save what they say as its draft"
 WRITING = "ACME-1: its draft is being written"
 STOPPED = (hand("ACME-1", "failed", None),)
 WORKING = (hand("ACME-1", "working", "busy"),)
@@ -25,14 +25,6 @@ def lines(store: FakeStore, me: str) -> list[list[str]]:
         store, "ACME", feature, Fleet([], ""), ({}, {}), frozenset(), frozenset(), crew.role(feature, me)
     )
     return [item.lines for item in found]
-
-
-def test_an_open_decision_item_reaches_every_crew_member():
-    store = owned()
-    joined(store, BEA)
-    expect(store, "s2", "receipts", "Send receipts by email")
-    assert features.replanning(load(store))
-    assert [lines(store, who) for who in (ME, BEA, CY)] == [[[UNDECIDED]], [[UNDECIDED]], []]
 
 
 def test_the_approval_item_reaches_every_crew_member():
@@ -84,7 +76,7 @@ def test_a_planning_item_that_only_waits_on_a_draft_hand_tops_the_queue_while_th
 def test_a_stalled_draft_hand_tops_the_planning_item_that_waits_on_it():
     found = waiting(drafting("s1"), sessions=STOPPED)
     assert [i.kind for i in found] == [stalls.STALLED, "planning"]
-    assert found[0].next == ["decide context stalled ACME-1"]
+    assert (found[0].state, found[0].next) == (queue.PLANNING, ["ask apply ACME-1 --say --file ANSWER.md"])
     assert planning_lines(found) == ["ACME-1: its draft waits on its stalled item"]
 
 
@@ -213,11 +205,12 @@ def test_an_unsaved_section_is_the_captains_planning_not_needs_you():
     assert planning.lines == ["planning", "the Invariants section is not saved"]
 
 
-def test_an_open_decision_item_is_needs_you():
+def test_a_customer_data_item_with_no_answer_needs_the_person():
     store = owned()
-    expect(store, "s2", "receipts", "Send receipts by email")
+    items = {"decisions": [{"item": "Keep emails", "customer_data": True}]}
+    store.put_record("s2", Record("stub", "receipts", "1", "agent:stories", items))
     [item] = planning_items(store)
-    assert (item.state, item.lines) == (queue.ASKS, [UNDECIDED])
+    assert (item.state, item.lines) == (queue.ASKS, [UNANSWERED])
 
 
 def test_the_approval_item_is_needs_you():
@@ -225,22 +218,6 @@ def test_the_approval_item_is_needs_you():
     map_everything(store)
     [item] = planning_items(store)
     assert (item.state, item.lines) == (queue.ASKS, [queue.READY])
-
-
-def test_a_lean_choice_left_open_is_needs_you():
-    store = setup()
-    map_everything(store)
-    mapped(store, "s1", algorithm=True)
-    [item] = planning_items(store)
-    assert (item.state, item.lines) == (queue.ASKS, ["ACME-1: whether to prove it in Lean is not decided"])
-
-
-def test_an_open_decision_item_tops_an_unsaved_section():
-    store = setup(unsaved=("Invariants",))
-    map_everything(store)
-    expect(store, "s2", "receipts", "Send receipts by email")
-    [item] = planning_items(store)
-    assert (item.state, item.lines) == (queue.ASKS, [UNDECIDED])
 
 
 def test_an_answered_spike_to_read_is_planning(state: Path):

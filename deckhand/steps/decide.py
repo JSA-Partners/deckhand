@@ -9,7 +9,8 @@ from pathlib import Path
 
 from deckhand import (
     answers,
-    clock,
+    asks,
+    bypass,
     close,
     crew,
     deadline,
@@ -26,9 +27,10 @@ from deckhand import (
     ops,
     pins,
     planning,
-    projects,
     queue,
     review,
+    screen,
+    seen,
     settings,
     signoff,
     spikes,
@@ -37,6 +39,7 @@ from deckhand import (
     terminal,
     timebox,
     timing,
+    versions,
     wakes,
     watch,
     wording,
@@ -49,22 +52,21 @@ from deckhand.records import Record, iso
 from deckhand.ref import Ref
 from deckhand.step import Refusal, hand_role, register, team_key
 from deckhand.steps import signoff as signing
-from deckhand.steps.build import Located, StoryStep
+from deckhand.steps.build import DEFAULT_BASE, Located, StoryStep, branch_of
 from deckhand.steps.captain import say_again
 from deckhand.store import Store, shared
 from deckhand.store.local import default_path
 from deckhand.store.state import LocalState
 
 USAGE = (
-    "decide takes [--team-key KEY] on both verbs; context KIND SUBJECT [--story REF ...] [--json],"
-    " the SUBJECT a feature id, a story or a decision item's text,"
+    "decide takes [--team-key KEY] on both verbs; context KIND SUBJECT [--story REF] [--json],"
+    " the SUBJECT a feature id or a story,"
     " finding takes a story or, for a feature finding, the feature id, and --finding ID,"
     " after-merge takes a story and --item N, question takes its id and one --story,"
     " config-edit takes a story and --item ID, stalled takes a story or a spike's key,"
     " review-cap takes a story and --stage plan|branch, or the feature id and --stage feature,"
     " sign-off, second-sign-off and tuicr take a story, prompt takes the session id a hand runs as,"
-    " crew-join, budget, priority, cut and close take the feature id, spike-box takes the spike's key,"
-    " check-offer takes the class;"
+    " crew-join, cut and close take the feature id, spike-box takes the spike's key;"
     " apply NONCE"
 )
 
@@ -88,8 +90,10 @@ def _parse(args: list[str]) -> dict:
     return found
 
 
-PROJECT_KINDS, CLOSE_KINDS = timing.PROJECT_KINDS, timing.CLOSE_KINDS
-PINNED = {clock.BUDGET: clock.budget_pin, projects.PRIORITY: projects.priority_pin}
+HAND_DECIDES = (
+    "a hand never decides; tell the captain of work outside your plan with ask apply REF --say --file NOTE.md,"
+    " or record a question on a choice inside your story with ask apply REF --file QUESTION.json, and stop"
+)
 UNTIMED = "the answer time is not recorded, since Linear could not be reached; the hand is still nudged"
 UNMARKED = "the drafted sections still read as not approved; the owner's engine marks them on its next read"
 
@@ -112,12 +116,12 @@ class Decide(StoryStep):
 
     def context(self, args: list[str]) -> None:
         if hand_role():
-            raise Refusal("a hand never decides; record a question with ask apply REF --file QUESTION.json and stop")
+            raise Refusal(HAND_DECIDES)
         parsed, self._args = _parse(args), args
         if len(parsed["words"]) != 2:
             raise Refusal(f"context takes KIND and SUBJECT; {USAGE}")
         kind, subject = parsed["words"]
-        if kind in (*PROJECT_KINDS, *CLOSE_KINDS):
+        if kind in (deadline.KIND, close.KIND):
             _no_flags(kind, parsed)
         if kind == queue.PROMPT:
             self._ask(kind, hand_pins.prompt_pin(subject, USAGE, self._story_gap, self._attach), parsed["json"])
@@ -137,13 +141,9 @@ class Decide(StoryStep):
             feature = _feature(store, team_key(parsed), kind, subject, parsed)
         if feature is None:
             raise Refusal("no feature is open")
-        if kind in PINNED:
-            self._ask(kind, PINNED[kind](team_key(parsed), feature, self._now()), parsed["json"])
-            return
-        if kind in CLOSE_KINDS:
+        if kind == close.KIND:
             held = store.records(settings.issue_id(team_key(parsed)))
-            found = close.pin(held, team_key(parsed), feature, self.viewer()) if kind == close.KIND else None
-            self._ask(kind, found or close.offer_pin(held, team_key(parsed), subject), parsed["json"])
+            self._ask(kind, close.pin(held, team_key(parsed), feature, self.viewer()), parsed["json"])
             return
         if kind == deadline.KIND:
             self._ask(kind, deadline.pin(store, team_key(parsed), feature, self._now()), parsed["json"])
@@ -167,22 +167,28 @@ class Decide(StoryStep):
             at.head if at is not None and at.head else "",
             link,
             signing.told(at) if at is not None and kind == signoff.IN_TUICR else (),
+            seen.last(at, self._runner) if at is not None and at_head else None,
         )
+        if at is not None and at.head:
+            changed = bypass.said(at.path or at.clone, DEFAULT_BASE, at.head, self._runner)
+            pin = replace(pin, chat=[*pin.chat, *screen.act(changed)])
         self._ask(kind, pin, parsed["json"], repo)
 
     def _ask(self, kind: str, pin: decisions.Pin, as_json: bool, repo: str = "") -> None:
-        pin = replace(pin, words=chats.offered(kind), item=later.about(kind, self._args, pin))
+        words = "" if decisions.conversed(kind, pin) else chats.offered(kind, pin.key)
+        pin = replace(pin, words=words, item=later.about(kind, self._args, pin))
         question = decisions.make_question(kind, pin)
         chat = wording.chat(kind, pin)
         shown = iso(int(self._now().timestamp() * 1000))
-        decisions.save_pending(question, replace(pin, chat=chat), answers.state_dir(), repo, shown)
+        state = answers.state_dir()
+        held = decisions.save_pending(question, replace(pin, chat=chat), state, repo, shown)
+        fitted = decisions.fitted(held, state)
         tool_input = as_tool_input(question)
         if as_json:
-            print(json.dumps({"chat": chat, "nonce": question.nonce, "tool_input": tool_input}, indent=2))
+            found = {"chat": chat, "cut": screen.unshown(chat, fitted), "nonce": question.nonce}
+            print(json.dumps(found | {"tool_input": tool_input}, indent=2))
             return
-        print("chat:")
-        for line in chat:
-            print(line)
+        print("\n".join(screen.told(chat, fitted)))
         print(f"nonce: {question.nonce}")
         print(json.dumps(tool_input, indent=2))
 
@@ -229,6 +235,21 @@ class Decide(StoryStep):
         except (git.GitError, ValueError):
             raise Refusal(f"the tuicr comments on {pending.key} cannot be read; answer again once tuicr runs") from None
 
+    # A comment added while the dialog was open is read before any write, so no head is signed over it.
+    def _all_read(self, store: Store, pending: decisions.Pending, state: Path) -> None:
+        if decisions.check(pending, state).answer != signoff.SIGN:
+            return
+        story = store.issue(pending.stories[0])
+        sid, key, records = story["id"], story["identifier"], store.records(story["id"])
+        built, branch = versions.held(records, signoff.TUICR, sid), branch_of(records, story)
+        if branch is None or built is None or not built.data.get("sha"):
+            return
+        path = git.worktree_path(self._clone(story["labels"]), branch)
+        if path.is_dir() and talk.unread(path, built.data, records, sid, key, self._runner):
+            decisions.drop(pending.nonce, state)
+            why = f"tuicr holds comments on {key} the hand does not have yet"
+            raise Refusal(f"{why}, so nothing is signed; next: decide context tuicr {key}")
+
     # A second signer may work from another clone, so a story it cannot locate only loses its link.
     def _second(self, ref: str, team: str) -> Located | None:
         try:
@@ -259,6 +280,8 @@ class Decide(StoryStep):
         store = self._store_for_run()
         by, name = self._viewer()
         change = self._change(store, pending, state, by, team_key(parsed)) if pending.kind == signoff.IN_TUICR else ()
+        if pending.kind == signoff.KIND:
+            self._all_read(store, pending, state)
         notes: list[str] = []
         made = partial(effects.made, store, pending, team_key(parsed), by, self._now(), notes)
         recorded = decisions.decide(store, pending, state, by, name, made=made)
@@ -266,7 +289,8 @@ class Decide(StoryStep):
             print(f"note: {note}")
         timing.record(store, pending, decisions.check(pending, state), recorded, by, team_key(parsed))
         if recorded:
-            decisions.pending_path(nonce, state).unlink(missing_ok=True)
+            seen.note(pending)
+            decisions.drop(nonce, state)
             if pending.kind == features.APPROVAL:
                 with LocalState(default_path()) as rows:
                     rows.drop(watch.HOLD)
@@ -276,13 +300,14 @@ class Decide(StoryStep):
                     print(UNMARKED)
             print(f"done: recorded {pending.kind} for {pending.subject} on {_where(pending)}")
             if change:
+                unread = talk.unshown(store.records(change[0].subject), change[0].subject, pending.key)
                 for record in change:
                     ops.ensure_record(store, record.subject, record)
-                print(f"done: {pending.key} waits on its hand's change; sign-off is asked again when the hand stops")
+                print(*unread, *talk.heard(change[0], pending.key), sep="\n")
             elif pending.kind == signoff.IN_TUICR:
                 print(f"next: decide context sign-off {pending.key}")
             return
-        decisions.pending_path(nonce, state).unlink(missing_ok=True)
+        decisions.drop(nonce, state)
         found = answers.find(nonce, pending.question, state)
         print(f"done: answered {found.answer if found else ''}, no {pending.kind} recorded")
         later.answered(found, pending.item)
@@ -300,15 +325,13 @@ def _a_ref(subject: str) -> bool:
 
 def _feature(store: Store, team: str, kind: str, subject: str, parsed: dict) -> features.Feature | None:
     pins.check_arguments(kind, parsed["stories"])
-    if kind in (*PROJECT_KINDS, close.KIND):
+    if kind in (deadline.KIND, close.KIND):
         return features.of_project(store, team, subject)
-    if kind == close.OFFER:
-        return features.of_project(store, team, close.newest(store.records(settings.issue_id(team)), subject))
     if kind in shared.FEATURE_KINDS or (kind == review.CAP_DECISION and parsed.get("stage") == "feature"):
         return features.of_project(store, team, subject)
     if kind == "finding" and not _a_ref(subject) and features.started_features(store, team, [subject]):
         return features.of_project(store, team, subject)
-    if kind in pins.STORY_ARGUMENT:
+    if kind == asks.ANSWER:
         return features.owning(store, team, parsed["stories"][0])
     return features.owning(store, team, subject)
 
@@ -329,7 +352,7 @@ def _no_flags(kind: str, parsed: dict) -> None:
 def _where(pending: decisions.Pending) -> str:
     if pending.kind == timebox.KIND:
         return "the spike's time box"
-    if pending.kind in (*shared.TEAM_KINDS, projects.PRIORITY):
+    if pending.kind in shared.TEAM_KINDS:
         return "the team's settings issue"
     if pending.kind in shared.FEATURE_KINDS:
         return (pending.story_labels or pending.stories)[0]
@@ -347,7 +370,7 @@ def _spike_stall(pending: decisions.Pending, state: Path) -> Answer:
         elif found.answer == stalls.LEAVE:
             key = timebox.ROW.format(key=pending.subject)
             rows.put(key, (rows.get(key) or {}) | {"stopped": True})
-    decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
+    decisions.drop(pending.nonce, state)
     print(f"done: answered {found.answer} for the spike {pending.subject}")
     return found
 
@@ -361,7 +384,7 @@ def _prompted(pending: decisions.Pending, state: Path) -> Answer:
     if found.answer in held:
         with LocalState(default_path()) as rows:
             rows.put(*held[found.answer])
-    decisions.pending_path(pending.nonce, state).unlink(missing_ok=True)
+    decisions.drop(pending.nonce, state)
     print(f"done: answered {found.answer} for {pending.label}")
     say_again(found, dialogs.DESCRIPTIONS[queue.PROMPT][-1])
     return found
