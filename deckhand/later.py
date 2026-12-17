@@ -4,6 +4,7 @@ from pathlib import Path
 
 from deckhand import (
     answers,
+    conversation,
     decisions,
     features,
     fleet,
@@ -11,6 +12,7 @@ from deckhand import (
     review,
     signoff,
     status,
+    watch,
 )
 from deckhand.decisions import Pin
 from deckhand.records import iso
@@ -104,6 +106,11 @@ def dismissed(state: Path, now: float) -> None:
         return
 
 
+def ended(rows: LocalState) -> None:
+    rows.drop(watch.HOLD)
+    conversation.turn(rows, True)
+
+
 # A dismissal often ends the turn, so a message after it lifts it too; only a paste may open with a tag.
 def lift(hook_input: dict) -> None:
     prompt = hook_input.get("prompt")
@@ -115,5 +122,6 @@ def lift(hook_input: dict) -> None:
     except (Refusal, OSError):
         pass
     with LocalState(default_path()) as rows:
+        conversation.turn(rows, False)
         for key in rows.keyed(ITEM):
             rows.drop(key)

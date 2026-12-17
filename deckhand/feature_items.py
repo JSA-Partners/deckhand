@@ -10,6 +10,7 @@ from deckhand import (
     asks,
     blocked,
     clock,
+    conversation,
     crew,
     drafts,
     features,
@@ -53,11 +54,25 @@ def items(
         return [i for i in planned if i.lines[0] in (queue.READY, queue.REAPPROVE)]
     cap = _cap(feature) if features.replanning(feature) else []
     prompts = _gap_prompts(feature, read, now)
-    found = _findings(feature) + cap + planned + prompts
+    found = _findings(feature) + cap + _talked(feature, planned) + prompts
     if features.phase(feature) is Phase.BUILDING:
         return found + _added(feature, at)
     restarts, failures = counts
     return found + _spikes(store, feature, read, restarts, failures, idle, quiet, now, {i.ref for i in prompts})
+
+
+# A plan that only waits on its draft hands does not wait on the person.
+def _talked(feature: Feature, found: list[queue.Item]) -> list[queue.Item]:
+    talked, waits = conversation.held(feature)
+    if not talked:
+        return found
+    found = [replace(i, talked=True) for i in found]
+    return [
+        replace(i, state=queue.ASKS, lines=[conversation.WAITS, i.lines[-1]])
+        if waits and i.state == queue.PLANNING and not i.lines[-1].endswith(drafts.WRITING)
+        else i
+        for i in found
+    ]
 
 
 def _gap_prompts(feature: Feature, read: fleet.Fleet, now: datetime | None) -> list[queue.Item]:

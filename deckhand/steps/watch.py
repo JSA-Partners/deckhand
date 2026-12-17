@@ -81,10 +81,13 @@ class Facts(NamedTuple):
     planning: bool
     live: frozenset[str]
     stops: int
+    talked: str = ""
 
 
 def _captain_facts(rows: LocalState, before: Facts | None = None) -> Facts:
     read, top, spikes, drafts, notes = status.read(answers.state_dir()), None, (), (), ()
+    plans = [i for i in (read or {}).get("items") or [] if i.get("talked") is True]
+    talked = json.dumps([[i["key"], i.get("lines", [])] for i in plans]) if plans else ""
     planning, live, stops = False, before.live if before else frozenset(), before.stops if before else 0
     if read is not None:
         live = _live(read)
@@ -94,9 +97,8 @@ def _captain_facts(rows: LocalState, before: Facts | None = None) -> Facts:
         spikes, drafts, notes = _spikes(read), _drafts(read), watch.notes(read)
     beat = rows.heartbeat()
     stale = read is not None and bool(read.get("stale_since"))
-    return Facts(
-        top, rows.get(watch.HOLD), beat[1] if beat else None, stale, spikes, drafts, notes, planning, live, stops
-    )
+    hold, at = rows.get(watch.HOLD), beat[1] if beat else None
+    return Facts(top, hold, at, stale, spikes, drafts, notes, planning, live, stops, talked)
 
 
 def _newest(rows: LocalState, hand: str) -> int:
@@ -150,7 +152,7 @@ class Watch:
                     facts = _captain_facts(rows, facts)
                 before = seen.notes
                 held = watch.holding(facts.hold, self._clock())
-                rings = (facts.stale, facts.spikes, facts.drafts, facts.notes, facts.planning)
+                rings = (facts.stale, facts.spikes, facts.drafts, facts.notes, facts.planning, facts.talked)
                 seen, lines = watch.captain(seen, facts.top, held, facts.beat, self._clock(), *rings)
                 if seen.notes != before:
                     rows.put(watch.SAID, {"keys": list(seen.notes)})
